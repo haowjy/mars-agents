@@ -20,8 +20,11 @@ use super::typescript::{GroupRules, surviving_groups};
 use super::{HOOK_DIR_TOKEN, Tokens};
 use crate::harness::HarnessId;
 
-/// The data file's format version. The runner treats any other version by the hook's
-/// failure rule.
+/// The data file's format version. Under Meridian the file's writer (the `mars` of whatever
+/// venv ran the sync) and its reader (the `mars` bundled with the `meridian` on `PATH`) are
+/// different installs, so the runner reads every version from 1 up to its own: a bump keeps
+/// every older shape readable, and its release notes say to upgrade the `meridian` on `PATH`
+/// before syncing with the new `mars`. A newer version is settled by the hook's failure rule.
 pub const DATA_VERSION: u64 = 1;
 
 /// The `--harness` the runner is invoked with.
@@ -293,9 +296,15 @@ pub fn runner_command(
             .iter()
             .map(|word| format!(" {}", quote(word)))
             .collect();
-        // `command -v` finds both an absolute path and a name on `PATH`.
+        // As on Windows, a path is tested as a file and a name looked up on `PATH`: dash's
+        // `command -v` accepts any existing path, and `-x` a directory.
+        let found = if program.contains('/') {
+            "[ -f \"$m\" ] && [ -x \"$m\" ]"
+        } else {
+            "command -v \"$m\" >/dev/null"
+        };
         format!(
-            "m={}; command -v \"$m\" >/dev/null || {{ echo \"mars hook: $m not found; run mars sync\" >&2; exit {}; }}; exec \"$m\"{prefix} {args} {}",
+            "m={}; {found} || {{ echo \"mars hook: $m not found; run mars sync\" >&2; exit {}; }}; exec \"$m\"{prefix} {args} {}",
             quote(program),
             u8::from(block),
             quote(data)

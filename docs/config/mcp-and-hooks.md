@@ -1055,8 +1055,10 @@ and the command is a `cmd` form of the same guard, written but never run. A guar
 the command settles a missing program (`meridian` not on `PATH`, or a `mars` path that is gone)
 by the hook's failure rule, with a message on stderr: exit 0 leaves the call alone, and exit 1
 blocks it when a handler of a blocking event (`PreToolUse`, `UserPromptSubmit`, `Stop`) has
-`onFailure = "block"`. A data
-file of a version this `mars` does not read is settled the same way, with a message on stderr.
+`onFailure = "block"`. Under Meridian the `mars` that reads the hook's data file
+is the one bundled with the `meridian` on `PATH`, not the one that wrote it, so the runner reads
+every data file version up to its own. A data file newer than the runner reads is settled the
+same way, with a message on stderr saying to upgrade the `meridian` on `PATH`.
 
 | Claude event | `agy` event | What carries over |
 |---|---|---|

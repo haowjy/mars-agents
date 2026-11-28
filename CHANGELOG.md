@@ -7,6 +7,13 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-11-28
+
+### Fixed
+- A translated `agy` hook no longer breaks when the venv whose `mars` ran the sync is removed. When Meridian runs the sync (`MERIDIAN_MANAGED=1`), the hook command in `.agy/hooks.json` is `meridian mars hook run ...`, which follows the `meridian` on `PATH`. A standalone sync still names the `mars` that ran it by absolute path.
+- The `agy` hook runner reads data files of any format version up to its own, because under Meridian the `mars` that wrote the file and the `mars` that reads it can be different installs. A newer file reports to upgrade the `meridian` on `PATH`.
+- The `agy` hook guard tests a `mars` path as an executable file, so a non-executable file or a directory there is settled by the hook's failure rule instead of blocking every call.
+
 ## [0.41.1] - 2026-11-28
 
 ### Fixed

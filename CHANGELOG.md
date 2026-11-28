@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.41.3] - 2026-11-28
+
+### Changed
+- `MERIDIAN_DELIVERS_AGENTS` (comma-separated harness IDs, read only under `MERIDIAN_MANAGED=1`): for each named harness, Mars writes no native agents and removes the ones it wrote, as it does for a harness Meridian launches. Meridian sets `agy` when its agy custom-agent setting is off, so no `.agy/agents/` agents exist for the default agent to start as subagents at the custom-agent rate (#487). Skills, hooks, MCP and routing are unchanged, and with the variable unset nothing changes. See [Emission Control](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-compilation.md#emission-control).
+
 ## [0.41.2] - 2026-11-28
 
 ### Fixed

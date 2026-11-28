@@ -254,17 +254,21 @@ fn blocks_on_failure(claude_events: &[(&str, Vec<Value>)]) -> bool {
         .any(|handler| handler["onFailure"] == "block")
 }
 
-/// The command `agy` runs for one event: the `mars` that ran the sync, behind a guard that
-/// settles a missing binary by the hook's failure rule (exit 1 blocks the call, exit 0 with
-/// no output leaves it alone). Without the guard a missing binary exits 127, which `agy`
-/// reads as a block. `data` is relative to `.agy/`, where `agy` runs it.
+/// The command `agy` runs for one event: `mars` run by `command` (its program, then the words
+/// before `mars`'s own arguments), behind a guard that settles a missing program by the
+/// hook's failure rule (exit 1 blocks the call, exit 0 with no output leaves it alone).
+/// Without the guard a missing program exits 127, which `agy` reads as a block. `data` is
+/// relative to `.agy/`, where `agy` runs it.
 pub fn runner_command(
-    exe: &str,
+    command: &[String],
     agy_event: &str,
     data: &str,
     block: bool,
     windows: bool,
 ) -> String {
+    let (program, prefix) = command
+        .split_first()
+        .map_or(("", &[][..]), |(p, r)| (p.as_str(), r));
     let on_failure = if block { "block" } else { "continue" };
     let args = format!(
         "hook run --harness {RUNNER_HARNESS} --event {agy_event} --on-failure {on_failure}"
@@ -272,15 +276,27 @@ pub fn runner_command(
     if windows {
         // `agy` runs `cmd /c` there. Untested: no Windows machine has run it.
         let data = data.replace('/', "\\");
+        let prefix: String = prefix.iter().map(|word| format!(" \"{word}\"")).collect();
+        // `if exist` finds a path, `where` a name on `PATH`.
+        let found = if program.contains(['\\', '/']) {
+            format!("if exist \"{program}\"")
+        } else {
+            format!("where /q \"{program}\" & if not errorlevel 1")
+        };
         format!(
-            "if exist \"{exe}\" (\"{exe}\" {args} \"{data}\") else (exit /b {})",
+            "{found} (\"{program}\"{prefix} {args} \"{data}\") else (exit /b {})",
             u8::from(block)
         )
     } else {
         let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+        let prefix: String = prefix
+            .iter()
+            .map(|word| format!(" {}", quote(word)))
+            .collect();
+        // `command -v` finds both an absolute path and a name on `PATH`.
         format!(
-            "m={}; [ -x \"$m\" ] || {{ echo \"mars hook: $m is gone; run mars sync\" >&2; exit {}; }}; exec \"$m\" {args} {}",
-            quote(exe),
+            "m={}; command -v \"$m\" >/dev/null || {{ echo \"mars hook: $m not found; run mars sync\" >&2; exit {}; }}; exec \"$m\"{prefix} {args} {}",
+            quote(program),
             u8::from(block),
             quote(data)
         )
@@ -366,7 +382,7 @@ pub(super) fn render(
             continue;
         }
         let command = runner_command(
-            tokens.mars_exe,
+            tokens.mars_command,
             mapping.agy,
             tokens.generated_file,
             blocks_on_failure(&kept),

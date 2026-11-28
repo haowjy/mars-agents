@@ -1044,13 +1044,18 @@ handler gets its whole stdin and no stdout or stderr, and is left running when t
 returns. On Windows the shell is Git's `bash` (found as `core.ts` finds it, never WSL's
 `System32\bash.exe`); that path is written but never run.
 
-The command names the `mars` that ran the sync by absolute path, as invoked when that is a
+The command runs `mars` the way the sync was run. Under Meridian (`MERIDIAN_MANAGED=1`, which
+`meridian mars` and every session Meridian launches set) it is `meridian mars hook run ...`, so
+it follows the `meridian` on `PATH` instead of the venv whose `mars` happened to run the sync.
+Otherwise it names the `mars` that ran the sync by absolute path, as invoked when that is a
 link to the running binary (a Homebrew `bin/mars` rather than its versioned cellar, which an
-upgrade removes), so `hooks.json` is machine-local (the same reason Claude's hooks go to `settings.local.json`): moving the binary
-needs a `mars sync`. On Windows `agy` runs `cmd /c` and the command is a `cmd` form of the same
-guard, written but never run. A guard in front of `mars` settles a missing binary by the hook's
-failure rule: exit 0 with no output leaves the call alone, and exit 1 blocks it when a handler of
-a blocking event (`PreToolUse`, `UserPromptSubmit`, `Stop`) has `onFailure = "block"`. A data
+upgrade removes), so `hooks.json` is machine-local (the same reason Claude's hooks go to
+`settings.local.json`): moving the binary needs a `mars sync`. On Windows `agy` runs `cmd /c`
+and the command is a `cmd` form of the same guard, written but never run. A guard in front of
+the command settles a missing program (`meridian` not on `PATH`, or a `mars` path that is gone)
+by the hook's failure rule, with a message on stderr: exit 0 leaves the call alone, and exit 1
+blocks it when a handler of a blocking event (`PreToolUse`, `UserPromptSubmit`, `Stop`) has
+`onFailure = "block"`. A data
 file of a version this `mars` does not read is settled the same way, with a message on stderr.
 
 | Claude event | `agy` event | What carries over |

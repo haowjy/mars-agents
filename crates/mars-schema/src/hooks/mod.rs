@@ -57,9 +57,10 @@ pub struct Tokens<'a> {
     /// The hook's name, which a generated file carries as its identity. Not a token: no
     /// authored text is substituted with it.
     pub hook_name: &'a str,
-    /// The `mars` binary a translated hook's command runs, by absolute path. Not a token:
-    /// no authored text is substituted with it.
-    pub mars_exe: &'a str,
+    /// The command a translated hook runs `mars` by: the program, then the words before
+    /// `mars`'s own arguments (`["meridian", "mars"]`, or the `mars` binary's absolute path
+    /// alone). Not a token: no authored text is substituted with it.
+    pub mars_command: &'a [String],
     /// Where a translated hook's runner data is written, relative to the target root; the
     /// hook's command names it. Set by [`HookDef::output`] from the target's row.
     pub generated_file: &'a str,

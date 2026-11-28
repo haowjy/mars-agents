@@ -20,8 +20,11 @@ use super::typescript::{GroupRules, surviving_groups};
 use super::{HOOK_DIR_TOKEN, Tokens};
 use crate::harness::HarnessId;
 
-/// The data file's format version. The runner treats any other version by the hook's
-/// failure rule.
+/// The data file's format version. Under Meridian the file's writer (the `mars` of whatever
+/// venv ran the sync) and its reader (the `mars` bundled with the `meridian` on `PATH`) are
+/// different installs, so the runner reads every version from 1 up to its own: a bump keeps
+/// every older shape readable, and its release notes say to upgrade the `meridian` on `PATH`
+/// before syncing with the new `mars`. A newer version is settled by the hook's failure rule.
 pub const DATA_VERSION: u64 = 1;
 
 /// The `--harness` the runner is invoked with.
@@ -254,17 +257,21 @@ fn blocks_on_failure(claude_events: &[(&str, Vec<Value>)]) -> bool {
         .any(|handler| handler["onFailure"] == "block")
 }
 
-/// The command `agy` runs for one event: the `mars` that ran the sync, behind a guard that
-/// settles a missing binary by the hook's failure rule (exit 1 blocks the call, exit 0 with
-/// no output leaves it alone). Without the guard a missing binary exits 127, which `agy`
-/// reads as a block. `data` is relative to `.agy/`, where `agy` runs it.
+/// The command `agy` runs for one event: `mars` run by `command` (its program, then the words
+/// before `mars`'s own arguments), behind a guard that settles a missing program by the
+/// hook's failure rule (exit 1 blocks the call, exit 0 with no output leaves it alone).
+/// Without the guard a missing program exits 127, which `agy` reads as a block. `data` is
+/// relative to `.agy/`, where `agy` runs it.
 pub fn runner_command(
-    exe: &str,
+    command: &[String],
     agy_event: &str,
     data: &str,
     block: bool,
     windows: bool,
 ) -> String {
+    let (program, prefix) = command
+        .split_first()
+        .map_or(("", &[][..]), |(p, r)| (p.as_str(), r));
     let on_failure = if block { "block" } else { "continue" };
     let args = format!(
         "hook run --harness {RUNNER_HARNESS} --event {agy_event} --on-failure {on_failure}"
@@ -272,15 +279,33 @@ pub fn runner_command(
     if windows {
         // `agy` runs `cmd /c` there. Untested: no Windows machine has run it.
         let data = data.replace('/', "\\");
+        let prefix: String = prefix.iter().map(|word| format!(" \"{word}\"")).collect();
+        // `if exist` finds a path, `where` a name on `PATH`.
+        let found = if program.contains(['\\', '/']) {
+            format!("if exist \"{program}\"")
+        } else {
+            format!("where /q \"{program}\" & if not errorlevel 1")
+        };
         format!(
-            "if exist \"{exe}\" (\"{exe}\" {args} \"{data}\") else (exit /b {})",
+            "{found} (\"{program}\"{prefix} {args} \"{data}\") else (exit /b {})",
             u8::from(block)
         )
     } else {
         let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+        let prefix: String = prefix
+            .iter()
+            .map(|word| format!(" {}", quote(word)))
+            .collect();
+        // As on Windows, a path is tested as a file and a name looked up on `PATH`: dash's
+        // `command -v` accepts any existing path, and `-x` a directory.
+        let found = if program.contains('/') {
+            "[ -f \"$m\" ] && [ -x \"$m\" ]"
+        } else {
+            "command -v \"$m\" >/dev/null"
+        };
         format!(
-            "m={}; [ -x \"$m\" ] || {{ echo \"mars hook: $m is gone; run mars sync\" >&2; exit {}; }}; exec \"$m\" {args} {}",
-            quote(exe),
+            "m={}; {found} || {{ echo \"mars hook: $m not found; run mars sync\" >&2; exit {}; }}; exec \"$m\"{prefix} {args} {}",
+            quote(program),
             u8::from(block),
             quote(data)
         )
@@ -366,7 +391,7 @@ pub(super) fn render(
             continue;
         }
         let command = runner_command(
-            tokens.mars_exe,
+            tokens.mars_command,
             mapping.agy,
             tokens.generated_file,
             blocks_on_failure(&kept),

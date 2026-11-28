@@ -133,10 +133,17 @@ pub(crate) fn preflight_config_entries(
             }
         }
     }
-    // A translated hook's command runs the `mars` that wrote it, by absolute path.
-    let mars_exe = invoked_exe()
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // A translated hook's command runs `mars` the way this sync was run: through
+    // `meridian mars` when Meridian ran it, so the command outlives the venv whose `mars`
+    // happened to run, else the `mars` that wrote it, by absolute path.
+    let mars_command: Vec<String> = if ctx.meridian_managed {
+        vec!["meridian".into(), "mars".into()]
+    } else {
+        invoked_exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .into_iter()
+            .collect()
+    };
     for (dir, item) in targeted.target.selected_hooks() {
         let target_name = dir.target();
         let Some(target) = mars_schema::hooks::targets::target(target_name) else {
@@ -156,7 +163,7 @@ pub(crate) fn preflight_config_entries(
         let tokens = Tokens {
             hook_dir: &installed,
             hook_target: target_name,
-            mars_exe: &mars_exe,
+            mars_command: &mars_command,
             ..Default::default()
         };
         let output = match load_output(item, target, &tokens) {

@@ -5,7 +5,7 @@
 //!
 //! Past the data file and stdin it always exits 0 with a reply valid for the event, because
 //! `agy` blocks a call on any other exit, and on a reply carrying another event's field.
-//! A hook that cannot run at all (data file unreadable or of another version) is settled by
+//! A hook that cannot run at all (data file unreadable, or of a version newer than this `mars` reads) is settled by
 //! `--on-failure`, as the entry's guard settles a missing binary: `block` exits 1, `continue`
 //! exits 0 with empty stdout.
 
@@ -18,6 +18,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use mars_schema::hooks::HOOK_DIR_TOKEN;
 use mars_schema::hooks::agy::{DATA_VERSION, RUNNER_HARNESS, agy_args, claude_arg, claude_tool};
 use serde_json::{Map, Value, json};
+
+use crate::types::{managed_cmd, meridian_managed_from_env};
 
 use logic::{Data, Handler, Moment, Outcome, Permission, fire};
 
@@ -84,12 +86,26 @@ fn answer(args: &RunArgs) -> Result<Option<String>, String> {
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| format!("{} is not JSON: {error}", path.display()))?;
     let version = value.get("version").and_then(Value::as_u64);
-    if version != Some(DATA_VERSION) {
-        return Err(format!(
-            "{} has format version {}, and this mars reads version {DATA_VERSION}; run `mars sync` with the mars that is installed",
-            path.display(),
-            version.map_or_else(|| "none".to_owned(), |v| v.to_string())
-        ));
+    match version {
+        Some(1..=DATA_VERSION) => {}
+        Some(newer) if newer > DATA_VERSION => {
+            return Err(format!(
+                "{} has format version {newer}, newer than this mars reads ({DATA_VERSION}); {}",
+                path.display(),
+                if meridian_managed_from_env() {
+                    "upgrade the `meridian` on PATH"
+                } else {
+                    "upgrade mars, or run `mars sync` with the mars that is installed"
+                }
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{} has no format version this mars reads; run `{}`",
+                path.display(),
+                managed_cmd("mars sync")
+            ));
+        }
     }
     let mut data: Data = serde_json::from_value(value)
         .map_err(|error| format!("{} is not a hook: {error}", path.display()))?;

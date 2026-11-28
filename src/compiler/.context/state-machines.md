@@ -115,7 +115,7 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
   unknown token is written verbatim (`NativeModel::Unchecked`) to every
   `EmitAll` harness whose file has a model field (not OpenCode when the token is not
   `provider/model`: OpenCode drops the whole agent file for it), with one held `agent.model-unchecked` warning
-  per agent naming those files. `EmitSelective` (launched harnesses) never takes it: the launch
+  per agent naming those files. `EmitSelective` (harnesses whose agents Meridian delivers) never takes it: the launch
   bundle refuses an unroutable model, and must not pass one through.
 - **`Clear` and `Skip` differ.** `Clear` writes the agent without a model; `Skip` withholds the
   file. `qualifying_agent_emissions` is where `Skip` becomes "no artifact". With nothing left,

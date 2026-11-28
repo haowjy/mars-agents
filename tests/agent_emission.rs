@@ -332,10 +332,31 @@ fn create_emission_project(dir: &TempDir) -> assert_fs::fixture::ChildPath {
     project
 }
 
+fn sync_env(project: &assert_fs::fixture::ChildPath, env: &[(&str, &str)]) -> String {
+    let mut cmd = offline_mars(project.path());
+    cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+    cmd.envs(env.iter().copied());
+    let output = cmd.output().expect("sync runs");
+    assert!(output.status.success(), "sync should succeed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The contract Meridian relies on for agy: under management, an unlaunched harness keeps
+/// its native agents unless `MERIDIAN_DELIVERS_AGENTS` names it; then Mars withholds them
+/// and removes the ones it wrote, and nothing else in `.agy/` changes. Unmanaged, the
+/// variable is ignored.
 #[test]
-fn managed_auto_leaves_unlaunched_harness_agent_untouched() {
+fn delivered_harness_agents_are_withheld_only_under_management() {
     let dir = TempDir::new().unwrap();
-    let source = create_source(&dir, "src", &[("coder", CLAUDE_AGENT)], &[]);
+    let source = create_source(
+        &dir,
+        "src",
+        &[("coder", CLAUDE_AGENT)],
+        &[(
+            "planning",
+            "---\nname: planning\ndescription: Plans\n---\n# Planning\n",
+        )],
+    );
     let project = dir.child("project");
     project.create_dir_all().unwrap();
     project
@@ -345,15 +366,33 @@ fn managed_auto_leaves_unlaunched_harness_agent_untouched() {
             source.display().to_string().replace('\\', "/")
         ))
         .unwrap();
+    let agent = project.child(".agy/agents/coder.md");
+    let mine = project.child(".agy/agents/mine.md");
+    let skill = project.child(".agy/skills/planning/SKILL.md");
+    let managed = [("MERIDIAN_MANAGED", "1")];
+    let delivered = [
+        ("MERIDIAN_MANAGED", "1"),
+        ("MERIDIAN_DELIVERS_AGENTS", "agy"),
+    ];
 
-    sync_capture(&project, Some("1"));
-    project
-        .child(".agy/agents/coder.md")
-        .assert(predicates::path::is_file());
-
-    let steady = sync_capture(&project, Some("1"));
+    sync_env(&project, &managed);
+    agent.assert(predicates::path::is_file());
+    skill.assert(predicates::path::is_file());
+    let steady = sync_env(&project, &managed);
     assert!(
         steady.contains("already up to date"),
-        "Agy is not launched by Meridian, so its agent is native compile's and stays put:\n{steady}"
+        "agy is not launched by Meridian, so its agent stays put:\n{steady}"
     );
+
+    mine.write_str("---\nname: mine\n---\n# Mine\n").unwrap();
+    let pruned = sync_env(&project, &delivered);
+    assert!(
+        !agent.exists(),
+        "a delivered harness's lock-owned agent must be removed:\n{pruned}"
+    );
+    mine.assert(predicates::path::is_file());
+    skill.assert(predicates::path::is_file());
+
+    sync_env(&project, &[("MERIDIAN_DELIVERS_AGENTS", "agy")]);
+    agent.assert(predicates::path::is_file());
 }

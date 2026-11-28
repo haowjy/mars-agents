@@ -714,7 +714,7 @@ pub(crate) fn compile_native_agents<'a>(
                 &mut undescribed,
             );
             if policy.emission_never
-                && !crate::harness::registry::launched_by_meridian(emission.harness)
+                && !policy.delivered_by_meridian(emission.harness)
                 && let Some(concerns) = &concerns
             {
                 overriding_never
@@ -919,11 +919,12 @@ pub(crate) fn qualifying_agent_emissions(
     let AgentRef { profile, overlay } = agent;
 
     let mut emissions = Vec::new();
-    let launched = crate::harness::registry::launched_by_meridian;
     // Every configured harness the policy emits for, in configured order.
-    let emits_all = |harness: &HarnessId| match &policy.launched {
+    let emits_all = |harness: &HarnessId| match &policy.delivered {
         AgentSurfaceMode::EmitAll => true,
-        AgentSurfaceMode::EmitSelective(_) | AgentSurfaceMode::SuppressAll => !launched(*harness),
+        AgentSurfaceMode::EmitSelective(_) | AgentSurfaceMode::SuppressAll => {
+            !policy.delivered_by_meridian(*harness)
+        }
     };
     for harness in configured_emit_harnesses {
         if !emits_all(harness) {
@@ -946,12 +947,16 @@ pub(crate) fn qualifying_agent_emissions(
             };
         emissions.push(NativeEmission::new(*harness, model, resolved));
     }
-    if let AgentSurfaceMode::EmitSelective(spec) = &policy.launched {
+    if let AgentSurfaceMode::EmitSelective(spec) = &policy.delivered {
         let effective_fanout = spec.include_fanout
             || fanout_agents
                 .iter()
                 .any(|n| n.eq_ignore_ascii_case(agent_name));
-        for harness in spec.harnesses.iter().filter(|harness| launched(**harness)) {
+        for harness in spec
+            .harnesses
+            .iter()
+            .filter(|harness| policy.delivered_by_meridian(**harness))
+        {
             if let NativeModelDecision::Set { model_id, token } =
                 model_router.decision_for_profile(profile, harness, effective_fanout, false)
             {

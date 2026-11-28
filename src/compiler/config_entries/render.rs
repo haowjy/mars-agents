@@ -136,7 +136,7 @@ pub(crate) fn preflight_config_entries(
     // A translated hook's command runs `mars` the way this sync was run: through
     // `meridian mars` when Meridian ran it, so the command outlives the venv whose `mars`
     // happened to run, else the `mars` that wrote it, by absolute path.
-    let mars_command: Vec<String> = if ctx.meridian_managed {
+    let mars_command: Vec<String> = if ctx.meridian.is_some() {
         vec!["meridian".into(), "mars".into()]
     } else {
         invoked_exe()

@@ -83,7 +83,7 @@ impl MarsContext {
 
         Ok(MarsContext {
             layout,
-            meridian_managed: crate::types::meridian_managed_from_env(),
+            meridian: crate::types::MeridianManaged::from_env(),
         })
     }
 
@@ -100,7 +100,7 @@ impl MarsContext {
         })?;
         Ok(MarsContext {
             layout,
-            meridian_managed: crate::types::meridian_managed_from_env(),
+            meridian: crate::types::MeridianManaged::from_env(),
         })
     }
 }

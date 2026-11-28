@@ -510,7 +510,7 @@ fn dry_run_recovery_halt_persists_nothing() {
     let target_before = fs::read(project.child(".claude/hooks/audit-b/run.sh").path()).unwrap();
     let context = mars_agents::types::MarsContext {
         layout: mars_agents::layout::Layout::project(project.to_path_buf()),
-        meridian_managed: false,
+        meridian: None,
     };
     let request = mars_agents::sync::SyncRequest {
         resolution: mars_agents::sync::ResolutionMode::Normal,

@@ -458,7 +458,7 @@ fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsErr
 fn require_validate_pass(layout: &crate::layout::Layout, force: bool) -> Result<(), MarsError> {
     let ctx = MarsContext {
         layout: layout.clone(),
-        meridian_managed: false,
+        meridian: None,
     };
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,

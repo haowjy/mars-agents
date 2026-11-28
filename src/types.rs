@@ -186,11 +186,38 @@ impl<'de> Deserialize<'de> for DestPath {
 pub struct MarsContext {
     /// Where the root's manifest, locks, store and targets are.
     pub layout: crate::layout::Layout,
-    /// Whether mars is running under Meridian management.
+    /// What Meridian said when it ran this command; `None` when Mars runs on its own.
     ///
     /// Captured at context construction time so compilation decisions are stable
     /// for the duration of a sync.
-    pub meridian_managed: bool,
+    pub meridian: Option<MeridianManaged>,
+}
+
+/// Mars runs under Meridian (`MERIDIAN_MANAGED=1`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MeridianManaged {
+    /// Harnesses whose agents Meridian delivers itself though it does not launch them
+    /// (`MERIDIAN_DELIVERS_AGENTS`): Mars writes no native agents for them, as for a harness
+    /// Meridian launches.
+    pub delivers_agents: Vec<mars_schema::HarnessId>,
+}
+
+impl MeridianManaged {
+    /// `None` unless `MERIDIAN_MANAGED=1`: only Meridian sets `MERIDIAN_DELIVERS_AGENTS`, and
+    /// without Meridian nothing else delivers a harness's agents, so a stray value must not
+    /// withhold them. Unknown harness names are ignored, so a newer Meridian naming a harness this
+    /// build lacks changes nothing.
+    pub fn from_env() -> Option<Self> {
+        if !meridian_managed_from_env() {
+            return None;
+        }
+        let delivers_agents = std::env::var("MERIDIAN_DELIVERS_AGENTS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(mars_schema::harness::parse)
+            .collect();
+        Some(Self { delivers_agents })
+    }
 }
 
 #[cfg(test)]
@@ -199,7 +226,7 @@ impl MarsContext {
     pub fn for_test(project_root: PathBuf) -> Self {
         MarsContext {
             layout: crate::layout::Layout::project(project_root),
-            meridian_managed: meridian_managed_from_env(),
+            meridian: MeridianManaged::from_env(),
         }
     }
 }

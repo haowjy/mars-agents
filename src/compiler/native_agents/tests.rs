@@ -110,10 +110,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
             },
             fanout_agents: &[],
         },
-        &AgentSurfacePolicy {
-            launched: AgentSurfaceMode::EmitAll,
-            emission_never: false,
-        },
+        &crate::compiler::agent_surface_policy(None, None, None),
         &[agent],
         &mut router,
         &mut diag,
@@ -170,10 +167,7 @@ fn compile_emit_all_with_overlays(
         agents,
         aliases,
         overlays,
-        &AgentSurfacePolicy {
-            launched: AgentSurfaceMode::EmitAll,
-            emission_never: false,
-        },
+        &crate::compiler::agent_surface_policy(None, None, None),
     )
 }
 
@@ -218,7 +212,11 @@ fn native_agents_under_meridian_go_only_to_unlaunched_harnesses() {
     let agent = parse_mars_agent("---\nname: worker\n---\n# Worker\n", "worker");
     let emitted = |emission: crate::config::AgentEmission| {
         let dir = TempDir::new().unwrap();
-        let policy = crate::compiler::agent_surface_policy(Some(&emission), None, true);
+        let policy = crate::compiler::agent_surface_policy(
+            Some(&emission),
+            None,
+            Some(&crate::types::MeridianManaged::default()),
+        );
         compile_with_policy(
             dir.path(),
             &[HarnessId::Claude, HarnessId::Agy],

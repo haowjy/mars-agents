@@ -54,7 +54,8 @@ pub struct HarnessDescriptor {
     pub class: HarnessClass,
     /// Whether Meridian launches this harness. Under Meridian a launched harness reads its agents
     /// from Meridian, so Mars leaves its native agent files out (`agent_emission`); one it does
-    /// not launch is run by hand, and Mars writes its agents.
+    /// not launch is run by hand, and Mars writes its agents unless Meridian says it delivers
+    /// them (`AgentSurfacePolicy::delivered_by_meridian`).
     pub launched_by_meridian: bool,
 }
 

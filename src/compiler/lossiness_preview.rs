@@ -64,7 +64,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     let policy = agent_surface_policy(
         settings.agent_emission.as_ref(),
         agent_copy_spec.as_ref(),
-        false,
+        None,
     );
     let fanout_agents = settings.meridian_fanout_agents();
     let models_cache = ModelsCache::default();

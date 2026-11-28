@@ -166,7 +166,7 @@ fn compile_inner(
     let agent_surface_policy = agent_surface_policy(
         effective_settings.agent_emission.as_ref(),
         agent_copy_spec.as_ref(),
-        ctx.meridian_managed,
+        ctx.meridian.as_ref(),
     );
     let configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -284,13 +284,26 @@ fn compile_inner(
 /// What happens to agent artifacts on target surfaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSurfacePolicy {
-    /// What applies to canonical agent copies and to the native agents of harnesses Meridian
-    /// launches (`launched_by_meridian`).
-    pub launched: AgentSurfaceMode,
-    /// `agent_emission = "never"` is set. It withholds the native agents of launched harnesses
-    /// only: a harness Meridian does not launch is run by hand and has no other source for its
-    /// agents, so it always gets them.
+    /// What applies to canonical agent copies and to the native agents of harnesses whose
+    /// agents Meridian delivers ([`Self::delivered_by_meridian`]).
+    pub delivered: AgentSurfaceMode,
+    /// `agent_emission = "never"` is set. It withholds the native agents of delivered harnesses
+    /// only: any other harness is run by hand and has no other source for its agents, so it
+    /// always gets them.
     pub emission_never: bool,
+    /// Harnesses Meridian does not launch but delivers agents for (`MERIDIAN_DELIVERS_AGENTS`).
+    delivers_unlaunched: Vec<mars_schema::HarnessId>,
+}
+
+impl AgentSurfacePolicy {
+    /// Whether Meridian gives `harness` its agents, so `delivered` decides its native agent
+    /// files: a harness Meridian launches, or one it named in `MERIDIAN_DELIVERS_AGENTS`.
+    /// Only agent emission asks this; what a target takes from a host and routing still go by
+    /// `launched_by_meridian`.
+    pub fn delivered_by_meridian(&self, harness: mars_schema::HarnessId) -> bool {
+        crate::harness::registry::launched_by_meridian(harness)
+            || self.delivers_unlaunched.contains(&harness)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,21 +319,24 @@ pub enum AgentSurfaceMode {
 pub fn agent_surface_policy(
     agent_emission: Option<&AgentEmission>,
     agent_copy: Option<&agent_copy::AgentCopySpec>,
-    meridian_managed: bool,
+    meridian: Option<&crate::types::MeridianManaged>,
 ) -> AgentSurfacePolicy {
     let under_meridian = || match agent_copy {
         Some(spec) if !spec.harnesses.is_empty() => AgentSurfaceMode::EmitSelective(spec.clone()),
         _ => AgentSurfaceMode::SuppressAll,
     };
     let emission = agent_emission.unwrap_or(&AgentEmission::Auto);
-    let launched = match emission {
+    let delivered = match emission {
         AgentEmission::Always => AgentSurfaceMode::EmitAll,
-        AgentEmission::Auto if !meridian_managed => AgentSurfaceMode::EmitAll,
+        AgentEmission::Auto if meridian.is_none() => AgentSurfaceMode::EmitAll,
         AgentEmission::Auto | AgentEmission::Never => under_meridian(),
     };
     AgentSurfacePolicy {
-        launched,
+        delivered,
         emission_never: *emission == AgentEmission::Never,
+        delivers_unlaunched: meridian
+            .map(|meridian| meridian.delivers_agents.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -415,8 +431,8 @@ fn agent_outcomes_for_target(
     outcomes: &[ActionOutcome],
 ) -> Vec<ActionOutcome> {
     let native_emits = crate::harness::registry::harness_for_target(target)
-        .is_some_and(|harness| !crate::harness::registry::launched_by_meridian(harness));
-    match &policy.launched {
+        .is_some_and(|harness| !policy.delivered_by_meridian(harness));
+    match &policy.delivered {
         AgentSurfaceMode::SuppressAll if !native_emits => suppress_agent_outcomes(outcomes),
         AgentSurfaceMode::SuppressAll | AgentSurfaceMode::EmitSelective(_) => {
             omit_agent_outcomes(outcomes)

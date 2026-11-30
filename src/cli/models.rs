@@ -201,9 +201,9 @@ fn run_refresh(ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct AvailabilityContext<'a> {
-    pub(super) installed: &'a HashSet<String>,
-    pub(super) routing_settings: &'a ResolvedRoutingSettings,
+struct AvailabilityContext<'a> {
+    installed: &'a HashSet<String>,
+    routing_settings: &'a ResolvedRoutingSettings,
 }
 
 struct ResolveRuntime<'a> {
@@ -216,15 +216,15 @@ struct ResolveRuntime<'a> {
     probe_refresh: ProbeRefreshMode,
 }
 
-pub(super) struct RouteTraceInput<'a> {
-    pub(super) preferred_harness: Option<&'a str>,
-    pub(super) auth: &'a NativeAuthCache,
-    pub(super) model_id: &'a str,
-    pub(super) provider_for_order: &'a str,
-    pub(super) provider_constraint: Option<&'a str>,
-    pub(super) installed: &'a HashSet<String>,
-    pub(super) catalog_model_slugs: Option<&'a [String]>,
-    pub(super) routing_settings: &'a ResolvedRoutingSettings,
+struct RouteTraceInput<'a> {
+    preferred_harness: Option<&'a str>,
+    auth: &'a NativeAuthCache,
+    model_id: &'a str,
+    provider_for_order: &'a str,
+    provider_constraint: Option<&'a str>,
+    installed: &'a HashSet<String>,
+    catalog_model_slugs: Option<&'a [String]>,
+    routing_settings: &'a ResolvedRoutingSettings,
 }
 
 struct OutputResolvedInput<'a> {
@@ -267,7 +267,7 @@ fn routing_settings_evidence<'a>(
     )
 }
 
-pub(super) fn route_trace_for_resolved_model_with_probes(
+fn route_trace_for_resolved_model_with_probes(
     input: &RouteTraceInput<'_>,
     probe_resolver: &mut dyn crate::routing::ProbeResolver,
 ) -> crate::routing::RoutingTrace {
@@ -301,7 +301,7 @@ fn availability_status_label(availability: Option<&ModelAvailability>) -> &'stat
     }
 }
 
-pub(super) fn apply_route_to_resolved_alias(
+fn apply_route_to_resolved_alias(
     resolved: &mut models::ResolvedAlias,
     trace: &crate::routing::RoutingTrace,
     context: AvailabilityContext<'_>,
@@ -362,7 +362,7 @@ fn print_availability_text(availability: Option<&ModelAvailability>) {
     }
 }
 
-pub(super) fn model_report(
+fn model_report(
     name: &str,
     model: &str,
     source: &str,

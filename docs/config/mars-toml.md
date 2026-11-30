@@ -692,7 +692,8 @@ models = [
   model on request. Only a profile with `model-policies` rules and no `model` has no default, and a
   line that leaves every entry on request: the harness then picks the model (or `[settings]
   default_model` does, when set), and `mars sync` and `mars validate` warn (`models.no-default`). An
-  empty `models = []` is an error: remove the line, or name a model.
+  empty `models = []` is an error (remove the line, or name a model), as is a line that names a
+  model twice or holds `"..."` twice: the file does not load.
 - `model = "x"` replaces the list's default with `x`, puts it first, removes `x` from later in
   the list, and keeps the rest; the old default does not stay as a backup. It applies before the
   same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in

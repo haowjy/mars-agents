@@ -255,8 +255,10 @@ impl<'a> AgentViews<'a> {
     }
 }
 
-/// One line per list a project's file replaced whole: the user's pause no longer applies.
-pub(crate) fn list_notices(config: &EffectiveProjectConfig) -> Vec<String> {
+/// A warning per list a project's file replaced whole: the user's pause no longer applies.
+pub(crate) fn list_warnings(
+    config: &EffectiveProjectConfig,
+) -> impl Iterator<Item = crate::diagnostic::Diagnostic> + '_ {
     [
         ("harness_order", &config.list_sources.harness_order),
         ("catalog_providers", &config.list_sources.catalog_providers),
@@ -265,11 +267,13 @@ pub(crate) fn list_notices(config: &EffectiveProjectConfig) -> Vec<String> {
     .filter_map(|(key, source)| {
         let source = source.as_ref()?;
         let replaces = source.replaces.as_ref()?;
-        Some(format!(
-            "{key} in {} replaces the list in {}: launches are limited by the project's list, not the user's",
-            source.file.display(),
-            replaces.display()
+        Some(crate::diagnostic::Diagnostic::warning(
+            "list-replaced",
+            format!(
+                "{key} in {} replaces the list in {}: launches are limited by the project's list, not the user's",
+                source.file.display(),
+                replaces.display()
+            ),
         ))
     })
-    .collect()
 }

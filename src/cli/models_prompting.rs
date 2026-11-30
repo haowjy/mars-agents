@@ -249,22 +249,7 @@ fn prompt_target_for_agent(
     let policy = resolve_policy_in(
         &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true),
         &effective_config,
-        PolicyInput {
-            runtime_aliases: aliases,
-            agent: Some(&agent.name),
-            profile: &agent.profile,
-            model_override: None,
-            literal_model: false,
-            harness_override: None,
-            excluded_harnesses: &[],
-            effort_override: None,
-            config_effort: None,
-            approval_override: None,
-            sandbox_override: None,
-            network_override: None,
-            network_allow: &[],
-            network_deny: &[],
-        },
+        PolicyInput::for_agent(&agent.name, &agent.profile, aliases, &[]),
         &list,
     )?;
 

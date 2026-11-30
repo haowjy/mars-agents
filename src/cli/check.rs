@@ -138,16 +138,18 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         let Some(profile) = reading.fields.as_ref() else {
             continue;
         };
+        let list = crate::build::policy::ModelList::build(profile, &[], None);
         warn_unrunnable_on_pinned_harness(
             profile,
+            &list,
             &definition.source_path,
             &definition.slug,
             &known_aliases,
             &mut publish_diag,
         );
-        warn_unknown_models(
-            profile,
+        crate::compiler::warn_unknown_models(
             &definition.slug,
+            &list,
             &known_aliases,
             &models_cache,
             unconsulted,
@@ -257,34 +259,11 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     if clean { Ok(0) } else { Ok(1) }
 }
 
-/// A name in the agent's list that is neither an alias nor a model the cached catalog lists.
-fn warn_unknown_models(
-    profile: &mars_schema::agent::AgentProfile,
-    slug: &str,
-    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
-    cache: &crate::models::ModelsCache,
-    unconsulted: &str,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-) {
-    let list = crate::build::policy::ModelList::build(profile, &[], None);
-    for entry in list.entries() {
-        if crate::models::names_no_model(&entry.token, aliases, cache) {
-            diag.warn(
-                "unknown-model",
-                format!(
-                    "agent `{slug}` lists `{}`: {}{unconsulted}",
-                    entry.token,
-                    crate::models::no_such_model(&entry.token)
-                ),
-            );
-        }
-    }
-}
-
 /// An agent that pins `harness:` and lists an alias that pins another harness: that entry can
 /// never run, so the list says something the agent cannot do.
 fn warn_unrunnable_on_pinned_harness(
     profile: &mars_schema::agent::AgentProfile,
+    list: &crate::build::policy::ModelList,
     source_path: &str,
     slug: &str,
     aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
@@ -293,7 +272,6 @@ fn warn_unrunnable_on_pinned_harness(
     let Some(pinned) = &profile.harness else {
         return;
     };
-    let list = crate::build::policy::ModelList::build(profile, &[], None);
     for entry in list.entries() {
         let other = aliases
             .get(&entry.token)

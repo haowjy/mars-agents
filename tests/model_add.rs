@@ -377,7 +377,8 @@ fn for_keeps_a_model_the_layers_below_already_run() {
 #[test]
 fn the_provider_goes_into_the_list_of_the_file_that_sets_it() {
     let fixture = Fixture::new("[claude-haiku-4-5]");
-    // The project's list supplies `catalog_providers`; the alias goes to the user config.
+    // The project's list supplies `catalog_providers` and the alias goes to the user config:
+    // the project's file is not this command's to write; the output says what to write there.
     let manifest = fixture.manifest();
     let with_list = manifest.replace(
         "[settings]\n",
@@ -386,7 +387,7 @@ fn the_provider_goes_into_the_list_of_the_file_that_sets_it() {
     assert_ne!(with_list, manifest, "the fixture manifest has [settings]");
     fs::write(fixture.home.join("mars.toml"), &with_list).unwrap();
     fs::write(fixture.user_config(), "# mine\n").unwrap();
-    fixture
+    let out = fixture
         .mars()
         .args([
             "models",
@@ -396,19 +397,23 @@ fn the_provider_goes_into_the_list_of_the_file_that_sets_it() {
             "--user-config",
         ])
         .assert()
-        .success();
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
     let user = fs::read_to_string(fixture.user_config()).unwrap();
     assert!(!user.contains("catalog_providers"), "{user}");
+    assert!(user.contains("[models.qwen]"), "{user}");
+    assert_eq!(fixture.manifest(), with_list);
+    assert!(out.contains("mars.toml"), "{out}");
     assert!(
-        fixture
-            .manifest()
-            .contains(r#"catalog_providers = ["anthropic", "opencode-go"]"#),
-        "{}",
-        fixture.manifest()
+        out.contains(r#"catalog_providers = ["anthropic", "opencode-go"]"#),
+        "{out}"
     );
 
     // The user config's list supplies it, and this command writes the project's `mars.toml`:
-    // nothing is copied there; the output says what to write and where.
+    // nothing is copied there either.
     fs::write(fixture.home.join("mars.toml"), &manifest).unwrap();
     fs::write(
         fixture.user_config(),

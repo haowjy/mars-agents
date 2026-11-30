@@ -217,7 +217,9 @@ fn compile_inner(
         &models_cache,
         diag,
     );
-    warn_unknown_model_names(&agent_lists, &model_aliases, &models_cache, diag);
+    for (agent, list) in &agent_lists {
+        warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);
+    }
     warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
@@ -503,29 +505,26 @@ fn warn_aliases_outside_catalog_providers(
     }
 }
 
-/// Warns once per name that an agent's list holds and that is neither an alias nor a model the
-/// catalog lists: a typo that the walk would otherwise pass over without a word.
-fn warn_unknown_model_names(
-    lists: &[(&str, crate::build::policy::ModelList)],
+/// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:
+/// a typo that the walk would otherwise pass over without a word. `suffix` ends each line.
+pub(crate) fn warn_unknown_models(
+    agent: &str,
+    list: &crate::build::policy::ModelList,
     aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
     cache: &crate::models::ModelsCache,
+    suffix: &str,
     diag: &mut DiagnosticCollector,
 ) {
-    let mut warned = std::collections::HashSet::new();
-    for (agent, list) in lists {
-        for entry in list.entries() {
-            if crate::models::names_no_model(&entry.token, aliases, cache)
-                && warned.insert((*agent, entry.token.as_str()))
-            {
-                diag.warn(
-                    "unknown-model",
-                    format!(
-                        "agent `{agent}` lists `{}`: {}",
-                        entry.token,
-                        crate::models::no_such_model(&entry.token)
-                    ),
-                );
-            }
+    for entry in list.entries() {
+        if crate::models::names_no_model(&entry.token, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{agent}` lists `{}`: {}{suffix}",
+                    entry.token,
+                    crate::models::no_such_model(&entry.token)
+                ),
+            );
         }
     }
 }

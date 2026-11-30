@@ -939,27 +939,10 @@ fn check_model_list(profile: &AgentProfile, diags: &mut Vec<crate::diagnostic::S
             ),
         ));
     }
-    let mut seen = std::collections::HashSet::new();
-    for (index, entry) in models.iter().enumerate() {
+    for problem in crate::model_policy::list_problems(models.iter().map(Some)) {
         let mut path = key_path("models");
-        path.push(PathSegment::Index(index));
-        if !seen.insert(entry.model.as_str()) {
-            diags.push(error(
-                "models.duplicate",
-                path.clone(),
-                format!("`models` lists `{}` twice", entry.model),
-            ));
-        }
-        if index == 0 && entry.no_fallback == Some(true) {
-            diags.push(error(
-                "models.default-no-fallback",
-                path,
-                format!(
-                    "`models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
-                    entry.model
-                ),
-            ));
-        }
+        path.extend(problem.index.map(PathSegment::Index));
+        diags.push(error(problem.code, path, problem.message));
     }
 }
 

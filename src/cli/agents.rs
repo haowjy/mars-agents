@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 
-use crate::build::view::{AgentViews, DecidedBy, Row, Selected, list_notices};
+use crate::build::view::{AgentViews, DecidedBy, Row, Selected, list_warnings};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::content::ContentRoots;
+use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
 use mars_schema::HarnessId;
 use mars_schema::agent::{AgentMode, AgentProfile};
@@ -68,6 +69,8 @@ struct AgentDetail<'a> {
     tools: Vec<String>,
     #[serde(rename = "disallowed-tools")]
     disallowed_tools: Vec<String>,
+    /// What a text run prints on stderr.
+    warnings: Vec<&'a str>,
 }
 
 /// Arguments for `mars agents`.
@@ -153,16 +156,18 @@ struct VisibleAgent {
 }
 
 /// Agents visible from the roots whose file parses; unreadable ones are skipped with a
-/// warning. `source` filters before reading, so filtering never reveals a shadowed fallback.
+/// warning on `warnings`. `source` filters before reading, so filtering never reveals a shadowed
+/// fallback.
 /// A config the bundle cannot read fails here: guessing "not fanout" would send fanout agents
 /// to the harness's own tool.
 fn visible_agents(
     roots: &ContentRoots,
     ctx: &super::MarsContext,
     source: Option<&str>,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<Vec<VisibleAgent>, MarsError> {
     let visible = roots.visible_items(ItemKind::Agent)?;
-    output::print_diagnostics(&visible.warnings, false);
+    warnings.extend(visible.warnings);
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     let fanout = config.settings.meridian_fanout_agents();
     let native = read_native_agent_manifest(roots.primary_mars_dir());
@@ -180,20 +185,20 @@ fn visible_agents(
         let content = match std::fs::read_to_string(&disk_path) {
             Ok(c) => c,
             Err(err) => {
-                output::warn(
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!("skipping {}: {err}", disk_path.display()),
-                );
+                ));
                 continue;
             }
         };
         let profile = match mars_schema::agent::read(&content).into_fields() {
             Ok(profile) => profile,
             Err(why) => {
-                output::warn(
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!("skipping {}: {why}", disk_path.display()),
-                );
+                ));
                 continue;
             }
         };
@@ -234,21 +239,21 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
     )?;
-    let mut agents: Vec<VisibleAgent> = visible_agents(&roots, ctx, args.source.as_deref())?
-        .into_iter()
-        .filter(|agent| {
-            args.mode
-                .as_ref()
-                .is_none_or(|mode| agent.entry.mode == *mode)
-        })
-        .filter(|agent| !args.model_invocable || agent.entry.model_invocable)
-        .collect();
+    let mut warnings = Vec::new();
+    let mut agents: Vec<VisibleAgent> =
+        visible_agents(&roots, ctx, args.source.as_deref(), &mut warnings)?
+            .into_iter()
+            .filter(|agent| {
+                args.mode
+                    .as_ref()
+                    .is_none_or(|mode| agent.entry.mode == *mode)
+            })
+            .filter(|agent| !args.model_invocable || agent.entry.model_invocable)
+            .collect();
     agents.sort_by(|a, b| a.entry.name.cmp(&b.entry.name));
 
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-    for notice in list_notices(&config) {
-        output::warn("list-replaced", notice);
-    }
+    warnings.extend(list_warnings(&config));
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
     let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
@@ -270,8 +275,12 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
     if json {
-        output::print_json(&serde_json::json!({ "agents": listed }));
+        output::print_json(&serde_json::json!({
+            "agents": listed,
+            "warnings": shown_messages(&warnings),
+        }));
     } else {
+        output::print_diagnostics(&warnings, false);
         let runs_on: Vec<String> = listed.iter().map(|agent| runs_on(&agent.default)).collect();
         let rows: Vec<_> = listed
             .iter()
@@ -301,7 +310,8 @@ fn run_show(
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
     )?;
-    let found = visible_agents(&roots, ctx, None)?
+    let mut warnings = Vec::new();
+    let found = visible_agents(&roots, ctx, None, &mut warnings)?
         .into_iter()
         .find(|agent| {
             agent.stem.eq_ignore_ascii_case(name) || agent.entry.name.eq_ignore_ascii_case(name)
@@ -311,9 +321,7 @@ fn run_show(
     };
 
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-    for notice in list_notices(&config) {
-        output::warn("list-replaced", notice);
-    }
+    warnings.extend(list_warnings(&config));
     let mut views = AgentViews::new(
         ctx,
         &config,
@@ -375,8 +383,10 @@ fn run_show(
             rules: &profile.tools.rules,
             tools: profile.tools.rendered(ToolAction::Allow),
             disallowed_tools: profile.tools.rendered(ToolAction::Deny),
+            warnings: shown_messages(&warnings),
         });
     } else {
+        output::print_diagnostics(&warnings, false);
         println!("name:        {}", entry.name);
         println!("description: {}", entry.description);
         println!("mode:        {}", entry.mode);
@@ -439,6 +449,15 @@ fn print_selected(selected: &Selected) {
     }
 }
 
+/// What `--json` carries in `warnings`: the lines a text run prints.
+fn shown_messages(warnings: &[Diagnostic]) -> Vec<&str> {
+    warnings
+        .iter()
+        .filter(|warning| warning.shown(false))
+        .map(|warning| warning.message.as_str())
+        .collect()
+}
+
 /// The model and harness an agent runs on, for `list`'s table.
 fn runs_on(selected: &Selected) -> String {
     let model = selected.model.as_deref().unwrap_or("(harness default)");
@@ -490,7 +509,9 @@ pub(super) fn installed_agents(
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
     let roots = ContentRoots::new(&ctx.layout, None, None)?;
-    let visible = visible_agents(&roots, ctx, None)?;
+    let mut warnings = Vec::new();
+    let visible = visible_agents(&roots, ctx, None, &mut warnings)?;
+    output::print_diagnostics(&warnings, false);
     names
         .iter()
         .map(|name| {
@@ -520,7 +541,7 @@ fn run_set(
     refuse_unknown_models(ctx, models)?;
     let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
     let overlay = file.agents().entry(agent.clone()).or_default();
-    crate::config::agent_models::set_models(overlay, models)?;
+    super::agent_models::set_models(overlay, models);
     // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
     let inert_model = overlay
         .models

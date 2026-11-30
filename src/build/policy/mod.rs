@@ -46,6 +46,29 @@ pub struct PolicyInput<'a> {
 }
 
 impl<'a> PolicyInput<'a> {
+    /// A launch with no agent, and no `-m`, `--harness` or other setting from the caller.
+    pub(crate) fn new(
+        profile: &'a AgentProfile,
+        runtime_aliases: &'a IndexMap<String, ModelAlias>,
+    ) -> Self {
+        Self {
+            runtime_aliases,
+            agent: None,
+            profile,
+            model_override: None,
+            literal_model: false,
+            harness_override: None,
+            excluded_harnesses: &[],
+            effort_override: None,
+            config_effort: None,
+            approval_override: None,
+            sandbox_override: None,
+            network_override: None,
+            network_allow: &[],
+            network_deny: &[],
+        }
+    }
+
     /// A launch of `agent` with no `-m`, `--harness` or other setting from the caller.
     pub(crate) fn for_agent(
         agent: &'a str,
@@ -54,20 +77,9 @@ impl<'a> PolicyInput<'a> {
         excluded_harnesses: &'a [mars_schema::HarnessId],
     ) -> Self {
         Self {
-            runtime_aliases,
             agent: Some(agent),
-            profile,
-            model_override: None,
-            literal_model: false,
-            harness_override: None,
             excluded_harnesses,
-            effort_override: None,
-            config_effort: None,
-            approval_override: None,
-            sandbox_override: None,
-            network_override: None,
-            network_allow: &[],
-            network_deny: &[],
+            ..Self::new(profile, runtime_aliases)
         }
     }
 }
@@ -280,6 +292,34 @@ fn every_provider<'c>(
         let slugs = models::catalog_model_slugs(&every);
         (every, slugs)
     })
+}
+
+/// For each harness the walk tried whose model listing failed to read just now: when, why, and
+/// when it is read again, since a model added there may not be listed yet.
+fn failed_reads(
+    session: &CapabilitySession,
+    report: &routing::report::RouteDecisionReport,
+) -> String {
+    let mut tried: Vec<&str> = Vec::new();
+    for harness in report
+        .model_attempts
+        .iter()
+        .flat_map(|attempt| &attempt.candidates_tried)
+    {
+        if !tried.contains(&harness.as_str()) {
+            tried.push(harness);
+        }
+    }
+    tried
+        .into_iter()
+        .filter_map(|harness| {
+            let (age, error, retry) = session.failed_read(mars_schema::harness::parse(harness)?)?;
+            Some(format!(
+                "; reading the model listing of {harness} failed {age}s ago ({error}), so a model \
+                 added there may not be seen yet; it is read again in {retry}s"
+            ))
+        })
+        .collect()
 }
 
 /// What went wrong with one entry, without the error's category prefix.
@@ -910,7 +950,8 @@ pub(crate) fn resolve_policy_in(
                     } else {
                         ""
                     }
-                ) + &reasons,
+                ) + &reasons
+                    + &failed_reads(routes.session, &report),
                 report: Box::new(report),
             });
         };

@@ -293,6 +293,7 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     let cache = empty_models_cache();
     let mut router = test_router(&aliases, &cache);
     let agent = AgentRef {
+        name: "a",
         profile: &profile,
         overlay: None,
     };

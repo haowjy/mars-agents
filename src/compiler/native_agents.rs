@@ -11,14 +11,14 @@ use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
 use super::{AgentSurfaceMode, AgentSurfacePolicy};
 use crate::build::policy::walk::{Evaluation, walk};
-use crate::build::policy::{ModelList, PolicyInput, RouteEnv, SpawnRoute};
+use crate::build::policy::{ModelList, PolicyInput, RouteEnv, RoutedModel, SpawnRoute};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::EffectiveProjectConfig;
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
 use crate::lock::RecordRef;
-use crate::models::{ModelAlias, ModelSpec, ModelsCache};
+use crate::models::{ModelAlias, ModelsCache};
 use crate::target_sync::removal::Removal;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
@@ -139,17 +139,6 @@ enum Route {
     Unknown,
 }
 
-#[derive(Debug, Clone)]
-struct NativeResolvedModel<'a> {
-    model_id: String,
-    provider_for_order: Option<String>,
-    provider_constraint: Option<String>,
-    /// An explicit `provider/model` token is an exact route, unlike a broad
-    /// provider constraint supplied by an alias.
-    explicit_provider: bool,
-    alias: Option<&'a ModelAlias>,
-}
-
 /// Command-scoped native model router. Native surfaces must emit one concrete
 /// harness model per file, but the accept/reject decision is delegated to the
 /// same routing evaluator used by `mars models resolve`.
@@ -162,6 +151,8 @@ pub(crate) struct NativeModelRoutingRuntime<'a> {
     config: EffectiveProjectConfig,
     installed_for_native_targets: HashSet<String>,
     memo: HashMap<(String, String), Route>,
+    /// What a spawn of each agent runs, routed once per agent.
+    spawn_routes: HashMap<String, Option<SpawnRoute>>,
     /// Agents whose launch route failed to resolve, with the error: they get no native copy.
     route_errors: Vec<(String, String)>,
 }
@@ -204,6 +195,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             routing_settings: ResolvedRoutingSettings::from_settings(&config.settings),
             config,
             memo: HashMap::new(),
+            spawn_routes: HashMap::new(),
             route_errors: Vec::new(),
         }
     }
@@ -240,11 +232,14 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                 return NativeModelDecision::Skip;
             }
             // With no model to run, spawn leaves the choice to the harness: so does the file.
-            let Some(token) = route.token.clone() else {
+            let Some(model) = route.model else {
                 return NativeModelDecision::Clear;
             };
-            return match self.accepted_model_id(&self.routed_model(&route), target_harness) {
-                Some(model_id) => NativeModelDecision::Set { model_id, token },
+            return match self.accepted_model_id(&model, target_harness) {
+                Some(model_id) => NativeModelDecision::Set {
+                    model_id,
+                    token: model.token,
+                },
                 None => NativeModelDecision::Skip,
             };
         }
@@ -289,41 +284,25 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     }
 
     /// What `meridian spawn` runs for the agent: the launch's own walk (`build::policy::spawn_route`)
-    /// over the project's settings, with every harness installed. Whether a native file can carry
-    /// that model is a later question: spawn runs it either way.
+    /// over the project's settings, with every harness installed, routed once per agent. Whether
+    /// a native file can carry that model is a later question: spawn runs it either way.
     fn spawn_route(&mut self, agent: AgentRef<'_>) -> Option<SpawnRoute> {
-        match crate::build::policy::spawn_route(
+        if let Some(route) = self.spawn_routes.get(agent.name) {
+            return route.clone();
+        }
+        let route = crate::build::policy::spawn_route(
             &mut self.env,
             &self.config,
             PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]),
-        ) {
-            Ok(route) => route,
-            Err(err) => {
-                if !self.route_errors.iter().any(|(name, _)| name == agent.name) {
-                    self.route_errors
-                        .push((agent.name.to_string(), err.to_string()));
-                }
-                None
-            }
-        }
-    }
-
-    /// The model the launch resolved for a route, as a native file needs it.
-    fn routed_model(&self, route: &SpawnRoute) -> NativeResolvedModel<'a> {
-        NativeResolvedModel {
-            model_id: route.model_id.clone(),
-            provider_for_order: route.provider_for_order.clone(),
-            provider_constraint: route.provider_constraint.clone(),
-            explicit_provider: route.token.as_deref().is_some_and(|token| {
-                crate::models::split_provider_constrained_model_token(token)
-                    .1
-                    .is_some()
-            }),
-            alias: route
-                .token
-                .as_deref()
-                .and_then(|token| self.aliases.get(token)),
-        }
+        )
+        .unwrap_or_else(|err| {
+            self.route_errors
+                .push((agent.name.to_string(), err.to_string()));
+            None
+        });
+        self.spawn_routes
+            .insert(agent.name.to_string(), route.clone());
+        route
     }
 
     /// The profile as it launches on the model `token` routes to for `harness`, or with no model
@@ -338,12 +317,11 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         // A token the catalog doesn't resolve may still be what a spawn runs (a pattern alias
         // pass 2 resolved over every provider, or a cold catalog): ask the launch's walk.
         let resolved = token.and_then(|token| {
-            let resolved =
-                Self::resolve_candidate(self.aliases, self.env.cache(), token).or_else(|| {
-                    let route = self.spawn_route(agent)?;
-                    (route.token.as_deref() == Some(token)).then(|| self.routed_model(&route))
-                })?;
-            Some((token, resolved))
+            RoutedModel::resolve(token, self.aliases, self.env.cache()).or_else(|| {
+                self.spawn_route(agent)?
+                    .model
+                    .filter(|model| model.token == token)
+            })
         });
         crate::build::policy::profile_for_model(
             agent.profile,
@@ -352,10 +330,10 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             self.config.settings.model_policies(),
             resolved
                 .as_ref()
-                .map(|(token, resolved)| crate::build::policy::ModelRef {
-                    token,
+                .map(|resolved| crate::build::policy::ModelRef {
+                    token: &resolved.token,
                     canonical_id: &resolved.model_id,
-                    alias: resolved.alias,
+                    alias: self.aliases.get(&resolved.token),
                 }),
             &crate::build::policy::EffortRoute {
                 harness,
@@ -370,7 +348,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             return cached.clone();
         }
 
-        let accepted = Self::resolve_candidate(self.aliases, self.env.cache(), token)
+        let accepted = RoutedModel::resolve(token, self.aliases, self.env.cache())
             .and_then(|resolved| self.accepted_model_id(&resolved, target_harness));
         let route = match accepted {
             Some(model_id) => Route::Routed(model_id),
@@ -385,7 +363,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
     fn accepted_model_id(
         &mut self,
-        resolved: &NativeResolvedModel<'_>,
+        resolved: &RoutedModel,
         target_harness: &mars_schema::HarnessId,
     ) -> Option<String> {
         let scope =
@@ -406,9 +384,15 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
     fn evaluate_route(
         &mut self,
-        resolved: &NativeResolvedModel<'_>,
+        resolved: &RoutedModel,
         harness_scope: crate::config::targets::HarnessScope,
     ) -> crate::routing::RoutingTrace {
+        // An explicit `provider/model` token is an exact route, unlike a broad provider
+        // constraint supplied by an alias.
+        let explicit_provider =
+            crate::models::split_provider_constrained_model_token(&resolved.token)
+                .1
+                .is_some();
         let provider_order = self.routing_settings.provider_order_names();
         let harness_order = self.routing_settings.harness_order_names();
         let default_harness = self.routing_settings.default_harness_name();
@@ -416,7 +400,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         let input = crate::routing::RoutingInput {
             preferred_harness: None,
             model_id: &resolved.model_id,
-            provider_for_order: if resolved.explicit_provider {
+            provider_for_order: if explicit_provider {
                 None
             } else {
                 resolved.provider_for_order.as_deref()
@@ -433,43 +417,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         };
         crate::routing::evaluate_candidates(&input, session, |_| {
             crate::harness::host::AuthState::Unchecked
-        })
-    }
-
-    fn resolve_candidate(
-        aliases: &'a IndexMap<String, ModelAlias>,
-        cache: &ModelsCache,
-        token: &str,
-    ) -> Option<NativeResolvedModel<'a>> {
-        let alias = aliases.get(token);
-        let (raw_model_token, token_provider_constraint) =
-            crate::models::split_provider_constrained_model_token(token);
-        let explicit_provider = token_provider_constraint.is_some();
-        let model_id = match alias {
-            Some(alias) => crate::models::resolve_model_id_for_alias(alias, cache)?,
-            None => raw_model_token.clone(),
-        };
-        if model_id.trim().is_empty() {
-            return None;
-        }
-
-        let provider_constraint = alias
-            .and_then(provider_constraint_for_alias)
-            .or(token_provider_constraint.clone());
-        let provider_for_order = alias
-            .and_then(|alias| crate::models::resolve_provider_for_alias(alias, cache))
-            .or_else(|| {
-                token_provider_constraint.or_else(|| {
-                    crate::models::infer_provider_from_model_id(&model_id).map(str::to_string)
-                })
-            });
-
-        Some(NativeResolvedModel {
-            model_id,
-            provider_for_order,
-            provider_constraint,
-            explicit_provider,
-            alias,
         })
     }
 }
@@ -1171,23 +1118,11 @@ pub(crate) fn merged_model_aliases_for_native_agents(
     )
 }
 
-fn provider_constraint_for_alias(alias: &ModelAlias) -> Option<String> {
-    match &alias.spec {
-        ModelSpec::Pinned { provider, .. } | ModelSpec::PinnedWithMatch { provider, .. } => {
-            provider.clone()
-        }
-        ModelSpec::AutoResolve { provider, .. } => provider.clone(),
-        ModelSpec::Inherit => None,
-    }
-    .map(|provider| provider.trim().to_ascii_lowercase())
-    .filter(|provider| !provider.is_empty())
-}
-
 /// The model id a native agent file carries on `target_harness`, or `None` when the harness
 /// cannot name the model.
 fn native_model_id(
     target_harness: &mars_schema::HarnessId,
-    resolved: &NativeResolvedModel<'_>,
+    resolved: &RoutedModel,
     trace: &crate::routing::RoutingTrace,
 ) -> Option<String> {
     if *target_harness != mars_schema::HarnessId::OpenCode {

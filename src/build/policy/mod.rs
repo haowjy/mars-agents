@@ -999,14 +999,43 @@ pub fn resolve_policy_in(
 }
 
 /// What `meridian spawn` would run for an agent, as sync can tell it.
+#[derive(Debug, Clone)]
 pub(crate) struct SpawnRoute {
     pub harness: mars_schema::HarnessId,
     /// `None` when the agent sets no model and the harness picks.
-    pub token: Option<String>,
-    /// The model the token names, as the launch resolved it.
+    pub model: Option<RoutedModel>,
+}
+
+/// A model token as a launch resolves it: the model ID and the providers routing reads.
+#[derive(Debug, Clone)]
+pub(crate) struct RoutedModel {
+    pub token: String,
     pub model_id: String,
     pub provider_for_order: Option<String>,
     pub provider_constraint: Option<String>,
+}
+
+impl RoutedModel {
+    fn of(model: model::ResolvedModel<'_>) -> Self {
+        Self {
+            token: model.model_token,
+            model_id: model.model,
+            provider_for_order: model.provider_for_order,
+            provider_constraint: model.provider_constraint,
+        }
+    }
+
+    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
+    pub(crate) fn resolve(
+        token: &str,
+        aliases: &IndexMap<String, ModelAlias>,
+        cache: &models::ModelsCache,
+    ) -> Option<Self> {
+        model::resolve_candidate(walk::Candidate::Asked(token), false, aliases, cache)
+            .ok()
+            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
+            .map(Self::of)
+    }
 }
 
 /// The harness and model of a launch of the agent with no `-m`: the launch's own walk, so a copy
@@ -1028,10 +1057,11 @@ pub(crate) fn spawn_route(
             let attempt = chosen.value;
             Some(SpawnRoute {
                 harness: mars_schema::harness::parse(&attempt.resolution.harness.value)?,
-                token: chosen.candidate.token().map(str::to_string),
-                model_id: attempt.model.model,
-                provider_for_order: attempt.model.provider_for_order,
-                provider_constraint: attempt.model.provider_constraint,
+                model: chosen
+                    .candidate
+                    .token()
+                    .is_some()
+                    .then(|| RoutedModel::of(attempt.model)),
             })
         }))
     })

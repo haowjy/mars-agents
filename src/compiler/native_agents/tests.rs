@@ -4,6 +4,7 @@ use crate::harness::host::{
     CapabilityCollectionOptions, CapabilitySession, ExecutableResolver, ExecutableState,
 };
 use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+use crate::models::ModelSpec;
 use crate::models::{ModelAlias, ModelsCache};
 use indexmap::IndexMap;
 use mars_schema::HarnessId;

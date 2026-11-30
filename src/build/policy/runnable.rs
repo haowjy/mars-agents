@@ -43,6 +43,7 @@ pub(super) struct RoutingResolution {
     /// The level the harness is launched with; `None` sends no effort, including when the level
     /// is folded into `harness_model`, where it is the tier that slug carries.
     pub(super) effort: Option<EffortLevel>,
+    pub(super) effort_moved: Option<reasoning::EffortWarning>,
     pub(super) warnings: Vec<String>,
 }
 
@@ -141,6 +142,7 @@ pub(super) fn resolve_routing(input: RoutingInput<'_>) -> RoutingResolution {
     };
     let mut warnings = tier_warnings;
     warnings.extend(route.warning.iter().map(|w| w.message.clone()));
+    let effort_moved = route.warning.clone();
     if route.reasoning_data_missing
         && let Some(EffortRequest::Level(level)) = effort
         && route.resolution.level == Some(level)
@@ -158,6 +160,7 @@ pub(super) fn resolve_routing(input: RoutingInput<'_>) -> RoutingResolution {
     RoutingResolution {
         routing,
         effort: route.resolution.level,
+        effort_moved,
         warnings,
     }
 }

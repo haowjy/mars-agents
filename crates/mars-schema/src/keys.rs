@@ -148,6 +148,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 35, 0),
         gate: Gate::Value(new_effort_request),
     },
+    // An agent's `models` list, in a profile and in an overlay. Mars before 0.42.0 ignores the key
+    // and, for a profile with no `model`, runs the harness's own default.
+    Gated {
+        key: "models",
+        surfaces: &[AgentProfile, AgentOverlay],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
     // A model alias's `default_effort`. Mars before 0.35.0 refuses `none` and `minimal`.
     Gated {
         key: "default_effort",
@@ -155,7 +163,25 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 35, 0),
         gate: Gate::Value(new_default_effort),
     },
+    // A model alias's `note`. Mars before 0.42.0 refuses the unknown key and fails the whole sync.
+    Gated {
+        key: "note",
+        surfaces: &[ModelAlias],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
+    // A `[models.<alias>]` with no routing field (it only adds to the layer below). Mars before
+    // 0.42.0 refuses it as "must have either 'model' or 'match'". `scan_aliases` reports it.
+    Gated {
+        key: ROUTING_LESS,
+        surfaces: &[ModelAlias],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
 ];
+
+/// The marker `scan_aliases` reports for a `[models.<alias>]` with no routing field.
+const ROUTING_LESS: &str = "routing-less";
 
 /// A key a file uses, as [`floor`] reads it.
 pub struct Used {
@@ -190,6 +216,16 @@ impl Used {
             key: "effort".into(),
             value: Some(value.into()),
             at: format!("agent `{agent}` {label} = {shown}"),
+        }
+    }
+
+    /// An agent's frontmatter `models` list.
+    pub fn profile_models(agent: &str) -> Self {
+        Self {
+            surface: AgentProfile,
+            key: "models".into(),
+            value: None,
+            at: format!("agent `{agent}` `models`"),
         }
     }
 
@@ -255,6 +291,12 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                     },
                 }),
                 (Gate::Value(_), _) => {}
+                (Gate::Present, _) if row.key == ROUTING_LESS => used.push(Used {
+                    surface,
+                    key: row.key.into(),
+                    value: None,
+                    at: format!("`[{label}]` with no `model` or `match`"),
+                }),
                 (Gate::Present, value) => used.push(Used {
                     surface,
                     key: row.key.into(),
@@ -345,7 +387,16 @@ fn scan_aliases(document: &toml::Table, scan: &mut impl FnMut(Surface, String, &
     let aliases = document.get("models").and_then(toml::Value::as_table);
     for (name, alias) in aliases.into_iter().flatten() {
         if let Some(alias) = alias.as_table() {
-            scan(ModelAlias, format!("models.{name}"), alias);
+            let label = format!("models.{name}");
+            scan(ModelAlias, label.clone(), alias);
+            let routes = ["model", "match", "exclude", "provider", "harness"]
+                .iter()
+                .any(|key| alias.contains_key(*key));
+            if !routes {
+                let mut marker = toml::Table::new();
+                marker.insert(ROUTING_LESS.into(), ROUTING_LESS.into());
+                scan(ModelAlias, label, &marker);
+            }
         }
     }
 }

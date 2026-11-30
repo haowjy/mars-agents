@@ -43,7 +43,8 @@ pub(crate) fn preflight_config_entries(
     let mut reported: HashMap<(String, String), Vec<Skip>> = HashMap::new();
     // Targets whose keyed files and hook files this sync reads: those the old lock has records
     // on, those with something selected, and a managed target's fixed entries.
-    let managed = crate::config::targets::managed_targets(&resolved.loaded.effective.settings);
+    let managed =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let mut keyed_touched: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
     let mut hook_targets: BTreeSet<String> = BTreeSet::new();
     for target in &managed {
@@ -268,7 +269,7 @@ pub(crate) fn preflight_config_entries(
     if errors.is_empty() {
         report_skips(
             targeted,
-            &crate::config::targets::managed_targets(&resolved.loaded.effective.settings),
+            &crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings),
             reported,
             diag,
         );

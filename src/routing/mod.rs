@@ -169,6 +169,27 @@ impl CandidateAssessment {
     }
 }
 
+/// What an eligibility code says about `harness`, in words for a person: the codes stay in JSON.
+pub fn reason_text(code: &str, harness: &str) -> String {
+    match code {
+        "support_unknown" => format!("it is not known whether {harness} offers the model"),
+        "auth_listing_failed" => format!("reading {harness}'s model listing failed"),
+        "auth_unknown" => format!("could not tell whether {harness} is signed in"),
+        "auth_unchecked" => format!("not checked whether {harness} is signed in"),
+        "not_installed" => format!("{harness} isn't installed"),
+        "native_auth_unavailable" => format!("{harness} is not signed in"),
+        "no_model_match" => format!("{harness} doesn't offer the model"),
+        "incompatible_harness" => format!("{harness} can't run this model"),
+        "provider_constraint_unsatisfied" => {
+            format!("{harness} can't serve the provider the model needs")
+        }
+        "disabled_target" => format!("`{harness}` is not a target of this project"),
+        "excluded_by_caller" => format!("`{harness}` is excluded (--exclude-harness)"),
+        NOT_LAUNCHED => format!("`{harness}` is a harness Meridian never launches"),
+        other => other.replace('_', " "),
+    }
+}
+
 /// Full routing trace for diagnostics/provenance.
 #[derive(Debug, Clone)]
 pub struct RoutingTrace {
@@ -249,7 +270,7 @@ pub fn permission_denial(
 /// that says Meridian does not launch it. A pin to such a harness routes (Meridian prints the
 /// command); a profile, overlay, alias, `harness_order`, `default_harness` or provider
 /// fallback never reaches it.
-fn unpinned_denial(
+pub fn unpinned_denial(
     scope: &HarnessScope,
     excluded: &[HarnessId],
     harness: &str,
@@ -266,11 +287,17 @@ pub const NOT_LAUNCHED: &str = "not_launched_by_meridian";
 
 /// The probe-backed harnesses' listings, read lazily.
 pub trait ProbeResolver {
+    /// Re-reads those of `harnesses` whose listing was served past its freshness; whether any was.
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool;
     fn listing(&mut self, harness: HarnessId) -> Option<Listing>;
     fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence;
 }
 
 impl ProbeResolver for CapabilitySession {
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
+        CapabilitySession::refresh_stale(self, harnesses)
+    }
+
     fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
         CapabilitySession::listing(self, harness)
     }
@@ -337,10 +364,42 @@ pub fn provider_for_order_for_fixed_harness<'a>(
     native_provider_for_harness(harness).or(provider_for_order)
 }
 
+/// The route for a model. A model added to a harness a moment ago is missing from a listing
+/// that is past its freshness, so a route that finds no listing confirming the model is decided
+/// again on freshly read listings, once.
 pub fn evaluate_candidates<F, P>(
     input: &RoutingInput<'_>,
     probe_resolver: &mut P,
     auth_check: F,
+) -> RoutingTrace
+where
+    F: Fn(&str) -> crate::harness::host::AuthState,
+    P: ProbeResolver + ?Sized,
+{
+    let trace = evaluate_once(input, probe_resolver, &auth_check);
+    let confirmed = !trace.harness.is_empty()
+        && matches!(
+            trace.match_evidence,
+            MatchEvidence::Confirmed | MatchEvidence::Constrained
+        );
+    if confirmed {
+        return trace;
+    }
+    let considered: Vec<HarnessId> = trace
+        .assessments
+        .iter()
+        .filter_map(|assessment| mars_schema::harness::parse(&assessment.harness))
+        .collect();
+    if !probe_resolver.refresh_stale(&considered) {
+        return trace;
+    }
+    evaluate_once(input, probe_resolver, &auth_check)
+}
+
+fn evaluate_once<F, P>(
+    input: &RoutingInput<'_>,
+    probe_resolver: &mut P,
+    auth_check: &F,
 ) -> RoutingTrace
 where
     F: Fn(&str) -> crate::harness::host::AuthState,
@@ -361,48 +420,7 @@ where
         diagnostics.push("settings.default_harness is excluded by known linked harness constraints; ignoring fallback".to_string());
     }
 
-    // Ordering is preference, never permission. Every route is assessed once.
-    let mut candidates = Vec::new();
-    if let Some((harness, source)) = input.preferred_harness {
-        candidates.push((harness.to_string(), None, source));
-    }
-    if let Some(order) = input.settings_harness_order {
-        let parsed = models::harness::parse_settings_harness_order(order);
-        diagnostics.extend(parsed.warnings);
-        if parsed.valid_candidates.is_empty() {
-            diagnostics.push("settings.harness_order has no candidates; trying default and remaining permitted harnesses".to_string());
-        }
-        candidates.extend(
-            parsed
-                .valid_candidates
-                .into_iter()
-                .enumerate()
-                .map(|(position, harness)| (harness, Some(position), RouteSource::ConfigOrder)),
-        );
-    } else {
-        candidates.extend(
-            crate::harness::registry::default_harness_order_names()
-                .into_iter()
-                .map(|harness| (harness, None, RouteSource::Provider)),
-        );
-    }
-    if let Some(harness) = default_harness {
-        candidates.push((harness, None, RouteSource::ConfigDefault));
-    }
-    candidates.extend(
-        mars_schema::harness::ALL
-            .iter()
-            .filter(|id| registry::launched_by_meridian(**id))
-            .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
-    );
-    let mut seen = HashSet::new();
-    candidates.retain(|(harness, _, _)| {
-        let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
-        if denial == Some(NOT_LAUNCHED) && seen.insert(format!("{harness}:{NOT_LAUNCHED}")) {
-            diagnostics.push(format!("Meridian does not launch {harness}; skipping it"));
-        }
-        denial.is_none() && seen.insert(harness.clone())
-    });
+    let candidates = candidate_order(input, default_harness, &mut diagnostics);
 
     let mut trace = RoutingTrace {
         source: if input.settings_harness_order.is_some() {
@@ -427,7 +445,7 @@ where
             &harness,
             Some(&provider_order),
             probe_resolver,
-            &auth_check,
+            auth_check,
         );
         let evidence = assessment.match_evidence.unwrap_or(MatchEvidence::None);
         let eligibility = assessment.eligibility();
@@ -484,6 +502,57 @@ where
         }
     }
     trace
+}
+
+/// The harnesses a route tries, in order, each with its place in `harness_order` and what put it
+/// there; denied ones are left out. The order is a preference, never permission.
+fn candidate_order(
+    input: &RoutingInput<'_>,
+    default_harness: Option<String>,
+    diagnostics: &mut Vec<String>,
+) -> Vec<(String, Option<usize>, RouteSource)> {
+    let mut candidates = Vec::new();
+    if let Some((harness, source)) = input.preferred_harness {
+        candidates.push((harness.to_string(), None, source));
+    }
+    if let Some(order) = input.settings_harness_order {
+        let parsed = models::harness::parse_settings_harness_order(order);
+        diagnostics.extend(parsed.warnings);
+        if parsed.valid_candidates.is_empty() {
+            diagnostics.push("settings.harness_order has no candidates; trying default and remaining permitted harnesses".to_string());
+        }
+        candidates.extend(
+            parsed
+                .valid_candidates
+                .into_iter()
+                .enumerate()
+                .map(|(position, harness)| (harness, Some(position), RouteSource::ConfigOrder)),
+        );
+    } else {
+        candidates.extend(
+            crate::harness::registry::default_harness_order_names()
+                .into_iter()
+                .map(|harness| (harness, None, RouteSource::Provider)),
+        );
+    }
+    if let Some(harness) = default_harness {
+        candidates.push((harness, None, RouteSource::ConfigDefault));
+    }
+    candidates.extend(
+        mars_schema::harness::ALL
+            .iter()
+            .filter(|id| registry::launched_by_meridian(**id))
+            .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
+    );
+    let mut seen = HashSet::new();
+    candidates.retain(|(harness, _, _)| {
+        let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
+        if denial == Some(NOT_LAUNCHED) && seen.insert(format!("{harness}:{NOT_LAUNCHED}")) {
+            diagnostics.push(format!("Meridian does not launch {harness}; skipping it"));
+        }
+        denial.is_none() && seen.insert(harness.clone())
+    });
+    candidates
 }
 
 /// Normalize and validate config default_harness. Returns normalized name or None with warning.
@@ -943,6 +1012,10 @@ mod tests {
     struct NoProbes;
 
     impl ProbeResolver for NoProbes {
+        fn refresh_stale(&mut self, _: &[HarnessId]) -> bool {
+            false
+        }
+
         fn listing(&mut self, _: HarnessId) -> Option<Listing> {
             None
         }

@@ -6,6 +6,7 @@
 //! `provider`. Resolution is `models::auto_resolve_all`, so the CLI's snapshot and a host's rows
 //! choose the same id.
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
@@ -19,6 +20,8 @@ pub struct ModelAlias {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompting: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<EffortRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -35,13 +38,72 @@ impl ModelAlias {
             ModelSpec::Pinned { model, .. } | ModelSpec::PinnedWithMatch { model, .. } => {
                 Some(model.as_str())
             }
-            ModelSpec::AutoResolve { .. } => None,
+            ModelSpec::AutoResolve { .. } | ModelSpec::Inherit => None,
+        }
+    }
+
+    /// The text fields as shown: an empty one is a layer clearing the text below it, and reads
+    /// as none. Layers keep the empty string so it can clear.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref().filter(|text| !text.is_empty())
+    }
+
+    pub fn prompting(&self) -> Option<&str> {
+        self.prompting.as_deref().filter(|text| !text.is_empty())
+    }
+
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref().filter(|text| !text.is_empty())
+    }
+
+    /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
+    /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
+    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`
+    /// or `prompting` clears the lower one (see the accessors).
+    pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
+        let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
+            (lower.harness.clone(), lower.spec.clone())
+        } else {
+            (self.harness.clone(), self.spec.clone())
+        };
+        ModelAlias {
+            harness,
+            description: self
+                .description
+                .clone()
+                .or_else(|| lower.description.clone()),
+            prompting: self.prompting.clone().or_else(|| lower.prompting.clone()),
+            note: self.note.clone().or_else(|| lower.note.clone()),
+            default_effort: self.default_effort.or(lower.default_effort),
+            autocompact: self.autocompact.or(lower.autocompact),
+            autocompact_pct: self.autocompact_pct.or(lower.autocompact_pct),
+            spec,
         }
     }
 }
 
+/// `higher`'s aliases over `base`'s: each name in both merges field by field (`ModelAlias::over`),
+/// a name in one stays as it is. The one rule for config layers and for a dependency's aliases
+/// under the consumer's.
+pub fn overlay_aliases(
+    base: &IndexMap<String, ModelAlias>,
+    higher: &IndexMap<String, ModelAlias>,
+) -> IndexMap<String, ModelAlias> {
+    let mut merged = base.clone();
+    for (name, alias) in higher {
+        let layered = match base.get(name) {
+            Some(lower) => alias.over(lower),
+            None => alias.clone(),
+        };
+        merged.insert(name.clone(), layered);
+    }
+    merged
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelSpec {
+    /// A layer that sets none of the routing fields: it takes them from the layer below.
+    Inherit,
     Pinned {
         model: String,
         provider: Option<String>,
@@ -63,6 +125,7 @@ impl Serialize for ModelSpec {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         match self {
+            ModelSpec::Inherit => serializer.serialize_map(Some(0))?.end(),
             ModelSpec::Pinned { model, provider } => {
                 let mut count = 1;
                 if provider.is_some() {
@@ -132,6 +195,8 @@ struct RawModelAlias {
     description: Option<String>,
     #[serde(default)]
     prompting: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
     #[serde(default)]
     native: Option<toml::Value>,
     #[serde(default)]
@@ -239,16 +304,24 @@ impl<'de> Deserialize<'de> for ModelAlias {
                 match_patterns,
                 exclude_patterns: raw.exclude.unwrap_or_default(),
             }
-        } else {
+        } else if raw.provider.is_some() || raw.exclude.is_some() || normalized_harness.is_some() {
             return Err(serde::de::Error::custom(
                 "model alias must have either 'model' (pinned) or 'match' (auto-resolve)",
             ));
+        } else {
+            ModelSpec::Inherit
         };
+        if let Some(note) = &raw.note
+            && note.contains('\n')
+        {
+            return Err(serde::de::Error::custom("note must be one line"));
+        }
 
         Ok(ModelAlias {
             harness: normalized_harness,
             description: raw.description,
             prompting: raw.prompting,
+            note: raw.note,
             default_effort,
             autocompact,
             autocompact_pct,
@@ -287,7 +360,7 @@ impl ModelAlias {
     /// from its id when the alias names none.
     pub fn selected<'a>(&self, rows: &'a [CachedModel]) -> Vec<&'a CachedModel> {
         match &self.spec {
-            ModelSpec::Pinned { .. } => Vec::new(),
+            ModelSpec::Inherit | ModelSpec::Pinned { .. } => Vec::new(),
             ModelSpec::PinnedWithMatch {
                 model,
                 provider,
@@ -307,5 +380,44 @@ impl ModelAlias {
                 exclude_patterns,
             } => auto_resolve_all(provider.as_deref(), match_patterns, exclude_patterns, rows),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alias(toml_text: &str) -> ModelAlias {
+        toml::from_str(toml_text).unwrap()
+    }
+
+    #[test]
+    fn routing_fields_move_as_one_group() {
+        let lower = alias("model = \"a\"\nharness = \"codex\"\ndescription = \"low\"");
+        let higher = alias("match = [\"b*\"]");
+        let merged = higher.over(&lower);
+        assert_eq!(merged.spec, higher.spec);
+        assert_eq!(merged.harness, None);
+        assert_eq!(merged.description.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn an_entry_without_routing_takes_it_from_below() {
+        let lower = alias("model = \"a\"\nharness = \"codex\"");
+        let merged = alias("note = \"n\"\ndefault_effort = \"high\"").over(&lower);
+        assert_eq!(merged.spec, lower.spec);
+        assert_eq!(merged.harness.as_deref(), Some("codex"));
+        assert_eq!(merged.note.as_deref(), Some("n"));
+        assert!(merged.default_effort.is_some());
+    }
+
+    #[test]
+    fn an_empty_text_field_clears_the_one_below() {
+        let lower = alias("model = \"a\"\ndescription = \"d\"\nnote = \"n\"\nprompting = \"p\"");
+        let merged = alias("description = \"\"\nnote = \"\"\nprompting = \"\"").over(&lower);
+        assert_eq!(merged.description(), None);
+        assert_eq!(merged.note(), None);
+        assert_eq!(merged.prompting(), None);
+        assert_eq!(merged.spec, lower.spec);
     }
 }

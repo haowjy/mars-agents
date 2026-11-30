@@ -127,10 +127,7 @@ fn duplicate_source_identity_detects_same_url_and_subpath() {
     );
     let config = EffectiveConfig {
         dependencies,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
 
     let err = resolve(&config, &provider, None, &default_options())
@@ -223,10 +220,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
     );
     let config = EffectiveConfig {
         dependencies,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
 
     let err = resolve(&config, &provider, None, &default_options())
@@ -380,10 +374,7 @@ fn resolver_reads_manifest_from_package_root_not_checkout_root() {
     );
     let config = EffectiveConfig {
         dependencies,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
 
     let graph = resolve(&config, &provider, None, &default_options()).unwrap();
@@ -448,10 +439,7 @@ fn ssh_and_https_direct_deps_same_repo_detected_as_duplicate() {
     );
     let config = EffectiveConfig {
         dependencies: deps,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
 
     let err = resolve(&config, &provider, None, &default_options())

@@ -20,6 +20,8 @@ pub struct CatalogRow<'a> {
     pub kind: &'a str,
     pub model_invocable: bool,
     pub scope: &'a str,
+    /// What the item runs on; `None` leaves the column out.
+    pub runs_on: Option<&'a str>,
     pub description: &'a str,
 }
 
@@ -36,14 +38,26 @@ pub fn print_catalog_table(rows: &[CatalogRow<'_>], kind_header: &str, empty: &s
     let name_w = width("NAME", |r| r.name.len());
     let kind_w = width(kind_header, |r| r.kind.len());
     let scope_w = width("SCOPE", |r| r.scope.len());
+    let runs_w = rows
+        .iter()
+        .filter_map(|r| r.runs_on.map(|text| text.chars().count()))
+        .max();
+    let runs_header = runs_w.map_or(String::new(), |w| {
+        format!("{:<w$}  ", "RUNS ON", w = w.max(7))
+    });
     println!(
-        "{:<name_w$}  {:<kind_w$}  {:<5}  {:<scope_w$}  DESCRIPTION",
+        "{:<name_w$}  {:<kind_w$}  {:<5}  {:<scope_w$}  {runs_header}DESCRIPTION",
         "NAME", kind_header, "M-INV", "SCOPE"
     );
     for r in rows {
         let inv = if r.model_invocable { "yes" } else { "no" };
+        let runs = runs_w.map_or(String::new(), |w| {
+            let text = r.runs_on.unwrap_or("");
+            let pad = w.max(7).saturating_sub(text.chars().count());
+            format!("{text}{}  ", " ".repeat(pad))
+        });
         println!(
-            "{:<name_w$}  {:<kind_w$}  {:<5}  {:<scope_w$}  {}",
+            "{:<name_w$}  {:<kind_w$}  {:<5}  {:<scope_w$}  {runs}{}",
             r.name, r.kind, inv, r.scope, r.description
         );
     }
@@ -783,6 +797,15 @@ fn narrate(marker: Option<(Color, &str)>, msg: &str) {
         }
     }
     let _ = writeln!(out, "{msg}");
+}
+
+/// A description with its note after it in brackets, as a catalog row shows them.
+pub(super) fn with_note(description: &str, note: Option<&str>) -> String {
+    match note {
+        Some(note) if description.is_empty() => format!("[{note}]"),
+        Some(note) => format!("{description} [{note}]"),
+        None => description.to_string(),
+    }
 }
 
 #[cfg(test)]

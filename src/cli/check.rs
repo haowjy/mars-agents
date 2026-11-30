@@ -126,6 +126,11 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     } else {
         ""
     };
+    let models_cache = crate::models::read_cache(
+        crate::layout::Layout::project(&authored_base).store(),
+        &crate::models::default_catalog_providers(),
+    )
+    .unwrap_or_default();
     for definition in &prepared.definitions {
         let Reading::Agent(reading) = &definition.reading else {
             continue;
@@ -133,19 +138,23 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         let Some(profile) = reading.fields.as_ref() else {
             continue;
         };
-        for policy in &profile.model_policies {
-            if policy.match_type == mars_schema::model_policy::ModelPolicyMatchType::Alias
-                && !known_aliases.contains_key(&policy.match_value)
-            {
-                publish_diag.warn(
-                    "model-policy-alias",
-                    format!(
-                        "{}: agent `{}` has a model policy for alias `{}`, which is not a catalog alias here{unconsulted}",
-                        definition.source_path, definition.slug, policy.match_value
-                    ),
-                );
-            }
-        }
+        let list = crate::build::policy::ModelList::build(profile, &[], None);
+        warn_unrunnable_on_pinned_harness(
+            profile,
+            &list,
+            &definition.source_path,
+            &definition.slug,
+            &known_aliases,
+            &mut publish_diag,
+        );
+        crate::compiler::warn_unknown_models(
+            &definition.slug,
+            &list,
+            &known_aliases,
+            &models_cache,
+            unconsulted,
+            &mut publish_diag,
+        );
     }
     let hooks = crate::compiler::hooks::check_hooks(&authored_base, &mut publish_diag)?;
     if let Some(manifest) = authored_manifest(&lens)?
@@ -154,6 +163,13 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         report.errors.extend(requires_mars_shortfall(&lens, &floor));
     }
     report.errors.extend(hooks.errors);
+    if let Some(config) = lens.manifest.as_ref()
+        && config.package.is_some()
+    {
+        report
+            .errors
+            .extend(crate::config::routing_less_package_aliases(&config.models));
+    }
     report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();
     diagnostics.extend(lossiness_diagnostics_for_check(
@@ -230,6 +246,37 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     if clean { Ok(0) } else { Ok(1) }
 }
 
+/// An agent that pins `harness:` and lists an alias that pins another harness: that entry can
+/// never run, so the list says something the agent cannot do.
+fn warn_unrunnable_on_pinned_harness(
+    profile: &mars_schema::agent::AgentProfile,
+    list: &crate::build::policy::ModelList,
+    source_path: &str,
+    slug: &str,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    diag: &mut crate::diagnostic::DiagnosticCollector,
+) {
+    let Some(pinned) = &profile.harness else {
+        return;
+    };
+    for entry in list.entries() {
+        let other = aliases
+            .get(&entry.token)
+            .and_then(|alias| alias.harness.as_deref())
+            .and_then(mars_schema::harness::parse)
+            .filter(|harness| harness != pinned);
+        if let Some(other) = other {
+            diag.warn(
+                "model-needs-other-harness",
+                format!(
+                    "{source_path}: agent `{slug}` pins `harness: {pinned}` and lists `{}`, an alias that pins `{other}`; it can never run here",
+                    entry.token
+                ),
+            );
+        }
+    }
+}
+
 /// The Mars the package needs, from the keys it uses. `None` for a tree with no `[package]`:
 /// `requires-mars` is a `[package]` key. `manifest` is the `mars.toml` text, as written for
 /// `mars check`.
@@ -249,6 +296,9 @@ pub(crate) fn package_floor(
         let Some(agent) = &reading.fields else {
             continue;
         };
+        if agent.models.is_some() {
+            uses.push(keys::Used::profile_models(&definition.slug));
+        }
         // Each `effort` as its author wrote it: the reading holds only the parsed request, and a
         // floor message quotes the file.
         let written = |value: &OrderedValue| match value {

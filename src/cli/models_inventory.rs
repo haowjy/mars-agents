@@ -105,14 +105,32 @@ pub(super) fn run_aliases(
     json: bool,
 ) -> Result<i32, MarsError> {
     let config = load_project_config_layers_optional(&ctx.layout)?;
-    let aliases = load_merged_aliases(&ctx.layout, config.as_ref())?;
+    let aliases = load_merged_aliases(
+        &ctx.layout,
+        config.as_ref().map(|loaded| &loaded.effective.models),
+    )?;
     let (cache, outcome) = catalog(
         ctx,
         config.as_ref(),
         args.refresh_models,
         args.no_refresh_models,
     )?;
-    let resolved = models::resolve_all_static(&aliases, &cache);
+    let outside = outside_catalog_providers(config.as_ref());
+    let mut resolved = models::resolve_all_static(&aliases, &cache);
+    let before = resolved.len();
+    resolved.retain(|name, _| {
+        aliases.get(name).is_none_or(|alias| {
+            !outside(models::resolve_provider_for_alias(alias, &cache).as_deref())
+        })
+    });
+    let left_out = (before > resolved.len()).then(|| {
+        let count = before - resolved.len();
+        format!(
+            "{count} {} left out: {} provider is outside catalog_providers",
+            if count == 1 { "alias" } else { "aliases" },
+            if count == 1 { "its" } else { "their" },
+        )
+    });
     if json {
         let rows = resolved
             .values()
@@ -128,16 +146,20 @@ pub(super) fn run_aliases(
                 value
             })
             .collect::<Vec<_>>();
-        super::output::print_json_pretty(&serde_json::json!({
+        let mut out = serde_json::json!({
             "aliases": rows,
             "cache_available": cache.fetched_at.is_some(),
             "cache_warning": warning(&outcome),
             "cache_refresh": outcome,
-        }));
+        });
+        if let Some(left_out) = &left_out {
+            out["left_out"] = serde_json::json!(left_out);
+        }
+        super::output::print_json_pretty(&out);
     } else {
         print_cache_warning(&outcome);
         println!(
-            "{:<18} {:<14} {:<36} DESCRIPTION",
+            "{:<18} {:<14} {:<36} DESCRIPTION [NOTE]",
             "ALIAS", "MODE", "RESOLVED"
         );
         for alias in resolved.values() {
@@ -147,8 +169,14 @@ pub(super) fn run_aliases(
                 alias.name,
                 mode,
                 alias.model_id,
-                alias.description.as_deref().unwrap_or("")
+                output::with_note(
+                    alias.description.as_deref().unwrap_or(""),
+                    alias.note.as_deref()
+                )
             );
+        }
+        if let Some(left_out) = &left_out {
+            println!("{left_out}");
         }
     }
     Ok(0)
@@ -186,7 +214,10 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     }
     let scope = &routing_settings.harness_scope;
     let rules = CuratedRules::load(&ctx.layout)?;
-    let aliases = load_merged_aliases(&ctx.layout, config.as_ref())?;
+    let aliases = load_merged_aliases(
+        &ctx.layout,
+        config.as_ref().map(|loaded| &loaded.effective.models),
+    )?;
     let (cache, outcome) = match catalog(
         ctx,
         config.as_ref(),
@@ -208,6 +239,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let mut session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        ..Default::default()
     });
     let installed = session.installed_harnesses();
     let (possible, listing_diagnostics) = {
@@ -261,10 +293,13 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let resolved = models::resolve_all_static(&aliases, &cache);
     let native_auth = NativeAuthCache::default();
     let catalog_slugs = models::catalog_model_slugs(&cache);
+    let outside = outside_catalog_providers(config.as_ref());
     let mut rows = Vec::new();
     let mut effort_texts = Vec::new();
     for row in &view.rows {
-        if !args.all && !matches!(row.decision, Decision::Shown { .. }) {
+        // A provider `catalog_providers` leaves out is hidden, like a curated hide: `--all` shows it.
+        let hidden = outside(row.key.provider.as_deref());
+        if !args.all && (hidden || !matches!(row.decision, Decision::Shown { .. })) {
             continue;
         }
         if harness.is_some_and(|id| id != row.key.harness) {
@@ -309,6 +344,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         let (eligibility, reason) =
             assessment.map_or((None, None), |(state, reason)| (Some(state), reason));
         let (decision, tier) = match row.decision {
+            Decision::Shown { tier } if hidden => ("hidden", tier),
             Decision::Shown { tier } => ("shown", tier),
             Decision::Hidden { tier } => ("hidden", tier),
             Decision::Unmatched => ("unmatched", None),
@@ -380,6 +416,18 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         }
     }
     Ok(0)
+}
+
+/// Whether `catalog_providers`, when the project sets it, leaves a provider out: the model views
+/// hide such rows. An unknown provider is not hidden.
+fn outside_catalog_providers(
+    config: Option<&crate::config::LoadedProjectConfig>,
+) -> impl Fn(Option<&str>) -> bool {
+    let listed = config.and_then(|loaded| loaded.effective.settings.catalog_providers.clone());
+    move |provider| match (&listed, provider) {
+        (Some(listed), Some(provider)) => !mars_schema::models::provider_filter(listed)(provider),
+        _ => false,
+    }
 }
 
 /// The levels a row can send.
@@ -511,7 +559,7 @@ fn alias_mode(alias: Option<&models::ModelAlias>) -> &'static str {
             "pinned"
         }
         Some(models::ModelSpec::AutoResolve { .. }) => "auto-resolve",
-        None => "unknown",
+        Some(models::ModelSpec::Inherit) | None => "unknown",
     }
 }
 

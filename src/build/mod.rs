@@ -3,6 +3,7 @@ pub mod bundle;
 pub mod plugin;
 pub mod policy;
 pub mod prompt;
+pub(crate) mod view;
 
 use std::path::PathBuf;
 
@@ -152,8 +153,8 @@ pub fn build_launch_bundle(
 
     let policy = resolve_policy(
         &effective_project_config,
+        &ctx.layout,
         PolicyInput {
-            layout: &ctx.layout,
             runtime_aliases: &runtime_aliases,
             agent: request.agent.as_deref(),
             profile: &profile,
@@ -168,8 +169,8 @@ pub fn build_launch_bundle(
             network_override: request.network.as_ref(),
             network_allow: &request.network_allow,
             network_deny: &request.network_deny,
-            models_refresh: request.models_refresh,
         },
+        request.models_refresh,
     )?;
 
     diagnostics.extend(
@@ -219,7 +220,7 @@ pub fn build_launch_bundle(
     })
 }
 
-fn empty_agent_profile() -> AgentProfile {
+pub(crate) fn empty_agent_profile() -> AgentProfile {
     AgentProfile {
         name: None,
         description: None,
@@ -240,6 +241,7 @@ fn empty_agent_profile() -> AgentProfile {
         subagents: Vec::new(),
         tools: Default::default(),
         harness_overrides: Default::default(),
+        models: None,
         model_policies: Vec::new(),
     }
 }

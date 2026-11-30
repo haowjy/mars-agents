@@ -44,10 +44,12 @@ Default merge semantics:
 
 For keyed overlay tables:
 
-- `[models]` overlays are **replace-by-key** per alias entry (no recursive field merge inside one alias block).
-- `[agents]` and `[skills]` are also **replace-by-key** for scalars, options and model policies.
-  An agent's network host sets compose across matching project/local entries with the
-  add/replace rule, and its tool rule entries merge by key.
+- `[models]` overlays merge **field by field** per alias entry; see [Merge Precedence](#merge-precedence).
+- `[skills]` is **replace-by-key**. `[agents]` merges **field by field**: a field a higher
+  block does not set stays what the lower block set, so a project block that sets only `sandbox`
+  keeps the user's `models` and `effort`. An agent's network host sets compose across matching
+  entries with the add/replace rule, its tool rule entries merge by key, and its `models`
+  compose by [their own rule](#models-in-an-overlay).
 
 ### Adding to or replacing a permission list
 
@@ -372,7 +374,6 @@ catalog_providers = ["anthropic", "openai", "google", "meta", "deepseek", "xai",
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = false
 
 ```
 
@@ -383,14 +384,14 @@ include_fanout = false
 | `agent_copy` | table | unset | Selective native agent copy override under managed mode / `agent_emission = "never"` |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
-| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider. |
+| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. Routing skips a harness Meridian does not launch (`agy`: only `--harness agy` reaches it) and says so in the route trace; the setting still loads |
-| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile sets one. |
+| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile or an `[agents.<name>]` layer sets one. It is the agent's default entry, so native copies and `meridian spawn` agree on it. |
 | `default-network` | string | unset | Project-wide network mode (`allow`, `deny`, `allowlist`) when no higher policy layer sets one. |
 | `network-allow` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Allowed host permission set. Plain lists add across user/project/local/profile/overlay/CLI; `{ replace = [...] }` clears lower entries. |
 | `network-deny` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Denied host permission set, with the same merge rule. Denies win at enforcement. |
 | `tools` | table | `{}` | Project-wide tool denies, written `[settings.tools]`. See [Project-wide tool rules](#project-wide-tool-rules) |
-| `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection; the first installed candidate wins. `agy` may be listed but is skipped: only `--harness agy` routes to it |
+| `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection; the first installed candidate wins, and a harness it does not list is still tried after the listed ones. `agy` may be listed but is skipped: only `--harness agy` routes to it |
 | `provider_order` | string[] | unset | Provider preference for model-first routing tie-breaks, used after model-name matching. Entries are kept as written. `mars models list` warns once for an entry Mars has not seen in its model catalog, a harness probe listing, or a harness's native provider; it only reads probes the listing already loaded. `models resolve`, sync and launch bundles do not check |
 | `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. See [Model policies](schema-v1.md#model-policies) |
 
@@ -561,8 +562,10 @@ model = "opus"
 ```
 
 - Merging follows the usual rules: tables replace by key. A higher `[agents.<name>]` block
-  replaces the lower block field by field, except that the network and `tools` permission sets
-  compose (user hosts first) and tool rule entries merge by key.
+  merges with the lower one field by field: a field the higher block does not set stays what the
+  lower one set, so a project that sets only `sandbox` for an agent keeps the user's `models` and
+  `effort`. The network and `tools` permission sets compose (user hosts first), tool rule entries
+  merge by key, and `models` composes by the rules [below](#agentsname-overlay).
 - An `[agents.x]` or `[skills.x]` entry for something a project doesn't have is skipped without a
   diagnostic.
 - A key that belongs to one project is not read from this file: `[overrides]` (it would send
@@ -583,11 +586,11 @@ model = "opus"
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `harnesses` | string[] | `[]` | Harnesses to receive selective native agent copies; each harness target must also be an effective managed target |
-| `include_fanout` | bool | `false` | Also qualify agents through their `model-policies` rules |
+| `include_fanout` | bool | unset | Deprecated, read as nothing; a sync warns. Delete it: it goes in the next minor release |
 
-Qualifying agents have a matching `harness:`, a `model:` alias that resolves to the listed harness, or — with `include_fanout = true` — a matching `model-policies` rule. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
+Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. A `mode: primary` agent and an agent in `[settings.meridian.fanout]` never qualify, and a copy that no longer qualifies is removed by the next sync. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
 
-`[settings.meridian.fanout]` names agents that get the `include_fanout` treatment one by one, and that `mars agents` reports with `fanout: true`, so Meridian launches them even where they are native:
+`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy under `agent_copy`, and `mars agents` reports them with `fanout: true`:
 
 ```toml
 [settings.meridian.fanout]
@@ -628,7 +631,8 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent |
+| `model` | string | Model token or alias for this agent: it replaces the list's default, goes first, and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
+| `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
 | `approval` | string | Approval mode: `default`, `auto`, `confirm`, `never` |
@@ -639,22 +643,75 @@ agent = "deny"
 | `model-invocable` | bool | Override the profile's `model-invocable` |
 | `user-invocable` | bool | Override the profile's `user-invocable` |
 | `tools` | table | Tool rules. Rule entries (`"bash(git push *)" = "ask"`) replace the same key in the profile and in `[settings.tools]` for this agent; see [Project-wide tool rules](#project-wide-tool-rules). Every key is a rule, so a value other than `allow`, `ask` or `deny` fails the load at that line, and a leftover `allowed`, `disallowed` or `mcp` list fails there. Names follow the profile grammar, and a malformed one (`mcp`, `mcp(`, `*(x)`) fails at load. Native agent files and the launch bundle read the same merged rules. For an MCP grant write `"mcp(server)" = "allow"` or `"mcp(server/tool)" = "allow"`. |
-| `model-policies` | table[] | Model policy rules; same shape as the profile's and checked when `mars.toml` loads |
+| `model-policies` | table[] | Model policy rules; same shape as the profile's and checked when `mars.toml` loads. They are settings rules, not list entries |
 
 An overlay's `effort`, `approval`, `sandbox` and `network` take the same values as an Agent file, and the file fails to load on any other, at the line of the value: ``mars.toml: TOML parse error at line 5 ... `approval` has invalid value `yolo`; allowed: default, auto, confirm, never``.
 
 An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow` and `network_deny` are read.
 
 Each `model-policies` rule has a `match` table with exactly one of `alias`, `model`,
-or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay/settings
-rules supply conditional settings. Profile rules also declare launch backups:
-all concrete, unflagged entries participate in declaration order, independently of
-the primary's active settings match. `no-fallback` excludes only its entry; it never
-vetoes the rest of the chain. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
-overlay → profile → settings model-policy precedence as `sandbox`; any other key, `harness` for
-instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. The first rule that matches the chosen model wins, overlay rules before the profile's and
-settings rules last; see [Model policies](schema-v1.md#model-policies) and the profile's
+or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay and
+settings rules supply conditional settings; only `models` entries (and a profile's older
+`model` and concrete rules) make the agent's list. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
+precedence as `sandbox`; any other key, `harness` for
+instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. Each setting comes from the first matching source that sets it, and one that leaves it unset passes it on: the overlay's entries and rules, then the profile's, then
+settings rules; see [Model policies](schema-v1.md#model-policies) and the profile's
 [`model-policies`](agent-profiles.md#model-policies).
+
+#### `models` in an overlay
+
+`models` is the agent's whole ordered list for this layer; the first entry is the default, and
+the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
+default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table
+with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`.
+An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
+beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
+for that model (`"sol"` alone keeps the profile's `effort` and `when` for `sol`).
+
+```toml
+[agents.prober]
+models = ["terra", "luna", "sonnet"]          # replaces the package's list
+
+[agents.reviewer]
+effort = "medium"
+models = [
+  "opus",
+  { model = "sol", effort = "high", when = "Proving invariants, brute-forcing edge cases" },
+  { model = "fable", no-fallback = true, when = "Rare full step-back review" },
+  "...",                                      # then the list from the layer below
+]
+```
+
+- The string `"..."` stands for the list from the layer below (the project's, else the user's,
+  else the package's), minus any model the same line names. A line with `"..."` keeps following
+  the package as its list changes; a line without it replaces the list. A list that had a default
+  keeps one: when the line puts models of the layer below first, the first of them that is not
+  on-request is the default (`["...", "opus"]` over `[opus, sonnet]` makes `sonnet` the default; over
+  `[opus, { model = "fable", no-fallback = true }, sonnet]` too, with `fable` left in front as an
+  on-request choice). A line's own first entry is its default even when the layer below has that
+  model on request. Only a profile with `model-policies` rules and no `model` has no default, and a
+  line that leaves every entry on request: the harness then picks the model (or `[settings]
+  default_model` does, when set), and `mars sync` and `mars validate` warn (`models.no-default`). An
+  empty `models = []` is an error (remove the line, or name a model), as is a line that names a
+  model twice or holds `"..."` twice: the file does not load.
+- `model = "x"` replaces the list's default with `x`, puts it first, removes `x` from later in
+  the list, and keeps the rest; the old default does not stay as a backup. It applies before the
+  same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
+  front.
+- A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
+  wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
+- Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
+  the layers below produced. One table may set both: `model` applies first, then `models`
+  edits the list. `"..."` in a profile is an error: there is no layer below it.
+- `-m X` on a spawn is unchanged: it runs `X` and nothing else.
+- `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
+  ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
+  agent keeps the package's list. A model the agent's list already has, from this file or any layer below
+  it, keeps its role: `--for` writes nothing for it, and only `--first` or `--backup` moves it.
+  `--user-config` writes your user config, so the change reaches every project. Both commands add
+  `min_mars_version = "0.42.0"` under `[settings]` of the file they write, since `models` needs that
+  Mars. `mars validate`, `mars sync` and `mars check` warn for a name in any `models` list that is
+  neither an alias nor a model the catalog lists.
 
 ### `[skills.<name>]` (overlay)
 
@@ -773,7 +830,8 @@ exclude = ["thinking"]
 | `harness` | string | yes | Which harness runs this model (`claude`, `codex`, `opencode`, `agy`, etc.) |
 | `model` | string | no | Explicit model ID. If set, skips auto-resolution. |
 | `provider` | string | no | API provider name for auto-resolution filtering |
-| `description` | string | no | Human-readable alias description shown in `mars models aliases` |
+| `description` | string | no | Human-readable alias description shown in `mars models aliases`. an empty value clears the description a lower layer set |
+| `note` | string | no | One line of plain text for local rules (quota, privacy, effort quirks), printed next to the description in `mars models aliases`, `resolve` and `prompting` and in their JSON |
 | `match` | string[] | no | Glob patterns matched against the model catalog |
 | `exclude` | string[] | no | Glob patterns to exclude from matches |
 | `autocompact` | u32 | no | Token count threshold that triggers context compaction (0–4294967295) |
@@ -789,7 +847,7 @@ When `model` is omitted, Mars auto-resolves by querying the cached model catalog
 
 During sync, model aliases from the full dependency tree are merged into a single alias map. Three layers participate, highest priority first:
 
-1. **Consumer `[models]`** — always wins. If you define `[models.opus]` in your `mars.toml`, no dependency can override it.
+1. **Consumer `[models]`** — wins field by field. If you define `[models.opus]` in your `mars.toml`, no dependency can override a field you set.
 2. **Dependencies** — declaration order in `mars.toml` breaks ties. The dep listed first wins when two siblings define the same alias.
 3. **Builtins** — lowest priority (mars ships zero builtins today, but the layer exists).
 
@@ -832,6 +890,13 @@ If three or more deps define the same alias, Mars emits one warning per losing d
 
 Conflicts never block sync — they warn and continue.
 
+An alias a higher layer sets over a lower one merges **field by field**, the same way between a dependency's alias and the consumer's and between config layers (`~/.mars/config.toml` < `mars.toml` < `mars.local.toml`):
+
+- `model`, `match`, `exclude`, `provider` and `harness` move as one group. A higher layer that sets any of them replaces all of the lower layer's, so a pin inherits neither the package's globs nor the harness chosen for them, and routes as it did before.
+- `description`, `prompting`, `note`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting` or `note` clears the text below it and shows as none.
+
+An entry that sets none of the routing fields (for example `[models.opus]` with only `note`) is valid in a project, user or local file and adds to the alias below it; the built-in aliases are below it even when other entries replace them. With nothing below it, `mars validate` warns and a launch naming it fails with "alias `x` has no model". A package manifest may not ship one: `mars check` and a dependent's sync refuse it. `note` and such an entry need Mars 0.42.0.
+
 ### Persistence
 
 Dependency-sourced alias winners are persisted in committed `mars.lock` under `dependency_model_aliases` during finalize. Consumer aliases are **not** baked into lock state — `mars models aliases` overlays fresh consumer config at read time.
@@ -845,7 +910,7 @@ Developer-local overlays. Gitignored by `mars init`.
 path = "../meridian-base"
 
 [settings]
-harness_order = ["codex", "pi"]
+harness_order = ["claude", "pi"]
 default_model = "gpt-5"
 
 [models.fast]
@@ -866,15 +931,16 @@ Local overlays can target:
 
 For local overlay semantics:
 
-- `[models.<alias>]` replaces the full keyed block when the same alias appears locally.
-- `[agents.<name>]` and `[skills.<name>]` replace the full keyed block for scalars, options
-  and model policies.
+- `[models.<alias>]` merges field by field over the same alias below it; see [Merge Precedence](#merge-precedence).
+- `[skills.<name>]` replaces the full keyed block. `[agents.<name>]` merges field by field: a
+  field the local block does not set stays what the project block set.
 - `network-allow` and `network-deny` are the exception: they compose across the matching
   project/local blocks with the permission-set add/replace rule. The `tools` rule entries merge
   by key too, so a project rule still applies when the matching local block does not name its key.
-- Other fields still follow whole-entry replacement. For example, adding only `network-deny` to
-  a local agent block drops the project block's `model`, `harness`, `description`, and
-  `model-policies`; repeat the needed project scalars and model policies in the local block.
+- `models` composes as in [`[agents.<name>]`](#models-in-an-overlay): the local line's `"..."`
+  stands for the project's list. `model-policies` rules merge by what they match: a local rule
+  for a model replaces the project's field by field, and the project's other rules stay after the
+  local ones.
 - Other arrays replace by value when authored locally.
 
 ### Keys Mars does not read

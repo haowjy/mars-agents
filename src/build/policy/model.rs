@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 
-use crate::build::policy::{PolicyInput, PolicySource};
-use crate::config::AgentOverlay;
+use crate::build::policy::walk::Candidate;
+use crate::build::policy::{Matcher, PolicyLayer, PolicySource, Role};
 use crate::error::{ConfigError, MarsError};
 use crate::models::{self, ModelAlias, ModelsCache};
 
@@ -13,42 +13,83 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) provider_for_order: Option<String>,
     pub(super) provider_constraint: Option<String>,
     pub(super) warnings: Vec<String>,
+    /// An alias the cached catalog resolves to no model: the token stands in as the model ID.
+    pub(super) unresolved_alias: bool,
 }
 
-/// Resolve model selection precedence for launch-bundle.
-///
-/// Resolution order is `cli > overlay > profile > project > unset` where project maps to
-/// `settings.default_model` from `mars.toml`.
-pub(super) fn resolve_model<'a>(
-    input: &PolicyInput<'_>,
-    config_default_model: Option<&str>,
-    overlay: Option<&AgentOverlay>,
+/// A model token as a launch resolves it: the model ID and the providers routing reads.
+#[derive(Debug, Clone)]
+pub(crate) struct RoutedModel {
+    pub token: String,
+    pub model_id: String,
+    pub provider_for_order: Option<String>,
+    pub provider_constraint: Option<String>,
+}
+
+impl RoutedModel {
+    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
+    pub(crate) fn resolve(
+        token: &str,
+        aliases: &IndexMap<String, ModelAlias>,
+        cache: &ModelsCache,
+    ) -> Option<Self> {
+        resolve_candidate(Candidate::Asked(token), false, aliases, cache)
+            .ok()
+            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
+            .map(|model| Self {
+                token: model.model_token,
+                model_id: model.model,
+                provider_for_order: model.provider_for_order,
+                provider_constraint: model.provider_constraint,
+            })
+    }
+}
+
+/// Where a step of the walk's model came from: the command line, the default's layer (the
+/// config's `default_model` is the project's), or a backup's.
+pub(super) fn candidate_source(candidate: Candidate<'_>) -> PolicySource {
+    match candidate {
+        Candidate::Unset => PolicySource::Unset,
+        Candidate::Asked(_) => PolicySource::Cli,
+        Candidate::Entry(entry) => match (entry.role, entry.layer) {
+            (Role::Default, PolicyLayer::Overlay) => PolicySource::Overlay,
+            (Role::Default, PolicyLayer::Profile) => PolicySource::Profile,
+            (Role::Default, PolicyLayer::Settings) => PolicySource::Project,
+            (_, PolicyLayer::Overlay) => PolicySource::OverlayModelPolicy,
+            (_, _) => PolicySource::ProfileModelPolicy,
+        },
+    }
+}
+
+/// The model a step of the walk names.
+pub(super) fn resolve_candidate<'a>(
+    candidate: Candidate<'_>,
+    literal_model: bool,
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Result<ResolvedModel<'a>, MarsError> {
-    if input.literal_model {
-        let token = input.model_override.ok_or_else(|| {
-            MarsError::Config(ConfigError::Invalid {
-                message: "literal model selection requires a model override".into(),
-            })
-        })?;
-        return Ok(resolve_literal_model(token.to_string(), PolicySource::Cli));
+    let source = candidate_source(candidate);
+    let token = candidate.token().unwrap_or_default().to_string();
+    match candidate {
+        Candidate::Asked(_) if literal_model => Ok(resolve_literal_model(token, source)),
+        Candidate::Entry(entry) if entry.matcher == Matcher::Model => {
+            Ok(resolve_literal_model(token, source))
+        }
+        _ => resolve_model_token(token, source, aliases, cache),
     }
-    let (model_token, model_source) = match input.model_override {
-        Some(model) => (model.to_string(), PolicySource::Cli),
-        None => match overlay.and_then(|entry| entry.model.as_deref()) {
-            Some(model) => (model.to_string(), PolicySource::Overlay),
-            None => match input.profile.model.as_deref() {
-                Some(model) => (model.to_string(), PolicySource::Profile),
-                None => match config_default_model {
-                    Some(model) => (model.to_string(), PolicySource::Project),
-                    None => (String::new(), PolicySource::Unset),
-                },
-            },
-        },
-    };
+}
 
-    resolve_model_token(model_token, model_source, aliases, cache)
+/// The model ID a token names: an alias's, or the token itself when it is no alias. `None` for
+/// an alias the cached catalog cannot resolve.
+pub(crate) fn model_id_of_token(
+    token: &str,
+    aliases: &IndexMap<String, ModelAlias>,
+    cache: &ModelsCache,
+) -> Option<String> {
+    match aliases.get(token) {
+        Some(alias) => models::resolve_model_id_for_alias(alias, cache),
+        None => Some(models::split_provider_constrained_model_token(token).0),
+    }
 }
 
 pub(super) fn resolve_model_token<'a>(
@@ -61,19 +102,21 @@ pub(super) fn resolve_model_token<'a>(
     let alias = aliases.get(&model_token);
     let (raw_model_token, token_provider_constraint) =
         models::split_provider_constrained_model_token(&model_token);
-    let model = if let Some(alias) = alias {
-        match models::resolve_model_id_for_alias(alias, cache) {
-            Some(model_id) => model_id,
-            None => {
-                warnings.push(format!(
-                    "model alias `{model_token}` did not resolve from cached catalog; using token as model id"
-                ));
-                raw_model_token.clone()
-            }
-        }
-    } else {
+    if let Some(alias) = alias
+        && matches!(alias.spec, models::ModelSpec::Inherit)
+    {
+        return Err(MarsError::Config(ConfigError::Invalid {
+            message: models::alias_has_no_model(&model_token),
+        }));
+    }
+    let resolved = model_id_of_token(&model_token, aliases, cache);
+    let unresolved_alias = resolved.is_none();
+    let model = resolved.unwrap_or_else(|| {
+        warnings.push(format!(
+            "model alias `{model_token}` did not resolve from cached catalog; using token as model id"
+        ));
         raw_model_token.clone()
-    };
+    });
 
     let provider_constraint = alias
         .and_then(models::provider_constraint_for_alias)
@@ -94,6 +137,7 @@ pub(super) fn resolve_model_token<'a>(
         provider_for_order,
         provider_constraint,
         warnings,
+        unresolved_alias,
     })
 }
 
@@ -115,5 +159,6 @@ pub(super) fn resolve_literal_model(
         provider_for_order,
         provider_constraint,
         warnings: Vec::new(),
+        unresolved_alias: false,
     }
 }

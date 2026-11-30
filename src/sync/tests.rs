@@ -130,10 +130,7 @@ fn make_graph_config(
 
     let config = EffectiveConfig {
         dependencies: config_dependencies,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
     (
         ResolvedGraph {
@@ -257,7 +254,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
         .unwrap()
         .rename
         .insert("planning".into(), "strategy".into());
-    effective.skills.insert(
+    effective.project.skills.insert(
         "planning".into(),
         crate::config::SkillOverlay {
             model_invocable: Some(false),

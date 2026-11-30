@@ -1,23 +1,48 @@
 //! Selective native agent emission when `settings.meridian.agent_copy` is configured.
 
-use crate::config::AgentCopyConfig;
+use crate::config::Settings;
 use crate::diagnostic::DiagnosticCollector;
 use mars_schema::HarnessId;
+use mars_schema::agent::AgentMode;
 
 /// Validated harness allowlist for selective native emission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCopySpec {
     pub harnesses: Vec<HarnessId>,
-    pub include_fanout: bool,
+    /// `[settings.meridian.fanout].agents`: launched by `meridian spawn` only, so never copied.
+    pub fanout: Vec<String>,
+}
+
+impl AgentCopySpec {
+    /// Whether the harness's own agent tool is a route for this agent: a primary is launched
+    /// as a session and a fan-out agent through `meridian spawn`, so neither gets a copy.
+    pub fn copies(&self, name: &str, mode: Option<&AgentMode>) -> bool {
+        is_native_route(name, mode, &self.fanout)
+    }
+}
+
+/// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
+/// written (`agent_emission = "always"` writes one for every agent). `mars agents` reads this
+/// too.
+pub fn is_native_route(name: &str, mode: Option<&AgentMode>, fanout: &[String]) -> bool {
+    mode != Some(&AgentMode::Primary) && !fanout.iter().any(|f| f.eq_ignore_ascii_case(name))
 }
 
 /// Validate `agent_copy.harnesses` and build a spec for the compiler.
 pub fn build_agent_copy_spec(
-    config: Option<&AgentCopyConfig>,
+    settings: &Settings,
     managed_targets: &[String],
     diag: &mut DiagnosticCollector,
 ) -> Option<AgentCopySpec> {
-    let config = config?;
+    let config = settings.meridian_agent_copy()?;
+    if config.include_fanout.is_some() {
+        diag.warn_advisory(
+            "agent-copy-include-fanout-deprecated",
+            "settings.meridian.agent_copy.include_fanout is deprecated and read as nothing: an \
+             agent in [settings.meridian.fanout] is launched by `meridian spawn` only, so it gets \
+             no native copy. Delete the key; it goes in the next minor release.",
+        );
+    }
     if config.harnesses.is_empty() {
         return None;
     }
@@ -62,6 +87,6 @@ pub fn build_agent_copy_spec(
 
     Some(AgentCopySpec {
         harnesses,
-        include_fanout: config.include_fanout,
+        fanout: settings.meridian_fanout_agents().to_vec(),
     })
 }

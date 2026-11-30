@@ -1,113 +1,139 @@
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
 use indexmap::IndexMap;
 
 use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
-use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
+use super::{
+    AgentOverlay, Config, EffectiveProjectConfig, ListLayer, LocalConfig, LocalSettings, Settings,
+    SkillOverlay, UserConfig,
+};
+use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
+use crate::models::ModelAlias;
+use mars_schema::alias::overlay_aliases;
+use mars_schema::network::{NetworkHost, NetworkPolicy};
+use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
-fn overlay_map_replace_by_key<V: Clone>(
-    base: &IndexMap<String, V>,
-    overlay: &IndexMap<String, V>,
-) -> IndexMap<String, V> {
-    let mut merged = base.clone();
-    for (key, value) in overlay {
-        merged.insert(key.clone(), value.clone());
+/// An agent's overlay composed across the config files: every field but the model lines, which
+/// stay with their file ([`super::ListLayer`]) so nothing can read a merged copy of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ComposedOverlay {
+    pub description: Option<String>,
+    pub harness: Option<String>,
+    pub effort: Option<mars_schema::agent::EffortRequest>,
+    pub approval: Option<String>,
+    pub sandbox: Option<String>,
+    pub network: Option<NetworkPolicy>,
+    pub network_allow: PermissionSet<NetworkHost>,
+    pub network_deny: PermissionSet<NetworkHost>,
+    pub model_invocable: Option<bool>,
+    pub user_invocable: Option<bool>,
+    pub tools: ToolRuleMap,
+}
+
+impl ComposedOverlay {
+    /// This overlay with a higher layer's on top, field by field: a field the higher layer leaves
+    /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
+    fn under(&self, higher: &AgentOverlay) -> Self {
+        Self {
+            description: higher
+                .description
+                .clone()
+                .or_else(|| self.description.clone()),
+            harness: higher.harness.clone().or_else(|| self.harness.clone()),
+            effort: higher.effort.or(self.effort),
+            approval: higher.approval.clone().or_else(|| self.approval.clone()),
+            sandbox: higher.sandbox.clone().or_else(|| self.sandbox.clone()),
+            network: higher.network.clone().or_else(|| self.network.clone()),
+            network_allow: compose_permission_sets(&self.network_allow, &higher.network_allow),
+            network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
+            model_invocable: higher.model_invocable.or(self.model_invocable),
+            user_invocable: higher.user_invocable.or(self.user_invocable),
+            tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
+        }
     }
-    merged
 }
 
-pub fn overlay_models_replace_by_key(
-    base: &IndexMap<String, crate::models::ModelAlias>,
-    higher: &IndexMap<String, crate::models::ModelAlias>,
-) -> IndexMap<String, crate::models::ModelAlias> {
-    overlay_map_replace_by_key(base, higher)
-}
-
-pub fn overlay_agent_overlays(
-    base: &IndexMap<String, AgentOverlay>,
-    higher_overlays: &IndexMap<String, AgentOverlay>,
-) -> IndexMap<String, AgentOverlay> {
-    let mut merged = base.clone();
-    for (name, higher) in higher_overlays {
-        let overlay = match base.get(name) {
-            Some(lower) => compose_agent_overlay(lower, higher),
-            None => higher.clone(),
-        };
-        merged.insert(name.clone(), overlay);
+impl From<&AgentOverlay> for ComposedOverlay {
+    /// One file's overlay alone.
+    fn from(overlay: &AgentOverlay) -> Self {
+        Self::default().under(overlay)
     }
-    merged
 }
 
-pub fn overlay_skill_overlays(
-    base: &IndexMap<String, SkillOverlay>,
-    local: &IndexMap<String, SkillOverlay>,
-) -> IndexMap<String, SkillOverlay> {
-    let mut merged = base.clone();
-    for (name, higher) in local {
-        let overlay = match base.get(name) {
-            Some(lower) => compose_skill_overlay(lower, higher),
-            None => higher.clone(),
-        };
-        merged.insert(name.clone(), overlay);
-    }
-    merged
+/// One config file as a layer of the stack: the file it is, so a value can say which file decided it.
+pub(crate) struct Layer<'a> {
+    pub file: Option<PathBuf>,
+    pub settings: Cow<'a, LocalSettings>,
+    pub models: &'a IndexMap<String, ModelAlias>,
+    pub agents: &'a IndexMap<String, AgentOverlay>,
+    pub skills: &'a IndexMap<String, SkillOverlay>,
 }
 
-fn compose_agent_overlay(lower: &AgentOverlay, higher: &AgentOverlay) -> AgentOverlay {
-    let mut merged = higher.clone();
-    merged.network_allow = compose_permission_sets(&lower.network_allow, &higher.network_allow);
-    merged.network_deny = compose_permission_sets(&lower.network_deny, &higher.network_deny);
-    merged.tools = ToolRuleMap::merge_by_key(&lower.tools, &higher.tools);
-    merged
-}
-
-fn compose_skill_overlay(_lower: &SkillOverlay, higher: &SkillOverlay) -> SkillOverlay {
-    higher.clone()
-}
-
-/// Everything the three config files contribute, composed bottom to top:
-/// user `config.toml` < `mars.toml` < `mars.local.toml`.
-pub(super) struct ComposedLayers {
-    pub settings: Settings,
-    pub target_source: TargetSource,
-    pub models: IndexMap<String, crate::models::ModelAlias>,
-    pub agents: IndexMap<String, AgentOverlay>,
-    pub skills: IndexMap<String, SkillOverlay>,
-}
-
-pub(super) fn compose_layers(
-    config: &Config,
-    local: &LocalConfig,
-    user: &LocalConfig,
-) -> ComposedLayers {
-    let (settings, target_source) = [
-        &user.settings,
-        &LocalSettings::from(&config.settings),
-        &local.settings,
+/// The config files, lowest first: user `config.toml` < `mars.toml` < `mars.local.toml`. `root` is
+/// the project root; with none, the project's two layers have no file and hold nothing.
+pub(crate) fn stack<'a>(
+    config: &'a Config,
+    local: &'a LocalConfig,
+    user: &'a UserConfig,
+    root: Option<&Path>,
+) -> [Layer<'a>; 3] {
+    let local_layer = |file: Option<PathBuf>, local: &'a LocalConfig| Layer {
+        file,
+        settings: Cow::Borrowed(&local.settings),
+        models: &local.models,
+        agents: &local.agents,
+        skills: &local.skills,
+    };
+    [
+        local_layer(
+            Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty()),
+            &user.local,
+        ),
+        Layer {
+            file: root.map(|root| root.join(CONFIG_FILE)),
+            settings: Cow::Owned(LocalSettings::from(&config.settings)),
+            models: &config.models,
+            agents: &config.agents,
+            skills: &config.skills,
+        },
+        local_layer(root.map(|root| root.join(LOCAL_CONFIG_FILE)), local),
     ]
-    .into_iter()
-    .fold(
-        (Settings::default(), TargetSource::default()),
-        |(settings, _), layer| layer.overlay_settings(&settings),
-    );
-    // The fold's target source is only right for its last step, which sees the project's targets as the base.
-    ComposedLayers {
-        settings,
-        target_source,
-        models: overlay_models_replace_by_key(
-            &overlay_models_replace_by_key(&user.models, &config.models),
-            &local.models,
-        ),
-        agents: overlay_agent_overlays(
-            &overlay_agent_overlays(&user.agents, &config.agents),
-            &local.agents,
-        ),
-        skills: overlay_skill_overlays(
-            &overlay_skill_overlays(&user.skills, &config.skills),
-            &local.skills,
-        ),
+}
+
+/// The layers composed bottom to top, once: settings, aliases, each agent's overlay and model
+/// lines, skills, and the file that set `default_model`. A prefix of the stack composes what the
+/// layers up to it leave for the ones above. `target_source.path` and `diagnostics` are left for
+/// the caller, which knows the project.
+pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
+    let mut composed = EffectiveProjectConfig::default();
+    for layer in layers {
+        (composed.settings, composed.target_source) =
+            layer.settings.overlay_settings(&composed.settings);
+        if layer.settings.default_model.is_some() && layer.file.is_some() {
+            composed.default_model_file = layer.file.clone();
+        }
+        composed.models = overlay_aliases(&composed.models, layer.models);
+        for (name, overlay) in layer.agents {
+            let entry = composed.agents.entry(name.clone()).or_default();
+            *entry = entry.under(overlay);
+            if let Some(list) = ListLayer::of(layer.file.clone(), overlay) {
+                composed
+                    .agent_list_layers
+                    .entry(name.clone())
+                    .or_default()
+                    .push(list);
+            }
+        }
+        // A skill overlay replaces the one below it whole.
+        for (name, overlay) in layer.skills {
+            composed.skills.insert(name.clone(), overlay.clone());
+        }
     }
+    composed
 }
 
 impl From<&Settings> for LocalSettings {

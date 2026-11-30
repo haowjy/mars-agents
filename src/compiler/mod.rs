@@ -111,7 +111,7 @@ fn compile_inner(
             &targeted.facts,
             &mut targeted.target,
             &rendered_hooks,
-            &crate::config::targets::managed_targets(&loaded.effective.settings),
+            &crate::config::targets::managed_targets(&loaded.effective.project.settings),
             &crate::config::targets::project_targets(&loaded.config),
             targeted
                 .resolved
@@ -157,9 +157,16 @@ fn compile_inner(
     }
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
-    let effective_settings = &applied.planned.targeted.resolved.loaded.effective.settings;
+    let effective_settings = &applied
+        .planned
+        .targeted
+        .resolved
+        .loaded
+        .effective
+        .project
+        .settings;
     let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        effective_settings.meridian_agent_copy(),
+        effective_settings,
         &crate::config::targets::managed_targets(effective_settings),
         diag,
     );
@@ -190,15 +197,18 @@ fn compile_inner(
     };
     let model_aliases =
         native_agents::merged_model_aliases_for_native_agents(&applied.planned.targeted.resolved);
-    let routing_settings =
-        crate::config::routing_settings::ResolvedRoutingSettings::from_settings(effective_settings);
+    let effective = &applied.planned.targeted.resolved.loaded.effective;
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &models_cache,
-        routing_settings,
-    )
-    .with_settings(effective_settings.clone());
+        effective.project.clone(),
+    );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
+    for (agent, list) in &agent_lists {
+        warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);
+    }
+    warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
     if mars_agent_scan.has_agents()
@@ -247,7 +257,6 @@ fn compile_inner(
     } else {
         &ownership_lock
     };
-    let fanout_agents = loaded.effective.settings.meridian_fanout_agents();
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
@@ -262,7 +271,6 @@ fn compile_inner(
             dry_run: request.options.dry_run,
             preview_warnings: request.options.preview_warnings,
         },
-        fanout_agents,
     };
     (synced.compiled_native_outputs, synced.native_removals) =
         native_agents::run_native_agent_post_sync_lifecycle(
@@ -270,8 +278,8 @@ fn compile_inner(
             &agent_surface_policy,
             &mars_agent_scan,
             native_agents::ToolConfig {
-                agent_overlays: &loaded.effective.agents,
-                project_tools: &loaded.effective.settings.tools,
+                agent_overlays: &loaded.effective.project.agents,
+                project_tools: &loaded.effective.project.settings.tools,
             },
             &native_compile_ctx,
             &mut native_model_router,
@@ -438,6 +446,65 @@ fn agent_outcomes_for_target(
             omit_agent_outcomes(outcomes)
         }
         AgentSurfaceMode::EmitAll => outcomes.to_vec(),
+    }
+}
+
+/// Each agent's list of models, as native emission builds it: the scan holds the profiles, and
+/// the router the config files' model lines.
+fn agent_lists<'a>(
+    scan: &'a native_agents::MarsAgentScan,
+    router: &native_agents::NativeModelRoutingRuntime<'_>,
+) -> Vec<(&'a str, crate::build::policy::ModelList)> {
+    scan.agents()
+        .iter()
+        .map(|agent| {
+            let list = router.model_list(&agent.agent_name, &agent.profile);
+            (agent.agent_name.as_str(), list)
+        })
+        .collect()
+}
+
+/// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:
+/// a typo that the walk would otherwise pass over without a word. `suffix` ends each line.
+pub(crate) fn warn_unknown_models(
+    agent: &str,
+    list: &crate::build::policy::ModelList,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    suffix: &str,
+    diag: &mut DiagnosticCollector,
+) {
+    for entry in list.entries() {
+        if crate::models::names_no_model(&entry.token, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{agent}` lists `{}`: {}{suffix}",
+                    entry.token,
+                    crate::models::no_such_model(&entry.token)
+                ),
+            );
+        }
+    }
+}
+
+/// Warns of an agent whose layers left every model of its list on request: it had a default and
+/// now runs whatever its harness picks.
+fn warn_lists_left_without_default(
+    lists: &[(&str, crate::build::policy::ModelList)],
+    diag: &mut DiagnosticCollector,
+) {
+    for (agent, list) in lists {
+        if list.lost_default() {
+            diag.warn(
+                "models.no-default",
+                format!(
+                    "agent `{agent}`: every model in its list is on request (`no-fallback`), so it \
+                     has no default and runs the harness's own model; make one a backup, or set \
+                     `[agents.{agent}] model`"
+                ),
+            );
+        }
     }
 }
 

@@ -27,33 +27,33 @@ pub(super) fn save_document<T: Serialize>(
     parse: impl Fn(&str) -> Result<T, MarsError>,
 ) -> Result<(), MarsError> {
     let next_table = to_toml(next)?;
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let content = match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let base_table = to_toml(&parse(&text)?)?;
+            if base_table == next_table {
+                return Ok(());
+            }
+            let mut doc: DocumentMut = text
+                .parse()
+                .map_err(|e: toml_edit::TomlError| invalid(format!("{}: {e}", path.display())))?;
+            apply_table(doc.as_table_mut(), &base_table, &next_table);
+            doc.to_string()
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let content = toml::to_string_pretty(&next_table)
-                .map_err(|e| invalid(format!("failed to serialize config: {e}")))?;
-            return crate::fs::atomic_write(path, content.as_bytes());
+            toml::to_string_pretty(&next_table)
+                .map_err(|e| invalid(format!("failed to serialize config: {e}")))?
         }
         Err(source) => return Err(super::read_error(path, source)),
     };
 
-    let base_table = to_toml(&parse(&text)?)?;
-    if base_table == next_table {
-        return Ok(());
-    }
-    let mut doc: DocumentMut = text
-        .parse()
-        .map_err(|e: toml_edit::TomlError| invalid(format!("{}: {e}", path.display())))?;
-    apply_table(doc.as_table_mut(), &base_table, &next_table);
-
-    let content = doc.to_string();
+    // Read back as `load` will: what the loader refuses is never written.
     if to_toml(&parse(&content)?)? != next_table {
         return Err(invalid(format!(
             "refusing to save {}: the edit did not produce the requested config",
             path.display()
         )));
     }
-    crate::fs::atomic_write(path, content.as_bytes())
+    crate::fs::atomic_write_sweeping(path, content.as_bytes())
 }
 
 fn apply_table(target: &mut dyn TableLike, base: &toml::Table, next: &toml::Table) {

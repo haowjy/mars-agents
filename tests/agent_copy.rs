@@ -34,7 +34,7 @@ model: gpt-5.3-codex
 
 const DUAL_POLICY_AGENT: &str = r#"---
 name: policy-picker
-description: First qualifying policy wins
+description: No default, two backups
 model-policies:
   - match:
       alias: sonnet
@@ -194,7 +194,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_first_qualifying_policy_wins() {
+fn agent_copy_names_no_model_when_the_agent_has_no_default() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
     let project = dir.child("project");
@@ -208,7 +208,48 @@ targets = [".claude"]
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = true
+
+[models.sonnet]
+model = "claude-sonnet-4-6"
+provider = "anthropic"
+
+[models.opus]
+model = "claude-opus-4-6"
+provider = "anthropic"
+
+[dependencies.src]
+path = "{}"
+"#,
+            source.display().to_string().replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&project, Some("1"));
+
+    let native = claude_native_content(&project, "policy-picker");
+    // `meridian spawn` leaves the choice to the harness for an agent with no default, so the
+    // copy does too; the backups do not stand in for it.
+    assert!(
+        !native.contains("model:"),
+        "an agent with no default names no model: {native}"
+    );
+}
+
+#[test]
+fn agent_copy_names_the_settings_default_model_when_the_agent_has_none() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
+    let project = dir.child("project");
+    project.create_dir_all().unwrap();
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            r#"
+[settings]
+targets = [".claude"]
+default_model = "opus"
+
+[settings.meridian.agent_copy]
+harnesses = ["claude"]
 
 [models.sonnet]
 model = "claude-sonnet-4-6"
@@ -228,12 +269,8 @@ path = "{}"
 
     let native = claude_native_content(&project, "policy-picker");
     assert!(
-        native.contains("model: claude-sonnet-4-6"),
-        "first qualifying model-policy should emit pinned id: {native}"
-    );
-    assert!(
-        !native.contains("model: claude-opus-4-6"),
-        "later qualifying policies must not override the first: {native}"
+        native.contains("model: claude-opus-4-6"),
+        "`meridian spawn` tries `default_model` first, so the copy names it: {native}"
     );
 }
 
@@ -780,5 +817,44 @@ path = "{}"
     assert!(
         lock_has_codex_native_agent(&project, "explorer"),
         "link should record codex native output against canonical .mars owner"
+    );
+}
+
+#[test]
+fn agent_copy_warns_once_when_the_launch_route_does_not_resolve() {
+    let dir = TempDir::new().unwrap();
+    let project = setup_with_settings(
+        &dir,
+        r#"
+[settings]
+targets = [".claude"]
+
+[settings.meridian.agent_copy]
+harnesses = ["claude"]
+"#,
+        "---\nname: coder\ndescription: Writes code\n---\n# Coder\n",
+        Some("1"),
+    );
+    let toml = project.child("mars.toml");
+    let broken = format!(
+        "{}\n[agents.coder]\nharness = \"bogus\"\n",
+        fs::read_to_string(toml.path()).unwrap()
+    );
+    toml.write_str(&broken).unwrap();
+
+    let output = mars()
+        .args(["sync", "--root", project.path().to_str().unwrap()])
+        .env("MERIDIAN_MANAGED", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr.matches("gets no native copy").count(),
+        1,
+        "one warning per agent: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Tried:"),
+        "the warning carries the reason only: {stderr}"
     );
 }

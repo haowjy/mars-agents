@@ -136,7 +136,7 @@ pub(crate) fn warn_config_dangles_after_rename(
         );
     };
 
-    for name in loaded.effective.settings.meridian_fanout_agents() {
+    for name in loaded.effective.project.settings.meridian_fanout_agents() {
         check(
             name,
             ItemKind::Agent,
@@ -144,10 +144,10 @@ pub(crate) fn warn_config_dangles_after_rename(
             diag,
         );
     }
-    for name in loaded.effective.agents.keys() {
+    for name in loaded.effective.project.agents.keys() {
         check(name, ItemKind::Agent, "[agents.<name>] overlay", diag);
     }
-    for name in loaded.effective.skills.keys() {
+    for name in loaded.effective.project.skills.keys() {
         check(name, ItemKind::Skill, "[skills.<name>] overlay", diag);
     }
 }

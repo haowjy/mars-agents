@@ -10,7 +10,7 @@ All commands support three global flags:
 
 The project root is the nearest directory, walking up from the start, that holds `mars.toml`.
 Your home directory is never one. With no project, commands that only read (`build
-launch-bundle`, `agents`, `skills`, `models` other than `models alias`, `list`, `why`) use the user level, and commands
+launch-bundle`, `agents` other than `agents set`, `skills`, `models` other than `models alias`, `list`, `why`) use the user level, and commands
 that write fail and name `--user`. See [The user level](user-level.md).
 
 ## Exit Codes
@@ -220,8 +220,9 @@ Default view shows name + description from frontmatter (the YAML metadata block 
 Inspect the installed agents or skills, after variants and overrides are applied.
 
 ```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
-mars agents show NAME
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
+mars agents show NAME [--exclude-harness HARNESS]...
+mars agents set NAME --models A,B,C [--user-config]
 mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
 mars skills show NAME
 ```
@@ -232,16 +233,65 @@ mars skills show NAME
 | `--type TYPE` | Skills only: match `metadata.type` exactly |
 | `--model-invocable` | Only items a model may pick for itself |
 | `--source NAME` | Filter by dependency name |
+| `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
 | `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
 | `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](#provided-content) |
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
 
-- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively.
-- `fanout`: `true` when `[settings.meridian.fanout].agents` names it, so Meridian launches it even where it is native.
+- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
+- `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
 
-`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
+
+#### What an agent runs on
+
+Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
+
+- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
+- `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
+
+```json
+{
+  "name": "reviewer",
+  "default": {
+    "model": "opus",
+    "model_id": "claude-opus-5-5",
+    "harness": "claude",
+    "effort": "medium",
+    "decided_by": {"layer": "overlay", "path": "/home/me/.mars/config.toml"}
+  }
+}
+```
+
+`default` (in `list`) and `selected` (in `show`) share one shape:
+
+- `model`: the alias or model ID as written in the list; `null` when the agent has no default. `harness` is still the one a launch runs the harness's own default model on, or the backup it falls back to.
+- `model_id`: the model it names; `null` for an alias the cached catalog cannot resolve.
+- `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
+- `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
+- `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
+- `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
+- `error`: only when no route exists; `harness` is then `null`.
+- `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
+
+Each entry of `show`'s `models` carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
+
+- `model_id`, `harness`, `effort`: as above, for that entry alone.
+- `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
+- `runs`: `false` when no route exists for the entry.
+- `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `excluded_by_caller` (`--exclude-harness`), `disabled_target` (the project's targets leave the harness out), `not_launched_by_meridian` (a harness Meridian never launches, `agy`), `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the listing is unconfirmed, so a launch prefers a verified backup), `no_model` (the alias names no model), or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; so does the harness the model's provider is made for (`claude` for an Anthropic model, `codex` for an OpenAI one) when the targets or `--exclude-harness` leave it out. Otherwise an entry with no route is `no_route`, and says "no alias or model named" only when no provider of the catalog lists the model, whatever `catalog_providers` leaves in. A launch that finds no route prints the same reason for each entry. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
+
+Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
+
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
+
+`list --json` and `show --json` carry the command's warnings (an agent file skipped as unreadable) in `warnings`, an array of the lines the text form prints on stderr; under `--json` they are not printed.
+
+A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+
+`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it. A name no installed agent has fails with exit 3. The file's comments and formatting are kept.
 
 ### Provided content
 
@@ -505,7 +555,10 @@ It never applies curation or probes harnesses. `--json` returns `aliases`
 with `name`, `model_id`, `provider`, `harness`, `harness_candidates`, `mode`,
 and alias metadata. `harness` is nullable static authored preference;
 `harness_source` is not emitted because no route has been assessed. Meridian's
-alias inventory should use this command.
+alias inventory should use this command. With `catalog_providers` set, both
+`models aliases` and `models list` hide what is on a provider outside it: `models aliases` ends with
+a line counting what it left out (`left_out` in `--json`, present only then), and `models list --all`
+shows the hidden rows (`decision: hidden`).
 
 ### `mars models catalog`
 
@@ -536,13 +589,13 @@ manifest loading and never require the consumer to migrate upstream files.
 
 ### `mars models prompting`
 
-Print the prompting guidance for an alias or an Agent.
+Print the prompting guidance for an alias or an Agent, with the alias's `note` after it when it has one.
 
 ```bash
 mars models prompting <reference> [--json]
 ```
 
-A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide the Agent's own `model-policies` rules declare, one line for each rule that has a `when`, ahead of the alias's text.
+A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide its list of models declares (with the config's `[agents.<name>]` applied), one line for each entry that has a `when`, ahead of the alias's text.
 
 ```text
 $ mars models prompting @coder
@@ -550,7 +603,7 @@ Model guide for coder:
 - model-glob `gpt-*`: for small edits
 ```
 
-Each line is the rule's `match` kind and value, then its `when` text. `--json` returns `ref`, `ref_kind` (`agent` or `alias`), `agent_name`, `model_alias`, `model_name`, `found` and `prompting`. An unknown reference exits 1. See [`when`](../config/schema-v1.md#model-policies).
+Each line is the entry's kind (`alias` or `model`) and name, then its `when` text. `--json` returns `ref`, `ref_kind` (`agent` or `alias`), `agent_name`, `model_alias`, `model_name`, `found` and `prompting`. An unknown reference exits 1. See [`when`](../config/schema-v1.md#model-policies).
 
 ### `mars models resolve`
 
@@ -566,22 +619,31 @@ mars models resolve opus
 
 ### `mars models alias`
 
-Quick-add a pinned alias to `mars.toml [models]`.
+Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`, which every project reads). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
 
 ```bash
-mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT]
+mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--note TEXT]
+                  [--for AGENT[,AGENT...] [--backup | --first]] [--user-config]
 ```
 
 | Argument/Flag | Description |
 |---|---|
 | `name` | Alias name to create |
 | `model-id` | Concrete model ID to pin |
-| `--harness` | Harness name (default: `claude`) |
+| `--harness` | Pin the alias to this harness. Without it the alias has no harness and routes by what the harnesses list, as a model named with `-m` does (before 0.42.0 it wrote `harness = "claude"`, which cannot run a model Claude does not serve) |
 | `--description` | Optional human-readable description |
+| `--note` | The alias's `note`: rules or cautions shown with it |
+| `--for AGENTS` | Add the alias to these agents' `models` in the same file, as an on-request entry after `"..."`: `models = ["...", { model = "qwen", no-fallback = true }]`. The agent keeps the package's list and its updates. An agent whose line has no `"..."` is appended to |
+| `--backup` | With `--for`: a backup (tried when the entries before it cannot run) instead of on-request |
+| `--first` | With `--for`: the agent's default instead. The line gains the alias at the front; with `"..."` the package's list follows as backups |
+| `--user-config` | Write to your user config (`config.toml`), which every project on the machine reads, instead of this level's file |
+
+The command decides the alias's route the way a launch's `-m NAME` does, prints it, and writes nothing when no harness can run the model (exit 2, with the launch's error). A harness model listing older than 60 seconds is read again before the model is rejected, so a model added to a harness a moment ago is found. A name in `--for` that is not an installed agent fails before anything is written. When the file already has an entry for the alias, the new `model` and `harness` replace its routing and its other fields stay. With `--for`, a model the agent already runs keeps its role: the command writes nothing for it and says so (`already in the models of X as its default; left as it is`; `already_listed` in `--json`), unless `--first` or `--backup` asks for another role. The file's comments and formatting are kept; the write is atomic. `--json` adds `route`, `agents` and `placement` to the output.
 
 ```bash
 mars models alias opus claude-opus-4-6
 mars models alias fast gpt-5.3-codex --harness codex --description "Fast coding model"
+mars --user models alias qwen opencode-go/qwen3.8-flash --note "bulk reads only" --for explorer,coder
 ```
 
 ---
@@ -917,9 +979,10 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Reads `.mars/agents/<name>.md` from the nearest `mars.toml` project, then from `--fallback-root`, then `agents/<name>.md` from `--provided-root` ([Provided content](#provided-content))
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
-- Inherits the profile's fields (model, harness, effort, approval, sandbox, network, skills, tools, model-policies)
-- Model precedence is `--model` > the `[agents.<name>]` overlay > profile model > `settings.default_model`.
-- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, overlay field, the first matching `model-policies` rule, the profile's own value, then (`network` only) the `[settings]` and user-config `default-network`, or (`effort` only) the alias's `default_effort`.
+- Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
+- The model is `--model`, else the default of the agent's list (the `[agents.<name>]` overlay's `models` or `model`, else the profile's), else `settings.default_model`. Without `--model`, the list's backups follow the default, in order.
+- The list is built once for every caller: launch, native copies, plugin builds, `mars agents show` and `mars models prompting`.
+- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, the overlay's entry or rule for the chosen model, the overlay field, the profile's entry or rule, the profile's own value, then (`network` only) the `[settings]` and user-config `default-network`, or (`effort` only) the alias's `default_effort`.
 
 | Flag | Description |
 |---|---|

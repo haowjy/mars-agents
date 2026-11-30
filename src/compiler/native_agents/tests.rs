@@ -4,6 +4,7 @@ use crate::harness::host::{
     CapabilityCollectionOptions, CapabilitySession, ExecutableResolver, ExecutableState,
 };
 use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+use crate::models::ModelSpec;
 use crate::models::{ModelAlias, ModelsCache};
 use indexmap::IndexMap;
 use mars_schema::HarnessId;
@@ -27,16 +28,20 @@ fn test_router<'a>(
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &'a ModelsCache,
 ) -> NativeModelRoutingRuntime<'a> {
-    let settings = crate::config::Settings::default();
-    let routing_settings = ResolvedRoutingSettings::from_settings(&settings);
     let session = CapabilitySession::collect_with_resolver(
         &CapabilityCollectionOptions {
             offline: true,
             probe_refresh: crate::models::probes::ProbeRefreshMode::Skip,
+            ..Default::default()
         },
         &MissingResolver,
     );
-    NativeModelRoutingRuntime::with_session(aliases, cache, routing_settings, session)
+    NativeModelRoutingRuntime::with_session(
+        aliases,
+        cache,
+        crate::config::EffectiveProjectConfig::default(),
+        session,
+    )
 }
 
 fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> LockFile {
@@ -98,6 +103,9 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     let aliases = IndexMap::new();
     let mut router = test_router(&aliases, &models_cache);
     let mut diag = DiagnosticCollector::new();
+    let policy = crate::compiler::agent_surface_policy(None, None, None);
+    let agents = [agent];
+    let emitting = agent_emissions(&agents, &policy, &[HarnessId::Claude], &mut router);
     let records = compile_native_agents(
         &NativeAgentCompileCtx {
             layout: &crate::layout::Layout::project(dir.path()),
@@ -108,10 +116,9 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 dry_run: false,
                 preview_warnings: false,
             },
-            fanout_agents: &[],
         },
-        &crate::compiler::agent_surface_policy(None, None, None),
-        &[agent],
+        &policy,
+        &emitting,
         &mut router,
         &mut diag,
     );
@@ -144,6 +151,7 @@ fn pinned_alias_with_harness(
         harness: Some(harness.to_string()),
         description: None,
         prompting: None,
+        note: None,
         default_effort: default_effort.map(|effort| EffortRequest::parse(effort).unwrap()),
         autocompact: None,
         autocompact_pct: None,
@@ -159,7 +167,7 @@ fn compile_emit_all_with_overlays(
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
     aliases: &IndexMap<String, ModelAlias>,
-    overlays: &IndexMap<String, crate::config::AgentOverlay>,
+    overlays: &IndexMap<String, crate::config::ComposedOverlay>,
 ) -> Vec<CompiledNativeOutput> {
     compile_with_policy(
         dir,
@@ -176,7 +184,7 @@ fn compile_with_policy(
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
     aliases: &IndexMap<String, ModelAlias>,
-    overlays: &IndexMap<String, crate::config::AgentOverlay>,
+    overlays: &IndexMap<String, crate::config::ComposedOverlay>,
     policy: &AgentSurfacePolicy,
 ) -> Vec<CompiledNativeOutput> {
     let mut diag = DiagnosticCollector::new();
@@ -191,7 +199,6 @@ fn compile_with_policy(
             dry_run: false,
             preview_warnings: false,
         },
-        fanout_agents: &[],
     };
     // Mirror the lifecycle: resolve overlays before compile (compile no longer merges).
     let resolved = resolve_native_agent_profiles(
@@ -202,7 +209,13 @@ fn compile_with_policy(
         },
     );
     let mut router = test_router(aliases, &models_cache);
-    compile_native_agents(&ctx, policy, &resolved, &mut router, &mut diag)
+    let emitting = agent_emissions(
+        &resolved,
+        policy,
+        ctx.configured_emit_harnesses,
+        &mut router,
+    );
+    compile_native_agents(&ctx, policy, &emitting, &mut router, &mut diag)
 }
 
 /// Under Meridian a launched harness reads its agents from Meridian, so only a harness it does
@@ -247,10 +260,10 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
         "---\nname: worker\ndescription: Profile desc\nmodel: opus\ntools:\n  '*': deny\n  Bash: allow\n---\n# Worker\n",
         "worker",
     );
-    let mut overlays: IndexMap<String, crate::config::AgentOverlay> = IndexMap::new();
+    let mut overlays: IndexMap<String, crate::config::ComposedOverlay> = IndexMap::new();
     overlays.insert(
         "worker".to_string(),
-        crate::config::AgentOverlay {
+        crate::config::ComposedOverlay {
             description: Some("Overlay description".to_string()),
             tools: toml::from_str("Write = 'deny'").unwrap(),
             ..Default::default()
@@ -278,4 +291,35 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
         !native.contains("Profile desc"),
         "profile description must be replaced: {native}"
     );
+}
+
+#[test]
+fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
+    let profile = mars_schema::agent::read(
+        "---\nname: a\nmodel-policies:\n  - {match: {alias: sonnet}}\n---\nbody\n",
+    )
+    .fields
+    .unwrap();
+    let aliases = IndexMap::from([(
+        "sonnet".to_string(),
+        pinned_alias_with_harness("claude-sonnet-4-6", "claude", None),
+    )]);
+    let cache = empty_models_cache();
+    let mut router = test_router(&aliases, &cache);
+    let agent = AgentRef {
+        name: "a",
+        profile: &profile,
+        overlay: None,
+    };
+    let list = router.model_list(agent.name, agent.profile);
+    // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
+    assert_eq!(
+        router.emit_all_decision(&list, &HarnessId::Claude),
+        NativeModelDecision::Clear
+    );
+    let launch = router.launch_policy(agent, &list).unwrap();
+    assert!(matches!(
+        copy_model(HarnessId::Claude, &launch.routing),
+        Some(crate::compiler::agents::lower::NativeModel::Clear)
+    ));
 }

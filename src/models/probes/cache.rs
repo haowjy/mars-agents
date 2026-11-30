@@ -60,6 +60,7 @@ impl<R: CachedProbe> CacheEntry<R> {
     fn observation(&self) -> ProbeObservation {
         ProbeObservation {
             observed_at: Some(self.fetched_at),
+            last_attempt_at: Some(self.last_attempt_at),
             last_error: self.last_error.clone(),
         }
     }
@@ -118,7 +119,8 @@ fn cache_path<R: CachedProbe>() -> Result<PathBuf, MarsError> {
     Ok(super::cache_dir()?.join(R::CACHE_FILE))
 }
 
-fn ttl_secs() -> u64 {
+/// How long a listing stands, and how long a failed read waits before it is read again.
+pub fn ttl_secs() -> u64 {
     std::env::var("MARS_PROBE_CACHE_TTL_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -217,6 +219,7 @@ fn fresh_probe_outcome<R: CachedProbe>(result: R) -> ObservedOutcome<CachedProbe
         },
         observation: Some(ProbeObservation {
             observed_at: Some(now_unix_secs()),
+            last_attempt_at: Some(now_unix_secs()),
             last_error,
         }),
     }
@@ -342,6 +345,7 @@ fn synchronous_probe<R: CachedProbe>(
                 outcome: CachedProbeOutcome::StaleFailed(last_good),
                 observation: Some(ProbeObservation {
                     observed_at: Some(entry.fetched_at),
+                    last_attempt_at: Some(now_unix_secs()),
                     last_error: Some(failure_message(&probed)),
                 }),
             },

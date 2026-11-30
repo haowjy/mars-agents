@@ -94,6 +94,13 @@ impl Catalog {
             .collect()
     }
 
+    /// Whether any provider lists the model `id`, whatever `catalog_providers` leaves in.
+    pub fn lists(&self, id: &str) -> bool {
+        self.0
+            .iter()
+            .any(|provider| provider.rows().iter().any(|row| row.id == id))
+    }
+
     /// The rows of the provider `canonical` names, as [`catalog_provider_canonical`] spells it.
     pub fn provider_rows(&self, canonical: &str) -> impl Iterator<Item = &CachedModel> {
         let canonical = canonical.to_string();

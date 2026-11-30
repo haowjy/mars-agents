@@ -1,12 +1,10 @@
 use crate::build::bundle::ExecutionNetworkPolicy;
-use crate::build::policy::PolicySource::{
-    Alias, Cli, Config, Overlay, OverlayModelPolicy, Profile, ProfileModelPolicy,
-    SettingsModelPolicy, Unset,
-};
+use crate::build::policy::PolicySource::{Alias, Cli, Config, Overlay, Profile, Unset};
+use crate::build::policy::list::MatchedPolicies;
 use crate::build::policy::{
-    MatchedModelPolicy, PolicyInput, PolicySource, ResolvedField, matched_policy_string_override,
+    PolicyInput, PolicyLayer, PolicySource, ResolvedField, matched_policy_string_override,
 };
-use crate::config::{AgentOverlay, Settings};
+use crate::config::{ComposedOverlay, Settings};
 use crate::models::ModelAlias;
 use mars_schema::agent::{AgentProfile, ApprovalMode, EffortRequest, SandboxMode};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
@@ -27,8 +25,8 @@ pub(super) struct ExecutionResolution {
 pub(super) fn resolve_execution_policy(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
-    matched_policy: Option<&MatchedModelPolicy>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
     settings: &Settings,
     native_config: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> ExecutionResolution {
@@ -100,21 +98,21 @@ struct PolicyFieldLayers<T> {
 
 fn resolve_policy_field<T>(
     key: &str,
-    matched_policy: Option<&MatchedModelPolicy>,
+    matched_policy: &MatchedPolicies,
     policy_override_by_source: impl Fn(
-        Option<&MatchedModelPolicy>,
+        &MatchedPolicies,
         &str,
-        PolicySource,
+        PolicyLayer,
     ) -> Option<ResolvedField<Option<T>>>,
     layers: PolicyFieldLayers<T>,
 ) -> ResolvedField<Option<T>> {
     [
         field_layer(Cli, layers.cli),
+        policy_override_by_source(matched_policy, key, PolicyLayer::Overlay),
         field_layer(Overlay, layers.overlay),
-        policy_override_by_source(matched_policy, key, OverlayModelPolicy),
-        policy_override_by_source(matched_policy, key, ProfileModelPolicy),
+        policy_override_by_source(matched_policy, key, PolicyLayer::Profile),
         field_layer(Profile, layers.profile),
-        policy_override_by_source(matched_policy, key, SettingsModelPolicy),
+        policy_override_by_source(matched_policy, key, PolicyLayer::Settings),
         field_layer(Config, layers.settings),
         field_layer(Alias, layers.alias),
     ]
@@ -124,35 +122,23 @@ fn resolve_policy_field<T>(
     .unwrap_or_else(|| resolved_field(None, Unset))
 }
 
-fn resolved_policy_field<T>(decision: ResolvedField<T>) -> ResolvedField<Option<T>> {
-    ResolvedField {
-        value: Some(decision.value),
-        source: decision.source,
-        matched_rule: decision.matched_rule,
+/// The setting `key` as the first matching rule of a layer gives it. A value that does not parse
+/// is no setting, so the next layer decides.
+fn setting<T>(
+    parse: fn(&str) -> Option<T>,
+) -> impl Fn(&MatchedPolicies, &str, PolicyLayer) -> Option<ResolvedField<Option<T>>> {
+    move |matched_policy, key, layer| {
+        let field = matched_policy_string_override(matched_policy, key, layer)?;
+        Some(ResolvedField {
+            value: Some(parse(&field.value)?),
+            source: field.source,
+            matched_rule: field.matched_rule,
+        })
     }
 }
 
-fn policy_string_override_by_source(
-    matched_policy: Option<&MatchedModelPolicy>,
-    key: &str,
-    source: PolicySource,
-) -> Option<ResolvedField<Option<String>>> {
-    matched_policy_string_override(matched_policy, key)
-        .filter(|decision| decision.source == source)
-        .map(resolved_policy_field)
-}
-
-fn policy_network_override_by_source(
-    matched_policy: Option<&MatchedModelPolicy>,
-    key: &str,
-    source: PolicySource,
-) -> Option<ResolvedField<Option<NetworkPolicy>>> {
-    let field = policy_string_override_by_source(matched_policy, key, source)?;
-    Some(ResolvedField {
-        value: Some(NetworkPolicy::parse(field.value.as_deref()?)?),
-        source: field.source,
-        matched_rule: field.matched_rule,
-    })
+fn parse_string(value: &str) -> Option<String> {
+    Some(value.to_string())
 }
 
 fn alias_field<T>(value: Option<T>) -> ResolvedField<Option<T>> {
@@ -167,21 +153,13 @@ pub(super) fn effort_layer(
     config: Option<EffortRequest>,
     profile: &AgentProfile,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
-    matched_policy: Option<&MatchedModelPolicy>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<EffortRequest>> {
     resolve_policy_field(
         "effort",
         matched_policy,
-        |matched_policy, key, source| {
-            policy_string_override_by_source(matched_policy, key, source).map(|field| {
-                ResolvedField {
-                    value: field.value.as_deref().and_then(EffortRequest::parse),
-                    source: field.source,
-                    matched_rule: field.matched_rule,
-                }
-            })
-        },
+        setting(EffortRequest::parse),
         PolicyFieldLayers {
             cli,
             overlay: overlay.and_then(|entry| entry.effort),
@@ -195,13 +173,13 @@ pub(super) fn effort_layer(
 pub(super) fn resolve_approval(
     cli: Option<&str>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
-    matched_policy: Option<&MatchedModelPolicy>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<String>> {
     resolve_policy_field(
         "approval",
         matched_policy,
-        policy_string_override_by_source,
+        setting(parse_string),
         PolicyFieldLayers {
             cli: cli.map(str::to_string),
             overlay: overlay
@@ -221,13 +199,13 @@ pub(super) fn resolve_approval(
 pub(super) fn resolve_sandbox(
     cli: Option<&str>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
-    matched_policy: Option<&MatchedModelPolicy>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<String>> {
     resolve_policy_field(
         "sandbox",
         matched_policy,
-        policy_string_override_by_source,
+        setting(parse_string),
         PolicyFieldLayers {
             cli: cli.map(str::to_string),
             overlay: overlay
@@ -263,14 +241,14 @@ pub(super) struct ResolvedNetwork {
 pub(super) fn resolve_network(
     cli: CliNetwork<'_>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
-    matched_policy: Option<&MatchedModelPolicy>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
     settings: Option<&Settings>,
 ) -> ResolvedNetwork {
     let mut mode = resolve_policy_field(
         "network",
         matched_policy,
-        policy_network_override_by_source,
+        setting(NetworkPolicy::parse),
         PolicyFieldLayers {
             cli: cli.mode.cloned(),
             overlay: overlay.and_then(|entry| entry.network.clone()),

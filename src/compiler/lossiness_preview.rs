@@ -20,7 +20,6 @@ use crate::compiler::native_agents::{
 };
 use crate::compiler::variants;
 use crate::config::Settings;
-use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::config::targets::configured_emit_harnesses;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, LossinessMode};
 use crate::error::MarsError;
@@ -47,7 +46,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     mode: LossinessMode,
     rerun_verbose: &'static str,
 ) -> Result<Vec<Diagnostic>, MarsError> {
-    let settings = &lens.effective.settings;
+    let settings = &lens.effective.project.settings;
     let native_skill_keys = native_skill_harness_keys(settings);
     let configured_harnesses = configured_emit_harnesses(settings);
     if native_skill_keys.is_empty() && configured_harnesses.is_empty() {
@@ -57,7 +56,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     let mut diag = DiagnosticCollector::with_lossiness_mode(mode).rerun_verbose_with(rerun_verbose);
     let mut codex_emitted = false;
     let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        settings.meridian_agent_copy(),
+        settings,
         &crate::config::targets::managed_targets(settings),
         &mut diag,
     );
@@ -66,18 +65,21 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         agent_copy_spec.as_ref(),
         None,
     );
-    let fanout_agents = settings.meridian_fanout_agents();
     let models_cache = ModelsCache::default();
-    let routing_settings = ResolvedRoutingSettings::from_settings(settings);
     let empty_model_aliases = indexmap::IndexMap::new();
     let model_aliases = lens
         .manifest
         .as_ref()
         .map(|manifest| &manifest.models)
         .unwrap_or(&empty_model_aliases);
-    let mut model_router =
-        NativeModelRoutingRuntime::collect(model_aliases, &models_cache, routing_settings)
-            .with_settings(settings.clone());
+    let mut model_router = NativeModelRoutingRuntime::collect(
+        model_aliases,
+        &models_cache,
+        crate::config::EffectiveProjectConfig {
+            settings: settings.clone(),
+            ..Default::default()
+        },
+    );
 
     for definition in &prepared.definitions {
         let content = String::from_utf8_lossy(&definition.normalized_bytes);
@@ -88,7 +90,6 @@ pub fn collect_prepared_source_lossiness_diagnostics(
                     &definition.slug,
                     &policy,
                     &configured_harnesses,
-                    fanout_agents,
                     &mut model_router,
                     &mut diag,
                 )
@@ -122,7 +123,6 @@ fn collect_agent_content_lossiness(
     agent_name: &str,
     policy: &crate::compiler::AgentSurfacePolicy,
     configured_harnesses: &[HarnessId],
-    fanout_agents: &[String],
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> bool {
@@ -142,12 +142,11 @@ fn collect_agent_content_lossiness(
         effort_moved,
     } in qualifying_agent_emissions(
         AgentRef {
+            name: agent_name,
             profile: &profile,
             overlay: None,
         },
-        agent_name,
         policy,
-        fanout_agents,
         configured_harnesses,
         model_router,
     ) {

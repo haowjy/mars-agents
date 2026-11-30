@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel};
-use crate::error::{ConfigError, MarsError};
+use crate::error::MarsError;
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession, NativeAuthCache};
 use crate::models::availability::{AvailabilityStatus, ModelAvailability};
 use crate::models::probes::Listing;
@@ -19,6 +19,7 @@ use crate::types::MarsContext;
 
 use super::output;
 
+pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
     catalog_providers, load_merged_aliases, load_project_config_layers_optional,
     models_cache_ttl_hours,
@@ -115,20 +116,6 @@ pub struct RefreshCatalogArgs {
     claim_token: String,
 }
 
-#[derive(Debug, Parser)]
-pub struct AddAliasArgs {
-    /// Alias name.
-    pub name: String,
-    /// Model ID to pin.
-    pub model_id: String,
-    /// Harness for this alias (default: claude).
-    #[arg(long, default_value = "claude")]
-    pub harness: String,
-    /// Optional description.
-    #[arg(long)]
-    pub description: Option<String>,
-}
-
 /// The detached catalog worker: it needs no project, since the snapshot is per user.
 pub fn run_refresh_catalog(args: &RefreshCatalogArgs) -> Result<i32, MarsError> {
     models::run_background_refresh(
@@ -147,7 +134,7 @@ pub fn run(args: &ModelsArgs, ctx: &MarsContext, json: bool) -> Result<i32, Mars
         ModelsCommand::Catalog(args) => super::models_inventory::run_catalog(args, ctx, json),
         ModelsCommand::Resolve(a) => run_resolve(a, ctx, json),
         ModelsCommand::Prompting(a) => super::models_prompting::run(a, ctx, json),
-        ModelsCommand::Alias(a) => run_alias(a, ctx, json),
+        ModelsCommand::Alias(a) => super::models_alias::run(a, ctx, json),
         ModelsCommand::RefreshProbe(a) => run_refresh_probe(a),
         ModelsCommand::RefreshCatalog(_) => {
             unreachable!("the catalog worker runs before a project is looked up")
@@ -367,7 +354,11 @@ fn model_report(
 ) -> RouteDecisionReport {
     let mut report =
         RouteDecisionReport::new(&settings.harness_scope, &settings.target_source, &[]);
-    report.push(name, model, source, trace);
+    report
+        .model_attempts
+        .push(crate::routing::report::ModelAttemptReport::from_trace(
+            name, model, source, trace,
+        ));
     report.select(0);
     report
 }
@@ -390,7 +381,7 @@ fn add_route_json_fields(out: &mut serde_json::Value, report: &RouteDecisionRepo
     }
 }
 
-fn print_route_text(report: &RouteDecisionReport) {
+pub(super) fn print_route_text(report: &RouteDecisionReport) {
     if let Some(attempt) = report.selected_attempt() {
         println!(
             "Route:    {} ({}, {}, {})",
@@ -403,7 +394,12 @@ fn print_route_text(report: &RouteDecisionReport) {
 fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let native_auth = NativeAuthCache::default();
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(&ctx.layout, project_config.as_ref())?;
+    let merged = load_merged_aliases(
+        &ctx.layout,
+        project_config
+            .as_ref()
+            .map(|loaded| &loaded.effective.models),
+    )?;
     let mars = ctx.layout.store();
     let ttl = models_cache_ttl_hours(project_config.as_ref());
     let refresh =
@@ -437,6 +433,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        reread_stale: true,
     });
     let installed = capability_session.installed_harnesses();
 
@@ -565,52 +562,6 @@ fn run_refresh_probe(args: &RefreshProbeArgs) -> Result<i32, MarsError> {
     }
 }
 
-fn run_alias(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
-    let normalized_harness =
-        models::harness::normalize_harness_name(&args.harness).ok_or_else(|| {
-            MarsError::Config(ConfigError::Invalid {
-                message: format!(
-                    "invalid harness '{}'; valid harnesses: {}",
-                    args.harness,
-                    mars_schema::harness::names()
-                ),
-            })
-        })?;
-    let mut config = crate::config::load(&ctx.layout)?;
-    config.models.insert(
-        args.name.clone(),
-        ModelAlias {
-            harness: Some(normalized_harness.clone()),
-            description: args.description.clone(),
-            prompting: None,
-            default_effort: None,
-            autocompact: None,
-            autocompact_pct: None,
-            spec: ModelSpec::Pinned {
-                model: args.model_id.clone(),
-                provider: None,
-            },
-        },
-    );
-    crate::config::save(&ctx.layout, &config)?;
-
-    if json {
-        super::output::print_json_pretty(&serde_json::json!({
-            "status": "ok",
-            "alias": args.name,
-            "model": args.model_id,
-            "harness": normalized_harness,
-        }));
-    } else {
-        println!(
-            "Added alias `{}` → {} (harness: {})",
-            args.name, args.model_id, normalized_harness
-        );
-    }
-
-    Ok(0)
-}
-
 enum FreshOrJsonError {
     Fresh(models::ModelsCache, models::RefreshOutcome),
     JsonError(String),
@@ -723,6 +674,7 @@ fn run_resolve_exact_alias(
                 "resolved_model": r.model_id,
                 "spec": format_spec(&alias.spec),
                 "description": r.description,
+                "note": r.note,
             });
             out["probe_cache"] = serde_json::json!(probe_outcome.cache_status());
             if let Some(error) = unavailable_harness_error(r) {
@@ -751,7 +703,7 @@ fn run_resolve_exact_alias(
             super::output::print_json_pretty(&out);
         } else {
             let mut out = serde_json::json!({
-                "error": {"code": "model_unresolved", "message": format!("alias `{}` did not resolve to a model ID", name)},
+                "error": {"code": "model_unresolved", "message": unresolved_message(name, &alias.spec)},
             });
             if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
                 out["cache_warning"] = serde_json::json!(warning);
@@ -773,7 +725,7 @@ fn run_resolve_exact_alias(
             eprintln!("note: using cached opencode probe (stale, background refresh triggered)");
         }
         let Some(r) = resolved_entry.as_ref() else {
-            eprintln!("error: alias `{}` did not resolve to a model ID", name);
+            eprintln!("error: {}", unresolved_message(name, &alias.spec));
             return Ok(1);
         };
         let harness = r.harness.as_deref().unwrap_or("—");
@@ -786,6 +738,7 @@ fn run_resolve_exact_alias(
         );
         println!("Provider: {}", r.provider);
         match &alias.spec {
+            ModelSpec::Inherit => println!("Mode:     unrouted"),
             ModelSpec::Pinned { model, provider: _ } => {
                 println!("Mode:     pinned");
                 println!("Model:    {}", model);
@@ -823,6 +776,9 @@ fn run_resolve_exact_alias(
         print_availability_text(r.availability.as_ref());
         if let Some(desc) = &r.description {
             println!("Desc:     {}", desc);
+        }
+        if let Some(note) = &r.note {
+            println!("Note:     {}", note);
         }
         if let Some(report) = report.as_ref() {
             print_route_text(report);
@@ -918,6 +874,7 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
             "model_id": resolved.model_id,
             "resolved_model": resolved.model_id,
             "description": resolved.description,
+            "note": resolved.note,
         });
         if let Some(error) = unavailable_harness_error(resolved) {
             out["error"] = serde_json::json!(error);
@@ -964,6 +921,9 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         print_availability_text(resolved.availability.as_ref());
         if let Some(desc) = &resolved.description {
             println!("Desc:     {}", desc);
+        }
+        if let Some(note) = &resolved.note {
+            println!("Note:     {}", note);
         }
         print_route_text(&report);
     }
@@ -1154,8 +1114,16 @@ fn determine_source(
     "dependency".to_string()
 }
 
+fn unresolved_message(name: &str, spec: &ModelSpec) -> String {
+    match spec {
+        ModelSpec::Inherit => models::alias_has_no_model(name),
+        _ => format!("alias `{name}` did not resolve to a model ID"),
+    }
+}
+
 fn format_spec(spec: &ModelSpec) -> serde_json::Value {
     match spec {
+        ModelSpec::Inherit => serde_json::json!({ "mode": "unrouted" }),
         ModelSpec::Pinned { model, provider } => {
             let mut out = serde_json::json!({ "mode": "pinned", "model": model });
             if let Some(provider) = provider {
@@ -1421,82 +1389,20 @@ mod tests {
     }
 
     #[test]
-    fn alias_updates_existing_model_entry() {
-        let temp = TempDir::new().unwrap();
-        write_mars_toml(
-            &temp,
-            r#"[settings]
-
-[models.fast]
-harness = "claude"
-model = "claude-3-5-sonnet"
-description = "Old alias"
-"#,
-        );
-        let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
-
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "codex".to_string(),
-            description: Some("Updated alias".to_string()),
-        };
-
-        let exit = run_alias(&args, &ctx, false).unwrap();
-        assert_eq!(exit, 0);
-
-        let config = crate::config::load(&crate::layout::Layout::project(temp.path())).unwrap();
-        assert_eq!(config.models.len(), 1);
-
-        let alias = config.models.get("fast").unwrap();
-        assert_eq!(alias.harness.as_deref(), Some("codex"));
-        assert_eq!(alias.description.as_deref(), Some("Updated alias"));
-        match &alias.spec {
-            ModelSpec::Pinned { model, provider } => {
-                assert_eq!(model, "gpt-5.3-codex");
-                assert_eq!(provider, &None);
-            }
-            _ => panic!("expected pinned alias"),
-        }
-    }
-
-    #[test]
     fn alias_rejects_invalid_harness_at_write_boundary() {
         let temp = TempDir::new().unwrap();
         write_mars_toml(&temp, "[settings]\n");
         let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
 
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "gemini".to_string(),
-            description: None,
-        };
+        let args =
+            AddAliasArgs::try_parse_from(["alias", "fast", "gpt-5.3-codex", "--harness", "gemini"])
+                .unwrap();
 
-        let err = run_alias(&args, &ctx, false).unwrap_err().to_string();
+        let err = super::super::models_alias::run(&args, &ctx, false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("invalid harness 'gemini'"));
         assert!(err.contains("valid harnesses: claude, codex, pi, opencode, agy"));
-    }
-
-    #[test]
-    fn alias_normalizes_mixed_case_harness_before_write() {
-        let temp = TempDir::new().unwrap();
-        write_mars_toml(&temp, "[settings]\n");
-        let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
-
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "OpenCode".to_string(),
-            description: None,
-        };
-
-        let exit = run_alias(&args, &ctx, false).unwrap();
-        assert_eq!(exit, 0);
-
-        let config = crate::config::load(&crate::layout::Layout::project(temp.path())).unwrap();
-        let alias = config.models.get("fast").unwrap();
-        assert_eq!(alias.harness.as_deref(), Some("opencode"));
     }
 
     fn passthrough_trace(

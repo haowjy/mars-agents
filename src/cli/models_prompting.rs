@@ -8,7 +8,7 @@ use super::models_common::{
     models_cache_ttl_hours,
 };
 use super::output;
-use crate::build::policy::{PolicyInput, resolve_policy};
+use crate::build::policy::{Matcher, ModelList, PolicyInput, RouteEnv, resolve_policy_in};
 use crate::error::MarsError;
 use crate::models::{self, ModelAlias};
 use crate::types::MarsContext;
@@ -32,7 +32,12 @@ pub struct PromptingArgs {
 
 pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(&ctx.layout, project_config.as_ref())?;
+    let merged = load_merged_aliases(
+        &ctx.layout,
+        project_config
+            .as_ref()
+            .map(|loaded| &loaded.effective.models),
+    )?;
     let refresh =
         models::resolve_models_refresh_control(args.refresh_models, args.no_refresh_models)?;
 
@@ -71,6 +76,7 @@ struct PromptTarget {
     model_alias: Option<String>,
     model_name: Option<String>,
     prompting: Option<String>,
+    note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -97,6 +103,7 @@ impl PromptTarget {
             model_alias: None,
             model_name: None,
             prompting: None,
+            note: None,
         }
     }
 
@@ -109,6 +116,7 @@ impl PromptTarget {
             "model_name": self.model_name,
             "found": self.found,
             "prompting": self.prompting,
+            "note": self.note,
         })
     }
 }
@@ -242,26 +250,12 @@ fn prompt_target_for_agent(
     let effective_config = project_config
         .map(|loaded| loaded.effective.clone())
         .unwrap_or_default();
-    let policy = resolve_policy(
+    let list = ModelList::for_agent(&effective_config, Some(&agent.name), &agent.profile);
+    let policy = resolve_policy_in(
+        &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true),
         &effective_config,
-        PolicyInput {
-            layout: &ctx.layout,
-            runtime_aliases: aliases,
-            agent: Some(&agent.name),
-            profile: &agent.profile,
-            model_override: None,
-            literal_model: false,
-            harness_override: None,
-            excluded_harnesses: &[],
-            effort_override: None,
-            config_effort: None,
-            approval_override: None,
-            sandbox_override: None,
-            network_override: None,
-            network_allow: &[],
-            network_deny: &[],
-            models_refresh: refresh,
-        },
+        PolicyInput::for_agent(&agent.name, &agent.profile, aliases, &[]),
+        &list,
     )?;
 
     let mut target = prompt_target_for_routing(
@@ -270,18 +264,17 @@ fn prompt_target_for_agent(
         &policy.routing,
         aliases,
     );
-    let guide = agent
-        .profile
-        .model_policies
+    let guide = list
+        .entries()
         .iter()
         .filter_map(|entry| {
             entry.when.as_ref().map(|when| {
-                let kind = match entry.match_type {
-                    mars_schema::model_policy::ModelPolicyMatchType::Alias => "alias",
-                    mars_schema::model_policy::ModelPolicyMatchType::Model => "model",
-                    mars_schema::model_policy::ModelPolicyMatchType::ModelGlob => "model-glob",
+                let kind = match entry.matcher {
+                    Matcher::Alias => "alias",
+                    Matcher::Name if aliases.contains_key(&entry.token) => "alias",
+                    _ => "model",
                 };
-                format!("- {kind} `{}`: {when}", entry.match_value)
+                format!("- {kind} `{}`: {when}", entry.token)
             })
         })
         .collect::<Vec<_>>();
@@ -302,11 +295,10 @@ fn prompt_target_for_routing(
     aliases: &IndexMap<String, ModelAlias>,
 ) -> PromptTarget {
     let token = routing.model_token.trim();
-    let model_alias = (!token.is_empty() && aliases.contains_key(token)).then(|| token.to_string());
-    let prompting = model_alias
-        .as_deref()
-        .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.prompting.clone());
+    let alias = (!token.is_empty()).then(|| aliases.get(token)).flatten();
+    let model_alias = alias.map(|_| token.to_string());
+    let prompting = alias.and_then(|alias| alias.prompting()).map(str::to_owned);
+    let note = alias.and_then(|alias| alias.note()).map(str::to_owned);
     let model_name = runnable_model_name(routing);
 
     PromptTarget {
@@ -316,6 +308,7 @@ fn prompt_target_for_routing(
         model_alias,
         model_name,
         prompting,
+        note,
     }
 }
 
@@ -343,7 +336,8 @@ fn prompt_target_for_model(
         agent_name: None,
         model_alias: Some(alias_name.to_string()),
         model_name: Some(model_name_for_alias(alias_name, alias, &cache)),
-        prompting: alias.prompting.clone(),
+        prompting: alias.prompting().map(str::to_owned),
+        note: alias.note().map(str::to_owned),
     }
 }
 
@@ -371,6 +365,14 @@ fn model_name_for_alias(
 }
 
 fn print_prompt_target(target: &PromptTarget) {
+    print_prompt_guidance(target);
+    if let Some(note) = target.note.as_deref() {
+        println!();
+        println!("Note: {note}");
+    }
+}
+
+fn print_prompt_guidance(target: &PromptTarget) {
     if let Some(text) = target.prompting.as_deref() {
         println!("{text}");
         return;

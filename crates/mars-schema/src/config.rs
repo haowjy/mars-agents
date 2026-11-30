@@ -14,7 +14,7 @@ use crate::alias::ModelAlias;
 use crate::dependency::RawEntry;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, unknown_field};
 use crate::keys;
-use crate::model_policy::ModelPolicyRule;
+use crate::model_policy::{ModelPolicyRule, ModelsItem};
 use crate::names::SourceName;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::package::PackageMetadata as PackageInfo;
@@ -119,8 +119,14 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
 pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Replaces the list's default (its first entry) and keeps the rest; applies before `models`.
+    /// Beside `models` in one table it applies first, then `models` edits the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The agent's ordered list of models for this layer: entries, and [`ModelsItem::Rest`] for
+    /// the list the layer below produced. Without `Rest` it replaces that list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ModelsItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(
@@ -303,11 +309,12 @@ pub struct Settings {
 pub struct AgentCopyConfig {
     #[serde(default)]
     pub harnesses: Vec<String>,
-    #[serde(default)]
-    pub include_fanout: bool,
+    /// Deprecated, read and ignored: a fan-out agent never gets a native copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_fanout: Option<bool>,
 }
 
-/// Fanout agent list for native emission qualification and `mars agents` routing output.
+/// Agents launched by `meridian spawn` only: no native copy, and `mars agents` marks them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FanoutConfig {
     #[serde(default)]
@@ -493,10 +500,11 @@ pub fn read_consumer(content: &str) -> ConsumerRead {
             config.unknown_keys = read.unknown_keys;
             config.unknown_keys.extend(config.dependency_unknown_keys());
             config.floor = read.floor;
-            let issues = settings_refusals(
+            let mut issues = settings_refusals(
                 Some(&config.settings.tools),
                 config.settings.min_mars_version.as_deref(),
             );
+            issues.extend(agent_overlay_refusals(&config.agents));
             ConsumerRead {
                 config,
                 issues,
@@ -552,6 +560,7 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     }
     config.models = read_entries(&table, "models", &mut unknown, &mut issues);
     config.agents = read_entries(&table, "agents", &mut unknown, &mut issues);
+    issues.extend(agent_overlay_refusals(&config.agents));
     config.skills = read_entries(&table, "skills", &mut unknown, &mut issues);
     config.dependencies = read_dependency_entries(&table, "dependencies", &mut unknown);
     config.local_dependencies = read_dependency_entries(&table, "local-dependencies", &mut unknown);
@@ -635,6 +644,23 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
         models: IndexMap<String, ModelAlias>,
     }
     toml::from_str::<Models>(content).map(|parsed| parsed.models)
+}
+
+/// What an overlay's `models` line refuses: what a profile's list refuses
+/// ([`crate::model_policy::list_problems`]).
+pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
+    agents
+        .iter()
+        .flat_map(|(name, overlay)| {
+            let problems = overlay.models.as_ref().map_or_else(Vec::new, |items| {
+                crate::model_policy::list_problems(items.iter().map(ModelsItem::entry))
+            });
+            problems.into_iter().map(move |problem| ConfigIssue {
+                path: key_path(&["agents", name, "models"]),
+                message: format!("[agents.{name}] {}", problem.message),
+            })
+        })
+        .collect()
 }
 
 /// What a file's `[settings]` refuses. `[settings.tools]` takes no `*`: it would turn every agent

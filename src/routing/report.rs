@@ -132,6 +132,23 @@ impl ModelAttemptReport {
         }
     }
 
+    pub fn unassessed(token: &str, model: &str, source: &str) -> Self {
+        Self {
+            model_token: token.into(),
+            canonical_model: model.into(),
+            model_source: source.into(),
+            source: String::new(),
+            selection_kind: String::new(),
+            selected_by_preference: false,
+            match_evidence: "none".into(),
+            harness: String::new(),
+            harness_order_position: None,
+            candidates_tried: Vec::new(),
+            assessments: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
     pub fn compact_summary(&self) -> RouteSummaryReport {
         RouteSummaryReport {
             harness: self.harness.clone(),
@@ -185,28 +202,6 @@ impl RouteDecisionReport {
         }
     }
 
-    pub fn push(&mut self, token: &str, model: &str, source: &str, trace: &RoutingTrace) {
-        self.model_attempts
-            .push(ModelAttemptReport::from_trace(token, model, source, trace));
-    }
-
-    pub fn push_unassessed(&mut self, token: &str, model: &str, source: &str) {
-        self.model_attempts.push(ModelAttemptReport {
-            model_token: token.into(),
-            canonical_model: model.into(),
-            model_source: source.into(),
-            source: String::new(),
-            selection_kind: String::new(),
-            selected_by_preference: false,
-            match_evidence: "none".into(),
-            harness: String::new(),
-            harness_order_position: None,
-            candidates_tried: Vec::new(),
-            assessments: Vec::new(),
-            diagnostics: Vec::new(),
-        });
-    }
-
     pub fn select(&mut self, attempt_index: usize) {
         let attempt = &self.model_attempts[attempt_index];
         self.selected = attempt
@@ -250,7 +245,11 @@ impl std::fmt::Display for RouteDecisionReport {
                     } else {
                         "Unverified"
                     };
-                    write!(f, "\n{label}: {} ({reason})", assessment.harness)?;
+                    write!(
+                        f,
+                        "\n{label}: {}",
+                        super::reason_text(reason, &assessment.harness)
+                    )?;
                 }
             }
             for diagnostic in &attempt.diagnostics {

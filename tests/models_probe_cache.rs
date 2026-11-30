@@ -384,3 +384,38 @@ harness_order = ["opencode"]
         "availability annotation should reuse loaded probe evidence"
     );
 }
+
+#[test]
+#[serial]
+#[cfg(unix)]
+fn a_failing_probe_runs_once_when_the_route_is_unconfirmed() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new().unwrap();
+    let project_root = temp.path().join("project");
+    let cache_dir = temp.path().join("mars-cache");
+    let bin_dir = temp.path().join("bin");
+    let marker = temp.path().join("opencode-probe-ran");
+    fs::create_dir_all(&bin_dir).unwrap();
+    setup_alias_project(&project_root);
+    let opencode = bin_dir.join("opencode");
+    fs::write(
+        &opencode,
+        format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    // A last-good listing without the model, so the route is unconfirmed after the failure.
+    write_probe_cache(&cache_dir, &probe_cache_json(1, &["openai/not-gpt-5"]));
+
+    mars_cmd()
+        .arg("--root")
+        .arg(&project_root)
+        .args(["--json", "models", "resolve", "fast", "--refresh-models"])
+        .env("MARS_CACHE_DIR", &cache_dir)
+        .env("PATH", prepend_path(&bin_dir))
+        .output()
+        .unwrap();
+
+    let runs = fs::read_to_string(&marker).unwrap().lines().count();
+    assert_eq!(runs, 1, "the failed listing must not be read again");
+}

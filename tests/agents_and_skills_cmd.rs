@@ -148,17 +148,20 @@ fn agents_list_json_reports_routing_fields() {
 
     let worker = entry("worker");
     assert_eq!(worker["model-invocable"], true, "{stdout}");
+    // A fan-out agent is spawned through Meridian even where `agent_emission = "always"`
+    // wrote its file.
     assert_eq!(
         worker["native-harnesses"],
-        serde_json::json!(["claude"]),
+        serde_json::json!([]),
         "{stdout}"
     );
     assert_eq!(worker["fanout"], true, "{stdout}");
 
+    // A primary is launched as its own session: no native route, though its file exists.
     let orchestrator = entry("orchestrator");
     assert_eq!(
         orchestrator["native-harnesses"],
-        serde_json::json!(["claude"]),
+        serde_json::json!([]),
         "{stdout}"
     );
     assert_eq!(orchestrator["fanout"], false, "{stdout}");
@@ -192,7 +195,7 @@ fn agents_list_json_reports_routing_fields() {
     let show: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(show["model-invocable"], true);
     assert_eq!(show["user-invocable"], true);
-    assert_eq!(show["native-harnesses"], serde_json::json!(["claude"]));
+    assert_eq!(show["native-harnesses"], serde_json::json!([]));
     assert_eq!(show["fanout"], true);
 }
 
@@ -541,9 +544,13 @@ fn corrupt_fallback_lock_warns_and_skips_fallback_content() {
             .unwrap();
         assert!(output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("warning:"), "{stderr}");
-        assert!(stderr.contains("mars.lock"), "{stderr}");
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        // `agents` carries its warnings in the payload; `skills` prints them on stderr.
+        let warnings = match command {
+            "agents" => json["warnings"].to_string(),
+            _ => stderr,
+        };
+        assert!(warnings.contains("mars.lock"), "{warnings}");
         let entries = json[envelope].as_array().unwrap();
         assert!(entries.iter().any(|entry| entry["name"] == kept_name));
         assert!(!entries.iter().any(|entry| entry["name"] == skipped_name));

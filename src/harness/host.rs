@@ -17,6 +17,11 @@ pub struct CapabilityCollectionOptions {
     /// `MARS_OFFLINE` — skip network/catalog assumptions; probes treat env as offline.
     pub offline: bool,
     pub probe_refresh: ProbeRefreshMode,
+    /// Lets [`CapabilitySession::refresh_stale`] read a listing again. A launch bundle,
+    /// `agents show`, `models alias` and `models resolve` set it, and it fires only on a route no
+    /// listing confirms; a bulk pass (sync's native copies, `agents list`) must not pay a probe
+    /// per route.
+    pub reread_stale: bool,
 }
 
 impl Default for CapabilityCollectionOptions {
@@ -24,6 +29,7 @@ impl Default for CapabilityCollectionOptions {
         Self {
             offline: false,
             probe_refresh: ProbeRefreshMode::Background,
+            reread_stale: false,
         }
     }
 }
@@ -45,6 +51,9 @@ pub struct CapabilitySession {
     installed: HashSet<String>,
     offline: bool,
     probe_refresh: ProbeRefreshMode,
+    reread_stale: bool,
+    /// Harnesses already read again: a listing is re-read at most once per session.
+    reread: HashSet<HarnessId>,
     outcomes: BTreeMap<HarnessId, ObservedOutcome<CachedProbeOutcome<Listing>>>,
 }
 
@@ -67,6 +76,8 @@ impl CapabilitySession {
             installed,
             offline: options.offline,
             probe_refresh: options.probe_refresh,
+            reread_stale: options.reread_stale,
+            reread: HashSet::new(),
             outcomes: BTreeMap::new(),
         }
     }
@@ -99,6 +110,54 @@ impl CapabilitySession {
     /// The harness's listing outcome, probing on first use. A native harness has none.
     pub fn outcome(&mut self, harness: HarnessId) -> &CachedProbeOutcome<Listing> {
         &self.observed(harness).outcome
+    }
+
+    /// Reads again, once per session, each of `harnesses` whose loaded listing was served past
+    /// its freshness, so a route can be decided on the current listing; returns whether any was.
+    /// A listing whose latest attempt failed is read again once that attempt is older than the
+    /// listing's freshness: before that, the attempt was just made.
+    /// Does nothing offline, under `--no-refresh-models`, or unless the session allows it.
+    pub fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
+        if !self.reread_stale || self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
+            return false;
+        }
+        let mut any = false;
+        for &harness in harnesses {
+            let stale =
+                self.outcomes
+                    .get(&harness)
+                    .is_some_and(|observed| match &observed.outcome {
+                        CachedProbeOutcome::Stale(_) => true,
+                        CachedProbeOutcome::StaleFailed(_) => !Self::failed_recently(observed),
+                        _ => false,
+                    });
+            if !stale || !self.reread.insert(harness) {
+                continue;
+            }
+            if let Some(spec) = registry::probe_spec(harness) {
+                let reread =
+                    spec.probe
+                        .load(&self.installed, self.offline, ProbeRefreshMode::Synchronous);
+                self.outcomes.insert(harness, reread);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Whether the latest read of `observed` failed less than the listing's freshness ago.
+    fn failed_recently(observed: &ObservedOutcome<CachedProbeOutcome<Listing>>) -> bool {
+        let Some(observation) = observed.observation.as_ref() else {
+            return false;
+        };
+        let Some(attempted) = observation
+            .last_attempt_at
+            .filter(|_| observation.last_error.is_some())
+        else {
+            return false;
+        };
+        crate::models::now_unix_secs_value().saturating_sub(attempted)
+            < crate::models::probes::cache::ttl_secs()
     }
 
     /// The outcome already loaded for routing or listing; never probes.
@@ -167,11 +226,14 @@ pub enum ExecutableState {
 /// per command, while listing evidence is as old as the probe cache entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthState {
-    /// No auth observation was made: an ungated listing (OpenCode), a gated harness
-    /// without a successful listing, or native materialization's deliberate skip.
+    /// No auth observation was made: an ungated listing (OpenCode) or a gated harness
+    /// without a successful listing.
     Unchecked,
     /// A native status command succeeded.
     Authenticated,
+    /// A view that starts no harness command takes an installed native harness as a launch
+    /// would find it: it ranks like `Authenticated`, and nothing was checked.
+    Assumed,
     /// A credential-gated listing succeeded on its latest attempt.
     ImpliedByListing,
     /// A credential-gated listing's latest attempt failed (possibly logged out); support
@@ -186,7 +248,10 @@ pub enum AuthState {
 impl AuthState {
     /// Whether this observation counts as runtime auth evidence for eligibility.
     pub fn is_runtime_evidence(&self) -> bool {
-        matches!(self, Self::Authenticated | Self::ImpliedByListing)
+        matches!(
+            self,
+            Self::Authenticated | Self::Assumed | Self::ImpliedByListing
+        )
     }
 }
 
@@ -221,10 +286,22 @@ impl ExecutableResolver for PathExecutableResolver {
 #[derive(Debug, Default)]
 pub struct NativeAuthCache {
     states: std::cell::RefCell<BTreeMap<HarnessId, AuthState>>,
+    /// A view that runs no harness command: every state is `Assumed`.
+    assumed: bool,
 }
 
 impl NativeAuthCache {
+    pub fn assumed() -> Self {
+        Self {
+            assumed: true,
+            ..Self::default()
+        }
+    }
+
     pub fn state(&self, harness: &str) -> AuthState {
+        if self.assumed {
+            return AuthState::Assumed;
+        }
         let Some(id) = mars_schema::harness::parse(harness) else {
             return AuthState::Unknown {
                 reason: "unknown harness".to_string(),
@@ -354,6 +431,7 @@ mod tests {
             &CapabilityCollectionOptions {
                 offline: true,
                 probe_refresh: ProbeRefreshMode::Skip,
+                ..Default::default()
             },
             &resolver,
         );

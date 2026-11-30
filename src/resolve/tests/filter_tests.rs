@@ -102,10 +102,7 @@ fn filtered_parent_transitive_dep_materializes_only_frontmatter_required_items()
     );
     let config = EffectiveConfig {
         dependencies,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     };
 
     let graph = resolve(&config, &provider, None, &default_options()).unwrap();

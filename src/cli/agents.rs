@@ -2,9 +2,14 @@
 
 use std::path::PathBuf;
 
+use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
+use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
+use crate::config::EffectiveProjectConfig;
 use crate::content::ContentRoots;
+use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
+use mars_schema::HarnessId;
 use mars_schema::agent::{AgentMode, AgentProfile};
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
@@ -31,6 +36,15 @@ struct AgentEntry {
     subagents: Vec<String>,
 }
 
+/// `list --json`: the list entry plus what the agent runs on, from cached data.
+#[derive(serde::Serialize)]
+struct ListedAgent<'a> {
+    #[serde(flatten)]
+    entry: &'a AgentEntry,
+    /// The configured default as a launch would route it with no harness probe and no network.
+    default: Selected,
+}
+
 /// `show --json`: the list entry plus the launch-profile fields only `show` reports.
 #[derive(serde::Serialize)]
 struct AgentDetail<'a> {
@@ -39,7 +53,12 @@ struct AgentDetail<'a> {
     #[serde(rename = "user-invocable")]
     user_invocable: bool,
     harness: &'a str,
+    /// The list's default; empty when the agent has none.
     model: &'a str,
+    /// What a launch started now would run on, probes included.
+    selected: Selected,
+    /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
+    models: Vec<Row>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -51,6 +70,8 @@ struct AgentDetail<'a> {
     tools: Vec<String>,
     #[serde(rename = "disallowed-tools")]
     disallowed_tools: Vec<String>,
+    /// What a text run prints on stderr.
+    warnings: Vec<&'a str>,
 }
 
 /// Arguments for `mars agents`.
@@ -80,6 +101,11 @@ pub struct AgentsArgs {
     #[arg(long, global = true)]
     pub source: Option<String>,
 
+    /// Exclude a harness from the route (repeatable), as on `build launch-bundle`; cannot
+    /// expand configured targets. Reads `--json` of `list` and `show`.
+    #[arg(long = "exclude-harness", value_parser = super::build::parse_harness, action = clap::ArgAction::Append, global = true)]
+    pub excluded_harnesses: Vec<HarnessId>,
+
     #[command(subcommand)]
     pub command: Option<AgentsCommand>,
 }
@@ -93,6 +119,19 @@ pub enum AgentsCommand {
         /// Agent name.
         name: String,
     },
+    /// Write an agent's `models` line in the config file for this level.
+    Set {
+        /// Agent name.
+        name: String,
+        /// The agent's models, default first (comma-separated). `...` stands for the list the
+        /// layer below produces.
+        #[arg(long, required = true, value_delimiter = ',', value_name = "MODELS")]
+        models: Vec<String>,
+        /// Write to your user config (`config.toml`, which every project reads) instead of this
+        /// root's `mars.toml`.
+        #[arg(long)]
+        user_config: bool,
+    },
 }
 
 /// Run `mars agents`.
@@ -100,6 +139,11 @@ pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
+        Some(AgentsCommand::Set {
+            name,
+            models,
+            user_config,
+        }) => run_set(name, models, *user_config, ctx, json),
         None => run_list(args, ctx, json),
     }
 }
@@ -113,17 +157,18 @@ struct VisibleAgent {
 }
 
 /// Agents visible from the roots whose file parses; unreadable ones are skipped with a
-/// warning. `source` filters before reading, so filtering never reveals a shadowed fallback.
+/// warning on `warnings`. `source` filters before reading, so filtering never reveals a shadowed
+/// fallback.
 /// A config the bundle cannot read fails here: guessing "not fanout" would send fanout agents
 /// to the harness's own tool.
 fn visible_agents(
     roots: &ContentRoots,
-    ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
     source: Option<&str>,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<Vec<VisibleAgent>, MarsError> {
     let visible = roots.visible_items(ItemKind::Agent)?;
-    output::print_diagnostics(&visible.warnings, false);
-    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+    warnings.extend(visible.warnings);
     let fanout = config.settings.meridian_fanout_agents();
     let native = read_native_agent_manifest(roots.primary_mars_dir());
 
@@ -140,36 +185,40 @@ fn visible_agents(
         let content = match std::fs::read_to_string(&disk_path) {
             Ok(c) => c,
             Err(err) => {
-                output::warn(
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!("skipping {}: {err}", disk_path.display()),
-                );
+                ));
                 continue;
             }
         };
         let profile = match mars_schema::agent::read(&content).into_fields() {
             Ok(profile) => profile,
             Err(why) => {
-                output::warn(
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!("skipping {}: {why}", disk_path.display()),
-                );
+                ));
                 continue;
             }
         };
         let stem = path_stem(&disk_path);
         let name = profile.name.clone().unwrap_or_else(|| stem.clone());
+        let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
+        // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
+        // never through a harness's agent tool: neither names a native route even where
+        // `agent_emission = "always"` wrote its file.
+        let native_harnesses = if is_native_route(&name, Some(mode), fanout) {
+            native.get(&name).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let entry = AgentEntry {
-            native_harnesses: native.get(&name).cloned().unwrap_or_default(),
+            native_harnesses,
             fanout: fanout.iter().any(|f| f.eq_ignore_ascii_case(&name)),
             subagents: profile.subagents.clone(),
             description: profile.description.clone().unwrap_or_default(),
-            mode: profile
-                .mode
-                .as_ref()
-                .unwrap_or(&AgentMode::Subagent)
-                .as_str()
-                .to_string(),
+            mode: mode.as_str().to_string(),
             model_invocable: profile.model_invocable,
             scope: scope.as_str().to_string(),
             source_path: disk_path,
@@ -190,25 +239,57 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
     )?;
-    let mut entries: Vec<AgentEntry> = visible_agents(&roots, ctx, args.source.as_deref())?
-        .into_iter()
-        .map(|agent| agent.entry)
-        .filter(|e| args.mode.as_ref().is_none_or(|mode| e.mode == *mode))
-        .filter(|e| !args.model_invocable || e.model_invocable)
-        .collect();
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut warnings = Vec::new();
+    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+    let mut agents: Vec<VisibleAgent> =
+        visible_agents(&roots, &config, args.source.as_deref(), &mut warnings)?
+            .into_iter()
+            .filter(|agent| {
+                args.mode
+                    .as_ref()
+                    .is_none_or(|mode| agent.entry.mode == *mode)
+            })
+            .filter(|agent| !args.model_invocable || agent.entry.model_invocable)
+            .collect();
+    agents.sort_by(|a, b| a.entry.name.cmp(&b.entry.name));
 
+    // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
+    let cached = crate::models::resolve_models_refresh_control(false, true)?;
+    let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
+    let listed = agents
+        .iter()
+        .map(|agent| {
+            let list = views.list(&agent.entry.name, &agent.profile);
+            let default = views.selected(
+                &agent.entry.name,
+                &agent.profile,
+                &list,
+                &agent.entry.source_path,
+            )?;
+            Ok(ListedAgent {
+                entry: &agent.entry,
+                default,
+            })
+        })
+        .collect::<Result<Vec<_>, MarsError>>()?;
     if json {
-        output::print_json(&serde_json::json!({ "agents": entries }));
+        output::print_json(&serde_json::json!({
+            "agents": listed,
+            "warnings": shown_messages(&warnings),
+        }));
     } else {
-        let rows: Vec<_> = entries
+        output::print_diagnostics(&warnings, false);
+        let runs_on: Vec<String> = listed.iter().map(|agent| runs_on(&agent.default)).collect();
+        let rows: Vec<_> = listed
             .iter()
-            .map(|e| output::CatalogRow {
-                name: &e.name,
-                kind: &e.mode,
-                model_invocable: e.model_invocable,
-                scope: &e.scope,
-                description: &e.description,
+            .zip(&runs_on)
+            .map(|(agent, runs_on)| output::CatalogRow {
+                name: &agent.entry.name,
+                kind: &agent.entry.mode,
+                model_invocable: agent.entry.model_invocable,
+                scope: &agent.entry.scope,
+                runs_on: Some(runs_on),
+                description: &agent.entry.description,
             })
             .collect();
         output::print_catalog_table(&rows, "MODE", "no agents");
@@ -227,7 +308,9 @@ fn run_show(
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
     )?;
-    let found = visible_agents(&roots, ctx, None)?
+    let mut warnings = Vec::new();
+    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+    let found = visible_agents(&roots, &config, None, &mut warnings)?
         .into_iter()
         .find(|agent| {
             agent.stem.eq_ignore_ascii_case(name) || agent.entry.name.eq_ignore_ascii_case(name)
@@ -236,12 +319,60 @@ fn run_show(
         return Err(not_found(&roots, name));
     };
 
-    let harness = profile.harness.as_ref().map_or("", |h| h.as_str());
-    let model = profile.model.as_deref().unwrap_or("");
-    let approval = profile.approval.as_ref().map_or("", |a| a.as_str());
-    let sandbox = profile.sandbox.as_ref().map_or("", |s| s.as_str());
-    let network = profile.network.as_ref().map_or("", |n| n.as_str());
-    let effort = profile.effort.as_ref().map_or("", |e| e.as_str());
+    let mut views = AgentViews::new(
+        ctx,
+        &config,
+        &args.excluded_harnesses,
+        crate::models::ModelsRefreshControl::background(),
+        true,
+    )?;
+    let list = views.list(&entry.name, &profile);
+    let model = list
+        .default_entry()
+        .map_or("", |entry| entry.token.as_str());
+    let (selected, models) = views.show(&entry.name, &profile, &list, &entry.source_path)?;
+    // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
+    // route there is no launch to read, so each field falls back to the overlay, then the profile.
+    let overlay = config.agents.get(&entry.name);
+    let execution = selected.execution.as_ref();
+    let harness = overlay
+        .and_then(|overlay| overlay.harness.as_deref())
+        .map(str::trim)
+        .filter(|harness| !harness.is_empty())
+        .or(profile.harness.as_ref().map(|h| h.as_str()))
+        .unwrap_or("");
+    let approval = execution.map_or(
+        overlay
+            .and_then(|o| o.approval.as_deref())
+            .or(profile.approval.as_ref().map(|a| a.as_str())),
+        |e| e.approval.as_deref(),
+    );
+    let sandbox = execution.map_or(
+        overlay
+            .and_then(|o| o.sandbox.as_deref())
+            .or(profile.sandbox.as_ref().map(|s| s.as_str())),
+        |e| e.sandbox.as_deref(),
+    );
+    let network = execution.map_or(
+        overlay
+            .and_then(|o| o.network.as_ref())
+            .map(|n| n.as_str())
+            .or(profile.network.as_ref().map(|n| n.as_str())),
+        |e| e.network.mode.as_ref().map(|mode| mode.as_str()),
+    );
+    let effort = execution.map_or(
+        overlay
+            .and_then(|o| o.effort)
+            .map(|e| e.as_str())
+            .or(profile.effort.as_ref().map(|e| e.as_str())),
+        |e| e.effort.as_deref(),
+    );
+    let (approval, sandbox, network, effort) = (
+        approval.unwrap_or("").to_owned(),
+        sandbox.unwrap_or("").to_owned(),
+        network.unwrap_or("").to_owned(),
+        effort.unwrap_or("").to_owned(),
+    );
 
     if json {
         output::print_json(&AgentDetail {
@@ -249,17 +380,21 @@ fn run_show(
             user_invocable: profile.user_invocable,
             harness,
             model,
+            selected,
+            models,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
-            approval,
-            sandbox,
-            network,
-            effort,
+            approval: &approval,
+            sandbox: &sandbox,
+            network: &network,
+            effort: &effort,
             rules: &profile.tools.rules,
             tools: profile.tools.rendered(ToolAction::Allow),
             disallowed_tools: profile.tools.rendered(ToolAction::Deny),
+            warnings: shown_messages(&warnings),
         });
     } else {
+        output::print_diagnostics(&warnings, false);
         println!("name:        {}", entry.name);
         println!("description: {}", entry.description);
         println!("mode:        {}", entry.mode);
@@ -269,6 +404,8 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
+        print_selected(&selected);
+        print_rows(&models);
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");
@@ -281,6 +418,181 @@ fn run_show(
         print_str_list("tool-rules", &profile.tools.describe());
     }
     Ok(0)
+}
+
+fn print_selected(selected: &Selected) {
+    let mut line = format!(
+        "runs on:     {}",
+        selected
+            .model
+            .as_deref()
+            .unwrap_or("(the harness's default model)")
+    );
+    if let Some(id) = &selected.model_id {
+        line.push_str(&format!(" ({id})"));
+    }
+    match &selected.harness {
+        Some(harness) => line.push_str(&format!(" · {harness}")),
+        None => line.push_str(" · no harness"),
+    }
+    if let Some(effort) = &selected.effort {
+        line.push_str(&format!(" · {effort}"));
+    }
+    if let Some(DecidedBy {
+        layer,
+        path: Some(path),
+    }) = &selected.decided_by
+    {
+        line.push_str(&format!("   [{layer}: {}]", path.display()));
+    }
+    println!("{line}");
+    if let Some(from) = &selected.fell_back_from {
+        println!("             the default `{from}` did not route; this backup replaces it");
+    }
+    if let Some(error) = &selected.error {
+        println!("             {error}");
+    }
+}
+
+/// What `--json` carries in `warnings`: the lines a text run prints.
+fn shown_messages(warnings: &[Diagnostic]) -> Vec<&str> {
+    warnings
+        .iter()
+        .filter(|warning| warning.shown(false))
+        .map(|warning| warning.message.as_str())
+        .collect()
+}
+
+/// The model and harness an agent runs on, for `list`'s table.
+fn runs_on(selected: &Selected) -> String {
+    let model = selected.model.as_deref().unwrap_or("(harness default)");
+    match &selected.harness {
+        Some(harness) => format!("{model} · {harness}"),
+        None => format!("{model} · no harness"),
+    }
+}
+
+/// A long description's first sentence: a row shows that much, `--json` the rest.
+fn first_sentence(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = text
+        .match_indices(['.', '!', '?'])
+        .find(|(at, _)| text[at + 1..].starts_with(' ') || at + 1 == text.len())
+        .map_or(text.len(), |(at, _)| at + 1);
+    text[..end].to_string()
+}
+
+fn print_rows(rows: &[Row]) {
+    for row in rows {
+        let mut line = format!(
+            "  {:<12} {:<10} {:<9} {:<7}",
+            row.model,
+            row.role,
+            row.harness.as_deref().unwrap_or(""),
+            row.effort.as_deref().unwrap_or("")
+        );
+        let description = row.when.as_deref().or(row.description.as_deref());
+        let text = output::with_note(
+            &description.map(first_sentence).unwrap_or_default(),
+            row.note.as_deref(),
+        );
+        line.push_str(&format!(" {text}"));
+        if let Some(reason) = &row.reason {
+            line.push_str(&format!("  [{}]", reason.message));
+        }
+        println!("{}", line.trim_end());
+    }
+}
+
+/// The installed agents the names match (by name or file stem), each with its profile. The name
+/// is spelled as the agent names itself: the key its `[agents.<name>]` overlay is read under. A
+/// name no agent has fails.
+pub(super) fn installed_agents(
+    ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
+    names: &[String],
+) -> Result<Vec<(String, AgentProfile)>, MarsError> {
+    let roots = ContentRoots::new(&ctx.layout, None, None)?;
+    let mut warnings = Vec::new();
+    let visible = visible_agents(&roots, config, None, &mut warnings)?;
+    output::print_diagnostics(&warnings, false);
+    names
+        .iter()
+        .map(|name| {
+            let name = name.trim();
+            visible
+                .iter()
+                .find(|agent| {
+                    agent.stem.eq_ignore_ascii_case(name)
+                        || agent.entry.name.eq_ignore_ascii_case(name)
+                })
+                .map(|agent| (agent.entry.name.clone(), agent.profile.clone()))
+                .ok_or_else(|| not_found(&roots, name))
+        })
+        .collect()
+}
+
+fn run_set(
+    name: &str,
+    models: &[String],
+    user_config: bool,
+    ctx: &super::MarsContext,
+    json: bool,
+) -> Result<i32, MarsError> {
+    let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
+    let config = file.composed();
+    let [(agent, _)] = installed_agents(ctx, &config, &[name.to_string()])?
+        .try_into()
+        .expect("one name");
+    refuse_unknown_models(ctx, &config, models)?;
+    let overlay = file.agents().entry(agent.clone()).or_default();
+    super::agent_models::set_models(overlay, models);
+    // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
+    let inert_model = overlay
+        .models
+        .as_ref()
+        .is_some_and(|items| !items.contains(&mars_schema::model_policy::ModelsItem::Rest))
+        .then(|| overlay.model.take())
+        .flatten();
+    file.save(&ctx.layout)?;
+    if json {
+        output::print_json(&serde_json::json!({
+            "status": "ok",
+            "agent": agent,
+            "models": models,
+            "removed_model": inert_model,
+        }));
+    } else {
+        println!("Set the models of `{agent}` to {}", models.join(", "));
+        if let Some(model) = inert_model {
+            println!(
+                "Removed `model = \"{model}\"` from [agents.{agent}]: the new list replaces the list below, so `model` no longer applied"
+            );
+        }
+    }
+    Ok(0)
+}
+
+/// The first name in `models` that is neither an alias nor a model the cached catalog lists.
+/// A catalog that lists nothing cannot say, so it refuses nothing.
+fn refuse_unknown_models(
+    ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
+    models: &[String],
+) -> Result<(), MarsError> {
+    let aliases = super::models_common::load_merged_aliases(&ctx.layout, Some(&config.models))?;
+    let providers = (config.settings.catalog_providers.clone())
+        .unwrap_or_else(crate::models::default_catalog_providers);
+    let cache = crate::models::read_cache(ctx.layout.store(), &providers).unwrap_or_default();
+    match models.iter().map(|token| token.trim()).find(|token| {
+        *token != mars_schema::model_policy::MODELS_SPLICE
+            && crate::models::names_no_model(token, &aliases, &cache)
+    }) {
+        Some(token) => Err(MarsError::Config(crate::error::ConfigError::Invalid {
+            message: crate::models::no_such_model(token),
+        })),
+        None => Ok(()),
+    }
 }
 
 fn print_str_list(label: &str, items: &[String]) {

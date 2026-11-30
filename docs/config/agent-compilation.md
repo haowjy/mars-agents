@@ -29,7 +29,10 @@ can be launched by Meridian against any harness. In standalone/default
 `EmitAll`, they are also lowered to every configured target harness. Under
 Meridian-managed suppression they remain canonical-only unless
 `[settings.meridian.agent_copy]` creates a qualifying native copy through the
-agent's `model:` alias or, with `include_fanout = true`, its `model-policies`.
+agent's list of models: it qualifies when the first model of the list that routes, the one
+`meridian spawn` would run, runs on that harness, and the copy has that model. A `mode: primary`
+agent and an agent in `[settings.meridian.fanout]` never qualify: neither is launched through a
+harness's own agent tool.
 
 ### Models Mars does not know
 
@@ -38,7 +41,7 @@ Each native file gets the model its `model:` routes to for that harness (`claude
 harness cannot run it. A `model:` that names no alias and no catalog model (`sonnet` where no alias
 `sonnet` exists, a typo, a model newer than the catalog) is written as is to every file that has a
 `model` field, and the sync warns once per agent that Mars could not check it; the harness decides.
-Under a fallback list (`model-policies`), a candidate that routes wins. When none routes and any
+Under a list of models (`models`, or `model` with `model-policies`), the first entry that routes wins. When none routes and any
 candidate is a model Mars knows, the file gets no model; the unknown token is written only when
 every candidate is unknown (then the first one). `mars models alias sonnet <model-id>` defines the alias and translates it.
 `mars build launch-bundle` still refuses a model it cannot route.
@@ -71,16 +74,22 @@ agent_emission = "never"  # optional
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = false
 ```
 
 Each harness in `harnesses` must also have an effective managed target (from
 `settings.targets`). Mars
 then emits only agents that qualify for that harness: profiles with a
-matching `harness:`, profiles whose `model:` alias resolves to that harness,
-and, when `include_fanout = true`, matching `model-policies`. This is the
-intentional path for Claude-native `Agent()` copies while Meridian still owns
-normal delegation through `.mars/agents/`.
+matching `harness:`, and profiles whose list of models routes there: the first entry that
+routes anywhere, with the agent's `harness` preference first and the project's targets as the
+scope, runs on that harness, and the copy names that model. A config's `models` therefore
+decides whether a copy exists. A `mode: primary` agent and an agent named in
+`[settings.meridian.fanout]` get no copy whatever their models. This is the
+intentional path for Claude-native `Agent()` copies of leaf agents while Meridian still owns
+normal delegation through `.mars/agents/`; a lead is started as its own session, and a fan-out
+agent through `meridian spawn`. The next sync removes copies that no longer qualify.
+
+`include_fanout` is deprecated and read as nothing: a sync that finds it warns
+(`agent-copy-include-fanout-deprecated`). Delete it; it goes in the next minor release.
 
 When a native artifact is not emitted because emission is disabled or
 selective copy does not qualify it, Mars reconciles all harness shapes in
@@ -163,6 +172,7 @@ YAML frontmatter + markdown body. Claude Code reads this directly.
 | `mode` | dropped | dropped |
 | `model-invocable`, `user-invocable` | dropped when `false` | dropped |
 | `model-policies` | dropped | meridian-only |
+| `models` (more than one entry) | dropped | meridian-only |
 | `harness-overrides` | the harness's own block, as extra keys | the harness's own block, as extra keys |
 | `harness` | dropped | dropped |
 

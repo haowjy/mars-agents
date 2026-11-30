@@ -8,7 +8,6 @@ This page describes each field. The format's contract (what schema 1 promises, t
 ---
 name: coder
 description: Implementation agent for code changes
-model: opus
 harness: claude
 mode: subagent
 approval: auto

@@ -387,7 +387,7 @@ include_fanout = false
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider. |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. Routing skips a harness Meridian does not launch (`agy`: only `--harness agy` reaches it) and says so in the route trace; the setting still loads |
-| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile sets one. |
+| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile or an `[agents.<name>]` layer sets one. It is the agent's default entry, so native copies and `meridian spawn` agree on it. |
 | `default-network` | string | unset | Project-wide network mode (`allow`, `deny`, `allowlist`) when no higher policy layer sets one. |
 | `network-allow` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Allowed host permission set. Plain lists add across user/project/local/profile/overlay/CLI; `{ replace = [...] }` clears lower entries. |
 | `network-deny` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Denied host permission set, with the same merge rule. Denies win at enforcement. |
@@ -632,7 +632,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent: the short form of `models = ["<model>", "..."]`. Setting both `model` and `models` in one table fails the load |
+| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Setting both `model` and `models` in one table fails the load |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
@@ -685,8 +685,12 @@ models = [
 - The string `"..."` stands for the list from the layer below (the project's, else the user's,
   else the package's), minus any model the same line names. A line with `"..."` keeps following
   the package as its list changes; a line without it replaces the list.
-- `model = "x"` is the short form of `models = ["x", "..."]`. With no `models` in any layer it
-  behaves as it always has: `x` replaces the profile's `model`.
+- `model = "x"` replaces the list's first entry (the default) with `x`, removes `x` from later in
+  the list, and keeps the rest; the old default does not stay as a backup. It applies before the
+  same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
+  front.
+- A model an entry names in two layers takes the lower layer's `when` and settings wherever the
+  higher layer sets none, whether or not the higher line has `"..."`.
 - Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
   the layers below produced. Setting both `model` and `models` in one file's table is a load
   error, and `"..."` in a profile is an error: there is no layer below it.
@@ -917,8 +921,9 @@ For local overlay semantics:
   project/local blocks with the permission-set add/replace rule. The `tools` rule entries merge
   by key too, so a project rule still applies when the matching local block does not name its key.
 - `models` composes as in [`[agents.<name>]`](#models-in-an-overlay): the local line's `"..."`
-  stands for the project's list. `model-policies` is one field: a local list replaces the
-  project's.
+  stands for the project's list. `model-policies` rules merge by what they match: a local rule
+  for a model replaces the project's field by field, and the project's other rules stay after the
+  local ones.
 - Other arrays replace by value when authored locally.
 
 ### Keys Mars does not read

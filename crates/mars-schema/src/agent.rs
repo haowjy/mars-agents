@@ -892,7 +892,7 @@ pub(crate) fn read_fields(
 }
 
 /// What the profile's two spellings of its model list may not do together, and what a list may
-/// not repeat. Mars still reads such a profile: `models` wins and the concrete rules stay settings.
+/// not repeat. `mars sync` fails the package that has such a profile.
 fn check_model_list(profile: &AgentProfile, diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>) {
     use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, key_path};
     for (index, rule) in profile.model_policies.iter().enumerate() {

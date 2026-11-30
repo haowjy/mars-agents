@@ -70,12 +70,57 @@ pub(crate) fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf, MarsE
 /// The rename is atomic on POSIX. Temp files are in the same directory
 /// as the destination to guarantee same-filesystem atomic rename.
 pub fn atomic_write(dest: &Path, content: &[u8]) -> Result<(), MarsError> {
+    write_through_temp(dest, content, tempfile::Builder::new())
+}
+
+/// How long a temp file of [`atomic_write_sweeping`] may sit before the next write treats it as
+/// left by a killed one: far beyond any live write, so a concurrent writer's file is never taken.
+const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn temp_affixes(dest: &Path) -> (String, &'static str) {
+    let name = dest
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    (format!(".{name}."), ".mars-tmp")
+}
+
+/// [`atomic_write`] for a file a person edits (the config files): its temp file is named after
+/// `dest`, and the temp files of killed writes to `dest` are removed first.
+pub fn atomic_write_sweeping(dest: &Path, content: &[u8]) -> Result<(), MarsError> {
+    let (prefix, suffix) = temp_affixes(dest);
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let stale = entry
+                .metadata()
+                .ok()
+                .filter(|metadata| metadata.is_file())
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age >= STALE_TEMP_AGE);
+            if name.starts_with(&prefix) && name.ends_with(suffix) && stale {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(&prefix).suffix(suffix);
+    write_through_temp(dest, content, builder)
+}
+
+fn write_through_temp(
+    dest: &Path,
+    content: &[u8],
+    builder: tempfile::Builder<'_, '_>,
+) -> Result<(), MarsError> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
 
     let parent = dest.parent().unwrap_or(Path::new("."));
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut tmp = builder.tempfile_in(parent)?;
     tmp.write_all(content)?;
     tmp.as_file().sync_all()?;
     #[cfg(unix)]

@@ -908,9 +908,7 @@ pub fn resolve_policy_in(
                         ""
                     }
                 ) + &if primary_names_no_model {
-                    format!(
-                        "; no alias or model named `{primary_model_token}` exists. Define one with `mars models alias {primary_model_token} <model-id>`"
-                    )
+                    format!("; {}", models::no_such_model(&primary_model_token))
                 } else {
                     String::new()
                 } + &reasons,

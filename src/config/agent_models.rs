@@ -28,18 +28,25 @@ impl Placement {
     }
 }
 
+/// Whether `placement` changes the agent's list, given the role the model already has in it as
+/// the layers up to this file leave it (`None`: it is not in the list). A model already in the
+/// list keeps its role unless `--first` or `--backup` asks for another.
+pub fn needs_placement(placement: Placement, current: Option<Placement>) -> bool {
+    !current.is_some_and(|current| placement == Placement::OnRequest || current == placement)
+}
+
 /// Puts `model` in the overlay's list. An overlay with no `models` line gets
 /// `["...", model]` (`[model, "..."]` for the default), so the agent keeps the package's list; a
 /// line the user owns (no `...`) is edited in place. `model` is left as it is: it applies before
-/// `models`. A model already in the line moves, and keeps its `when` and settings. One that is
-/// already the overlay's default stays the default.
-pub fn place_model(overlay: &mut AgentOverlay, model: &str, placement: Placement) {
-    let first = overlay.models.iter().flatten().next();
-    if overlay.model.as_deref() == Some(model)
-        || matches!(first, Some(ModelsItem::Entry(entry)) if entry.model == model)
-    {
-        return;
-    }
+/// `models`. A model already in the line moves, and keeps its `when` and settings.
+///
+/// `current` is the role the model already has, as in [`needs_placement`].
+pub fn place_model(
+    overlay: &mut AgentOverlay,
+    model: &str,
+    placement: Placement,
+    current: Option<Placement>,
+) {
     let mut items = overlay.models.take().unwrap_or(vec![ModelsItem::Rest]);
     let mut entry = match items
         .iter()
@@ -54,7 +61,13 @@ pub fn place_model(overlay: &mut AgentOverlay, model: &str, placement: Placement
             ..ModelEntry::default()
         },
     };
-    entry.no_fallback = (placement == Placement::OnRequest).then_some(true);
+    // A bare entry keeps the `no-fallback` the layer below set, so a backup that the list holds
+    // as on-request says so.
+    entry.no_fallback = match placement {
+        Placement::OnRequest => Some(true),
+        Placement::Backup if current == Some(Placement::OnRequest) => Some(false),
+        Placement::Backup | Placement::First => None,
+    };
     match placement {
         Placement::First => items.insert(0, ModelsItem::Entry(entry)),
         Placement::OnRequest | Placement::Backup => items.push(ModelsItem::Entry(entry)),
@@ -84,6 +97,17 @@ pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Result<(), M
         .collect::<Result<_, _>>()?;
     if items.is_empty() {
         return Err(invalid("`--models` needs at least one model"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for item in &items {
+        if let ModelsItem::Entry(entry) = item
+            && !seen.insert(entry.model.as_str())
+        {
+            return Err(invalid(&format!(
+                "`--models` lists `{}` twice",
+                entry.model
+            )));
+        }
     }
     if items
         .iter()
@@ -126,16 +150,16 @@ mod tests {
     #[test]
     fn on_request_goes_after_the_package_list() {
         let mut overlay = AgentOverlay::default();
-        place_model(&mut overlay, "qwen", Placement::OnRequest);
+        place_model(&mut overlay, "qwen", Placement::OnRequest, None);
         assert_eq!(names(&overlay), ["...", "qwen!"]);
     }
 
     #[test]
     fn backup_and_first_around_the_package_list() {
         let mut overlay = AgentOverlay::default();
-        place_model(&mut overlay, "qwen", Placement::Backup);
+        place_model(&mut overlay, "qwen", Placement::Backup, None);
         assert_eq!(names(&overlay), ["...", "qwen"]);
-        place_model(&mut overlay, "glm", Placement::First);
+        place_model(&mut overlay, "glm", Placement::First, None);
         assert_eq!(names(&overlay), ["glm", "...", "qwen"]);
     }
 
@@ -143,34 +167,43 @@ mod tests {
     fn a_line_the_user_owns_is_edited_in_place() {
         let mut overlay = AgentOverlay::default();
         set_models(&mut overlay, &["a".into(), "b".into()]).unwrap();
-        place_model(&mut overlay, "qwen", Placement::OnRequest);
+        place_model(&mut overlay, "qwen", Placement::OnRequest, None);
         assert_eq!(names(&overlay), ["a", "b", "qwen!"]);
-        place_model(&mut overlay, "qwen", Placement::First);
+        place_model(
+            &mut overlay,
+            "qwen",
+            Placement::First,
+            Some(Placement::OnRequest),
+        );
         assert_eq!(names(&overlay), ["qwen", "a", "b"]);
-        place_model(&mut overlay, "a", Placement::Backup);
+        place_model(&mut overlay, "a", Placement::Backup, Some(Placement::First));
         assert_eq!(names(&overlay), ["qwen", "b", "a"]);
     }
 
     #[test]
-    fn a_model_line_stays_beside_the_edited_list() {
-        let mut overlay = AgentOverlay {
-            model: Some("fast".into()),
-            ..AgentOverlay::default()
-        };
-        place_model(&mut overlay, "qwen", Placement::OnRequest);
-        assert_eq!(overlay.model.as_deref(), Some("fast"));
-        assert_eq!(names(&overlay), ["...", "qwen!"]);
-        // The overlay's default is not demoted.
-        place_model(&mut overlay, "fast", Placement::OnRequest);
-        assert_eq!(names(&overlay), ["...", "qwen!"]);
-    }
-
-    #[test]
-    fn a_default_entry_is_not_demoted() {
+    fn a_model_the_list_has_keeps_its_role_unless_asked() {
         let mut overlay = AgentOverlay::default();
-        set_models(&mut overlay, &["x".into()]).unwrap();
-        place_model(&mut overlay, "x", Placement::OnRequest);
-        assert_eq!(names(&overlay), ["x"]);
+        assert!(!needs_placement(
+            Placement::OnRequest,
+            Some(Placement::First)
+        ));
+        assert!(!needs_placement(
+            Placement::OnRequest,
+            Some(Placement::Backup)
+        ));
+        assert!(!needs_placement(Placement::Backup, Some(Placement::Backup)));
+        assert!(needs_placement(Placement::Backup, Some(Placement::First)));
+        // `--backup` on an on-request entry of a layer below turns the flag off.
+        place_model(
+            &mut overlay,
+            "x",
+            Placement::Backup,
+            Some(Placement::OnRequest),
+        );
+        let Some(ModelsItem::Entry(entry)) = overlay.models.as_ref().and_then(|m| m.get(1)) else {
+            panic!("an entry")
+        };
+        assert_eq!(entry.no_fallback, Some(false));
     }
 
     #[test]
@@ -186,12 +219,16 @@ mod tests {
             ]),
             ..AgentOverlay::default()
         };
-        place_model(&mut overlay, "qwen", Placement::OnRequest);
-        let Some(ModelsItem::Entry(entry)) = overlay.models.as_ref().and_then(|m| m.get(1)) else {
+        place_model(
+            &mut overlay,
+            "qwen",
+            Placement::First,
+            Some(Placement::Backup),
+        );
+        let Some(ModelsItem::Entry(entry)) = overlay.models.as_ref().and_then(|m| m.first()) else {
             panic!("an entry")
         };
         assert_eq!(entry.when.as_deref(), Some("cheap bulk reads"));
-        assert_eq!(entry.no_fallback, Some(true));
     }
 
     #[test]

@@ -68,7 +68,71 @@ impl OverlayFile {
         }
     }
 
-    pub fn save(&self, layout: &Layout) -> Result<(), MarsError> {
+    /// The file this edits.
+    pub fn path(&self, layout: &Layout) -> PathBuf {
+        match self {
+            Self::Manifest(_) => layout.manifest(),
+            Self::UserConfig { path, .. } => path.clone(),
+        }
+    }
+
+    /// What the layers up to and including this file say about `agent`: its composed overlay and
+    /// the `default_model` in force there. Whatever lies above this file is left out, since the
+    /// edit is judged by the list it leaves for the layers above to build on.
+    pub fn agent_through_here(
+        &self,
+        agent: &str,
+    ) -> Result<(Option<AgentOverlay>, Option<String>), MarsError> {
+        match self {
+            Self::UserConfig { local, .. } => Ok((
+                local.agents.get(agent).cloned(),
+                local.settings.default_model.clone(),
+            )),
+            Self::Manifest(config) => {
+                let user = super::load_user_config()?;
+                let agents = super::overlay_agent_overlays(&user.local.agents, &config.agents);
+                let default_model = config.settings.default_model.clone().or(user
+                    .local
+                    .settings
+                    .default_model
+                    .clone());
+                Ok((agents.get(agent).cloned(), default_model))
+            }
+        }
+    }
+
+    /// States in `[settings] min_mars_version` the Mars the file now needs, when the keys it
+    /// uses ask for a newer one than it states, so the next sync does not warn about it.
+    fn state_floor(&mut self) -> Result<(), MarsError> {
+        let (table, stated) = match self {
+            Self::Manifest(config) => (
+                toml::Table::try_from(config.as_ref()),
+                &mut config.settings.min_mars_version,
+            ),
+            Self::UserConfig { local, .. } => (
+                toml::Table::try_from(local.as_ref()),
+                &mut local.settings.min_mars_version,
+            ),
+        };
+        let table = table.map_err(|e| {
+            MarsError::Config(ConfigError::Invalid {
+                message: format!("failed to serialize config: {e}"),
+            })
+        })?;
+        let used = mars_schema::keys::used(&table, mars_schema::keys::Document::Consumer);
+        let Some(floor) = mars_schema::keys::floor(used)
+            .filter(|floor| floor.since > mars_schema::keys::MIN_MARS_VERSION_SINCE)
+        else {
+            return Ok(());
+        };
+        if !mars_schema::package::requirement_has_floor(stated.as_deref(), &floor.since.version()) {
+            *stated = Some(floor.since.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn save(&mut self, layout: &Layout) -> Result<(), MarsError> {
+        self.state_floor()?;
         match self {
             Self::Manifest(config) => super::save(layout, config.as_ref()),
             Self::UserConfig { path, local } => {

@@ -87,6 +87,13 @@ pub fn names_no_model(
         && !cache.models.iter().any(|model| model.id == raw)
 }
 
+/// What to say of a name that is neither an alias nor a model the catalog lists.
+pub fn no_such_model(token: &str) -> String {
+    format!(
+        "no alias or model named `{token}` exists. Define one with `mars models alias {token} <model-id>`"
+    )
+}
+
 pub fn catalog_model_slugs(cache: &ModelsCache) -> Vec<String> {
     cache
         .models

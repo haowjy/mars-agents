@@ -491,12 +491,13 @@ fn print_rows(rows: &[Row]) {
     }
 }
 
-/// The installed agents the names match (by name or file stem), spelled as the agent names
-/// itself: the key its `[agents.<name>]` overlay is read under. A name no agent has fails.
-pub(super) fn installed_agent_names(
+/// The installed agents the names match (by name or file stem), each with its profile. The name
+/// is spelled as the agent names itself: the key its `[agents.<name>]` overlay is read under. A
+/// name no agent has fails.
+pub(super) fn installed_agents(
     ctx: &super::MarsContext,
     names: &[String],
-) -> Result<Vec<String>, MarsError> {
+) -> Result<Vec<(String, AgentProfile)>, MarsError> {
     let roots = ContentRoots::new(&ctx.layout, None, None)?;
     let visible = visible_agents(&roots, ctx, None)?;
     names
@@ -509,7 +510,7 @@ pub(super) fn installed_agent_names(
                     agent.stem.eq_ignore_ascii_case(name)
                         || agent.entry.name.eq_ignore_ascii_case(name)
                 })
-                .map(|agent| agent.entry.name.clone())
+                .map(|agent| (agent.entry.name.clone(), agent.profile.clone()))
                 .ok_or_else(|| not_found(&roots, name))
         })
         .collect()
@@ -522,25 +523,58 @@ fn run_set(
     ctx: &super::MarsContext,
     json: bool,
 ) -> Result<i32, MarsError> {
-    let [agent] = installed_agent_names(ctx, &[name.to_string()])?
+    let [(agent, _)] = installed_agents(ctx, &[name.to_string()])?
         .try_into()
         .expect("one name");
+    refuse_unknown_models(ctx, models)?;
     let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
-    crate::config::agent_models::set_models(
-        file.agents().entry(agent.clone()).or_default(),
-        models,
-    )?;
+    let overlay = file.agents().entry(agent.clone()).or_default();
+    crate::config::agent_models::set_models(overlay, models)?;
+    // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
+    let inert_model = overlay
+        .models
+        .as_ref()
+        .is_some_and(|items| !items.contains(&mars_schema::model_policy::ModelsItem::Rest))
+        .then(|| overlay.model.take())
+        .flatten();
     file.save(&ctx.layout)?;
     if json {
         output::print_json(&serde_json::json!({
             "status": "ok",
             "agent": agent,
             "models": models,
+            "removed_model": inert_model,
         }));
     } else {
         println!("Set the models of `{agent}` to {}", models.join(", "));
+        if let Some(model) = inert_model {
+            println!(
+                "Removed `model = \"{model}\"` from [agents.{agent}]: the new list replaces the list below, so `model` no longer applied"
+            );
+        }
     }
     Ok(0)
+}
+
+/// The first name in `models` that is neither an alias nor a model the cached catalog lists.
+/// A catalog that lists nothing cannot say, so it refuses nothing.
+fn refuse_unknown_models(ctx: &super::MarsContext, models: &[String]) -> Result<(), MarsError> {
+    let project = super::models_common::load_project_config_layers_optional(&ctx.layout)?;
+    let aliases = super::models_common::load_merged_aliases(&ctx.layout, project.as_ref())?;
+    let cache = crate::models::read_cache(
+        ctx.layout.store(),
+        &super::models_common::catalog_providers(project.as_ref()),
+    )
+    .unwrap_or_default();
+    match models.iter().map(|token| token.trim()).find(|token| {
+        *token != mars_schema::model_policy::MODELS_SPLICE
+            && crate::models::names_no_model(token, &aliases, &cache)
+    }) {
+        Some(token) => Err(MarsError::Config(crate::error::ConfigError::Invalid {
+            message: crate::models::no_such_model(token),
+        })),
+        None => Ok(()),
+    }
 }
 
 fn print_str_list(label: &str, items: &[String]) {

@@ -201,6 +201,7 @@ fn compile_inner(
         ),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    let agent_lists = agent_lists(&mars_agent_scan, &effective.agents, &native_model_router);
     warn_aliases_outside_catalog_providers(
         effective_settings,
         &applied
@@ -210,12 +211,12 @@ fn compile_inner(
             .loaded
             .effective
             .list_sources,
-        &mars_agent_scan,
-        &native_model_router,
+        &agent_lists,
         &model_aliases,
         &models_cache,
         diag,
     );
+    warn_unknown_model_names(&agent_lists, &model_aliases, &models_cache, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
     if mars_agent_scan.has_agents()
@@ -456,29 +457,36 @@ fn agent_outcomes_for_target(
     }
 }
 
-/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
-fn warn_aliases_outside_catalog_providers(
-    settings: &crate::config::Settings,
-    list_sources: &crate::config::ListSources,
-    scan: &native_agents::MarsAgentScan,
+/// Each agent's list of models, as native emission builds it: the scan holds the profiles, and
+/// the configured `[agents.<name>]` overlays are applied here.
+fn agent_lists<'a>(
+    scan: &'a native_agents::MarsAgentScan,
+    overlays: &indexmap::IndexMap<String, crate::config::AgentOverlay>,
     router: &native_agents::NativeModelRoutingRuntime<'_>,
-    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
-    cache: &crate::models::ModelsCache,
-    diag: &mut DiagnosticCollector,
-) {
-    let limits = crate::build::policy::Limits::new(settings, list_sources);
-    let lists: Vec<_> = scan
-        .agents()
+) -> Vec<(&'a str, crate::build::policy::ModelList)> {
+    scan.agents()
         .iter()
         .map(|agent| {
             let list = router.model_list(native_agents::AgentRef {
                 name: &agent.agent_name,
                 profile: &agent.profile,
-                overlay: agent.overlay.as_ref(),
+                overlay: overlays.get(&agent.agent_name),
             });
             (agent.agent_name.as_str(), list)
         })
-        .collect();
+        .collect()
+}
+
+/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
+fn warn_aliases_outside_catalog_providers(
+    settings: &crate::config::Settings,
+    list_sources: &crate::config::ListSources,
+    lists: &[(&str, crate::build::policy::ModelList)],
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    diag: &mut DiagnosticCollector,
+) {
+    let limits = crate::build::policy::Limits::new(settings, list_sources);
     for (alias, outside, agent) in limits.aliases_outside(
         lists.iter().map(|(name, list)| (*name, list)),
         aliases,
@@ -495,6 +503,33 @@ fn warn_aliases_outside_catalog_providers(
                 }
             ),
         );
+    }
+}
+
+/// Warns once per name that an agent's list holds and that is neither an alias nor a model the
+/// catalog lists: a typo that the walk would otherwise pass over without a word.
+fn warn_unknown_model_names(
+    lists: &[(&str, crate::build::policy::ModelList)],
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    diag: &mut DiagnosticCollector,
+) {
+    let mut warned = std::collections::HashSet::new();
+    for (agent, list) in lists {
+        for entry in list.entries() {
+            if crate::models::names_no_model(&entry.token, aliases, cache)
+                && warned.insert((*agent, entry.token.as_str()))
+            {
+                diag.warn(
+                    "unknown-model",
+                    format!(
+                        "agent `{agent}` lists `{}`: {}",
+                        entry.token,
+                        crate::models::no_such_model(&entry.token)
+                    ),
+                );
+            }
+        }
     }
 }
 

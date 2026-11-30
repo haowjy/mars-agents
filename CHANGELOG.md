@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-11-30
+
+### Fixed
+- `mars agents show NAME` for an agent that isn't found now reports the warnings that explain it, such as an agent file skipped for bad frontmatter: a top-level `warnings` array beside `error` under `--json`, and warning lines before the error in text output.
+- `Meridian does not launch agy; skipping it` no longer prints as a warning on every launch when `harness_order` names `agy` on purpose; it stays in the route trace's `diagnostics`.
+
 ## [0.42.0] - 2026-11-30
 
 ### Upgrade notes

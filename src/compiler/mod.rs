@@ -487,7 +487,7 @@ fn warn_aliases_outside_catalog_providers(
         diag.warn(
             "alias-outside-catalog-providers",
             format!(
-                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you and runs only when asked for",
+                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you; it runs when asked for, or when nothing else can",
                 outside.outside.as_deref().unwrap_or_default(),
                 match &outside.file {
                     Some(file) => format!("catalog_providers ({file})"),

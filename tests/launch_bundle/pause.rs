@@ -26,7 +26,7 @@ impl Project {
         let temp = TempDir::new().unwrap();
         let bin_dir = install_fake_harnesses(&temp, &["claude", "codex", "pi"]);
         let config = format!(
-            "[settings]\n{settings}\n\n[models.codexish]\nmodel = \"gpt-5\"\nprovider = \"openai\"\nharness = \"codex\"\n\n[models.autoopenai]\nprovider = \"openai\"\nmatch = [\"gpt-5\"]\n\n[models.kimiy]\nprovider = \"kimi\"\nmatch = [\"kimi\"]\n\n[models.nowhere]\nmatch = [\"zzz\"]\n"
+            "[settings]\n{settings}\n\n[models.codexish]\nmodel = \"gpt-5\"\nprovider = \"openai\"\nharness = \"codex\"\n\n[models.agyish]\nmodel = \"gpt-5\"\nprovider = \"openai\"\nharness = \"agy\"\n\n[models.autoopenai]\nprovider = \"openai\"\nmatch = [\"gpt-5\"]\n\n[models.kimiy]\nprovider = \"kimi\"\nmatch = [\"kimi\"]\n\n[models.nowhere]\nmatch = [\"zzz\"]\n"
         );
         let home = temp.path().join("mars-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -213,6 +213,30 @@ fn agents_show_keeps_why_an_entry_was_passed_over_even_when_pass_two_ran_it() {
     let row = &show["models"][0];
     assert_eq!(row["runs"], true);
     assert_eq!(row["reason"]["code"], "passed_over");
+}
+
+/// An entry on a harness Meridian never launches gets a row like any other, so the entries after
+/// it keep their place in the report.
+#[test]
+fn an_entry_pinned_to_agy_keeps_the_report_and_views_whole_under_harness_order() {
+    let agent = "---\nname: reviewer\nmodels: [agyish, claude-opus-4-6]\n---\nReview changes.";
+    let project = Project::new("harness_order = [\"claude\", \"pi\"]", agent, "", "");
+    let bundle = project.mars(&["build", "launch-bundle", "--agent", "reviewer"]);
+    assert_eq!(bundle["routing"]["model_token"], "claude-opus-4-6");
+    let attempts = bundle["routing"]["route_trace"]["model_attempts"]
+        .as_array()
+        .unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0]["model_token"], "agyish");
+    assert_eq!(attempts[1]["model_token"], "claude-opus-4-6");
+
+    let show = project.mars(&["agents", "show", "reviewer", "--json"]);
+    assert_eq!(show["models"][0]["runs"], false);
+    assert_eq!(show["models"][0]["reason"]["code"], "not_launched");
+    assert_eq!(show["selected"]["model"], "claude-opus-4-6");
+
+    let list = project.mars(&["agents", "list", "--json"]);
+    assert_eq!(list["agents"][0]["default"]["model"], "claude-opus-4-6");
 }
 
 #[test]

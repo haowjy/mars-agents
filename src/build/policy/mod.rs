@@ -264,9 +264,8 @@ pub struct RouteEnv {
     catalog_slugs: Vec<String>,
     session: CapabilitySession,
     native_auth: crate::harness::host::NativeAuthCache,
-    /// Routing for a native copy at sync, which has no evidence of any harness: the first entry
-    /// that reaches a harness wins whatever its evidence, and an alias that names no model of the
-    /// catalog is no model (a copy names a model ID, never a guess).
+    /// Routing for a native copy at sync: an alias that names no model of the catalog is no model
+    /// (a copy names a model ID, never a guess).
     sync: bool,
     /// What loading the catalog has to say, repeated in every route's warnings.
     warnings: Vec<String>,
@@ -322,7 +321,7 @@ impl RouteEnv {
     }
 
     /// What sync routes against: it cannot see which harnesses the machine has, so every one
-    /// counts as installed, no authentication is probed and no route outranks another.
+    /// counts as installed and no authentication is probed (a native harness is `Assumed`).
     pub(crate) fn for_sync(
         settings: &crate::config::Settings,
         cache: models::ModelsCache,
@@ -447,7 +446,30 @@ impl<'a> Routes<'a, '_> {
         })
     }
 
+    /// Every entry the walk evaluates has a row in the report at its position, whichever branch
+    /// of `evaluate_entry` returned: a missing row would shift every later one.
     fn evaluate<'m>(
+        &mut self,
+        position: usize,
+        named: walk::Candidate<'_>,
+        pass: Pass,
+    ) -> Result<Evaluation<Attempt<'m>>, MarsError>
+    where
+        'a: 'm,
+    {
+        let evaluation = self.evaluate_entry(position, named, pass);
+        if self.report.model_attempts.len() <= position {
+            self.report.push_unassessed(
+                position,
+                named.token().unwrap_or_default(),
+                "",
+                model::candidate_source(named).label(),
+            );
+        }
+        evaluation
+    }
+
+    fn evaluate_entry<'m>(
         &mut self,
         position: usize,
         named: walk::Candidate<'_>,
@@ -480,10 +502,7 @@ impl<'a> Routes<'a, '_> {
             && let Some(alias) =
                 model::pattern_miss(named, input.literal_model, input.runtime_aliases, cache)
         {
-            let found = models::resolve_provider_for_alias(
-                alias,
-                &every_provider(&self.every_provider, launch.cache).0,
-            );
+            let found = models::resolve_provider_for_alias(alias, cache);
             let outside = limits.pattern_unmatched(found);
             return Ok(pass_over(&mut self.report, position, named, "", outside));
         }
@@ -597,8 +616,7 @@ impl<'a> Routes<'a, '_> {
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
                 });
-                let verified =
-                    self.sync || eligible || resolution.route_trace.selected_by_preference;
+                let verified = eligible || resolution.route_trace.selected_by_preference;
                 let elsewhere = preference
                     .filter(|preferred| preferred.harness != resolution.harness.value)
                     .and_then(|preferred| {
@@ -974,12 +992,12 @@ pub(crate) struct SpawnRoute {
 }
 
 /// The harness and model of a launch of the agent with no `-m`: the launch's own walk, so a copy
-/// written at sync names what a spawn runs. `None` when nothing routes.
+/// written at sync names what a spawn runs. `None` when nothing routes; an error is a launch that would fail.
 pub(crate) fn spawn_route(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
-) -> Option<SpawnRoute> {
+) -> Result<Option<SpawnRoute>, MarsError> {
     with_routes(env, effective_config, &input, |list, launch, routes| {
         let walked = walk::walk(
             list,
@@ -999,8 +1017,6 @@ pub(crate) fn spawn_route(
             })
         }))
     })
-    .ok()
-    .flatten()
 }
 
 /// How each entry of an agent's list would route, in list order: the harness and effort it runs

@@ -162,6 +162,8 @@ pub(crate) struct NativeModelRoutingRuntime<'a> {
     config: EffectiveProjectConfig,
     installed_for_native_targets: HashSet<String>,
     memo: HashMap<(String, String), Route>,
+    /// Agents whose launch route failed to resolve, with the error: they get no native copy.
+    route_errors: Vec<(String, String)>,
 }
 
 impl<'a> NativeModelRoutingRuntime<'a> {
@@ -201,6 +203,19 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             routing_settings: ResolvedRoutingSettings::from_settings(&config.settings),
             config,
             memo: HashMap::new(),
+            route_errors: Vec::new(),
+        }
+    }
+
+    /// Warns once per agent whose route failed to resolve: it has no native copy.
+    pub(crate) fn report_route_errors(&mut self, diag: &mut DiagnosticCollector) {
+        for (agent, error) in self.route_errors.drain(..) {
+            diag.warn(
+                "native-route-failed",
+                format!(
+                    "agent `{agent}` gets no native copy: its launch route did not resolve: {error}"
+                ),
+            );
         }
     }
 
@@ -276,11 +291,20 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     /// over the project's settings, with every harness installed. Whether a native file can carry
     /// that model is a later question: spawn runs it either way.
     fn spawn_route(&mut self, agent: AgentRef<'_>) -> Option<SpawnRoute> {
-        crate::build::policy::spawn_route(
+        match crate::build::policy::spawn_route(
             &mut self.env,
             &self.config,
             PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]),
-        )
+        ) {
+            Ok(route) => route,
+            Err(err) => {
+                if !self.route_errors.iter().any(|(name, _)| name == agent.name) {
+                    self.route_errors
+                        .push((agent.name.to_string(), err.to_string()));
+                }
+                None
+            }
+        }
     }
 
     /// The model the launch resolved for a route, as a native file needs it.
@@ -765,6 +789,7 @@ pub(crate) fn compile_native_agents<'a>(
             );
         }
     }
+    model_router.report_route_errors(diag);
     project_losses.record(ctx.layout, diag);
     if !undescribed.is_empty() {
         let names = undescribed.into_iter().collect::<Vec<_>>().join(", ");

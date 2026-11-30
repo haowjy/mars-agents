@@ -48,7 +48,7 @@ pub struct ListReport {
 /// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
 /// names (`harness_order` or `catalog_providers`), which `file` supplied. `setting` is
 /// `catalog` for a pattern alias that matched no row of the catalog the lists leave in: no list
-/// excluded it, and `outside` is the provider of the row every provider's catalog has, if any.
+/// excluded it, and `outside` is the alias's own `provider`, if it names one.
 #[derive(Debug, Clone, Serialize)]
 pub struct PassedOverReport {
     pub setting: &'static str,
@@ -64,10 +64,8 @@ impl std::fmt::Display for PassedOverReport {
         let outside = self.outside.as_deref();
         if self.setting == "catalog" {
             return match outside {
-                Some(provider) => {
-                    write!(f, "matches no model of the catalog set, only on {provider}")
-                }
-                None => write!(f, "matches no model of the catalog set"),
+                Some(provider) => write!(f, "no model of `{provider}` in the catalog set matches"),
+                None => write!(f, "no provider in the catalog set has a match"),
             };
         }
         write!(f, "{} is outside {}", outside.unwrap_or("it"), self.setting)?;

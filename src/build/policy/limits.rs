@@ -91,8 +91,8 @@ impl Limits {
     }
 
     /// Why a pattern alias that matched no row of the catalog the lists leave in is passed over:
-    /// `found` is the provider of the row every provider's catalog has for it. A provider
-    /// `catalog_providers` leaves out is a pause; otherwise nothing excluded it.
+    /// `found` is the alias's own `provider`. One `catalog_providers` leaves out is a pause;
+    /// otherwise nothing excluded it.
     pub(crate) fn pattern_unmatched(&self, found: Option<String>) -> PassedOverReport {
         self.provider_outside(found.as_deref())
             .unwrap_or(PassedOverReport {

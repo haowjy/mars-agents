@@ -903,7 +903,7 @@ A launch picks an agent's model in two passes over the agent's list of models:
    pinned alias or a model ID is passed over only when `catalog_providers` is set. A pattern alias
    that matches no row of the catalog `catalog_providers` leaves in is passed over too (with that
    key unset it runs as it always has, as the token), with its own reason (`no_catalog_match`, `setting: catalog`): nothing excluded it, and `outside`
-   is the provider of the row every provider's catalog has for it, or `null`.
+   is the alias's own `provider`, or `null` when it names none.
 2. **Pass 2** runs only when pass 1 finds nothing. It tries every entry again with no limit (a
    pattern alias then resolves over every provider's rows) and takes the first that runs.
 

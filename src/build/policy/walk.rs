@@ -398,12 +398,14 @@ mod tests {
         assert_eq!(walked.into_selected().unwrap().position, 1);
     }
 
+    type Chosen = (usize, String, Pass);
+
     /// Tokens starting with `x` are outside in pass 1; verdicts as in `run`.
     fn run_passes(
         list: &ModelList,
         limited: bool,
         verdicts: &str,
-    ) -> (Vec<(String, Pass)>, Option<(usize, String, Pass)>) {
+    ) -> (Vec<(String, Pass)>, Option<Chosen>) {
         let mut seen = Vec::new();
         let walked = walk::<bool, std::convert::Infallible>(
             list,

@@ -214,6 +214,7 @@ pub struct GitSpec {
 pub struct EffectiveConfig {
     pub dependencies: IndexMap<SourceName, EffectiveDependency>,
     pub settings: Settings,
+    pub list_sources: ListSources,
     /// Model aliases from the user config, mars.toml and mars.local.toml, composed once.
     pub models: IndexMap<String, crate::models::ModelAlias>,
     /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once.
@@ -255,6 +256,34 @@ pub struct ListSource {
 pub struct ListSources {
     pub harness_order: Option<ListSource>,
     pub catalog_providers: Option<ListSource>,
+}
+
+/// Which file supplies each list setting: the highest layer that sets it.
+fn list_sources(
+    config: &Config,
+    local: &LocalConfig,
+    user: &UserConfig,
+    root: Option<&Path>,
+) -> ListSources {
+    let layers = |sets_project: bool, sets_local: bool, sets_user: bool| {
+        ListSources::of(
+            (&user.path, sets_user),
+            root.map(|root| (root.join(CONFIG_FILE), sets_project)),
+            root.map(|root| (root.join(LOCAL_CONFIG_FILE), sets_local)),
+        )
+    };
+    ListSources {
+        harness_order: layers(
+            config.settings.harness_order.is_some(),
+            local.settings.harness_order.is_some(),
+            user.local.settings.harness_order.is_some(),
+        ),
+        catalog_providers: layers(
+            config.settings.catalog_providers.is_some(),
+            local.settings.catalog_providers.is_some(),
+            user.local.settings.catalog_providers.is_some(),
+        ),
+    }
 }
 
 impl ListSources {
@@ -573,23 +602,7 @@ fn effective_project_config(
     .into_iter()
     .filter_map(|(path, sets)| path.filter(|_| sets))
     .next_back();
-    let sources = |sets: fn(&Settings) -> bool, sets_local: fn(&LocalSettings) -> bool| {
-        ListSources::of(
-            (&user.path, sets_local(&user.local.settings)),
-            layout.map(|layout| (layout.manifest(), sets(&config.settings))),
-            layout.map(|layout| (layout.local_config(), sets_local(&local.settings))),
-        )
-    };
-    let list_sources = ListSources {
-        harness_order: sources(
-            |settings| settings.harness_order.is_some(),
-            |settings| settings.harness_order.is_some(),
-        ),
-        catalog_providers: sources(
-            |settings| settings.catalog_providers.is_some(),
-            |settings| settings.catalog_providers.is_some(),
-        ),
-    };
+    let list_sources = list_sources(config, local, user, layout.map(Layout::root));
     EffectiveProjectConfig {
         settings,
         target_source,
@@ -809,6 +822,7 @@ pub fn merge_with_root(
         EffectiveConfig {
             dependencies,
             settings: merged_settings,
+            list_sources: list_sources(&config, &local, user, Some(root)),
             models: layers.models,
             agents: layers.agents,
             skills: layers.skills,

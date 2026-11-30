@@ -4,7 +4,11 @@
 //! walk (`walk.rs`). This module decides whether one entry is outside the lists, for launch and
 //! for native emission alike, and says which file supplied the list that left it out.
 
+use indexmap::IndexMap;
+
+use super::ModelList;
 use crate::config::{ListSource, ListSources, Settings};
+use crate::models::{self, ModelAlias, ModelsCache};
 use crate::routing::report::{ListReport, PassedOverReport};
 
 /// What pass 1 holds an entry to.
@@ -69,6 +73,59 @@ impl Limits {
             outside,
             self.sources.catalog_providers.as_ref(),
         )
+    }
+
+    /// The aliases the agents' lists name that a set `catalog_providers` leaves out, one per alias:
+    /// `(alias, why it is outside, the first agent that names it)`. Other aliases outside the set
+    /// are what the list is for, and are not reported. A list holds the user config's lines for
+    /// the agent and `[settings] default_model`, so those are named here too.
+    pub(crate) fn aliases_outside<'a>(
+        &self,
+        lists: impl IntoIterator<Item = (&'a str, &'a ModelList)>,
+        aliases: &IndexMap<String, ModelAlias>,
+        cache: &ModelsCache,
+    ) -> Vec<(String, PassedOverReport, String)> {
+        let mut found: Vec<(String, PassedOverReport, String)> = Vec::new();
+        for (agent, list) in lists {
+            for entry in list.entries() {
+                let token = entry.token.as_str();
+                if found.iter().any(|(alias, ..)| alias == token) {
+                    continue;
+                }
+                let Some(outside) = aliases.get(token).and_then(|alias| {
+                    self.provider_outside(
+                        models::resolve_provider_for_alias(alias, cache).as_deref(),
+                    )
+                }) else {
+                    continue;
+                };
+                found.push((token.to_string(), outside, agent.to_string()));
+            }
+        }
+        found
+    }
+
+    /// `models aliases` and `models list` show what `catalog_providers` lets through; this is the
+    /// one line that says how many rows it left out, naming the key and its file.
+    pub(crate) fn left_out_summary(&self, count: usize, noun: &str) -> Option<String> {
+        if count == 0 || self.providers.is_none() {
+            return None;
+        }
+        let file = self
+            .sources
+            .catalog_providers
+            .as_ref()
+            .map(|source| format!(" ({})", path_text(&source.file)))
+            .unwrap_or_default();
+        Some(format!(
+            "{count} {noun} left out: their provider is outside catalog_providers{file}"
+        ))
+    }
+
+    /// Whether `catalog_providers` is set and leaves out the provider `alias` is on.
+    pub(crate) fn leaves_out_alias(&self, alias: &ModelAlias, cache: &ModelsCache) -> bool {
+        self.provider_outside(models::resolve_provider_for_alias(alias, cache).as_deref())
+            .is_some()
     }
 
     /// The provider of an entry, if `catalog_providers` is set and leaves it out. An entry whose

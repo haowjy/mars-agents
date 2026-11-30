@@ -106,6 +106,10 @@ impl MarsAgentScan {
     pub(crate) fn has_agents(&self) -> bool {
         !self.agents.is_empty()
     }
+
+    pub(crate) fn agents(&self) -> &[MarsCanonicalAgent] {
+        &self.agents
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

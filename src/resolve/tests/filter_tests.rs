@@ -101,6 +101,7 @@ fn filtered_parent_transitive_dep_materializes_only_frontmatter_required_items()
         },
     );
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),

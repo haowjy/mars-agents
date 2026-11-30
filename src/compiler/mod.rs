@@ -199,6 +199,21 @@ fn compile_inner(
     )
     .with_settings(effective_settings.clone());
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    warn_aliases_outside_catalog_providers(
+        effective_settings,
+        &applied
+            .planned
+            .targeted
+            .resolved
+            .loaded
+            .effective
+            .list_sources,
+        &mars_agent_scan,
+        &native_model_router,
+        &model_aliases,
+        &models_cache,
+        diag,
+    );
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
     if mars_agent_scan.has_agents()
@@ -436,6 +451,42 @@ fn agent_outcomes_for_target(
             omit_agent_outcomes(outcomes)
         }
         AgentSurfaceMode::EmitAll => outcomes.to_vec(),
+    }
+}
+
+/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
+fn warn_aliases_outside_catalog_providers(
+    settings: &crate::config::Settings,
+    list_sources: &crate::config::ListSources,
+    scan: &native_agents::MarsAgentScan,
+    router: &native_agents::NativeModelRoutingRuntime<'_>,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    diag: &mut DiagnosticCollector,
+) {
+    let limits = crate::build::policy::Limits::new(settings, list_sources);
+    let lists: Vec<_> = scan
+        .agents()
+        .iter()
+        .map(|agent| {
+            let list = router.model_list(native_agents::AgentRef {
+                profile: &agent.profile,
+                overlay: agent.overlay.as_ref(),
+            });
+            (agent.agent_name.as_str(), list)
+        })
+        .collect();
+    for (alias, outside, agent) in limits.aliases_outside(
+        lists.iter().map(|(name, list)| (*name, list)),
+        aliases,
+        cache,
+    ) {
+        diag.warn(
+            "alias-outside-catalog-providers",
+            format!(
+                "model alias `{alias}` is outside catalog_providers ({outside}) and agent `{agent}` lists it: it is passed over when chosen for you, and runs only when asked for"
+            ),
+        );
     }
 }
 

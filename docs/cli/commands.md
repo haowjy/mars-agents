@@ -536,7 +536,7 @@ manifest loading and never require the consumer to migrate upstream files.
 
 ### `mars models prompting`
 
-Print the prompting guidance for an alias or an Agent.
+Print the prompting guidance for an alias or an Agent, with the alias's `note` after it when it has one.
 
 ```bash
 mars models prompting <reference> [--json]

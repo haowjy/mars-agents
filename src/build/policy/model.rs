@@ -61,6 +61,15 @@ pub(super) fn resolve_model_token<'a>(
     let alias = aliases.get(&model_token);
     let (raw_model_token, token_provider_constraint) =
         models::split_provider_constrained_model_token(&model_token);
+    if let Some(alias) = alias
+        && matches!(alias.spec, models::ModelSpec::Inherit)
+    {
+        return Err(MarsError::Config(ConfigError::Invalid {
+            message: format!(
+                "alias `{model_token}` has no model: it sets none and no layer below defines `{model_token}`"
+            ),
+        }));
+    }
     let model = if let Some(alias) = alias {
         match models::resolve_model_id_for_alias(alias, cache) {
             Some(model_id) => model_id,

@@ -3,26 +3,9 @@ use indexmap::IndexMap;
 use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
+use mars_schema::alias::overlay_aliases;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
-
-fn overlay_map_replace_by_key<V: Clone>(
-    base: &IndexMap<String, V>,
-    overlay: &IndexMap<String, V>,
-) -> IndexMap<String, V> {
-    let mut merged = base.clone();
-    for (key, value) in overlay {
-        merged.insert(key.clone(), value.clone());
-    }
-    merged
-}
-
-pub fn overlay_models_replace_by_key(
-    base: &IndexMap<String, crate::models::ModelAlias>,
-    higher: &IndexMap<String, crate::models::ModelAlias>,
-) -> IndexMap<String, crate::models::ModelAlias> {
-    overlay_map_replace_by_key(base, higher)
-}
 
 pub fn overlay_agent_overlays(
     base: &IndexMap<String, AgentOverlay>,
@@ -95,8 +78,8 @@ pub(super) fn compose_layers(
     ComposedLayers {
         settings,
         target_source,
-        models: overlay_models_replace_by_key(
-            &overlay_models_replace_by_key(&user.models, &config.models),
+        models: overlay_aliases(
+            &overlay_aliases(&user.models, &config.models),
             &local.models,
         ),
         agents: overlay_agent_overlays(

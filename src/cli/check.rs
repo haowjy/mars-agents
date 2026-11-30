@@ -154,6 +154,13 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         report.errors.extend(requires_mars_shortfall(&lens, &floor));
     }
     report.errors.extend(hooks.errors);
+    if let Some(config) = lens.manifest.as_ref()
+        && config.package.is_some()
+    {
+        report
+            .errors
+            .extend(crate::config::routing_less_package_alias(&config.models));
+    }
     report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();
     diagnostics.extend(lossiness_diagnostics_for_check(

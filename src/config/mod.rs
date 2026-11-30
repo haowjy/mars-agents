@@ -37,7 +37,7 @@ mod user;
 pub use user::UserConfig;
 
 use layering::{ComposedLayers, compose_layers};
-pub use layering::{overlay_agent_overlays, overlay_models_replace_by_key, overlay_skill_overlays};
+pub use layering::{overlay_agent_overlays, overlay_skill_overlays};
 
 pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<(), ConfigError> {
     const SOURCE_DIRS: &[&str] = &["agents", "skills", "hooks", "bootstrap"];
@@ -363,6 +363,19 @@ fn read_file<T: DeserializeOwned>(
     mars_schema::config::read(content, document).map_err(|error| parse_failed(path, &error))
 }
 
+/// The refusal for a package that ships an alias with no `model` or `match`: packages don't
+/// layer on each other, so such an alias has nothing below it and would resolve nothing.
+pub(crate) fn routing_less_package_alias(
+    models: &IndexMap<String, crate::models::ModelAlias>,
+) -> Option<String> {
+    let (name, _) = models
+        .iter()
+        .find(|(_, alias)| matches!(alias.spec, crate::models::ModelSpec::Inherit))?;
+    Some(format!(
+        "[models.{name}] sets no `model` or `match`; a package's alias can't build on another layer, so it would resolve nothing"
+    ))
+}
+
 /// Interpret consumer-owned manifest sections from bytes already normalized by
 /// `mars-schema`. Schema diagnostics are supplied by the prepared result and are
 /// deliberately not regenerated here.
@@ -379,6 +392,12 @@ pub(crate) fn parse_prepared_manifest(
     let Some(package) = reading.package.fields.clone() else {
         return Ok(None);
     };
+    if let Some(message) = routing_less_package_alias(&models) {
+        return Err(crate::error::ConfigError::Invalid {
+            message: format!("{}: {message}", authored_path.display()),
+        }
+        .into());
+    }
     Ok(Some(Manifest {
         package,
         dependencies: reading.dependencies.dependencies.clone(),

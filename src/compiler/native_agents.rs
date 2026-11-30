@@ -1149,6 +1149,7 @@ fn provider_constraint_for_alias(alias: &ModelAlias) -> Option<String> {
             provider.clone()
         }
         ModelSpec::AutoResolve { provider, .. } => provider.clone(),
+        ModelSpec::Inherit => None,
     }
     .map(|provider| provider.trim().to_ascii_lowercase())
     .filter(|provider| !provider.is_empty())

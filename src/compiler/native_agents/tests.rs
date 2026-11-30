@@ -144,6 +144,7 @@ fn pinned_alias_with_harness(
         harness: Some(harness.to_string()),
         description: None,
         prompting: None,
+        note: None,
         default_effort: default_effort.map(|effort| EffortRequest::parse(effort).unwrap()),
         autocompact: None,
         autocompact_pct: None,

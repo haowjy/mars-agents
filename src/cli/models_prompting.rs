@@ -71,6 +71,7 @@ struct PromptTarget {
     model_alias: Option<String>,
     model_name: Option<String>,
     prompting: Option<String>,
+    note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -97,6 +98,7 @@ impl PromptTarget {
             model_alias: None,
             model_name: None,
             prompting: None,
+            note: None,
         }
     }
 
@@ -109,6 +111,7 @@ impl PromptTarget {
             "model_name": self.model_name,
             "found": self.found,
             "prompting": self.prompting,
+            "note": self.note,
         })
     }
 }
@@ -306,7 +309,13 @@ fn prompt_target_for_routing(
     let prompting = model_alias
         .as_deref()
         .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.prompting.clone());
+        .and_then(|alias| alias.prompting())
+        .map(str::to_owned);
+    let note = model_alias
+        .as_deref()
+        .and_then(|alias| aliases.get(alias))
+        .and_then(|alias| alias.note())
+        .map(str::to_owned);
     let model_name = runnable_model_name(routing);
 
     PromptTarget {
@@ -316,6 +325,7 @@ fn prompt_target_for_routing(
         model_alias,
         model_name,
         prompting,
+        note,
     }
 }
 
@@ -343,7 +353,8 @@ fn prompt_target_for_model(
         agent_name: None,
         model_alias: Some(alias_name.to_string()),
         model_name: Some(model_name_for_alias(alias_name, alias, &cache)),
-        prompting: alias.prompting.clone(),
+        prompting: alias.prompting().map(str::to_owned),
+        note: alias.note().map(str::to_owned),
     }
 }
 
@@ -371,6 +382,14 @@ fn model_name_for_alias(
 }
 
 fn print_prompt_target(target: &PromptTarget) {
+    print_prompt_guidance(target);
+    if let Some(note) = target.note.as_deref() {
+        println!();
+        println!("Note: {note}");
+    }
+}
+
+fn print_prompt_guidance(target: &PromptTarget) {
     if let Some(text) = target.prompting.as_deref() {
         println!("{text}");
         return;

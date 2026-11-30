@@ -446,7 +446,6 @@ fn implicit_consumer_config(
             .or_insert_with(|| dependency.clone());
     }
     Ok(EffectiveConfig {
-        list_sources: Default::default(),
         dependencies,
         settings: Settings {
             targets: Some(

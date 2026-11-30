@@ -13,8 +13,6 @@ mod execution_policy;
 mod model_fallback;
 #[path = "launch_bundle/native_config.rs"]
 mod native_config;
-#[path = "launch_bundle/pause.rs"]
-mod pause;
 #[path = "launch_bundle/prompt_surface.rs"]
 mod prompt_surface;
 #[path = "launch_bundle/routing.rs"]

@@ -113,7 +113,7 @@ impl CapabilitySession {
     /// Reads again, once per session, each of `harnesses` whose loaded listing was served past
     /// its freshness, so a route can be decided on the current listing; returns whether any was.
     /// A listing whose latest attempt failed is read again once that attempt is older than the
-    /// listing's freshness; before that, the attempt was just made (see [`Self::failed_read`]).
+    /// listing's freshness: before that, the attempt was just made.
     /// Does nothing offline, under `--no-refresh-models`, or unless the session allows it.
     pub fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
         if !self.reread_stale || self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
@@ -150,19 +150,6 @@ impl CapabilitySession {
         observation.last_error.as_ref()?;
         let age = crate::models::now_unix_secs_value().saturating_sub(observation.last_attempt_at?);
         (age < crate::models::probes::cache::ttl_secs()).then_some(age)
-    }
-
-    /// A harness's loaded listing whose latest read failed just now: how long ago, the error,
-    /// and the seconds until a read is tried again. Never probes.
-    pub fn failed_read(&self, harness: HarnessId) -> Option<(u64, String, u64)> {
-        let observed = self.outcomes.get(&harness)?;
-        let age = Self::failed_age(observed)?;
-        let error = observed.observation.as_ref()?.last_error.clone()?;
-        Some((
-            age,
-            error,
-            crate::models::probes::cache::ttl_secs().saturating_sub(age),
-        ))
     }
 
     /// The outcome already loaded for routing or listing; never probes.

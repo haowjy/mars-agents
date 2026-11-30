@@ -61,13 +61,6 @@ impl OverlayFile {
         }
     }
 
-    pub fn catalog_providers(&mut self) -> &mut Option<Vec<String>> {
-        match self {
-            Self::Manifest(config) => &mut config.settings.catalog_providers,
-            Self::UserConfig { local, .. } => &mut local.settings.catalog_providers,
-        }
-    }
-
     /// The file this edits.
     pub fn path(&self, layout: &Layout) -> PathBuf {
         match self {

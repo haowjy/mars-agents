@@ -155,19 +155,6 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             unconsulted,
             &mut publish_diag,
         );
-        for policy in &profile.model_policies {
-            if policy.match_type == mars_schema::model_policy::ModelPolicyMatchType::Alias
-                && !known_aliases.contains_key(&policy.match_value)
-            {
-                publish_diag.warn(
-                    "model-policy-alias",
-                    format!(
-                        "{}: agent `{}` has a model policy for alias `{}`, which is not a catalog alias here{unconsulted}",
-                        definition.source_path, definition.slug, policy.match_value
-                    ),
-                );
-            }
-        }
     }
     let hooks = crate::compiler::hooks::check_hooks(&authored_base, &mut publish_diag)?;
     if let Some(manifest) = authored_manifest(&lens)?

@@ -8,7 +8,7 @@ use mars_schema::agent::AgentProfile;
 use super::agent_models::{needs_placement, place_model};
 use super::models_common::{load_merged_aliases, load_project_config_layers_optional};
 use crate::build::policy::{ModelList, PolicyInput, Role, resolve_policy};
-use crate::config::{ListSource, OverlayFile};
+use crate::config::OverlayFile;
 use crate::error::{ConfigError, MarsError};
 use crate::models::{self, ModelAlias, ModelSpec};
 use crate::types::MarsContext;
@@ -130,17 +130,8 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
         other => other,
     })?;
     let report = policy.routing.route_trace;
-    let provider =
-        models::resolve_provider_for_alias(&merged[&args.name], &models::ModelsCache::default());
 
     file.models().insert(args.name.clone(), entry);
-    let provider_note = add_missing_provider(
-        &mut file,
-        ctx,
-        config.list_sources.catalog_providers.as_ref(),
-        &config.settings,
-        provider.as_deref(),
-    );
     let mut kept: Vec<(&str, Role)> = Vec::new();
     for (agent, profile) in &agents {
         let current = current_role(&file, agent, profile, &args.name)?;
@@ -172,11 +163,6 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
             "model": args.model_id,
             "harness": pinned,
             "route": route,
-            "catalog_providers_added": provider_note.as_ref().filter(|note| note.written).map(|note| &note.provider),
-            "catalog_providers_to_add": provider_note.as_ref().filter(|note| !note.written).map(|note| serde_json::json!({
-                "file": note.file,
-                "line": note.line,
-            })),
             "agents": agent_names,
             "already_listed": kept.iter().map(|(agent, role)| serde_json::json!({"agent": agent, "role": role.label()})).collect::<Vec<_>>(),
             "placement": (!agent_names.is_empty()).then(|| role.label()),
@@ -184,23 +170,6 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     } else {
         println!("Added alias `{}` → {}", args.name, args.model_id);
         super::models::print_route_text(&report);
-        match &provider_note {
-            Some(note) if note.written => println!(
-                "Added `{}` to settings.catalog_providers in {}: the setting lists the providers \
-                 Mars chooses from, and the alias's provider was not in it",
-                note.provider,
-                note.file.display()
-            ),
-            Some(note) => println!(
-                "`{}` is not in settings.catalog_providers, so Mars passes the alias over when it \
-                 chooses for you. That list is set in {}, which this command does not write; under \
-                 `[settings]` there, write:\n  {}",
-                note.provider,
-                note.file.display(),
-                note.line
-            ),
-            None => {}
-        }
         for (agent, role) in &kept {
             println!(
                 "`{}` is already in the models of {agent} as its {}; left as it is",
@@ -218,48 +187,6 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
         }
     }
     Ok(0)
-}
-
-/// What the provider add did, or what it leaves to the person.
-struct ProviderNote {
-    provider: String,
-    file: std::path::PathBuf,
-    /// Whether the file now has the provider; otherwise `line` is what to write there.
-    written: bool,
-    line: String,
-}
-
-/// When `catalog_providers` is set where this command runs and lacks the alias's provider, adds
-/// the provider to the list when the file that supplies it (`source`), which wins over every
-/// layer below it, is the one this command writes. Any other file is not this command's to
-/// write, so it names the file and the line instead.
-fn add_missing_provider(
-    file: &mut OverlayFile,
-    ctx: &MarsContext,
-    source: Option<&ListSource>,
-    effective: &crate::config::Settings,
-    provider: Option<&str>,
-) -> Option<ProviderNote> {
-    let (Some(provider), Some(listed), Some(source)) =
-        (provider, effective.catalog_providers.as_ref(), source)
-    else {
-        return None;
-    };
-    if mars_schema::models::provider_filter(listed)(provider) {
-        return None;
-    }
-    let mut next = listed.clone();
-    next.push(provider.to_string());
-    let written = source.file == file.path(&ctx.layout);
-    if written {
-        *file.catalog_providers() = Some(next.clone());
-    }
-    Some(ProviderNote {
-        provider: provider.to_string(),
-        file: source.file.clone(),
-        written,
-        line: format!("catalog_providers = {next:?}"),
-    })
 }
 
 /// The role `alias` has in `agent`'s list as the layers up to this file leave it.

@@ -21,7 +21,6 @@ use super::models_common::{
     models_cache_ttl_hours,
 };
 use super::output;
-use crate::build::policy::Limits;
 
 fn catalog(
     ctx: &MarsContext,
@@ -113,21 +112,22 @@ pub(super) fn run_aliases(
         args.refresh_models,
         args.no_refresh_models,
     )?;
-    let limits = limits_of(config.as_ref());
+    let outside = outside_catalog_providers(config.as_ref());
     let mut resolved = models::resolve_all_static(&aliases, &cache);
+    let before = resolved.len();
     resolved.retain(|name, _| {
-        aliases
-            .get(name)
-            .is_none_or(|alias| !limits.leaves_out_alias(alias, &cache))
+        aliases.get(name).is_none_or(|alias| {
+            !outside(models::resolve_provider_for_alias(alias, &cache).as_deref())
+        })
     });
-    let left_out = limits.left_out_summary(
-        aliases
-            .values()
-            .filter(|alias| limits.leaves_out_alias(alias, &cache))
-            .count(),
-        "alias",
-        "aliases",
-    );
+    let left_out = (before > resolved.len()).then(|| {
+        let count = before - resolved.len();
+        format!(
+            "{count} {} left out: {} provider is outside catalog_providers",
+            if count == 1 { "alias" } else { "aliases" },
+            if count == 1 { "its" } else { "their" },
+        )
+    });
     if json {
         let rows = resolved
             .values()
@@ -284,22 +284,16 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let resolved = models::resolve_all_static(&aliases, &cache);
     let native_auth = NativeAuthCache::default();
     let catalog_slugs = models::catalog_model_slugs(&cache);
+    let outside = outside_catalog_providers(config.as_ref());
     let mut rows = Vec::new();
     let mut effort_texts = Vec::new();
-    let limits = limits_of(config.as_ref());
-    let mut left_out = 0;
     for row in &view.rows {
-        if !args.all && !matches!(row.decision, Decision::Shown { .. }) {
+        // A provider `catalog_providers` leaves out is hidden, like a curated hide: `--all` shows it.
+        let hidden = outside(row.key.provider.as_deref());
+        if !args.all && (hidden || !matches!(row.decision, Decision::Shown { .. })) {
             continue;
         }
         if harness.is_some_and(|id| id != row.key.harness) {
-            continue;
-        }
-        if limits
-            .provider_outside(row.key.provider.as_deref())
-            .is_some()
-        {
-            left_out += 1;
             continue;
         }
         if args.r#match.as_ref().is_some_and(|pattern| {
@@ -341,6 +335,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         let (eligibility, reason) =
             assessment.map_or((None, None), |(state, reason)| (Some(state), reason));
         let (decision, tier) = match row.decision {
+            Decision::Shown { tier } if hidden => ("hidden", tier),
             Decision::Shown { tier } => ("shown", tier),
             Decision::Hidden { tier } => ("hidden", tier),
             Decision::Unmatched => ("unmatched", None),
@@ -368,19 +363,14 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         });
         rows.push(entry);
     }
-    let left_out = limits.left_out_summary(left_out, "model", "models");
     if json {
-        let mut out = serde_json::json!({
+        super::output::print_json_pretty(&serde_json::json!({
             "models": rows,
             "diagnostics": diagnostics,
             "routing_diagnostics": routing_diagnostics,
             "cache_warning": warning(&outcome),
             "cache_refresh": outcome,
-        });
-        if let Some(left_out) = &left_out {
-            out["left_out"] = serde_json::json!(left_out);
-        }
-        super::output::print_json_pretty(&out);
+        }));
     } else {
         print_cache_warning(&outcome);
         print_warnings(&diagnostics);
@@ -415,19 +405,20 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                     .unwrap_or_default()
             );
         }
-        if let Some(left_out) = &left_out {
-            println!("{left_out}");
-        }
     }
     Ok(0)
 }
 
-/// The lists the project sets, which `models aliases` and `models list` honor when they show
-/// what is chosen for you.
-fn limits_of(config: Option<&crate::config::LoadedProjectConfig>) -> Limits {
-    config.map_or_else(Limits::default, |loaded| {
-        Limits::new(&loaded.effective.settings, &loaded.effective.list_sources)
-    })
+/// Whether `catalog_providers`, when the project sets it, leaves a provider out: the model views
+/// hide such rows. An unknown provider is not hidden.
+fn outside_catalog_providers(
+    config: Option<&crate::config::LoadedProjectConfig>,
+) -> impl Fn(Option<&str>) -> bool {
+    let listed = config.and_then(|loaded| loaded.effective.settings.catalog_providers.clone());
+    move |provider| match (&listed, provider) {
+        (Some(listed), Some(provider)) => !mars_schema::models::provider_filter(listed)(provider),
+        _ => false,
+    }
 }
 
 /// The levels a row can send.

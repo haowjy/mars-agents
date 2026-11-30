@@ -81,7 +81,7 @@ models = ["gpt-5.4", "claude-haiku-4-5"]  # mine
     let text = fs::read_to_string(&config).unwrap();
     assert!(text.starts_with("# my user config\n"), "{text}");
     assert!(
-        text.contains(r#"catalog_providers = ["anthropic", "opencode-go"]  # what I choose from"#),
+        text.contains(r#"catalog_providers = ["anthropic"]  # what I choose from"#),
         "{text}"
     );
     // Package list kept (`...`) with the entry after it; the user's own line is appended to.
@@ -228,7 +228,6 @@ fn for_beside_a_model_line_and_the_user_config_target() {
         text.contains(r#"models = ["...", { model = "qwen", no-fallback = true }]"#),
         "{text}"
     );
-    assert!(text.contains(r#""opencode-go""#), "{text}");
     assert!(text.contains("[models.qwen]"), "{text}");
     // The project-level manifest is not touched.
     assert_eq!(
@@ -372,70 +371,6 @@ fn for_keeps_a_model_the_layers_below_already_run() {
         .assert()
         .success();
     assert_eq!(fixture.default_model(), "claude-haiku-4-5");
-}
-
-#[test]
-fn the_provider_goes_into_the_list_of_the_file_that_sets_it() {
-    let fixture = Fixture::new("[claude-haiku-4-5]");
-    // The project's list supplies `catalog_providers` and the alias goes to the user config:
-    // the project's file is not this command's to write; the output says what to write there.
-    let manifest = fixture.manifest();
-    let with_list = manifest.replace(
-        "[settings]\n",
-        "[settings]\ncatalog_providers = [\"anthropic\"]\n",
-    );
-    assert_ne!(with_list, manifest, "the fixture manifest has [settings]");
-    fs::write(fixture.home.join("mars.toml"), &with_list).unwrap();
-    fs::write(fixture.user_config(), "# mine\n").unwrap();
-    let out = fixture
-        .mars()
-        .args([
-            "models",
-            "alias",
-            "qwen",
-            "opencode-go/glm-5",
-            "--user-config",
-        ])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let out = String::from_utf8(out).unwrap();
-    let user = fs::read_to_string(fixture.user_config()).unwrap();
-    assert!(!user.contains("catalog_providers"), "{user}");
-    assert!(user.contains("[models.qwen]"), "{user}");
-    assert_eq!(fixture.manifest(), with_list);
-    assert!(out.contains("mars.toml"), "{out}");
-    assert!(
-        out.contains(r#"catalog_providers = ["anthropic", "opencode-go"]"#),
-        "{out}"
-    );
-
-    // The user config's list supplies it, and this command writes the project's `mars.toml`:
-    // nothing is copied there either.
-    fs::write(fixture.home.join("mars.toml"), &manifest).unwrap();
-    fs::write(
-        fixture.user_config(),
-        "[settings]\ncatalog_providers = [\"anthropic\"]\n",
-    )
-    .unwrap();
-    let out = fixture
-        .mars()
-        .args(["models", "alias", "qwen", "opencode-go/glm-5"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let out = String::from_utf8(out).unwrap();
-    assert!(!fixture.manifest().contains("catalog_providers"));
-    assert!(out.contains("config.toml"), "{out}");
-    assert!(
-        out.contains(r#"catalog_providers = ["anthropic", "opencode-go"]"#),
-        "{out}"
-    );
-    assert!(!out.contains("Added `opencode-go`"), "{out}");
 }
 
 #[test]

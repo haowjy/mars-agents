@@ -8,8 +8,7 @@ The evaluator's rules are in [CONTEXT.md](CONTEXT.md).
 Which harness candidate the evaluator has accepted for one model (`mod.rs`, `acceptance.rs`). The
 state is per candidate, derived on demand from four fields (`installed`, `skip_reason`, `auth`,
 `match_evidence`), and the scan is the machine around it. The candidate order is the preferred
-harness, then `harness_order` or the default order, then `default_harness`, then all known. Where
-the walk's pass 1 sets `allowed` (the harnesses `harness_order` lists), only those queue.
+harness, then `harness_order` or the default order, then `default_harness`, then all known.
 
 ```mermaid
 stateDiagram-v2
@@ -28,13 +27,9 @@ stateDiagram-v2
 
 An instance of [an ordered fallback walk](../../../.context/state-machines/fallback-walk.md).
 
-- **`harness_order` is a preference, and a limit in pass 1.** The candidate list is built from
-  four sources and deduped by name, first mention winning, so a harness named both on the command
-  line and in `harness_order` keeps the CLI's `RouteSource`. With `allowed` set (a launch and a
-  native copy of one, both through the launch evaluator in pass 1 of `build/policy/walk.rs`, when
-  `harness_order` lists a known harness), the preferred harness, `default_harness` and the
-  all-known tail are dropped unless allowed; pass 2, `models resolve` and the listings leave it
-  unset, so there the order only ranks.
+- **Order is preference, never permission.** The candidate list is built from four sources and
+  deduped by name, first mention winning, so a harness named both on the command line and in
+  `harness_order` keeps the CLI's `RouteSource`.
 - **`Eligibility` is computed, not stored.** Four fields must agree and the rules are in one
   function, but `accept_assessment`, `from_routing_trace` and `listing_issues` each rebuild a
   verdict from the same fields, so the rules can drift.

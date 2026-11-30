@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::build::view::{AgentViews, DecidedBy, Row, Selected, list_warnings};
+use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::content::ContentRoots;
@@ -253,7 +253,6 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     agents.sort_by(|a, b| a.entry.name.cmp(&b.entry.name));
 
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-    warnings.extend(list_warnings(&config));
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
     let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
@@ -321,7 +320,6 @@ fn run_show(
     };
 
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-    warnings.extend(list_warnings(&config));
     let mut views = AgentViews::new(
         ctx,
         &config,
@@ -438,9 +436,6 @@ fn print_selected(selected: &Selected) {
         line.push_str(&format!("   [{layer}: {}]", path.display()));
     }
     println!("{line}");
-    if let Some(moved) = &selected.harness_moved {
-        println!("             {moved}");
-    }
     if let Some(from) = &selected.fell_back_from {
         println!("             the default `{from}` did not route; this backup replaces it");
     }

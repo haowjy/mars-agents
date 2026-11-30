@@ -237,7 +237,6 @@ struct OutputResolvedInput<'a> {
     cache_outcome: &'a CachedProbeOutcome<Listing>,
     probe_refresh: ProbeRefreshMode,
     routing_diagnostics: &'a [String],
-    outside_lists: Option<String>,
     json: bool,
 }
 
@@ -326,22 +325,6 @@ fn apply_route_to_resolved_alias(
         &resolved.provider,
         trace,
     ));
-}
-
-/// What the lists say of the route `resolved` has: `Some` when `harness_order` or
-/// `catalog_providers` leaves it out, as a launch's pass 1 judges it.
-fn outside_lists(
-    project_config: Option<&crate::config::LoadedProjectConfig>,
-    resolved: &models::ResolvedAlias,
-) -> Option<String> {
-    let config = &project_config?.effective;
-    let limits = crate::build::policy::Limits::new(&config.settings, &config.list_sources);
-    let outside = resolved
-        .harness
-        .as_deref()
-        .and_then(|harness| limits.harness_outside(harness))
-        .or_else(|| limits.provider_outside(Some(&resolved.provider)))?;
-    Some(format!("{outside}; it runs only when asked for"))
 }
 
 fn print_availability_text(availability: Option<&ModelAvailability>) {
@@ -542,7 +525,6 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             cache_outcome: &cache_outcome,
             probe_refresh: refresh.probe_refresh,
             routing_diagnostics: &routing_diagnostics,
-            outside_lists: outside_lists(project_config.as_ref(), &resolved),
             json,
         });
     }
@@ -703,9 +685,6 @@ fn run_resolve_exact_alias(
                 out["autocompact_pct"] = serde_json::json!(autocompact_pct);
             }
             add_availability_json_fields(&mut out, r.availability.as_ref());
-            if let Some(outside) = outside_lists(project_config, r) {
-                out["outside_lists"] = serde_json::json!(outside);
-            }
             if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
                 out["cache_warning"] = serde_json::json!(warning);
             }
@@ -790,9 +769,6 @@ fn run_resolve_exact_alias(
             println!("Error:    {}", error);
         }
         print_availability_text(r.availability.as_ref());
-        if let Some(outside) = outside_lists(project_config, r) {
-            println!("Lists:    {outside}");
-        }
         if let Some(desc) = &r.description {
             println!("Desc:     {}", desc);
         }
@@ -868,7 +844,6 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         cache_outcome,
         probe_refresh,
         routing_diagnostics,
-        outside_lists,
         json,
     } = input;
     let report = model_report(
@@ -910,9 +885,6 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         }
         out["probe_cache"] = serde_json::json!(cache_outcome.cache_status());
         add_availability_json_fields(&mut out, resolved.availability.as_ref());
-        if let Some(outside) = &outside_lists {
-            out["outside_lists"] = serde_json::json!(outside);
-        }
         if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
             out["cache_warning"] = serde_json::json!(warning);
         }
@@ -942,9 +914,6 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
             println!("Error:    {}", error);
         }
         print_availability_text(resolved.availability.as_ref());
-        if let Some(outside) = &outside_lists {
-            println!("Lists:    {outside}");
-        }
         if let Some(desc) = &resolved.description {
             println!("Desc:     {}", desc);
         }

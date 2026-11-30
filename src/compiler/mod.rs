@@ -196,27 +196,12 @@ fn compile_inner(
         &models_cache,
         crate::config::EffectiveProjectConfig::for_native(
             effective.settings.clone(),
-            effective.list_sources.clone(),
             effective.agents.clone(),
             effective.agent_list_layers.clone(),
         ),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
-    warn_aliases_outside_catalog_providers(
-        effective_settings,
-        &applied
-            .planned
-            .targeted
-            .resolved
-            .loaded
-            .effective
-            .list_sources,
-        &agent_lists,
-        &model_aliases,
-        &models_cache,
-        diag,
-    );
     for (agent, list) in &agent_lists {
         warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);
     }
@@ -474,35 +459,6 @@ fn agent_lists<'a>(
             (agent.agent_name.as_str(), list)
         })
         .collect()
-}
-
-/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
-fn warn_aliases_outside_catalog_providers(
-    settings: &crate::config::Settings,
-    list_sources: &crate::config::ListSources,
-    lists: &[(&str, crate::build::policy::ModelList)],
-    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
-    cache: &crate::models::ModelsCache,
-    diag: &mut DiagnosticCollector,
-) {
-    let limits = crate::build::policy::Limits::new(settings, list_sources);
-    for (alias, outside, agent) in limits.aliases_outside(
-        lists.iter().map(|(name, list)| (*name, list)),
-        aliases,
-        cache,
-    ) {
-        diag.warn(
-            "alias-outside-catalog-providers",
-            format!(
-                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you; it runs when asked for, or when nothing else can",
-                outside.outside.as_deref().unwrap_or_default(),
-                match &outside.file {
-                    Some(file) => format!("catalog_providers ({file})"),
-                    None => "catalog_providers".to_string(),
-                }
-            ),
-        );
-    }
 }
 
 /// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:

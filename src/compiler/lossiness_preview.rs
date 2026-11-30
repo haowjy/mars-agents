@@ -77,7 +77,6 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         &models_cache,
         crate::config::EffectiveProjectConfig::for_native(
             settings.clone(),
-            lens.effective.list_sources.clone(),
             indexmap::IndexMap::new(),
             indexmap::IndexMap::new(),
         ),

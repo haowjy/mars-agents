@@ -216,7 +216,6 @@ pub struct GitSpec {
 pub struct EffectiveConfig {
     pub dependencies: IndexMap<SourceName, EffectiveDependency>,
     pub settings: Settings,
-    pub list_sources: ListSources,
     /// Model aliases from the user config, mars.toml and mars.local.toml, composed once.
     pub models: IndexMap<String, crate::models::ModelAlias>,
     /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once: every
@@ -234,7 +233,6 @@ pub struct EffectiveConfig {
 pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
-    pub list_sources: ListSources,
     pub models: IndexMap<String, crate::models::ModelAlias>,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.
     pub agents: IndexMap<String, ComposedOverlay>,
@@ -249,13 +247,11 @@ impl EffectiveProjectConfig {
     /// What native emission routes with: the settings and the overlays of the agents it writes.
     pub(crate) fn for_native(
         settings: Settings,
-        list_sources: ListSources,
         agents: IndexMap<String, ComposedOverlay>,
         agent_list_layers: AgentListLayers,
     ) -> Self {
         Self {
             settings,
-            list_sources,
             agents,
             agent_list_layers,
             ..Self::default()
@@ -316,80 +312,6 @@ fn agent_list_layers(
         }
     }
     lists
-}
-
-/// The file that supplied a list setting, and the user config file whose list it replaced: a
-/// layer's list replaces the one below it whole, so a project can undo a user's pause.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListSource {
-    pub file: PathBuf,
-    pub replaces: Option<PathBuf>,
-    /// What the replaced list held, to tell when it would have passed over what runs.
-    pub replaced: Vec<String>,
-}
-
-/// Where the two lists that limit automatic choices came from; `None` where the key is unset.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ListSources {
-    pub harness_order: Option<ListSource>,
-    pub catalog_providers: Option<ListSource>,
-}
-
-/// Which file supplies each list setting: the highest layer that sets it.
-fn list_sources(
-    config: &Config,
-    local: &LocalConfig,
-    user: &UserConfig,
-    root: Option<&Path>,
-) -> ListSources {
-    let layers = |project: Option<&Vec<String>>,
-                  local: Option<&Vec<String>>,
-                  user_list: Option<&Vec<String>>| {
-        ListSources::of(
-            (&user.path, user_list),
-            root.map(|root| (root.join(CONFIG_FILE), project.is_some())),
-            root.map(|root| (root.join(LOCAL_CONFIG_FILE), local.is_some())),
-        )
-    };
-    let user_settings = &user.local.settings;
-    ListSources {
-        harness_order: layers(
-            config.settings.harness_order.as_ref(),
-            local.settings.harness_order.as_ref(),
-            user_settings.harness_order.as_ref(),
-        ),
-        catalog_providers: layers(
-            config.settings.catalog_providers.as_ref(),
-            local.settings.catalog_providers.as_ref(),
-            user_settings.catalog_providers.as_ref(),
-        ),
-    }
-}
-
-impl ListSources {
-    fn of(
-        user: (&Path, Option<&Vec<String>>),
-        project: Option<(PathBuf, bool)>,
-        local: Option<(PathBuf, bool)>,
-    ) -> Option<ListSource> {
-        let winner = [local, project]
-            .into_iter()
-            .flatten()
-            .find_map(|(file, sets)| sets.then_some(file));
-        match (winner, user) {
-            (Some(file), (user, list)) => Some(ListSource {
-                replaces: list.map(|_| user.to_path_buf()),
-                replaced: list.cloned().unwrap_or_default(),
-                file,
-            }),
-            (None, (user, Some(_))) => Some(ListSource {
-                file: user.to_path_buf(),
-                replaces: None,
-                replaced: Vec::new(),
-            }),
-            (None, _) => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -654,11 +576,9 @@ fn effective_project_config(
     .into_iter()
     .filter_map(|(path, sets)| path.filter(|_| sets))
     .next_back();
-    let list_sources = list_sources(config, local, user, layout.map(Layout::root));
     EffectiveProjectConfig {
         settings,
         target_source,
-        list_sources,
         models,
         agents,
         agent_list_layers: agent_list_layers(config, local, user, layout.map(Layout::root)),
@@ -874,7 +794,6 @@ pub fn merge_with_root(
         EffectiveConfig {
             dependencies,
             settings: merged_settings,
-            list_sources: list_sources(&config, &local, user, Some(root)),
             models: layers.models,
             agents: layers.agents,
             agent_list_layers: agent_list_layers(&config, &local, user, Some(root)),
@@ -975,25 +894,6 @@ pub fn save_local(layout: &Layout, local: &LocalConfig) -> Result<(), MarsError>
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_highest_layer_that_sets_a_list_supplies_it_and_names_the_user_list_it_replaced() {
-        let listed = vec!["pi".to_string()];
-        let user = (Path::new("/u/config.toml"), Some(&listed));
-        let project = Some((PathBuf::from("/p/mars.toml"), false));
-        let local = Some((PathBuf::from("/p/mars.local.toml"), true));
-        let source = ListSources::of(user, project.clone(), local).unwrap();
-        assert_eq!(source.file, Path::new("/p/mars.local.toml"));
-        assert_eq!(
-            source.replaces.as_deref(),
-            Some(Path::new("/u/config.toml"))
-        );
-        assert_eq!(source.replaced, ["pi"]);
-        let source = ListSources::of(user, project, None).unwrap();
-        assert_eq!(source.file, Path::new("/u/config.toml"));
-        assert_eq!(source.replaces, None);
-        assert_eq!(ListSources::of((Path::new("/u/c"), None), None, None), None);
-    }
-
     use super::*;
     use mars_schema::model_policy::ModelPolicyMatchType;
     use tempfile::TempDir;

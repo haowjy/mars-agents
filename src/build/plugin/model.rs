@@ -117,6 +117,7 @@ fn alias_target(alias: &ModelAlias) -> Option<HarnessId> {
             .as_deref()
             .or_else(|| crate::models::infer_provider_from_model_id(model)),
         ModelSpec::AutoResolve { provider, .. } => provider.as_deref(),
+        ModelSpec::Inherit => None,
     }?;
     crate::harness::registry::native_harness_for_provider(provider)
 }

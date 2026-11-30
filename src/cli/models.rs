@@ -583,6 +583,7 @@ fn run_alias(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, 
             harness: Some(normalized_harness.clone()),
             description: args.description.clone(),
             prompting: None,
+            note: None,
             default_effort: None,
             autocompact: None,
             autocompact_pct: None,
@@ -723,6 +724,7 @@ fn run_resolve_exact_alias(
                 "resolved_model": r.model_id,
                 "spec": format_spec(&alias.spec),
                 "description": r.description,
+                "note": r.note,
             });
             out["probe_cache"] = serde_json::json!(probe_outcome.cache_status());
             if let Some(error) = unavailable_harness_error(r) {
@@ -786,6 +788,7 @@ fn run_resolve_exact_alias(
         );
         println!("Provider: {}", r.provider);
         match &alias.spec {
+            ModelSpec::Inherit => println!("Mode:     unrouted"),
             ModelSpec::Pinned { model, provider: _ } => {
                 println!("Mode:     pinned");
                 println!("Model:    {}", model);
@@ -823,6 +826,9 @@ fn run_resolve_exact_alias(
         print_availability_text(r.availability.as_ref());
         if let Some(desc) = &r.description {
             println!("Desc:     {}", desc);
+        }
+        if let Some(note) = &r.note {
+            println!("Note:     {}", note);
         }
         if let Some(report) = report.as_ref() {
             print_route_text(report);
@@ -918,6 +924,7 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
             "model_id": resolved.model_id,
             "resolved_model": resolved.model_id,
             "description": resolved.description,
+            "note": resolved.note,
         });
         if let Some(error) = unavailable_harness_error(resolved) {
             out["error"] = serde_json::json!(error);
@@ -964,6 +971,9 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         print_availability_text(resolved.availability.as_ref());
         if let Some(desc) = &resolved.description {
             println!("Desc:     {}", desc);
+        }
+        if let Some(note) = &resolved.note {
+            println!("Note:     {}", note);
         }
         print_route_text(&report);
     }
@@ -1156,6 +1166,7 @@ fn determine_source(
 
 fn format_spec(spec: &ModelSpec) -> serde_json::Value {
     match spec {
+        ModelSpec::Inherit => serde_json::json!({ "mode": "unrouted" }),
         ModelSpec::Pinned { model, provider } => {
             let mut out = serde_json::json!({ "mode": "pinned", "model": model });
             if let Some(provider) = provider {

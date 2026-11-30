@@ -35,7 +35,7 @@ pub use catalog_cache::{
     read_cache, refresh_diagnostic, run_background_refresh,
 };
 pub(crate) use dependencies::{declaration_ordered_dep_models, merged_model_aliases};
-pub use mars_schema::alias::{ModelAlias, ModelSpec};
+pub use mars_schema::alias::{ModelAlias, ModelSpec, overlay_aliases};
 pub use mars_schema::models::{
     CachedModel, auto_resolve_all, catalog_provider_canonical, glob_match,
     infer_provider_from_model_id, sort_best_first,
@@ -61,6 +61,8 @@ pub struct ResolvedAlias {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompting: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<EffortRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,20 +161,16 @@ pub fn merged_runtime_aliases(
     project_aliases: Option<&IndexMap<String, ModelAlias>>,
 ) -> IndexMap<String, ModelAlias> {
     let has_project_aliases = project_aliases.is_some_and(|aliases| !aliases.is_empty());
-    let mut merged = if dependency_aliases.is_empty() && !has_project_aliases {
+    let merged = if dependency_aliases.is_empty() && !has_project_aliases {
         builtin_aliases()
     } else {
         IndexMap::new()
     };
-    for (name, alias) in dependency_aliases {
-        merged.insert(name.clone(), alias.clone());
+    let merged = overlay_aliases(&merged, dependency_aliases);
+    match project_aliases {
+        Some(project_aliases) => overlay_aliases(&merged, project_aliases),
+        None => merged,
     }
-    if let Some(project_aliases) = project_aliases {
-        for (name, alias) in project_aliases {
-            merged.insert(name.clone(), alias.clone());
-        }
-    }
-    merged
 }
 
 pub fn resolve_with_alias_prefix_static(
@@ -194,7 +192,7 @@ pub fn resolve_with_alias_prefix_static(
             ModelSpec::PinnedWithMatch {
                 model, provider, ..
             } => Some((model, provider)),
-            ModelSpec::AutoResolve { .. } => None,
+            ModelSpec::AutoResolve { .. } | ModelSpec::Inherit => None,
         }
     {
         let provider_filter = provider
@@ -250,6 +248,7 @@ pub fn resolve_with_alias_prefix_static(
         harness_candidates: harness::harness_candidates_for_provider(&provider),
         description: winner.description.clone(),
         prompting: base_alias.and_then(|a| a.prompting.clone()),
+        note: base_alias.and_then(|a| a.note.clone()),
         default_effort,
         autocompact,
         autocompact_pct,
@@ -286,6 +285,7 @@ pub fn builtin_aliases() -> IndexMap<String, ModelAlias> {
                 harness: None,
                 description: None,
                 prompting: None,
+                note: None,
                 default_effort: None,
                 autocompact: None,
                 autocompact_pct: None,
@@ -353,10 +353,10 @@ pub fn merge_model_config(
 
     for dep in deps {
         for (name, alias) in &dep.models {
-            if consumer.contains_key(name) {
-                continue;
-            }
             if let Some(winner) = dep_provided.get(name) {
+                if consumer.contains_key(name) {
+                    continue;
+                }
                 let message = if let Some(cache) = cache {
                     let (winner_formatted, winner_model_id) =
                         format_alias_resolution_for_diag(&winner.alias, &winner.source_name, cache);
@@ -396,11 +396,7 @@ pub fn merge_model_config(
         }
     }
 
-    for (name, alias) in consumer {
-        merged.insert(name.clone(), alias.clone());
-    }
-
-    merged
+    overlay_aliases(&merged, consumer)
 }
 pub fn resolve_all_static(
     aliases: &IndexMap<String, ModelAlias>,
@@ -428,8 +424,9 @@ pub fn resolve_one_static(
         harness: None,
         harness_source: HarnessSource::Unavailable,
         harness_candidates: Vec::new(),
-        description: alias.description.clone(),
+        description: alias.description.clone().filter(|text| !text.is_empty()),
         prompting: alias.prompting.clone(),
+        note: alias.note.clone(),
         default_effort: alias.default_effort,
         autocompact: alias.autocompact,
         autocompact_pct: alias.autocompact_pct,
@@ -476,6 +473,7 @@ pub(crate) fn provider_constraint_for_alias(alias: &ModelAlias) -> Option<String
             model, provider, ..
         } => (provider.as_deref(), Some(model.as_str())),
         ModelSpec::AutoResolve { provider, .. } => (provider.as_deref(), None),
+        ModelSpec::Inherit => (None, None),
     };
     provider
         .map(|provider| provider.trim().to_ascii_lowercase())
@@ -492,6 +490,7 @@ fn provider_from_alias_spec(alias: &ModelAlias) -> Option<String> {
             .or_else(|| provider_constraint_for_alias(alias))
             .or_else(|| infer_provider_from_model_id(model).map(str::to_string)),
         ModelSpec::AutoResolve { provider, .. } => provider.clone(),
+        ModelSpec::Inherit => None,
     }
 }
 
@@ -509,6 +508,7 @@ fn format_alias_resolution_for_diag(
             format!("{source_name} → {model} (pinned+match)"),
             Some(model.clone()),
         ),
+        ModelSpec::Inherit => (format!("{source_name} → <no routing>"), None),
         ModelSpec::AutoResolve { .. } => match alias.resolve(&cache.models) {
             Some(model_id) => (format!("{source_name} → {model_id}"), Some(model_id)),
             None => (format!("{source_name} → <unresolvable>"), None),

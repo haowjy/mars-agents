@@ -197,6 +197,8 @@ export interface ModelAlias {
   harness?: Harness;
   description?: string;
   prompting?: string;
+  /** One line of local rules for using the model. */
+  note?: string;
   default_effort?: Effort | "auto";
   autocompact?: number;
   autocompact_pct?: number;

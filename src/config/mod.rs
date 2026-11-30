@@ -37,7 +37,7 @@ mod user;
 pub use user::UserConfig;
 
 use layering::{ComposedLayers, compose_layers};
-pub use layering::{overlay_agent_overlays, overlay_models_replace_by_key, overlay_skill_overlays};
+pub use layering::{overlay_agent_overlays, overlay_skill_overlays};
 
 pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<(), ConfigError> {
     const SOURCE_DIRS: &[&str] = &["agents", "skills", "hooks", "bootstrap"];

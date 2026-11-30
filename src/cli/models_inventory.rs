@@ -137,7 +137,7 @@ pub(super) fn run_aliases(
     } else {
         print_cache_warning(&outcome);
         println!(
-            "{:<18} {:<14} {:<36} DESCRIPTION",
+            "{:<18} {:<14} {:<36} DESCRIPTION [NOTE]",
             "ALIAS", "MODE", "RESOLVED"
         );
         for alias in resolved.values() {
@@ -147,7 +147,7 @@ pub(super) fn run_aliases(
                 alias.name,
                 mode,
                 alias.model_id,
-                alias.description.as_deref().unwrap_or("")
+                alias_text(alias)
             );
         }
     }
@@ -505,13 +505,23 @@ fn cost(value: Option<f64>) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+/// The description, with the alias's note after it when it has one.
+fn alias_text(alias: &models::ResolvedAlias) -> String {
+    let description = alias.description.as_deref().unwrap_or("");
+    match alias.note.as_deref() {
+        Some(note) if description.is_empty() => format!("[{note}]"),
+        Some(note) => format!("{description} [{note}]"),
+        None => description.to_string(),
+    }
+}
+
 fn alias_mode(alias: Option<&models::ModelAlias>) -> &'static str {
     match alias.map(|value| &value.spec) {
         Some(models::ModelSpec::Pinned { .. } | models::ModelSpec::PinnedWithMatch { .. }) => {
             "pinned"
         }
         Some(models::ModelSpec::AutoResolve { .. }) => "auto-resolve",
-        None => "unknown",
+        Some(models::ModelSpec::Inherit) | None => "unknown",
     }
 }
 

@@ -264,6 +264,10 @@ pub struct RouteEnv {
     catalog_slugs: Vec<String>,
     session: CapabilitySession,
     native_auth: crate::harness::host::NativeAuthCache,
+    /// Routing for a native copy at sync, which has no evidence of any harness: the first entry
+    /// that reaches a harness wins whatever its evidence, and an alias that names no model of the
+    /// catalog is no model (a copy names a model ID, never a guess).
+    sync: bool,
     /// What loading the catalog has to say, repeated in every route's warnings.
     warnings: Vec<String>,
 }
@@ -312,12 +316,13 @@ impl RouteEnv {
                 probe_refresh: refresh.probe_refresh,
             }),
             native_auth: crate::harness::host::NativeAuthCache::default(),
+            sync: false,
             warnings,
         }
     }
 
     /// What sync routes against: it cannot see which harnesses the machine has, so every one
-    /// counts as installed and signed in, and no authentication is probed.
+    /// counts as installed, no authentication is probed and no route outranks another.
     pub(crate) fn for_sync(
         settings: &crate::config::Settings,
         cache: models::ModelsCache,
@@ -336,6 +341,7 @@ impl RouteEnv {
             cache,
             session,
             native_auth: crate::harness::host::NativeAuthCache::assumed(),
+            sync: true,
             warnings: Vec::new(),
         }
     }
@@ -393,6 +399,7 @@ struct Routes<'a, 'e> {
     launch: &'a Launch<'a>,
     session: &'e mut CapabilitySession,
     native_auth: &'e crate::harness::host::NativeAuthCache,
+    sync: bool,
     installed: std::collections::HashSet<String>,
     report: routing::report::RouteDecisionReport,
     warnings: Vec<String>,
@@ -469,6 +476,7 @@ impl<'a> Routes<'a, '_> {
         // With no list set nothing is passed over, and a launch runs as it always has.
         let limits = (pass == Pass::Listed && launch.limits.is_set()).then_some(&launch.limits);
         if let Some(limits) = limits
+            && limits.limits_catalog()
             && let Some(alias) =
                 model::pattern_miss(named, input.literal_model, input.runtime_aliases, cache)
         {
@@ -517,6 +525,20 @@ impl<'a> Routes<'a, '_> {
                 &candidate.model,
                 outside,
             ));
+        }
+        if self.sync && candidate.unresolved_alias {
+            self.report.push_unassessed(
+                position,
+                &candidate.model_token,
+                "",
+                candidate.model_source.label(),
+            );
+            return Ok(Evaluation::Unroutable {
+                reason: walk::Reason::new(
+                    "no_model",
+                    format!("`{}` names no model of the catalog", candidate.model_token),
+                ),
+            });
         }
         if position == 0 {
             self.warnings.extend(candidate.warnings.iter().cloned());
@@ -575,7 +597,8 @@ impl<'a> Routes<'a, '_> {
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
                 });
-                let verified = eligible || resolution.route_trace.selected_by_preference;
+                let verified =
+                    self.sync || eligible || resolution.route_trace.selected_by_preference;
                 let elsewhere = preference
                     .filter(|preferred| preferred.harness != resolution.harness.value)
                     .and_then(|preferred| {
@@ -742,6 +765,7 @@ fn with_routes<R>(
         catalog_slugs,
         session,
         native_auth,
+        sync,
         warnings,
     } = env;
     let launch = Launch {
@@ -759,6 +783,7 @@ fn with_routes<R>(
         installed: session.installed_harnesses(),
         session,
         native_auth,
+        sync: *sync,
         report: routing::report::RouteDecisionReport::new(
             harness_scope,
             &effective_config.target_source,

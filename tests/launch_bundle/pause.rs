@@ -26,7 +26,7 @@ impl Project {
         let temp = TempDir::new().unwrap();
         let bin_dir = install_fake_harnesses(&temp, &["claude", "codex", "pi"]);
         let config = format!(
-            "[settings]\n{settings}\n\n[models.codexish]\nmodel = \"gpt-5\"\nprovider = \"openai\"\nharness = \"codex\"\n\n[models.autoopenai]\nprovider = \"openai\"\nmatch = [\"gpt-5\"]\n\n[models.kimiy]\nprovider = \"kimi\"\nmatch = [\"kimi\"]\n"
+            "[settings]\n{settings}\n\n[models.codexish]\nmodel = \"gpt-5\"\nprovider = \"openai\"\nharness = \"codex\"\n\n[models.autoopenai]\nprovider = \"openai\"\nmatch = [\"gpt-5\"]\n\n[models.kimiy]\nprovider = \"kimi\"\nmatch = [\"kimi\"]\n\n[models.nowhere]\nmatch = [\"zzz\"]\n"
         );
         let home = temp.path().join("mars-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -159,12 +159,26 @@ fn a_pattern_alias_outside_the_provider_set_runs_when_asked() {
 }
 
 #[test]
-fn a_pattern_alias_that_matches_nothing_is_no_pause_with_no_list_set() {
+fn a_pattern_alias_that_matches_nothing_is_no_pause_unless_catalog_providers_is_set() {
     let agent = "---\nname: reviewer\nmodels: [kimiy, claude-opus-4-6]\n---\nReview changes.";
-    let bundle = bundle("", agent, &[]);
-    let report = &bundle["routing"]["route_trace"];
-    assert!(report.get("limits").is_none(), "{report}");
-    assert!(report["model_attempts"][0].get("passed_over").is_none());
+    for settings in ["", "harness_order = [\"claude\", \"pi\"]"] {
+        let bundle = bundle(settings, agent, &[]);
+        let report = &bundle["routing"]["route_trace"];
+        assert!(report.get("limits").is_none(), "{settings}: {report}");
+        assert!(report["model_attempts"][0].get("passed_over").is_none());
+    }
+}
+
+#[test]
+fn a_pattern_alias_that_matches_nothing_anywhere_has_its_own_reason_once_catalog_providers_is_set()
+{
+    let agent = "---\nname: reviewer\nmodels: [nowhere, claude-opus-4-6]\n---\nReview changes.";
+    let project = Project::new("catalog_providers = [\"anthropic\"]", agent, "", "");
+    let show = project.mars(&["agents", "show", "reviewer", "--json"]);
+    let row = &show["models"][0];
+    assert_eq!(row["runs"], false);
+    assert_eq!(row["reason"]["code"], "no_catalog_match");
+    assert_eq!(show["selected"]["model"], "claude-opus-4-6");
 }
 
 #[test]

@@ -36,6 +36,13 @@ impl Limits {
         self.harnesses.is_some() || self.providers.is_some()
     }
 
+    /// Whether `catalog_providers` is set: only then does the catalog an alias resolves in differ
+    /// from what a launch always read, so only then is a pattern alias that matched no row passed
+    /// over.
+    pub(crate) fn limits_catalog(&self) -> bool {
+        self.providers.is_some()
+    }
+
     /// The lists the project's layer replaced: what a launch would be held to had the user's
     /// own lists stood. Keys the project did not replace limit nothing.
     pub(crate) fn replaced(&self) -> Self {

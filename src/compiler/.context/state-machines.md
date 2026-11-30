@@ -78,8 +78,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 Which model string goes into one native agent file for one harness (`Set`), the author's own
 token kept as written (`Unchecked`), no model (`Clear`), or no file at all (`Skip`). `NativeModelDecision` is in
 `native_agents.rs`, over `NativeModel` (`agents/lower.rs`). A copy of what `meridian spawn` runs asks
-`build::policy::spawn_route`, the launch's own walk (every harness installed and signed in, so the
-first entry that routes wins) and takes the model it resolved, including a pattern alias pass 2
+`build::policy::spawn_route`, the launch's own walk (every harness installed and no evidence of any, so the
+first entry that routes wins, and an alias the catalog resolves to no model is skipped: a copy names a model ID, a launch would run the token) and takes the model it resolved, including a pattern alias pass 2
 resolved over every provider; `emit_all` walks the candidates itself with
 `decision_for_profile`; `route_candidate` (memoised per run) calls `route_candidate_uncached`,
 `route_model_ids`, acceptance and `native_model_id`. The routing evaluator is `crate::routing`

@@ -398,3 +398,22 @@ fn models_resolve_says_when_the_lists_leave_the_route_out() {
         "{outside}"
     );
 }
+
+#[test]
+fn pass_two_does_not_repeat_the_first_entrys_warnings() {
+    let agent = "---\nname: reviewer\nmodels: [\"gpt-5\"]\n---\nReview changes.";
+    let project = Project::new(
+        "harness_order = [\"claude\"]\n\n[models.\"gpt-5\"]\nmatch = [\"zzz\"]\nharness = \"codex\"",
+        agent,
+        "",
+        "",
+    );
+    let bundle = project.mars(&["build", "launch-bundle", "--agent", "reviewer"]);
+    let unresolved = bundle["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning.as_str().unwrap().contains("did not resolve"))
+        .count();
+    assert_eq!(unresolved, 1, "{}", bundle["warnings"]);
+}

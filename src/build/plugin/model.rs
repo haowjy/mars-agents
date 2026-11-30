@@ -32,10 +32,10 @@ pub(super) fn resolve_model(
     native_aliases: &[&str],
     aliases: &IndexMap<String, ModelAlias>,
 ) -> ResolvedModel {
-    let walked = walk(list, None, false, false, |_, candidate, _| {
+    let walked = walk(list, None, false, false, |candidate, _| {
         let token = candidate.token();
         let resolved = resolve_token(token, harness, native_aliases, aliases);
-        Ok::<_, std::convert::Infallible>(match (token, resolved.token.is_some()) {
+        Ok::<Evaluation<_>, std::convert::Infallible>(match (token, resolved.token.is_some()) {
             (Some(token), false) => {
                 Evaluation::unroutable(format!("`{token}` has no model Mars can name on {harness}"))
             }

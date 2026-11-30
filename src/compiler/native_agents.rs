@@ -249,9 +249,9 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             };
         }
         let mut known_unsupported = false;
-        let walked = walk(list, None, false, false, |_, candidate, _| {
+        let walked = walk(list, None, false, false, |candidate, _| {
             let Some(token) = candidate.token() else {
-                return Ok::<_, std::convert::Infallible>(Evaluation::eligible(None));
+                return Ok::<Evaluation<_>, std::convert::Infallible>(Evaluation::eligible(None));
             };
             Ok(match self.route_candidate(token, target_harness) {
                 routed @ Route::Routed(_) => Evaluation::eligible(Some(routed)),

@@ -199,7 +199,7 @@ impl ModelAttemptReport {
         }
     }
 
-    fn unassessed(token: &str, model: &str, source: &str) -> Self {
+    pub fn unassessed(token: &str, model: &str, source: &str) -> Self {
         Self {
             model_token: token.into(),
             canonical_model: model.into(),
@@ -269,52 +269,6 @@ impl RouteDecisionReport {
             outcome: SelectionOutcome::Exhausted,
             limits: None,
         }
-    }
-
-    /// Records the attempt for the entry at `position`, replacing what pass 1 recorded for it
-    /// and keeping why pass 1 passed it over.
-    pub fn push(&mut self, position: usize, mut attempt: ModelAttemptReport) {
-        if let Some(earlier) = self.model_attempts.get_mut(position) {
-            attempt.passed_over = earlier.passed_over.take();
-            *earlier = attempt;
-        } else {
-            self.model_attempts.push(attempt);
-        }
-    }
-
-    pub fn push_trace(
-        &mut self,
-        position: usize,
-        token: &str,
-        model: &str,
-        source: &str,
-        trace: &RoutingTrace,
-    ) {
-        self.push(
-            position,
-            ModelAttemptReport::from_trace(token, model, source, trace),
-        );
-    }
-
-    pub fn push_unassessed(&mut self, position: usize, token: &str, model: &str, source: &str) {
-        self.push(
-            position,
-            ModelAttemptReport::unassessed(token, model, source),
-        );
-    }
-
-    /// Pass 1 skipped the entry at `position`.
-    pub fn push_passed_over(
-        &mut self,
-        position: usize,
-        token: &str,
-        model: &str,
-        source: &str,
-        passed_over: PassedOverReport,
-    ) {
-        let mut attempt = ModelAttemptReport::unassessed(token, model, source);
-        attempt.passed_over = Some(passed_over);
-        self.push(position, attempt);
     }
 
     pub fn select(&mut self, attempt_index: usize) {

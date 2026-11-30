@@ -201,7 +201,11 @@ pub struct RoutingTrace {
     pub harness_order_position: Option<usize>,
     pub candidates_tried: Vec<String>,
     pub assessments: Vec<CandidateAssessment>,
+    /// Warnings a launch shows its user.
     pub diagnostics: Vec<String>,
+    /// Candidates left out because Meridian never launches them: expected when a config names
+    /// one on purpose, so only the route report shows them.
+    pub skipped: Vec<String>,
     pub exhaustion_reason: Option<ExhaustionReason>,
 }
 
@@ -345,6 +349,7 @@ pub fn trace_for_fixed_harness(
         candidates_tried: vec![harness.to_string()],
         assessments: vec![assessment],
         diagnostics,
+        skipped: Vec::new(),
         exhaustion_reason: None,
     }
 }
@@ -420,7 +425,8 @@ where
         diagnostics.push("settings.default_harness is excluded by known linked harness constraints; ignoring fallback".to_string());
     }
 
-    let candidates = candidate_order(input, default_harness, &mut diagnostics);
+    let mut skipped = Vec::new();
+    let candidates = candidate_order(input, default_harness, &mut diagnostics, &mut skipped);
 
     let mut trace = RoutingTrace {
         source: if input.settings_harness_order.is_some() {
@@ -436,6 +442,7 @@ where
         candidates_tried: Vec::new(),
         assessments: Vec::new(),
         diagnostics,
+        skipped,
         exhaustion_reason: None,
     };
     let mut unverified = None;
@@ -510,6 +517,7 @@ fn candidate_order(
     input: &RoutingInput<'_>,
     default_harness: Option<String>,
     diagnostics: &mut Vec<String>,
+    skipped: &mut Vec<String>,
 ) -> Vec<(String, Option<usize>, RouteSource)> {
     let mut candidates = Vec::new();
     if let Some((harness, source)) = input.preferred_harness {
@@ -548,7 +556,7 @@ fn candidate_order(
     candidates.retain(|(harness, _, _)| {
         let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
         if denial == Some(NOT_LAUNCHED) && seen.insert(format!("{harness}:{NOT_LAUNCHED}")) {
-            diagnostics.push(format!("Meridian does not launch {harness}; skipping it"));
+            skipped.push(format!("Meridian does not launch {harness}; skipping it"));
         }
         denial.is_none() && seen.insert(harness.clone())
     });

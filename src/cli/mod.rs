@@ -236,7 +236,8 @@ pub fn dispatch(cli: Cli) -> i32 {
                 let mut payload =
                     serde_json::json!({ "error": { "code": code, "message": message } });
                 if !err.diagnostics().is_empty() {
-                    payload["diagnostics"] = serde_json::json!(err.diagnostics());
+                    payload["warnings"] =
+                        serde_json::json!(output::shown_messages(err.diagnostics()));
                 }
                 if let Some(report) = report {
                     payload["route_trace"] = serde_json::json!(report);

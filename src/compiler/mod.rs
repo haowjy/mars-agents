@@ -159,7 +159,7 @@ fn compile_inner(
     // Scan native agent surfaces once; reconcile and compile after target sync.
     let effective_settings = &applied.planned.targeted.resolved.loaded.effective.settings;
     let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        effective_settings.meridian_agent_copy(),
+        effective_settings,
         &crate::config::targets::managed_targets(effective_settings),
         diag,
     );

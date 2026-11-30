@@ -120,6 +120,10 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 - **`Clear` and `Skip` differ.** `Clear` writes the agent without a model; `Skip` withholds the
   file. `qualifying_agent_emissions` is where `Skip` becomes "no artifact". With nothing left,
   `EmitAll` clears and `EmitSelective` skips.
+- **`EmitSelective` writes only where the harness's own agent tool is a route.** `AgentCopySpec::copies`
+  withholds a `mode: primary` agent and one in `[settings.meridian.fanout]` before any model is
+  routed; the reconcile pass uses the same function, so the next sync removes copies that stopped
+  qualifying.
 - Nothing is persisted. The decision is recomputed every run; the memo is keyed on (token,
   harness). Effort resolves per target harness: the same Agent can send `low` to Claude and `minimal` to Codex.
 - The plugin build resolves a model separately in `src/build/plugin/model.rs`

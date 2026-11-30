@@ -171,17 +171,20 @@ fn visible_agents(
         };
         let stem = path_stem(&disk_path);
         let name = profile.name.clone().unwrap_or_else(|| stem.clone());
+        let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
+        // A primary is launched as its own session, never through a harness's agent tool, so
+        // it names no native route even where `agent_emission = "always"` wrote its file.
+        let native_harnesses = if *mode == AgentMode::Primary {
+            Vec::new()
+        } else {
+            native.get(&name).cloned().unwrap_or_default()
+        };
         let entry = AgentEntry {
-            native_harnesses: native.get(&name).cloned().unwrap_or_default(),
+            native_harnesses,
             fanout: fanout.iter().any(|f| f.eq_ignore_ascii_case(&name)),
             subagents: profile.subagents.clone(),
             description: profile.description.clone().unwrap_or_default(),
-            mode: profile
-                .mode
-                .as_ref()
-                .unwrap_or(&AgentMode::Subagent)
-                .as_str()
-                .to_string(),
+            mode: mode.as_str().to_string(),
             model_invocable: profile.model_invocable,
             scope: scope.as_str().to_string(),
             source_path: disk_path,

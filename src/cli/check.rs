@@ -126,6 +126,11 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     } else {
         ""
     };
+    let models_cache = crate::models::read_cache(
+        crate::layout::Layout::project(&authored_base).store(),
+        &crate::models::default_catalog_providers(),
+    )
+    .unwrap_or_default();
     for definition in &prepared.definitions {
         let Reading::Agent(reading) = &definition.reading else {
             continue;
@@ -138,6 +143,14 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             &definition.source_path,
             &definition.slug,
             &known_aliases,
+            &mut publish_diag,
+        );
+        warn_unknown_models(
+            profile,
+            &definition.slug,
+            &known_aliases,
+            &models_cache,
+            unconsulted,
             &mut publish_diag,
         );
         for policy in &profile.model_policies {
@@ -242,6 +255,30 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     }
 
     if clean { Ok(0) } else { Ok(1) }
+}
+
+/// A name in the agent's list that is neither an alias nor a model the cached catalog lists.
+fn warn_unknown_models(
+    profile: &mars_schema::agent::AgentProfile,
+    slug: &str,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    unconsulted: &str,
+    diag: &mut crate::diagnostic::DiagnosticCollector,
+) {
+    let list = crate::build::policy::ModelList::build(profile, None, None);
+    for entry in list.entries() {
+        if crate::models::names_no_model(&entry.token, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{slug}` lists `{}`: {}{unconsulted}",
+                    entry.token,
+                    crate::models::no_such_model(&entry.token)
+                ),
+            );
+        }
+    }
 }
 
 /// An agent that pins `harness:` and lists an alias that pins another harness: that entry can

@@ -32,7 +32,7 @@ pub(super) fn save_document<T: Serialize>(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let content = toml::to_string_pretty(&next_table)
                 .map_err(|e| invalid(format!("failed to serialize config: {e}")))?;
-            return crate::fs::atomic_write(path, content.as_bytes());
+            return crate::fs::atomic_write_sweeping(path, content.as_bytes());
         }
         Err(source) => return Err(super::read_error(path, source)),
     };
@@ -53,7 +53,7 @@ pub(super) fn save_document<T: Serialize>(
             path.display()
         )));
     }
-    crate::fs::atomic_write(path, content.as_bytes())
+    crate::fs::atomic_write_sweeping(path, content.as_bytes())
 }
 
 fn apply_table(target: &mut dyn TableLike, base: &toml::Table, next: &toml::Table) {

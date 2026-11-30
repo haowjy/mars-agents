@@ -394,7 +394,6 @@ fn splice(
             .iter()
             .any(|item| matches!(item, ModelsItem::Entry(entry) if entry.model == token))
     };
-    let below_first = below.first().map(|first| first.entry.token.clone());
     let mut out: Vec<Draft> = Vec::new();
     let mut rest = Some(below.clone());
     for item in items {
@@ -416,10 +415,12 @@ fn splice(
             }
         }
     }
-    let first_is_default = out.first().is_some_and(|first| {
-        first.entry.layer == PolicyLayer::Overlay
-            || (below_first_is_default && Some(&first.entry.token) == below_first.as_ref())
-    });
+    // A list that had a default keeps one, whatever the line leaves in front. Only a profile
+    // with rules and no model has none, unless the line itself names a model first.
+    let first_is_default = below_first_is_default
+        || out
+            .first()
+            .is_some_and(|first| first.entry.layer == PolicyLayer::Overlay);
     (out, first_is_default)
 }
 

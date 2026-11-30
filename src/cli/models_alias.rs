@@ -3,9 +3,12 @@
 
 use clap::Parser;
 
-use crate::config::OverlayFile;
-use crate::config::agent_models::{Placement, place_model};
+use mars_schema::agent::AgentProfile;
+
+use crate::build::policy::{ModelList, Role};
+use crate::config::agent_models::{Placement, needs_placement, place_model};
 use crate::config::routing_settings::ResolvedRoutingSettings;
+use crate::config::{ListSource, OverlayFile};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession, NativeAuthCache};
 use crate::models::{self, ModelAlias, ModelSpec};
@@ -70,7 +73,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     let agents = if args.for_agents.is_empty() {
         Vec::new()
     } else {
-        super::agents::installed_agent_names(ctx, &args.for_agents)?
+        super::agents::installed_agents(ctx, &args.for_agents)?
     };
     let placement = match (args.first, args.backup) {
         (true, _) => Placement::First,
@@ -196,16 +199,38 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     }
 
     file.models().insert(args.name.clone(), entry);
-    let provider_added = add_missing_provider(&mut file, &settings, &resolved.provider);
-    for agent in &agents {
+    let provider_note = add_missing_provider(
+        &mut file,
+        ctx,
+        project_config
+            .as_ref()
+            .and_then(|loaded| loaded.effective.list_sources.catalog_providers.as_ref()),
+        &settings,
+        &resolved.provider,
+    )?;
+    let mut kept: Vec<(&str, Placement)> = Vec::new();
+    for (agent, profile) in &agents {
+        let current = current_placement(&file, agent, profile, &args.name)?;
+        if let Some(current) = current
+            && !needs_placement(placement, Some(current))
+        {
+            kept.push((agent.as_str(), current));
+            continue;
+        }
         place_model(
             file.agents().entry(agent.clone()).or_default(),
             &args.name,
             placement,
+            current,
         );
     }
     file.save(&ctx.layout)?;
 
+    let agent_names: Vec<&str> = agents
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !kept.iter().any(|(kept, _)| kept == name))
+        .collect();
     let route = report.selected_attempt().map(|a| a.compact_summary());
     if json {
         super::output::print_json_pretty(&serde_json::json!({
@@ -214,24 +239,47 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
             "model": args.model_id,
             "harness": pinned,
             "route": route,
-            "catalog_providers_added": provider_added,
-            "agents": agents,
-            "placement": (!agents.is_empty()).then(|| placement.label()),
+            "catalog_providers_added": provider_note.as_ref().filter(|note| note.written).map(|note| &note.provider),
+            "catalog_providers_to_add": provider_note.as_ref().filter(|note| !note.written).map(|note| serde_json::json!({
+                "file": note.file,
+                "line": note.line,
+            })),
+            "agents": agent_names,
+            "already_listed": kept.iter().map(|(agent, role)| serde_json::json!({"agent": agent, "role": role.label()})).collect::<Vec<_>>(),
+            "placement": (!agent_names.is_empty()).then(|| placement.label()),
         }));
     } else {
         println!("Added alias `{}` → {}", args.name, args.model_id);
         super::models::print_route_text(&report);
-        if let Some(provider) = &provider_added {
+        match &provider_note {
+            Some(note) if note.written => println!(
+                "Added `{}` to settings.catalog_providers in {}: the setting lists the providers \
+                 Mars chooses from, and the alias's provider was not in it",
+                note.provider,
+                note.file.display()
+            ),
+            Some(note) => println!(
+                "`{}` is not in settings.catalog_providers, so Mars passes the alias over when it \
+                 chooses for you. That list is set in {}, which this command does not write; under \
+                 `[settings]` there, write:\n  {}",
+                note.provider,
+                note.file.display(),
+                note.line
+            ),
+            None => {}
+        }
+        for (agent, role) in &kept {
             println!(
-                "Added `{provider}` to settings.catalog_providers: the setting lists the providers \
-                 Mars chooses from, and the alias's provider was not in it"
+                "`{}` is already in the models of {agent} as its {}; left as it is",
+                args.name,
+                role.label()
             );
         }
-        if !agents.is_empty() {
+        if !agent_names.is_empty() {
             println!(
                 "Added `{}` to the models of {} ({})",
                 args.name,
-                agents.join(", "),
+                agent_names.join(", "),
                 placement.label()
             );
         }
@@ -239,27 +287,74 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     Ok(0)
 }
 
-/// When `catalog_providers` is set where this command runs (this file or a layer it merges
-/// with) and lacks the alias's provider, the file being written gets it; returns the provider.
-/// The list written is this file's own when it has one, else the effective one.
+/// What the provider add did, or what it leaves to the person.
+struct ProviderNote {
+    provider: String,
+    file: std::path::PathBuf,
+    /// Whether the file now has the provider; otherwise `line` is what to write there.
+    written: bool,
+    line: String,
+}
+
+/// When `catalog_providers` is set where this command runs and lacks the alias's provider, adds
+/// the provider to the list in the file that supplies it (`source`), which wins over every layer
+/// below it. That file is written when it is the one this command writes, or the project's
+/// `mars.toml` under `--user-config`; the user config under no flag and `mars.local.toml` are
+/// not this command's to write, so it names the file and the line instead.
 fn add_missing_provider(
     file: &mut OverlayFile,
+    ctx: &MarsContext,
+    source: Option<&ListSource>,
     effective: &crate::config::Settings,
     provider: &str,
-) -> Option<String> {
+) -> Result<Option<ProviderNote>, MarsError> {
     let provider = provider.trim();
     if provider.is_empty() || provider.eq_ignore_ascii_case("unknown") {
-        return None;
+        return Ok(None);
     }
-    let listed = file
-        .catalog_providers()
-        .as_ref()
-        .or(effective.catalog_providers.as_ref())?;
+    let (Some(listed), Some(source)) = (effective.catalog_providers.as_ref(), source) else {
+        return Ok(None);
+    };
     if mars_schema::models::provider_filter(listed)(provider) {
-        return None;
+        return Ok(None);
     }
     let mut next = listed.clone();
     next.push(provider.to_string());
-    *file.catalog_providers() = Some(next);
-    Some(provider.to_string())
+    let note = |written| ProviderNote {
+        provider: provider.to_string(),
+        file: source.file.clone(),
+        written,
+        line: format!("catalog_providers = {next:?}"),
+    };
+    if source.file == file.path(&ctx.layout) {
+        *file.catalog_providers() = Some(next.clone());
+        return Ok(Some(note(true)));
+    }
+    if source.file == ctx.layout.manifest() && matches!(file, OverlayFile::UserConfig { .. }) {
+        let mut project = crate::config::load(&ctx.layout)?;
+        project.settings.catalog_providers = Some(next.clone());
+        crate::config::save(&ctx.layout, &project)?;
+        return Ok(Some(note(true)));
+    }
+    Ok(Some(note(false)))
+}
+
+/// The role `alias` has in `agent`'s list as the layers up to this file leave it.
+fn current_placement(
+    file: &OverlayFile,
+    agent: &str,
+    profile: &AgentProfile,
+    alias: &str,
+) -> Result<Option<Placement>, MarsError> {
+    let (overlay, default_model) = file.agent_through_here(agent)?;
+    let list = ModelList::build(profile, overlay.as_ref(), default_model.as_deref());
+    Ok(list
+        .entries()
+        .iter()
+        .find(|entry| entry.token == alias)
+        .map(|entry| match entry.role {
+            Role::Default => Placement::First,
+            Role::Backup => Placement::Backup,
+            Role::OnRequest => Placement::OnRequest,
+        }))
 }

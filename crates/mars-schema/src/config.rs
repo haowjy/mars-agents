@@ -646,24 +646,28 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
     toml::from_str::<Models>(content).map(|parsed| parsed.models)
 }
 
-/// What a file's `[settings]` refuses. `[settings.tools]` takes no `*`: it would turn every agent
-/// into an allowlist or sit ahead of every profile's `approval`, which already is the default for
-/// calls no rule matches. A `min_mars_version` that is not a requirement is refused because the
-/// key's job is to stop an older Mars (see [`parse_min_mars_version`]).
-/// What an overlay's `models` line refuses: `no-fallback` on the first entry, which is the
-/// default, as for a profile.
+/// What an overlay's `models` line refuses: an empty line, and `no-fallback` on the first entry,
+/// which is the default, as for a profile.
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
     agents
         .iter()
-        .filter_map(|(name, overlay)| match overlay.models.as_ref()?.first()? {
-            ModelsItem::Entry(entry) if entry.no_fallback == Some(true) => Some(ConfigIssue {
+        .filter_map(|(name, overlay)| {
+            let issue = |message| ConfigIssue {
                 path: key_path(&["agents", name, "models"]),
-                message: format!(
-                    "[agents.{name}] `models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
-                    entry.model
-                ),
-            }),
-            _ => None,
+                message,
+            };
+            match overlay.models.as_ref()?.first() {
+                None => Some(issue(format!(
+                    "[agents.{name}] `models` is empty: remove the line, or name a model"
+                ))),
+                Some(ModelsItem::Entry(entry)) if entry.no_fallback == Some(true) => {
+                    Some(issue(format!(
+                        "[agents.{name}] `models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
+                        entry.model
+                    )))
+                }
+                _ => None,
+            }
         })
         .collect()
 }

@@ -683,7 +683,11 @@ models = [
 
 - The string `"..."` stands for the list from the layer below (the project's, else the user's,
   else the package's), minus any model the same line names. A line with `"..."` keeps following
-  the package as its list changes; a line without it replaces the list.
+  the package as its list changes; a line without it replaces the list. A list that had a default
+  keeps one: when the line puts a model of the layer below first, that model is the default (`["...",
+  "opus"]` over `[opus, sonnet]` makes `sonnet` the default). Only a profile with `model-policies`
+  rules and no `model` has no default. An empty `models = []` is an error: remove the line, or name a
+  model.
 - `model = "x"` replaces the list's first entry (the default) with `x`, removes `x` from later in
   the list, and keeps the rest; the old default does not stay as a backup. It applies before the
   same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
@@ -696,8 +700,12 @@ models = [
 - `-m X` on a spawn is unchanged: it runs `X` and nothing else.
 - `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
   ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
-  agent keeps the package's list. Both leave an agent's `model` line alone. `--user-config` writes your user
-  config, so the change reaches every project.
+  agent keeps the package's list. A model the agent's list already has, from this file or any layer below
+  it, keeps its role: `--for` writes nothing for it, and only `--first` or `--backup` moves it.
+  `--user-config` writes your user config, so the change reaches every project. Both commands add
+  `min_mars_version = "0.42.0"` under `[settings]` of the file they write, since `models` needs that
+  Mars. `mars validate`, `mars sync` and `mars check` warn for a name in any `models` list that is
+  neither an alias nor a model the catalog lists.
 
 ### `[skills.<name>]` (overlay)
 

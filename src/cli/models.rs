@@ -1418,6 +1418,7 @@ mod tests {
             candidates_tried: vec!["opencode".to_string()],
             assessments: Vec::new(),
             diagnostics: Vec::new(),
+            skipped: Vec::new(),
             exhaustion_reason: None,
         }
     }

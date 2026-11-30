@@ -15,7 +15,7 @@ use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
 use mars_schema::tool_policy::{ToolAction, ToolRule};
 
-use super::output;
+use super::output::{self, shown_messages};
 
 #[derive(serde::Serialize)]
 struct AgentEntry {
@@ -316,7 +316,7 @@ fn run_show(
             agent.stem.eq_ignore_ascii_case(name) || agent.entry.name.eq_ignore_ascii_case(name)
         });
     let Some(VisibleAgent { profile, entry, .. }) = found else {
-        return Err(not_found(&roots, name));
+        return Err(not_found(&roots, name).with_diagnostics(warnings));
     };
 
     let mut views = AgentViews::new(
@@ -452,15 +452,6 @@ fn print_selected(selected: &Selected) {
     if let Some(error) = &selected.error {
         println!("             {error}");
     }
-}
-
-/// What `--json` carries in `warnings`: the lines a text run prints.
-fn shown_messages(warnings: &[Diagnostic]) -> Vec<&str> {
-    warnings
-        .iter()
-        .filter(|warning| warning.shown(false))
-        .map(|warning| warning.message.as_str())
-        .collect()
 }
 
 /// The model and harness an agent runs on, for `list`'s table.

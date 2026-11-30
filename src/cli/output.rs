@@ -748,6 +748,15 @@ fn write_diagnostics(diagnostics: &[Diagnostic], detail: bool, tagged: bool) {
     }
 }
 
+/// What `--json` carries in `warnings`: the lines a text run prints.
+pub fn shown_messages(warnings: &[Diagnostic]) -> Vec<&str> {
+    warnings
+        .iter()
+        .filter(|warning| warning.shown(false))
+        .map(|warning| warning.message.as_str())
+        .collect()
+}
+
 /// A warning from a command that has no collector of its own: built here, shown by
 /// [`print_diagnostics`] like any other.
 pub fn warn(code: &'static str, message: impl Into<String>) {

@@ -318,6 +318,18 @@ impl MarsError {
         }
     }
 
+    /// Attach what the command noticed before it failed, so the failure shows the warnings that
+    /// explain it. Nothing to attach leaves the error as it was.
+    pub fn with_diagnostics(self, diagnostics: Vec<crate::diagnostic::Diagnostic>) -> Self {
+        if diagnostics.is_empty() {
+            return self;
+        }
+        MarsError::WithDiagnostics {
+            diagnostics,
+            source: Box::new(self),
+        }
+    }
+
     pub fn diagnostics(&self) -> &[crate::diagnostic::Diagnostic] {
         match self {
             Self::WithDiagnostics { diagnostics, .. } => diagnostics,

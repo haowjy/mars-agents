@@ -799,6 +799,15 @@ fn narrate(marker: Option<(Color, &str)>, msg: &str) {
     let _ = writeln!(out, "{msg}");
 }
 
+/// A description with its note after it in brackets, as a catalog row shows them.
+pub(super) fn with_note(description: &str, note: Option<&str>) -> String {
+    match note {
+        Some(note) if description.is_empty() => format!("[{note}]"),
+        Some(note) => format!("{description} [{note}]"),
+        None => description.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

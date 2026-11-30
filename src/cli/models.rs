@@ -394,7 +394,12 @@ pub(super) fn print_route_text(report: &RouteDecisionReport) {
 fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let native_auth = NativeAuthCache::default();
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(&ctx.layout, project_config.as_ref())?;
+    let merged = load_merged_aliases(
+        &ctx.layout,
+        project_config
+            .as_ref()
+            .map(|loaded| &loaded.effective.models),
+    )?;
     let mars = ctx.layout.store();
     let ttl = models_cache_ttl_hours(project_config.as_ref());
     let refresh =

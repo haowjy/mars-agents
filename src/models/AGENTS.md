@@ -2,7 +2,7 @@
 
 Resolve model identity first, then assess routes within the configured harness scope: an unrestricted preliminary assessment could run an excluded harness's auth command. Live availability and launch model IDs use the selected routing assessment. See [harness model](.context/CONTEXT.md).
 
-Consumer aliases take precedence over dependencies in declaration order. Builtins are fallback-only: any consumer or dependency alias suppresses them.
+Consumer aliases take precedence over dependencies in declaration order. Builtins are fallback-only: a consumer or dependency alias that sets routing suppresses them; one that sets none sits on them (`builtin_floor`).
 
 A higher layer's alias merges over the lower one field by field (`mars_schema::alias::overlay_aliases`, the one rule for config layers, a dependency's alias under the consumer's, and the runtime overlay of lock aliases): the routing fields (`model`, `match`, `exclude`, `provider`, `harness`) move as a group, the rest inherit when unset, and an empty `description`, `prompting` or `note` clears and stays empty until shown (`ModelAlias::description()` and kin read it as none). An entry with no routing is `ModelSpec::Inherit`: built-ins sit under it (`builtin_floor`), a package may not ship one, and with nothing below it it resolves nothing. Don't add a second merge path.
 

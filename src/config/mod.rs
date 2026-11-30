@@ -38,8 +38,8 @@ mod user;
 
 pub use user::UserConfig;
 
-use layering::{ComposedLayers, compose_layers};
-pub use layering::{ComposedOverlay, compose_agent_overlays, overlay_skill_overlays};
+pub use layering::ComposedOverlay;
+use layering::{fold, stack};
 
 pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<(), ConfigError> {
     const SOURCE_DIRS: &[&str] = &["agents", "skills", "hooks", "bootstrap"];
@@ -215,20 +215,11 @@ pub struct GitSpec {
 #[derive(Debug, Clone)]
 pub struct EffectiveConfig {
     pub dependencies: IndexMap<SourceName, EffectiveDependency>,
-    pub settings: Settings,
-    /// Model aliases from the user config, mars.toml and mars.local.toml, composed once.
-    pub models: IndexMap<String, crate::models::ModelAlias>,
-    /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once: every
-    /// field but the model lines, which stay with their file in `agent_list_layers`.
-    pub agents: IndexMap<String, ComposedOverlay>,
-    pub agent_list_layers: AgentListLayers,
-    /// Skill overlays from the user config, mars.toml and mars.local.toml (carried for staging).
-    pub skills: IndexMap<String, SkillOverlay>,
+    pub project: EffectiveProjectConfig,
 }
 
-/// Layered project-level config used by routing and policy consumers.
-///
-/// Precedence: project config < project-local overrides.
+/// The config files composed once, bottom to top: user `config.toml` < `mars.toml` <
+/// `mars.local.toml`. Every consumer reads this one result.
 #[derive(Debug, Clone, Default)]
 pub struct EffectiveProjectConfig {
     pub settings: Settings,
@@ -237,6 +228,8 @@ pub struct EffectiveProjectConfig {
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.
     pub agents: IndexMap<String, ComposedOverlay>,
     pub agent_list_layers: AgentListLayers,
+    /// Skill overlays (carried for staging).
+    pub skills: IndexMap<String, SkillOverlay>,
     /// The config file that sets `[settings] default_model`: the highest layer that does.
     pub default_model_file: Option<PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
@@ -244,20 +237,6 @@ pub struct EffectiveProjectConfig {
 }
 
 impl EffectiveProjectConfig {
-    /// What native emission routes with: the settings and the overlays of the agents it writes.
-    pub(crate) fn for_native(
-        settings: Settings,
-        agents: IndexMap<String, ComposedOverlay>,
-        agent_list_layers: AgentListLayers,
-    ) -> Self {
-        Self {
-            settings,
-            agents,
-            agent_list_layers,
-            ..Self::default()
-        }
-    }
-
     /// The model lines the config files hold for `agent`, lowest layer first.
     pub(crate) fn list_layers(&self, agent: &str) -> &[ListLayer] {
         self.agent_list_layers.get(agent).map_or(&[], Vec::as_slice)
@@ -290,29 +269,6 @@ impl ListLayer {
 
 /// Each agent's [`ListLayer`]s, lowest first.
 pub type AgentListLayers = IndexMap<String, Vec<ListLayer>>;
-
-/// The model lines of the user config, `mars.toml` and `mars.local.toml`, per agent.
-fn agent_list_layers(
-    config: &Config,
-    local: &LocalConfig,
-    user: &UserConfig,
-    root: Option<&Path>,
-) -> AgentListLayers {
-    let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
-    let mut lists = AgentListLayers::new();
-    for (file, agents) in [
-        (user_path, &user.local.agents),
-        (root.map(|root| root.join(CONFIG_FILE)), &config.agents),
-        (root.map(|root| root.join(LOCAL_CONFIG_FILE)), &local.agents),
-    ] {
-        for (name, overlay) in agents {
-            if let Some(layer) = ListLayer::of(file.clone(), overlay) {
-                lists.entry(name.clone()).or_default().push(layer);
-            }
-        }
-    }
-    lists
-}
 
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedProjectConfig {
@@ -547,44 +503,17 @@ fn effective_project_config(
     config: &Config,
     local: &LocalConfig,
     user: &UserConfig,
-    layout: Option<&Layout>,
+    root: Option<&Path>,
 ) -> EffectiveProjectConfig {
-    let ComposedLayers {
-        settings,
-        mut target_source,
-        models,
-        agents,
-        ..
-    } = compose_layers(config, local, &user.local);
-    target_source.path = layout.and_then(|layout| match target_source.origin {
-        targets::TargetOrigin::Project => Some(layout.manifest()),
-        targets::TargetOrigin::Local => Some(layout.local_config()),
+    let layers = stack(config, local, user, root);
+    let mut composed = fold(&layers);
+    composed.target_source.path = match composed.target_source.origin {
+        targets::TargetOrigin::Project => layers[1].file.clone(),
+        targets::TargetOrigin::Local => layers[2].file.clone(),
         targets::TargetOrigin::Unset => None,
-    });
-    let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
-    let default_model_file = [
-        (user_path, user.local.settings.default_model.is_some()),
-        (
-            layout.map(Layout::manifest),
-            config.settings.default_model.is_some(),
-        ),
-        (
-            layout.map(Layout::local_config),
-            local.settings.default_model.is_some(),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(path, sets)| path.filter(|_| sets))
-    .next_back();
-    EffectiveProjectConfig {
-        settings,
-        target_source,
-        models,
-        agents,
-        agent_list_layers: agent_list_layers(config, local, user, layout.map(Layout::root)),
-        default_model_file,
-        diagnostics: project_config_diagnostics(config, local, user),
-    }
+    };
+    composed.diagnostics = project_config_diagnostics(config, local, user);
+    composed
 }
 
 /// The first refusal a file carries, as the file's own error.
@@ -697,7 +626,7 @@ pub(crate) fn load_project_config_layers(
 ) -> Result<LoadedProjectConfig, MarsError> {
     let (config, local) = load_config_with_local(layout)?;
     let user = user::load()?;
-    let effective = effective_project_config(&config, &local, &user, Some(layout));
+    let effective = effective_project_config(&config, &local, &user, Some(layout.root()));
     Ok(LoadedProjectConfig {
         config,
         local,
@@ -719,13 +648,12 @@ pub fn merge_with_root(
     user: &UserConfig,
     root: &Path,
 ) -> Result<(EffectiveConfig, Vec<Diagnostic>), MarsError> {
-    let layers = compose_layers(&config, &local, &user.local);
-    let merged_settings = layers.settings;
+    let mut project = effective_project_config(&config, &local, user, Some(root));
+    let mut diagnostics = std::mem::take(&mut project.diagnostics);
     let mut dependencies = IndexMap::new();
-    let mut diagnostics = project_config_diagnostics(&config, &local, user);
     let local_source_name = SourceOrigin::LocalPackage.to_string();
 
-    let links = targets::effective_links(&merged_settings);
+    let links = targets::effective_links(&project.settings);
     diagnostics.extend(targets::target_advisories(
         &links.managed_targets(),
         &links.retired_targets(),
@@ -793,11 +721,7 @@ pub fn merge_with_root(
     Ok((
         EffectiveConfig {
             dependencies,
-            settings: merged_settings,
-            models: layers.models,
-            agents: layers.agents,
-            agent_list_layers: agent_list_layers(&config, &local, user, Some(root)),
-            skills: layers.skills,
+            project,
         },
         diagnostics,
     ))
@@ -897,6 +821,32 @@ mod tests {
     use super::*;
     use mars_schema::model_policy::ModelPolicyMatchType;
     use tempfile::TempDir;
+
+    fn compose_layers(
+        config: &Config,
+        local: &LocalConfig,
+        user: &LocalConfig,
+    ) -> EffectiveProjectConfig {
+        let user = UserConfig {
+            path: PathBuf::new(),
+            local: user.clone(),
+        };
+        fold(&stack(config, local, &user, None))
+    }
+
+    fn compose_agent_overlays(
+        [lower, higher]: [&IndexMap<String, AgentOverlay>; 2],
+    ) -> IndexMap<String, ComposedOverlay> {
+        let config = Config {
+            agents: lower.clone(),
+            ..Config::default()
+        };
+        let local = LocalConfig {
+            agents: higher.clone(),
+            ..LocalConfig::default()
+        };
+        compose_layers(&config, &local, &LocalConfig::default()).agents
+    }
 
     #[test]
     fn plugin_build_rejects_unsafe_directories() {
@@ -1948,7 +1898,7 @@ only_skills = true
                 targets::TargetOrigin::Local,
             ),
         ] {
-            let layers = layering::compose_layers(
+            let layers = compose_layers(
                 &project((!config.is_empty()).then_some(config)),
                 &local(Some(local_config)),
                 &user,

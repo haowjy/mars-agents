@@ -1,8 +1,16 @@
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
 use indexmap::IndexMap;
 
 use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
-use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
+use super::{
+    AgentOverlay, Config, EffectiveProjectConfig, ListLayer, LocalConfig, LocalSettings, Settings,
+    SkillOverlay, UserConfig,
+};
+use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
+use crate::models::ModelAlias;
 use mars_schema::alias::overlay_aliases;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
@@ -56,78 +64,76 @@ impl From<&AgentOverlay> for ComposedOverlay {
     }
 }
 
-/// Each agent's overlay composed from its layers, lowest first.
-pub fn compose_agent_overlays<'a>(
-    layers: impl IntoIterator<Item = &'a IndexMap<String, AgentOverlay>>,
-) -> IndexMap<String, ComposedOverlay> {
-    let mut composed: IndexMap<String, ComposedOverlay> = IndexMap::new();
+/// One config file as a layer of the stack: the file it is, so a value can say which file decided it.
+pub(crate) struct Layer<'a> {
+    pub file: Option<PathBuf>,
+    pub settings: Cow<'a, LocalSettings>,
+    pub models: &'a IndexMap<String, ModelAlias>,
+    pub agents: &'a IndexMap<String, AgentOverlay>,
+    pub skills: &'a IndexMap<String, SkillOverlay>,
+}
+
+/// The config files, lowest first: user `config.toml` < `mars.toml` < `mars.local.toml`. `root` is
+/// the project root; with none, the project's two layers have no file and hold nothing.
+pub(crate) fn stack<'a>(
+    config: &'a Config,
+    local: &'a LocalConfig,
+    user: &'a UserConfig,
+    root: Option<&Path>,
+) -> [Layer<'a>; 3] {
+    let local_layer = |file: Option<PathBuf>, local: &'a LocalConfig| Layer {
+        file,
+        settings: Cow::Borrowed(&local.settings),
+        models: &local.models,
+        agents: &local.agents,
+        skills: &local.skills,
+    };
+    [
+        local_layer(
+            Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty()),
+            &user.local,
+        ),
+        Layer {
+            file: root.map(|root| root.join(CONFIG_FILE)),
+            settings: Cow::Owned(LocalSettings::from(&config.settings)),
+            models: &config.models,
+            agents: &config.agents,
+            skills: &config.skills,
+        },
+        local_layer(root.map(|root| root.join(LOCAL_CONFIG_FILE)), local),
+    ]
+}
+
+/// The layers composed bottom to top, once: settings, aliases, each agent's overlay and model
+/// lines, skills, and the file that set `default_model`. A prefix of the stack composes what the
+/// layers up to it leave for the ones above. `target_source.path` and `diagnostics` are left for
+/// the caller, which knows the project.
+pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
+    let mut composed = EffectiveProjectConfig::default();
     for layer in layers {
-        for (name, higher) in layer {
-            let entry = composed.entry(name.clone()).or_default();
-            *entry = entry.under(higher);
+        (composed.settings, composed.target_source) =
+            layer.settings.overlay_settings(&composed.settings);
+        if layer.settings.default_model.is_some() && layer.file.is_some() {
+            composed.default_model_file = layer.file.clone();
+        }
+        composed.models = overlay_aliases(&composed.models, layer.models);
+        for (name, overlay) in layer.agents {
+            let entry = composed.agents.entry(name.clone()).or_default();
+            *entry = entry.under(overlay);
+            if let Some(list) = ListLayer::of(layer.file.clone(), overlay) {
+                composed
+                    .agent_list_layers
+                    .entry(name.clone())
+                    .or_default()
+                    .push(list);
+            }
+        }
+        // A skill overlay replaces the one below it whole.
+        for (name, overlay) in layer.skills {
+            composed.skills.insert(name.clone(), overlay.clone());
         }
     }
     composed
-}
-
-pub fn overlay_skill_overlays(
-    base: &IndexMap<String, SkillOverlay>,
-    local: &IndexMap<String, SkillOverlay>,
-) -> IndexMap<String, SkillOverlay> {
-    let mut merged = base.clone();
-    for (name, higher) in local {
-        let overlay = match base.get(name) {
-            Some(lower) => compose_skill_overlay(lower, higher),
-            None => higher.clone(),
-        };
-        merged.insert(name.clone(), overlay);
-    }
-    merged
-}
-
-fn compose_skill_overlay(_lower: &SkillOverlay, higher: &SkillOverlay) -> SkillOverlay {
-    higher.clone()
-}
-
-/// Everything the three config files contribute, composed bottom to top:
-/// user `config.toml` < `mars.toml` < `mars.local.toml`.
-pub(super) struct ComposedLayers {
-    pub settings: Settings,
-    pub target_source: TargetSource,
-    pub models: IndexMap<String, crate::models::ModelAlias>,
-    pub agents: IndexMap<String, ComposedOverlay>,
-    pub skills: IndexMap<String, SkillOverlay>,
-}
-
-pub(super) fn compose_layers(
-    config: &Config,
-    local: &LocalConfig,
-    user: &LocalConfig,
-) -> ComposedLayers {
-    let (settings, target_source) = [
-        &user.settings,
-        &LocalSettings::from(&config.settings),
-        &local.settings,
-    ]
-    .into_iter()
-    .fold(
-        (Settings::default(), TargetSource::default()),
-        |(settings, _), layer| layer.overlay_settings(&settings),
-    );
-    // The fold's target source is only right for its last step, which sees the project's targets as the base.
-    ComposedLayers {
-        settings,
-        target_source,
-        models: overlay_aliases(
-            &overlay_aliases(&user.models, &config.models),
-            &local.models,
-        ),
-        agents: compose_agent_overlays([&user.agents, &config.agents, &local.agents]),
-        skills: overlay_skill_overlays(
-            &overlay_skill_overlays(&user.skills, &config.skills),
-            &local.skills,
-        ),
-    }
 }
 
 impl From<&Settings> for LocalSettings {

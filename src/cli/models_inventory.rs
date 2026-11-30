@@ -105,7 +105,10 @@ pub(super) fn run_aliases(
     json: bool,
 ) -> Result<i32, MarsError> {
     let config = load_project_config_layers_optional(&ctx.layout)?;
-    let aliases = load_merged_aliases(&ctx.layout, config.as_ref())?;
+    let aliases = load_merged_aliases(
+        &ctx.layout,
+        config.as_ref().map(|loaded| &loaded.effective.models),
+    )?;
     let (cache, outcome) = catalog(
         ctx,
         config.as_ref(),
@@ -166,7 +169,10 @@ pub(super) fn run_aliases(
                 alias.name,
                 mode,
                 alias.model_id,
-                alias_text(alias)
+                output::with_note(
+                    alias.description.as_deref().unwrap_or(""),
+                    alias.note.as_deref()
+                )
             );
         }
         if let Some(left_out) = &left_out {
@@ -208,7 +214,10 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     }
     let scope = &routing_settings.harness_scope;
     let rules = CuratedRules::load(&ctx.layout)?;
-    let aliases = load_merged_aliases(&ctx.layout, config.as_ref())?;
+    let aliases = load_merged_aliases(
+        &ctx.layout,
+        config.as_ref().map(|loaded| &loaded.effective.models),
+    )?;
     let (cache, outcome) = match catalog(
         ctx,
         config.as_ref(),
@@ -542,16 +551,6 @@ fn cost(value: Option<f64>) -> String {
     value
         .map(|v| format!("${v:.2}"))
         .unwrap_or_else(|| "—".into())
-}
-
-/// The description, with the alias's note after it when it has one.
-fn alias_text(alias: &models::ResolvedAlias) -> String {
-    let description = alias.description.as_deref().unwrap_or("");
-    match alias.note.as_deref() {
-        Some(note) if description.is_empty() => format!("[{note}]"),
-        Some(note) => format!("{description} [{note}]"),
-        None => description.to_string(),
-    }
 }
 
 fn alias_mode(alias: Option<&models::ModelAlias>) -> &'static str {

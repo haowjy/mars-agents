@@ -306,10 +306,12 @@ pub(crate) fn load_config(
         crate::config::merge_with_root(config.clone(), local.clone(), &user, layout.root())?;
     diag.extend(config_diagnostics);
     diag.extend(
-        crate::diagnostic::compatibility_preflight(effective.settings.min_mars_version.as_deref())
-            .map_err(|message| crate::error::ConfigError::Invalid { message })?
-            .into_iter()
-            .collect(),
+        crate::diagnostic::compatibility_preflight(
+            effective.project.settings.min_mars_version.as_deref(),
+        )
+        .map_err(|message| crate::error::ConfigError::Invalid { message })?
+        .into_iter()
+        .collect(),
     );
 
     if request.options.ignore_requires_mars {
@@ -358,7 +360,7 @@ pub(crate) fn load_config(
         );
     }
 
-    let managed = crate::config::targets::managed_targets(&effective.settings);
+    let managed = crate::config::targets::managed_targets(&effective.project.settings);
     // Injected here, not in `merge_with_root`, which publish and the plugin build also call: the
     // user level's and a host's content belong to this machine's sync and to nothing it builds
     // or publishes.
@@ -514,7 +516,7 @@ pub(crate) fn build_target_state(
     let (mut target, explicit_renames, collision_renames, invalid_hooks) =
         target::build_with_collisions_and_diag(graph, effective, local_source, project, diag)?;
     extend(&mut target, diag)?;
-    let managed_targets = crate::config::targets::managed_targets(&effective.settings);
+    let managed_targets = crate::config::targets::managed_targets(&effective.project.settings);
     target.kept_hooks = kept_hooks::settle(
         graph,
         invalid_hooks,
@@ -572,7 +574,8 @@ pub(crate) fn build_target(
 ) -> Result<TargetedState, MarsError> {
     let mars_dir = ctx.layout.store();
     let local_source = crate::types::SourceOrigin::LocalPackage.to_string().into();
-    let managed = crate::config::targets::managed_targets(&resolved.loaded.effective.settings);
+    let managed =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let facts = machine_local::Facts::load(&ctx.layout, &managed);
     let project = machine_local::ProjectClaims::new(
         &local_items,
@@ -850,7 +853,14 @@ pub(crate) fn sync_targets(
             &ctx.layout,
             &applied.planned.targeted.resolved.loaded.old_lock,
             &crate::config::targets::managed_targets(
-                &applied.planned.targeted.resolved.loaded.effective.settings,
+                &applied
+                    .planned
+                    .targeted
+                    .resolved
+                    .loaded
+                    .effective
+                    .project
+                    .settings,
             ),
             &applied.applied.outcomes,
             diag,
@@ -870,7 +880,14 @@ pub(crate) fn sync_targets(
     }
 
     let targets = crate::config::targets::managed_targets(
-        &applied.planned.targeted.resolved.loaded.effective.settings,
+        &applied
+            .planned
+            .targeted
+            .resolved
+            .loaded
+            .effective
+            .project
+            .settings,
     );
     let (target_outcomes, provided_skills) = crate::compiler::sync_targets_under_policy(
         &ctx.layout,

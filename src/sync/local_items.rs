@@ -36,7 +36,7 @@ pub(super) fn merge_local_items(
         owns: resolved.loaded.ownership(),
     };
     let managed_targets =
-        crate::config::targets::managed_targets(&resolved.loaded.effective.settings);
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let mcp_targets = target::mcp_config_targets(&managed_targets);
     for item in local_items {
         match &item.content {
@@ -116,31 +116,32 @@ impl LocalMerge<'_> {
         let kind = item.discovered.id.kind;
         let is_flat_skill =
             kind == ItemKind::Skill && item.discovered.source_path == Path::new(".");
-        let excluded_paths =
-            if is_flat_skill {
-                let mut targets =
-                    crate::config::targets::managed_targets(&self.loaded().effective.settings);
-                targets.extend(
-                    self.loaded().old_lock.items.values().flat_map(|item| {
-                        item.outputs.iter().map(|output| output.target_root.clone())
-                    }),
-                );
-                targets.extend(self.loaded().carried.recorded_targets());
-                targets.extend(self.loaded().dropped.recorded_targets());
-                targets.sort();
-                targets.dedup();
-                crate::local_source::flat_skill_excluded_paths(
-                    &self.ctx.layout,
-                    &item.disk_path(),
-                    &targets,
-                )?
-            } else {
-                Vec::new()
-            };
+        let excluded_paths = if is_flat_skill {
+            let mut targets =
+                crate::config::targets::managed_targets(&self.loaded().effective.project.settings);
+            targets.extend(
+                self.loaded()
+                    .old_lock
+                    .items
+                    .values()
+                    .flat_map(|item| item.outputs.iter().map(|output| output.target_root.clone())),
+            );
+            targets.extend(self.loaded().carried.recorded_targets());
+            targets.extend(self.loaded().dropped.recorded_targets());
+            targets.sort();
+            targets.dedup();
+            crate::local_source::flat_skill_excluded_paths(
+                &self.ctx.layout,
+                &item.disk_path(),
+                &targets,
+            )?
+        } else {
+            Vec::new()
+        };
         let item_key = format!("{}:{}", kind, item.discovered.id.name);
         let source_path = crate::staging::materialize_local_prepared(
             item,
-            &self.loaded().effective.skills,
+            &self.loaded().effective.project.skills,
             self.resolved.preparation.path(),
             &item_key,
             &excluded_paths,

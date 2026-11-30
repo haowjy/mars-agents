@@ -32,7 +32,12 @@ pub struct PromptingArgs {
 
 pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(&ctx.layout, project_config.as_ref())?;
+    let merged = load_merged_aliases(
+        &ctx.layout,
+        project_config
+            .as_ref()
+            .map(|loaded| &loaded.effective.models),
+    )?;
     let refresh =
         models::resolve_models_refresh_control(args.refresh_models, args.no_refresh_models)?;
 
@@ -290,17 +295,10 @@ fn prompt_target_for_routing(
     aliases: &IndexMap<String, ModelAlias>,
 ) -> PromptTarget {
     let token = routing.model_token.trim();
-    let model_alias = (!token.is_empty() && aliases.contains_key(token)).then(|| token.to_string());
-    let prompting = model_alias
-        .as_deref()
-        .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.prompting())
-        .map(str::to_owned);
-    let note = model_alias
-        .as_deref()
-        .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.note())
-        .map(str::to_owned);
+    let alias = (!token.is_empty()).then(|| aliases.get(token)).flatten();
+    let model_alias = alias.map(|_| token.to_string());
+    let prompting = alias.and_then(|alias| alias.prompting()).map(str::to_owned);
+    let note = alias.and_then(|alias| alias.note()).map(str::to_owned);
     let model_name = runnable_model_name(routing);
 
     PromptTarget {

@@ -186,6 +186,16 @@ pub(crate) struct Walk<'a, T, D = ()> {
 }
 
 impl<'a, T, D> Walk<'a, T, D> {
+    /// Each candidate evaluated, in order, with why pass 1 passed it over.
+    pub(crate) fn evaluations(&self) -> impl Iterator<Item = (&Evaluation<T, D>, Option<&Reason>)> {
+        self.assessments
+            .iter()
+            .filter_map(|assessment| match &assessment.outcome {
+                Outcome::Evaluated(evaluation) => Some((evaluation, assessment.deferred.as_ref())),
+                _ => None,
+            })
+    }
+
     /// Why each candidate that could not run, or was passed over, did not, in order.
     pub(crate) fn unroutable_reasons(&self) -> impl Iterator<Item = (Candidate<'a>, &Reason)> {
         self.assessments

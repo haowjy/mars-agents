@@ -220,6 +220,28 @@ struct Unrouted {
 
 type Walked<'l, 'm> = walk::Walk<'l, Attempt<'m>, Unrouted>;
 
+impl Evaluation<Attempt<'_>, Unrouted> {
+    fn row(&self) -> routing::report::ModelAttemptReport {
+        match self {
+            Evaluation::Routable { value, .. } => routing::report::ModelAttemptReport::from_trace(
+                &value.model.model_token,
+                &value.model.model,
+                value.model.model_source.label(),
+                &value.resolution.route_trace,
+            ),
+            Evaluation::Unroutable { detail, .. } => detail.row.clone(),
+        }
+    }
+
+    /// What resolving the candidate's model said.
+    fn warnings(&self) -> &[String] {
+        match self {
+            Evaluation::Routable { value, .. } => &value.model.warnings,
+            Evaluation::Unroutable { detail, .. } => &detail.warnings,
+        }
+    }
+}
+
 /// An entry that cannot run, with the row that says so: `model` is what it resolved to, if it
 /// got that far.
 fn unrouted<T>(
@@ -872,23 +894,9 @@ pub fn resolve_policy_in(
             .map(|(_, reason)| format!("; {}", reason.message))
             .collect();
         let mut warnings = launch.warnings.to_vec();
-        // What resolving the model tried first said.
-        warnings.extend(
-            walked
-                .assessments
-                .iter()
-                .find_map(|assessment| match &assessment.outcome {
-                    walk::Outcome::Evaluated(Evaluation::Routable { value, .. }) => {
-                        Some(value.model.warnings.clone())
-                    }
-                    walk::Outcome::Evaluated(Evaluation::Unroutable { detail, .. }) => {
-                        Some(detail.warnings.clone())
-                    }
-                    _ => None,
-                })
-                .into_iter()
-                .flatten(),
-        );
+        if let Some((first, _)) = walked.evaluations().next() {
+            warnings.extend_from_slice(first.warnings());
+        }
         let pass = walked.pass;
         let Some(walk::Selected {
             position: selected_index,
@@ -1141,29 +1149,13 @@ impl Launch<'_> {
     fn report(&self, walked: &Walked<'_, '_>) -> routing::report::RouteDecisionReport {
         let mut report = self.empty_report();
         report.model_attempts = walked
-            .assessments
-            .iter()
-            .filter_map(|assessment| {
-                let mut row = match &assessment.outcome {
-                    walk::Outcome::Evaluated(Evaluation::Routable { value, .. }) => {
-                        routing::report::ModelAttemptReport::from_trace(
-                            &value.model.model_token,
-                            &value.model.model,
-                            value.model.model_source.label(),
-                            &value.resolution.route_trace,
-                        )
-                    }
-                    walk::Outcome::Evaluated(Evaluation::Unroutable { detail, .. }) => {
-                        detail.row.clone()
-                    }
-                    _ => return None,
-                };
-                row.passed_over = assessment
-                    .deferred
-                    .as_ref()
-                    .and_then(|reason| reason.passed_over.clone());
-                Some(row)
-            })
+            .evaluations()
+            .map(
+                |(evaluation, deferred)| routing::report::ModelAttemptReport {
+                    passed_over: deferred.and_then(|reason| reason.passed_over.clone()),
+                    ..evaluation.row()
+                },
+            )
             .collect();
         report
     }

@@ -756,7 +756,7 @@ fn run_resolve_exact_alias(
             super::output::print_json_pretty(&out);
         } else {
             let mut out = serde_json::json!({
-                "error": {"code": "model_unresolved", "message": format!("alias `{}` did not resolve to a model ID", name)},
+                "error": {"code": "model_unresolved", "message": unresolved_message(name, &alias.spec)},
             });
             if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
                 out["cache_warning"] = serde_json::json!(warning);
@@ -778,7 +778,7 @@ fn run_resolve_exact_alias(
             eprintln!("note: using cached opencode probe (stale, background refresh triggered)");
         }
         let Some(r) = resolved_entry.as_ref() else {
-            eprintln!("error: alias `{}` did not resolve to a model ID", name);
+            eprintln!("error: {}", unresolved_message(name, &alias.spec));
             return Ok(1);
         };
         let harness = r.harness.as_deref().unwrap_or("—");
@@ -1165,6 +1165,13 @@ fn determine_source(
     }
 
     "dependency".to_string()
+}
+
+fn unresolved_message(name: &str, spec: &ModelSpec) -> String {
+    match spec {
+        ModelSpec::Inherit => models::alias_has_no_model(name),
+        _ => format!("alias `{name}` did not resolve to a model ID"),
+    }
 }
 
 fn format_spec(spec: &ModelSpec) -> serde_json::Value {

@@ -655,7 +655,7 @@ or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Over
 settings rules supply conditional settings; only `models` entries (and a profile's older
 `model` and concrete rules) make the agent's list. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
 precedence as `sandbox`; any other key, `harness` for
-instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. The first rule of each layer that matches the chosen model applies, and a setting it does not make falls to the next layer: the overlay's entries and rules, then the profile's, then
+instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. Each setting comes from the first matching source that sets it, and one that leaves it unset passes it on: the overlay's entries and rules, then the profile's, then
 settings rules; see [Model policies](schema-v1.md#model-policies) and the profile's
 [`model-policies`](agent-profiles.md#model-policies).
 
@@ -689,8 +689,8 @@ models = [
   the list, and keeps the rest; the old default does not stay as a backup. It applies before the
   same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
   front.
-- A model an entry names in two layers takes the lower layer's `when` and settings wherever the
-  higher layer sets none, whether or not the higher line has `"..."`.
+- A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
+  wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
 - Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
   the layers below produced. Setting both `model` and `models` in one file's table is a load
   error, and `"..."` in a profile is an error: there is no layer below it.

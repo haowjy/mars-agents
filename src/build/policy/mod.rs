@@ -149,18 +149,36 @@ pub(super) struct ResolvedField<T> {
     pub(super) matched_rule: Option<MatchedPolicyRuleRef>,
 }
 
+/// The rules of one layer that are about the chosen model, as `(index in the layer, settings)`.
 #[derive(Debug, Clone)]
 pub(super) struct MatchedModelPolicy {
     pub(super) layer: PolicyLayer,
-    pub(super) index: usize,
-    pub(super) overrides: mars_schema::model_policy::ModelPolicyOverride,
+    pub(super) rules: Vec<(usize, mars_schema::model_policy::ModelPolicyOverride)>,
 }
 
 impl MatchedModelPolicy {
+    /// The first rule that sets `key`, and its value.
+    pub(super) fn setting(&self, key: &str) -> Option<(MatchedPolicyRuleRef, &str)> {
+        self.rules.iter().find_map(|(index, overrides)| {
+            let rule = MatchedPolicyRuleRef {
+                layer: self.layer,
+                index: *index,
+            };
+            Some((rule, overrides.get(key)?))
+        })
+    }
+
+    /// What names the match when no single setting decides: the first rule that sets anything,
+    /// else the first rule.
     pub(super) fn matched_rule_ref(&self) -> MatchedPolicyRuleRef {
+        let (index, _) = self
+            .rules
+            .iter()
+            .find(|(_, overrides)| !overrides.is_empty())
+            .unwrap_or(&self.rules[0]);
         MatchedPolicyRuleRef {
             layer: self.layer,
-            index: self.index,
+            index: *index,
         }
     }
 }
@@ -237,7 +255,13 @@ pub fn resolve_policy(
         .unwrap_or_default()
         .trim()
         .to_string();
+    let primary = if primary_model_token.is_empty() {
+        "the harness's default model (the agent sets none)".to_string()
+    } else {
+        format!("`{primary_model_token}`")
+    };
     let primary_names_no_model = !input.literal_model
+        && !primary_model_token.is_empty()
         && !aliases.contains_key(&primary_model_token)
         && models::names_no_model(&primary_model_token, aliases, &cache);
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
@@ -257,8 +281,20 @@ pub fn resolve_policy(
     );
 
     // A model named on the command line runs alone; otherwise the default and then the backups.
-    let walked = walk::walk(&list, input.model_override, |position, candidate| {
-        let candidate = model::resolve_candidate(candidate, input.literal_model, aliases, &cache)?;
+    let walked = walk::walk(&list, input.model_override, false, |position, candidate| {
+        let named = candidate;
+        // A model the caller asked for fails the launch; an entry of the list that cannot be
+        // resolved is skipped.
+        let candidate = match model::resolve_candidate(named, input.literal_model, aliases, &cache)
+        {
+            Ok(candidate) => candidate,
+            Err(err) if matches!(named, walk::Candidate::Entry(_)) => {
+                let token = named.token().unwrap_or_default();
+                report.push_unassessed(token, "", model::candidate_source(named).label());
+                return Ok(Evaluation::unroutable(err.to_string()));
+            }
+            Err(err) => return Err(err),
+        };
         if position == 0 {
             warnings.extend(candidate.warnings.iter().cloned());
         }
@@ -305,9 +341,9 @@ pub fn resolve_policy(
                 // provider constraints and provenance must not be overwritten by a later one.
                 let attempt = (candidate, matched_policy, resolution);
                 Ok(if verified {
-                    Evaluation::Eligible(attempt)
+                    Evaluation::eligible(attempt)
                 } else {
-                    Evaluation::Unverified(attempt)
+                    Evaluation::unverified(attempt)
                 })
             }
             Ok(harness::HarnessAttempt::Exhausted(trace)) => {
@@ -335,7 +371,10 @@ pub fn resolve_policy(
                         report: Box::new(report.clone()),
                     });
                 }
-                Ok(Evaluation::Unroutable)
+                Ok(Evaluation::unroutable(format!(
+                    "no harness can run `{}`",
+                    candidate.model_token
+                )))
             }
             Err(err) => {
                 report.push_unassessed(
@@ -343,6 +382,9 @@ pub fn resolve_policy(
                     &candidate.model,
                     candidate.model_source.label(),
                 );
+                if matches!(named, walk::Candidate::Entry(_)) {
+                    return Ok(Evaluation::unroutable(err.to_string()));
+                }
                 report.outcome = routing::report::SelectionOutcome::ExplicitConstraintError;
                 Err(MarsError::Selection {
                     code: "invalid_config",
@@ -353,6 +395,10 @@ pub fn resolve_policy(
         }
     })?;
 
+    let reasons: String = walked
+        .unroutable_reasons()
+        .map(|(_, reason)| format!("; {reason}"))
+        .collect();
     let Some(walk::Selected {
         position: selected_index,
         value: (resolved_model, matched_policy, harness_resolution),
@@ -362,7 +408,7 @@ pub fn resolve_policy(
         return Err(MarsError::Selection {
             code: "model_candidates_exhausted",
             message: format!(
-                "model fallback candidates exhausted for `{primary_model_token}`{}",
+                "model fallback candidates exhausted for {primary}{}",
                 if linked_exhaustion {
                     " on linked harnesses"
                 } else {
@@ -374,7 +420,7 @@ pub fn resolve_policy(
                 )
             } else {
                 String::new()
-            },
+            } + &reasons,
             report: Box::new(report),
         });
     };
@@ -382,7 +428,7 @@ pub fn resolve_policy(
     let model_fallback = (selected_index != 0).then(|| {
         warnings.extend(resolved_model.warnings.iter().cloned());
         warnings.push(format!(
-            "no eligible route for model `{primary_model_token}`{}; fell back to `{}` on `{}`",
+            "no eligible route for {primary}{}; fell back to `{}` on `{}`",
             if linked_exhaustion {
                 " on linked harnesses"
             } else {
@@ -669,11 +715,10 @@ pub(super) fn matched_policy_string_override(
     key: &str,
     layer: PolicyLayer,
 ) -> Option<ResolvedField<String>> {
-    let policy = matched.layer(layer)?;
-    let value = policy.overrides.get(key)?.to_string();
+    let (rule, value) = matched.layer(layer)?.setting(key)?;
     Some(ResolvedField {
-        value,
+        value: value.to_string(),
         source: layer.field_source(),
-        matched_rule: Some(policy.matched_rule_ref()),
+        matched_rule: Some(rule),
     })
 }

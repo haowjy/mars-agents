@@ -2,37 +2,92 @@
 //!
 //! Launch, native agent emission and plugin builds each ask a different question of one model
 //! (does it route, does this harness take it, does this package name it), and each gets the
-//! answer in the same order: the default, then the backups, the first that is verified wins, and
-//! the first that is only unverified stands when none is. On-request entries are never chosen
-//! for the caller; only `asked` runs one. The walk records what became of each entry, with a
-//! slot for the reason.
+//! answer in the same order: the default, then the backups, and the first of the best rank wins.
+//! A lower-ranked entry stands only when none reaches the best rank. On-request entries are
+//! never chosen for the caller; only `asked` runs one. The walk records what became of each
+//! entry, with the reason when it could not run, and can assess every entry (`assess_all`)
+//! for a view that shows them all.
+//!
+//! What each kind of candidate means is defined here and nowhere else: `Unset` is the agent
+//! with no default, where the harness picks the model and a native file names none. Callers
+//! differ only in what they do with the chosen route.
 
 use super::list::{ListEntry, ModelList, Role};
 
 /// What one step of the walk evaluates.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Candidate<'a> {
-    /// The agent has no default model: the harness picks.
+    /// The agent has no default model: the harness picks, and a native file names no model.
     Unset,
     /// A model the caller asked for (`-m`). It runs alone.
     Asked(&'a str),
     Entry(&'a ListEntry),
 }
 
+impl<'a> Candidate<'a> {
+    /// The model the candidate names; `None` for `Unset`.
+    pub(crate) fn token(&self) -> Option<&'a str> {
+        match *self {
+            Self::Unset => None,
+            Self::Asked(token) => Some(token),
+            Self::Entry(entry) => Some(entry.token.as_str()),
+        }
+    }
+}
+
+/// How well a runnable candidate is known to run. The walk stops at the first of the best rank;
+/// until then the highest rank seen stands, the earliest of equals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Rank {
+    /// Runs on weaker evidence.
+    Unverified,
+    /// Runs, verified.
+    Eligible,
+}
+
+impl Rank {
+    const BEST: Self = Self::Eligible;
+}
+
 /// What the evaluator found for one candidate.
 #[derive(Debug, Clone)]
 pub(crate) enum Evaluation<T> {
-    /// Runs, verified.
-    Eligible(T),
-    /// Runs on weaker evidence: stands only when no candidate is eligible.
-    Unverified(T),
-    Unroutable,
+    Routable {
+        rank: Rank,
+        value: T,
+    },
+    /// Cannot run, and why.
+    Unroutable {
+        reason: String,
+    },
+}
+
+impl<T> Evaluation<T> {
+    pub(crate) fn eligible(value: T) -> Self {
+        Self::Routable {
+            rank: Rank::Eligible,
+            value,
+        }
+    }
+
+    pub(crate) fn unverified(value: T) -> Self {
+        Self::Routable {
+            rank: Rank::Unverified,
+            value,
+        }
+    }
+
+    pub(crate) fn unroutable(reason: impl Into<String>) -> Self {
+        Self::Unroutable {
+            reason: reason.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Outcome<T> {
     Evaluated(Evaluation<T>),
-    /// An entry used only when asked for.
+    /// An entry used only when asked for, and not assessed.
     OnRequest,
     /// An earlier candidate was chosen first.
     NotReached,
@@ -54,21 +109,31 @@ pub(crate) struct Selected<'a, T> {
 
 pub(crate) struct Walk<'a, T> {
     pub assessments: Vec<Assessment<'a, T>>,
-    /// Index into `assessments` and whether the choice is verified.
-    chosen: Option<(usize, bool)>,
+    /// Index into `assessments`.
+    chosen: Option<usize>,
 }
 
 impl<'a, T> Walk<'a, T> {
+    /// Why each candidate that could not run could not, in order.
+    pub(crate) fn unroutable_reasons(&self) -> impl Iterator<Item = (Candidate<'a>, &str)> {
+        self.assessments
+            .iter()
+            .filter_map(|assessment| match &assessment.outcome {
+                Outcome::Evaluated(Evaluation::Unroutable { reason }) => {
+                    Some((assessment.candidate, reason.as_str()))
+                }
+                _ => None,
+            })
+    }
+
     pub(crate) fn into_selected(mut self) -> Option<Selected<'a, T>> {
-        let (index, _) = self.chosen?;
+        let index = self.chosen?;
         let position = self.assessments[..index]
             .iter()
             .filter(|assessment| matches!(assessment.outcome, Outcome::Evaluated(_)))
             .count();
         let Assessment { candidate, outcome } = self.assessments.swap_remove(index);
-        let Outcome::Evaluated(Evaluation::Eligible(value) | Evaluation::Unverified(value)) =
-            outcome
-        else {
+        let Outcome::Evaluated(Evaluation::Routable { value, .. }) = outcome else {
             unreachable!("a chosen assessment holds a value")
         };
         Some(Selected {
@@ -80,10 +145,12 @@ impl<'a, T> Walk<'a, T> {
 }
 
 /// Evaluates `asked`, or else the default (`Unset` when there is none) and each backup in
-/// order, stopping at the first eligible one.
+/// order, stopping at the first of the best rank unless `assess_all`, which evaluates every
+/// entry, on-request ones included (they are still never chosen).
 pub(crate) fn walk<'a, T, E>(
     list: &'a ModelList,
     asked: Option<&'a str>,
+    assess_all: bool,
     mut evaluate: impl FnMut(usize, Candidate<'a>) -> Result<Evaluation<T>, E>,
 ) -> Result<Walk<'a, T>, E> {
     let candidates: Vec<Candidate<'a>> = match asked {
@@ -97,24 +164,23 @@ pub(crate) fn walk<'a, T, E>(
             .collect(),
     };
     let mut assessments = Vec::with_capacity(candidates.len());
-    let mut chosen: Option<(usize, bool)> = None;
+    let mut chosen: Option<(usize, Rank)> = None;
     let mut evaluated = 0;
     for candidate in candidates {
         let on_request =
             matches!(candidate, Candidate::Entry(entry) if entry.role == Role::OnRequest);
-        let outcome = if on_request {
+        let outcome = if on_request && !assess_all {
             Outcome::OnRequest
-        } else if chosen.is_some_and(|(_, verified)| verified) {
+        } else if !assess_all && chosen.is_some_and(|(_, rank)| rank == Rank::BEST) {
             Outcome::NotReached
         } else {
             let evaluation = evaluate(evaluated, candidate)?;
             evaluated += 1;
-            match evaluation {
-                Evaluation::Eligible(_) => chosen = Some((assessments.len(), true)),
-                Evaluation::Unverified(_) if chosen.is_none() => {
-                    chosen = Some((assessments.len(), false));
-                }
-                _ => {}
+            if let Evaluation::Routable { rank, .. } = &evaluation
+                && !on_request
+                && chosen.is_none_or(|(_, best)| *rank > best)
+            {
+                chosen = Some((assessments.len(), *rank));
             }
             Outcome::Evaluated(evaluation)
         };
@@ -122,7 +188,7 @@ pub(crate) fn walk<'a, T, E>(
     }
     Ok(Walk {
         assessments,
-        chosen,
+        chosen: chosen.map(|(index, _)| index),
     })
 }
 
@@ -153,21 +219,7 @@ mod tests {
         asked: Option<&str>,
         verdicts: &str,
     ) -> (Vec<String>, Option<(usize, String, bool)>) {
-        let mut seen = Vec::new();
-        let walked = walk::<bool, std::convert::Infallible>(list, asked, |_, candidate| {
-            let name = token(candidate).to_string();
-            seen.push(name.clone());
-            let verdict = verdicts
-                .split(',')
-                .find_map(|pair| pair.strip_prefix(name.as_str())?.strip_prefix('='))
-                .unwrap_or("-");
-            Ok(match verdict {
-                "e" => Evaluation::Eligible(true),
-                "u" => Evaluation::Unverified(false),
-                _ => Evaluation::Unroutable,
-            })
-        })
-        .unwrap();
+        let (seen, walked) = run_walk(list, asked, false, verdicts);
         let selected = walked.into_selected().map(|chosen| {
             (
                 chosen.position,
@@ -176,6 +228,31 @@ mod tests {
             )
         });
         (seen, selected)
+    }
+
+    fn run_walk<'a>(
+        list: &'a ModelList,
+        asked: Option<&'a str>,
+        assess_all: bool,
+        verdicts: &str,
+    ) -> (Vec<String>, Walk<'a, bool>) {
+        let mut seen = Vec::new();
+        let walked =
+            walk::<bool, std::convert::Infallible>(list, asked, assess_all, |_, candidate| {
+                let name = token(candidate).to_string();
+                seen.push(name.clone());
+                let verdict = verdicts
+                    .split(',')
+                    .find_map(|pair| pair.strip_prefix(name.as_str())?.strip_prefix('='))
+                    .unwrap_or("-");
+                Ok(match verdict {
+                    "e" => Evaluation::eligible(true),
+                    "u" => Evaluation::unverified(false),
+                    _ => Evaluation::unroutable(format!("{name} does not run")),
+                })
+            })
+            .unwrap();
+        (seen, walked)
     }
 
     const LIST: &str = "models: [a, {model: fable, no-fallback: true}, b, c]";
@@ -208,5 +285,28 @@ mod tests {
         let (seen, selected) = run(&rules, None, "=u,sonnet=e");
         assert_eq!(seen, ["", "sonnet"]);
         assert_eq!(selected, Some((1, "sonnet".into(), true)));
+    }
+
+    #[test]
+    fn assessing_all_evaluates_every_entry_and_still_skips_on_request_for_the_choice() {
+        let list = list(LIST);
+        let (seen, walked) = run_walk(&list, None, true, "a=e,fable=e,b=e,c=u");
+        assert_eq!(seen, ["a", "fable", "b", "c"]);
+        let reasons: Vec<_> = walked.unroutable_reasons().collect();
+        assert!(reasons.is_empty());
+        assert_eq!(walked.into_selected().unwrap().position, 0);
+    }
+
+    #[test]
+    fn an_unroutable_entry_gives_its_reason_and_the_walk_goes_on() {
+        let list = list(LIST);
+        let (seen, walked) = run_walk(&list, None, false, "a=,b=e");
+        assert_eq!(seen, ["a", "b"]);
+        let reasons: Vec<_> = walked
+            .unroutable_reasons()
+            .map(|(candidate, reason)| (token(candidate).to_string(), reason.to_string()))
+            .collect();
+        assert_eq!(reasons, [("a".to_string(), "a does not run".to_string())]);
+        assert_eq!(walked.into_selected().unwrap().position, 1);
     }
 }

@@ -215,7 +215,7 @@ pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
         _ => ModelPolicyOverride::default(),
     };
 
-    let no_fallback = read_no_fallback(rule, &mut errors);
+    let no_fallback = read_no_fallback(rule, &mut errors).unwrap_or(false);
     let when = read_when(rule, &mut errors);
 
     let rule = match matched {
@@ -234,15 +234,15 @@ pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
 fn read_no_fallback(
     mapping: &serde_yaml::Mapping,
     errors: &mut Vec<ModelPolicyRuleParseError>,
-) -> bool {
+) -> Option<bool> {
     match mapping.get(serde_yaml::Value::String("no-fallback".to_string())) {
-        None | Some(serde_yaml::Value::Null) => false,
-        Some(serde_yaml::Value::Bool(value)) => *value,
+        None | Some(serde_yaml::Value::Null) => None,
+        Some(serde_yaml::Value::Bool(value)) => Some(*value),
         Some(value) => {
             errors.push(ModelPolicyRuleParseError::NoFallbackMustBeBoolean {
                 found: crate::ordered::plain(value),
             });
-            false
+            None
         }
     }
 }
@@ -403,8 +403,9 @@ pub struct ModelEntry {
     /// An alias or a model ID, as `-m` takes it.
     pub model: String,
     pub when: Option<String>,
-    /// Shown with its `when`, and used only when a caller asks for it.
-    pub no_fallback: bool,
+    /// Shown with its `when`, and used only when a caller asks for it. Unset, it is what the
+    /// same model has in the layer below, else false.
+    pub no_fallback: Option<bool>,
     pub overrides: ModelPolicyOverride,
 }
 
@@ -570,7 +571,7 @@ impl<'de> Deserialize<'de> for ModelEntry {
 
 impl Serialize for ModelEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.when.is_none() && !self.no_fallback && self.overrides.is_empty() {
+        if self.when.is_none() && self.no_fallback.is_none() && self.overrides.is_empty() {
             return serializer.serialize_str(&self.model);
         }
         let mut map = serializer.serialize_map(None)?;
@@ -578,8 +579,8 @@ impl Serialize for ModelEntry {
         if let Some(when) = &self.when {
             map.serialize_entry("when", when)?;
         }
-        if self.no_fallback {
-            map.serialize_entry("no-fallback", &true)?;
+        if let Some(no_fallback) = self.no_fallback {
+            map.serialize_entry("no-fallback", &no_fallback)?;
         }
         for key in ["effort", "sandbox", "approval", "network"] {
             if let Some(value) = self.overrides.get(key) {

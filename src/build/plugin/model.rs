@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 
 use crate::build::policy::ModelList;
-use crate::build::policy::walk::{Candidate, Evaluation, walk};
+use crate::build::policy::walk::{Evaluation, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::models::{ModelAlias, ModelSpec};
 use mars_schema::HarnessId;
@@ -32,16 +32,14 @@ pub(super) fn resolve_model(
     native_aliases: &[&str],
     aliases: &IndexMap<String, ModelAlias>,
 ) -> ResolvedModel {
-    let walked = walk(list, None, |_, candidate| {
-        let token = match candidate {
-            // No default: the file names no model, and a backup does not stand in for it.
-            Candidate::Unset | Candidate::Asked(_) => None,
-            Candidate::Entry(entry) => Some(entry.token.as_str()),
-        };
+    let walked = walk(list, None, false, |_, candidate| {
+        let token = candidate.token();
         let resolved = resolve_token(token, harness, native_aliases, aliases);
         Ok::<_, std::convert::Infallible>(match (token, resolved.token.is_some()) {
-            (Some(_), false) => Evaluation::Unroutable,
-            _ => Evaluation::Eligible(resolved),
+            (Some(token), false) => {
+                Evaluation::unroutable(format!("`{token}` has no model Mars can name on {harness}"))
+            }
+            _ => Evaluation::eligible(resolved),
         })
     })
     .unwrap_or_else(|never| match never {});

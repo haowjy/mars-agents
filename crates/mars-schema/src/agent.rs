@@ -950,7 +950,7 @@ fn check_model_list(profile: &AgentProfile, diags: &mut Vec<crate::diagnostic::S
                 format!("`models` lists `{}` twice", entry.model),
             ));
         }
-        if index == 0 && entry.no_fallback {
+        if index == 0 && entry.no_fallback == Some(true) {
             diags.push(error(
                 "models.default-no-fallback",
                 path,

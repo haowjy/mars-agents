@@ -363,17 +363,20 @@ fn read_file<T: DeserializeOwned>(
     mars_schema::config::read(content, document).map_err(|error| parse_failed(path, &error))
 }
 
-/// The refusal for a package that ships an alias with no `model` or `match`: packages don't
+/// The refusals for the aliases a package ships with no `model` or `match`: packages don't
 /// layer on each other, so such an alias has nothing below it and would resolve nothing.
-pub(crate) fn routing_less_package_alias(
+pub(crate) fn routing_less_package_aliases(
     models: &IndexMap<String, crate::models::ModelAlias>,
-) -> Option<String> {
-    let (name, _) = models
+) -> Vec<String> {
+    models
         .iter()
-        .find(|(_, alias)| matches!(alias.spec, crate::models::ModelSpec::Inherit))?;
-    Some(format!(
-        "[models.{name}] sets no `model` or `match`; a package's alias can't build on another layer, so it would resolve nothing"
-    ))
+        .filter(|(_, alias)| matches!(alias.spec, crate::models::ModelSpec::Inherit))
+        .map(|(name, _)| {
+            format!(
+                "[models.{name}] sets no `model` or `match`; a package's alias can't build on another layer, so it would resolve nothing"
+            )
+        })
+        .collect()
 }
 
 /// Interpret consumer-owned manifest sections from bytes already normalized by
@@ -392,9 +395,10 @@ pub(crate) fn parse_prepared_manifest(
     let Some(package) = reading.package.fields.clone() else {
         return Ok(None);
     };
-    if let Some(message) = routing_less_package_alias(&models) {
+    let routing_less = routing_less_package_aliases(&models);
+    if !routing_less.is_empty() {
         return Err(crate::error::ConfigError::Invalid {
-            message: format!("{}: {message}", authored_path.display()),
+            message: format!("{}: {}", authored_path.display(), routing_less.join("; ")),
         }
         .into());
     }

@@ -177,7 +177,7 @@ model-policies:
 
 An entry of `models` is a rule for its model: it is written with its settings flat (`{model: sol, effort: high}`), matches by name (an alias of that name, else the model ID), and sits in the same layer as the `model-policies` rules beside it, ahead of them.
 
-**Each layer's first match applies, and a field it does not set falls through.** Mars looks, in each layer, for the first rule that matches the chosen model: the consumer's `[agents.<name>]` entries and rules, then the Agent's own, then `[[settings.model-policies]]`. Each setting comes from the highest layer whose rule sets it.
+**Each setting comes from the highest source that sets it.** The sources that match the chosen model, in order: the consumer's `[agents.<name>]` entry for the model, then its matching rules in order; then the Agent's own entry and rules the same way; then `[[settings.model-policies]]`. An entry or rule that does not set a setting contributes nothing to it, so a bare `models` entry never hides a rule.
 
 **Precedence for `effort`, `sandbox`, `approval` and `network`**, highest first:
 

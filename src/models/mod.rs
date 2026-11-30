@@ -171,6 +171,11 @@ pub fn merged_runtime_aliases(
 }
 
 /// What sits below the layers: every built-in when no layer sets routing, else only the
+/// Why an alias that sets no `model` or `match`, with nothing below it, resolves nothing.
+pub(crate) fn alias_has_no_model(name: &str) -> String {
+    format!("alias `{name}` has no model: it sets none and no layer below defines `{name}`")
+}
+
 /// built-ins a routing-less consumer entry names, so its note or effort lands on something.
 fn builtin_floor(
     dependency_aliases: &IndexMap<String, ModelAlias>,

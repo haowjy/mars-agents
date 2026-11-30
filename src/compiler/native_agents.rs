@@ -11,7 +11,7 @@ use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
 use super::{AgentSurfaceMode, AgentSurfacePolicy};
 use crate::build::policy::ModelList;
-use crate::build::policy::walk::{Candidate, Evaluation, walk};
+use crate::build::policy::walk::{Evaluation, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
@@ -145,6 +145,19 @@ struct NativeResolvedModel<'a> {
     alias: Option<&'a ModelAlias>,
 }
 
+impl NativeResolvedModel<'_> {
+    /// The agent with no default model: the harness picks, as it does at launch.
+    fn unset() -> Self {
+        Self {
+            model_id: String::new(),
+            provider_for_order: None,
+            provider_constraint: None,
+            explicit_provider: false,
+            alias: None,
+        }
+    }
+}
+
 /// Command-scoped native model router. Native surfaces must emit one concrete
 /// harness model per file, but the accept/reject decision is delegated to the
 /// same routing evaluator used by `mars models resolve`.
@@ -231,25 +244,30 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             let Some((harness, token)) = self.spawn_route(agent, list) else {
                 return NativeModelDecision::Skip;
             };
+            if harness != *target_harness {
+                return NativeModelDecision::Skip;
+            }
+            // With no model to run, spawn leaves the choice to the harness: so does the file.
+            let Some(token) = token else {
+                return NativeModelDecision::Clear;
+            };
             return match self.accepted_model_id(&token, target_harness) {
-                Some(model_id) if harness == *target_harness => {
-                    NativeModelDecision::Set { model_id, token }
-                }
-                _ => NativeModelDecision::Skip,
+                Some(model_id) => NativeModelDecision::Set { model_id, token },
+                None => NativeModelDecision::Skip,
             };
         }
         let mut known_unsupported = false;
-        let walked = walk(list, None, |_, candidate| {
-            let Candidate::Entry(entry) = candidate else {
-                return Ok::<_, std::convert::Infallible>(Evaluation::Unroutable);
+        let walked = walk(list, None, false, |_, candidate| {
+            let Some(token) = candidate.token() else {
+                return Ok::<_, std::convert::Infallible>(Evaluation::eligible(None));
             };
-            Ok(match self.route_candidate(&entry.token, target_harness) {
-                routed @ Route::Routed(_) => Evaluation::Eligible(routed),
+            Ok(match self.route_candidate(token, target_harness) {
+                routed @ Route::Routed(_) => Evaluation::eligible(Some(routed)),
                 // Kept in reserve: a later candidate Mars can route outranks it.
-                Route::Unknown => Evaluation::Unverified(Route::Unknown),
+                Route::Unknown => Evaluation::unverified(Some(Route::Unknown)),
                 Route::Unsupported => {
                     known_unsupported = true;
-                    Evaluation::Unroutable
+                    Evaluation::unroutable(format!("`{token}` cannot run on {target_harness}"))
                 }
             })
         })
@@ -257,11 +275,11 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         let Some(selected) = walked.into_selected() else {
             return NativeModelDecision::Clear;
         };
-        let Candidate::Entry(entry) = selected.candidate else {
+        let (Some(token), Some(route)) = (selected.candidate.token(), selected.value) else {
             return NativeModelDecision::Clear;
         };
-        let token = entry.token.clone();
-        match selected.value {
+        let token = token.to_string();
+        match route {
             Route::Routed(model_id) => NativeModelDecision::Set { model_id, token },
             // A known model the harness cannot run says the author meant something this
             // harness cannot run, so the unknown token would only make the agent fail. OpenCode
@@ -280,21 +298,27 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
     /// The harness and token `meridian spawn` runs for the agent: the first model of its list
     /// that routes anywhere, with the overlay's, profile's or alias's harness ahead of the
-    /// harness order, inside the project's targets. Whether a native file can carry that model
-    /// is a later question: spawn runs it either way. Sync cannot see which harnesses the
-    /// machine has, so every one counts as installed.
+    /// harness order, inside the project's targets. The token is `None` when the agent has no
+    /// default and the harness picks. Whether a native file can carry that model is a later
+    /// question: spawn runs it either way. Sync cannot see which harnesses the machine has, so
+    /// every one counts as installed.
     fn spawn_route(
         &mut self,
         agent: AgentRef<'_>,
         list: &ModelList,
-    ) -> Option<(mars_schema::HarnessId, String)> {
+    ) -> Option<(mars_schema::HarnessId, Option<String>)> {
         let scope = crate::config::targets::effective_links(&self.settings).harness_scope();
-        let walked = walk(list, None, |_, candidate| {
-            let Candidate::Entry(entry) = candidate else {
-                return Ok::<_, std::convert::Infallible>(Evaluation::Unroutable);
-            };
-            let Some(resolved) = self.resolve_candidate(&entry.token) else {
-                return Ok(Evaluation::Unroutable);
+        let walked = walk(list, None, false, |_, candidate| {
+            let resolved = match candidate.token() {
+                None => NativeResolvedModel::unset(),
+                Some(token) => match self.resolve_candidate(token) {
+                    Some(resolved) => resolved,
+                    None => {
+                        return Ok::<_, std::convert::Infallible>(Evaluation::unroutable(format!(
+                            "`{token}` names no model"
+                        )));
+                    }
+                },
             };
             let preferred = crate::build::policy::preferred_harness(
                 agent.overlay.and_then(|overlay| overlay.harness.as_deref()),
@@ -308,8 +332,10 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             let trace = self.evaluate_route(&resolved, scope.clone(), preferred);
             Ok(
                 match mars_schema::harness::parse(trace.selected_harness()) {
-                    Some(harness) => Evaluation::Eligible((harness, entry.token.clone())),
-                    None => Evaluation::Unroutable,
+                    Some(harness) => {
+                        Evaluation::eligible((harness, candidate.token().map(str::to_string)))
+                    }
+                    None => Evaluation::unroutable("no harness can run it"),
                 },
             )
         })
@@ -947,15 +973,23 @@ pub(crate) fn qualifying_agent_emissions(
             .iter()
             .filter(|harness| policy.delivered_by_meridian(**harness))
         {
-            if let NativeModelDecision::Set { model_id, token } =
-                model_router.decision_for_profile(agent, &list, harness, false)
-            {
-                emissions.push(NativeEmission::new(
-                    *harness,
-                    crate::compiler::agents::lower::NativeModel::Set(model_id),
-                    model_router.profile_for_token(agent, &list, Some(&token), *harness),
-                ));
-            }
+            let (model, token) =
+                match model_router.decision_for_profile(agent, &list, harness, false) {
+                    NativeModelDecision::Set { model_id, token } => (
+                        crate::compiler::agents::lower::NativeModel::Set(model_id),
+                        Some(token),
+                    ),
+                    // The agent has no default: spawn leaves the choice to the harness, as the copy does.
+                    NativeModelDecision::Clear => {
+                        (crate::compiler::agents::lower::NativeModel::Clear, None)
+                    }
+                    NativeModelDecision::Unchecked { .. } | NativeModelDecision::Skip => continue,
+                };
+            emissions.push(NativeEmission::new(
+                *harness,
+                model,
+                model_router.profile_for_token(agent, &list, token.as_deref(), *harness),
+            ));
         }
     }
     emissions

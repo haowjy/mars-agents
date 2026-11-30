@@ -166,7 +166,7 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     {
         report
             .errors
-            .extend(crate::config::routing_less_package_alias(&config.models));
+            .extend(crate::config::routing_less_package_aliases(&config.models));
     }
     report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();

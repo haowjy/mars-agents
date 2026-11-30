@@ -210,7 +210,7 @@ impl ModelList {
             .filter(|entry| entry.role == Role::Default)
     }
 
-    /// The first rule of each layer that is about the model `canonical_id` names, ordered by
+    /// The rules of each layer that are about the model `canonical_id` names, ordered by
     /// precedence. `settings` are the project's `[[settings.model-policies]]`.
     pub(crate) fn match_policies(
         &self,
@@ -221,32 +221,31 @@ impl ModelList {
         if canonical_id.is_empty() {
             return MatchedPolicies::default();
         }
-        let first = |layer: PolicyLayer, rules: &mut dyn Iterator<Item = Rule>| {
-            rules
+        let matching = |layer: PolicyLayer, rules: &mut dyn Iterator<Item = Rule>| {
+            let rules: Vec<_> = rules
                 .enumerate()
-                .find(|(_, rule)| rule.matcher.matches(&rule.value, canonical_id, alias_token))
-                .map(|(index, rule)| MatchedModelPolicy {
-                    layer,
-                    index,
-                    overrides: rule.overrides,
-                })
+                .filter(|(_, rule)| rule.matcher.matches(&rule.value, canonical_id, alias_token))
+                .map(|(index, rule)| (index, rule.overrides))
+                .collect();
+            (!rules.is_empty()).then_some(MatchedModelPolicy { layer, rules })
         };
         MatchedPolicies {
-            overlay: first(
+            overlay: matching(
                 PolicyLayer::Overlay,
                 &mut self.overlay_rules.iter().cloned(),
             ),
-            profile: first(
+            profile: matching(
                 PolicyLayer::Profile,
                 &mut self.profile_rules.iter().cloned(),
             ),
-            settings: first(PolicyLayer::Settings, &mut settings.iter().map(Rule::of)),
+            settings: matching(PolicyLayer::Settings, &mut settings.iter().map(Rule::of)),
         }
     }
 }
 
-/// The rule each layer has for one model. A field a layer's rule leaves unset is the next
-/// layer's to set.
+/// The rules each layer has for one model. A setting comes from the highest layer with a rule
+/// that sets it; within a layer, the entry comes first and then its rules in order, and a rule
+/// that leaves a setting unset leaves it to the next.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MatchedPolicies {
     overlay: Option<MatchedModelPolicy>,
@@ -272,7 +271,9 @@ impl MatchedPolicies {
     }
 }
 
-fn draft(entry: &ModelEntry, layer: PolicyLayer, fallback_when: Option<&str>) -> Draft {
+/// An entry of `layer`; what it leaves unset (`when`, `no-fallback`) is what the same model has
+/// in the list below.
+fn draft(entry: &ModelEntry, layer: PolicyLayer, below: Option<&Draft>) -> Draft {
     Draft {
         entry: ListEntry {
             token: entry.model.clone(),
@@ -281,10 +282,12 @@ fn draft(entry: &ModelEntry, layer: PolicyLayer, fallback_when: Option<&str>) ->
             when: entry
                 .when
                 .clone()
-                .or_else(|| fallback_when.map(str::to_string)),
+                .or_else(|| below.and_then(|below| below.entry.when.clone())),
             layer,
         },
-        no_fallback: entry.no_fallback,
+        no_fallback: entry
+            .no_fallback
+            .unwrap_or_else(|| below.is_some_and(|below| below.no_fallback)),
         from_model_key: false,
         repeats_default: false,
     }
@@ -397,11 +400,8 @@ fn splice(
     for item in items {
         let added = match item {
             ModelsItem::Entry(entry) => {
-                let when = below
-                    .iter()
-                    .find(|below| below.entry.token == entry.model)
-                    .and_then(|below| below.entry.when.as_deref());
-                vec![draft(entry, PolicyLayer::Overlay, when)]
+                let same = below.iter().find(|below| below.entry.token == entry.model);
+                vec![draft(entry, PolicyLayer::Overlay, same)]
             }
             ModelsItem::Rest => rest
                 .take()
@@ -617,6 +617,42 @@ mod tests {
         assert_eq!(shape(&list), ["sol:default(proofs)", "luna:backup"]);
         let matched = list.match_policies(&[], "sol", Some("sol"));
         let overlay_rule = matched.layer(PolicyLayer::Overlay).expect("overlay rule");
-        assert_eq!(overlay_rule.overrides.effort.as_deref(), Some("low"));
+        assert_eq!(overlay_rule.setting("effort").map(|(_, v)| v), Some("low"));
+    }
+
+    #[test]
+    fn a_bare_entry_hides_no_rule_and_each_setting_comes_from_the_first_rule_that_sets_it() {
+        let own = profile(
+            "models: [terra, sol]\nmodel-policies:\n  - {match: {alias: sol}, override: {effort: low}}\n  - {match: {model-glob: 'so*'}, override: {effort: high, sandbox: read-only}}",
+        );
+        let over = overlay(
+            "models = [\"sol\", \"terra\"]\n[[model-policies]]\nmatch = { alias = \"sol\" }\noverride = { approval = \"auto\" }",
+        );
+        let list = ModelList::build(&own, Some(&over), None);
+        let matched = list.match_policies(&[], "sol-1", Some("sol"));
+        let value = |layer, key| {
+            matched
+                .layer(layer)
+                .and_then(|m| m.setting(key))
+                .map(|(_, v)| v)
+        };
+        // The overlay's bare `sol` entry sets nothing and its rule sets approval only.
+        assert_eq!(value(PolicyLayer::Overlay, "approval"), Some("auto"));
+        assert_eq!(value(PolicyLayer::Overlay, "effort"), None);
+        // The profile's entry sets nothing; its alias rule comes before the glob rule, and the
+        // glob rule still supplies the settings the alias rule leaves unset.
+        assert_eq!(value(PolicyLayer::Profile, "effort"), Some("low"));
+        assert_eq!(value(PolicyLayer::Profile, "sandbox"), Some("read-only"));
+    }
+
+    #[test]
+    fn a_bare_higher_entry_keeps_the_no_fallback_the_lower_one_set() {
+        let own = profile("models: [terra, {model: fable, no-fallback: true}]");
+        let over = overlay(r#"models = ["terra", "fable"]"#);
+        let list = ModelList::build(&own, Some(&over), None);
+        assert_eq!(shape(&list), ["terra:default", "fable:on-request"]);
+        let over = overlay(r#"models = ["terra", { model = "fable", no-fallback = false }]"#);
+        let list = ModelList::build(&own, Some(&over), None);
+        assert_eq!(shape(&list), ["terra:default", "fable:backup"]);
     }
 }

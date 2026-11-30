@@ -31,6 +31,28 @@ impl Limits {
         }
     }
 
+    /// Whether either key is set: with none, nothing is passed over and the walk has one pass.
+    pub(crate) fn is_set(&self) -> bool {
+        self.harnesses.is_some() || self.providers.is_some()
+    }
+
+    /// The lists the project's layer replaced: what a launch would be held to had the user's
+    /// own lists stood. Keys the project did not replace limit nothing.
+    pub(crate) fn replaced(&self) -> Self {
+        let replaced = |source: &Option<ListSource>| {
+            source
+                .as_ref()
+                .filter(|source| source.replaces.is_some())
+                .map(|source| source.replaced.clone())
+        };
+        Self {
+            harnesses: replaced(&self.sources.harness_order)
+                .and_then(|values| crate::routing::limited_harnesses(Some(&values))),
+            providers: replaced(&self.sources.catalog_providers),
+            sources: self.sources.clone(),
+        }
+    }
+
     /// Whether `harness_order` limits routing in pass 1.
     pub(crate) fn limits_harnesses(&self) -> bool {
         self.harnesses.is_some()
@@ -61,14 +83,17 @@ impl Limits {
             .then(|| passed_over("harness_order", named, self.sources.harness_order.as_ref()))
     }
 
-    /// A pattern alias that matches nothing `catalog_providers` (or the built-in set) lets
-    /// through: `outside` is its provider, else its name.
-    pub(crate) fn pattern_outside(&self, outside: String) -> PassedOverReport {
-        passed_over(
-            "catalog_providers",
-            outside,
-            self.sources.catalog_providers.as_ref(),
-        )
+    /// Why a pattern alias that matched no row of the catalog the lists leave in is passed over:
+    /// `found` is the provider of the row every provider's catalog has for it. A provider
+    /// `catalog_providers` leaves out is a pause; otherwise nothing excluded it.
+    pub(crate) fn pattern_unmatched(&self, found: Option<String>) -> PassedOverReport {
+        self.provider_outside(found.as_deref())
+            .unwrap_or(PassedOverReport {
+                setting: "catalog",
+                outside: found,
+                file: None,
+                replaces: None,
+            })
     }
 
     /// The aliases the agents' lists name that a set `catalog_providers` leaves out, one per alias:
@@ -103,7 +128,12 @@ impl Limits {
 
     /// `models aliases` and `models list` show what `catalog_providers` lets through; this is the
     /// one line that says how many rows it left out, naming the key and its file.
-    pub(crate) fn left_out_summary(&self, count: usize, noun: &str) -> Option<String> {
+    pub(crate) fn left_out_summary(
+        &self,
+        count: usize,
+        singular: &str,
+        plural: &str,
+    ) -> Option<String> {
         if count == 0 || self.providers.is_none() {
             return None;
         }
@@ -114,7 +144,9 @@ impl Limits {
             .map(|source| format!(" ({})", path_text(&source.file)))
             .unwrap_or_default();
         Some(format!(
-            "{count} {noun} left out: their provider is outside catalog_providers{file}"
+            "{count} {} left out: {} provider is outside catalog_providers{file}",
+            if count == 1 { singular } else { plural },
+            if count == 1 { "its" } else { "their" },
         ))
     }
 
@@ -146,7 +178,7 @@ fn passed_over(
 ) -> PassedOverReport {
     PassedOverReport {
         setting,
-        outside,
+        outside: Some(outside),
         file: source.map(|source| path_text(&source.file)),
         replaces: source.and_then(|source| source.replaces.as_deref().map(path_text)),
     }

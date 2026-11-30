@@ -125,6 +125,7 @@ pub(super) fn run_aliases(
             .values()
             .filter(|alias| limits.leaves_out_alias(alias, &cache))
             .count(),
+        "alias",
         "aliases",
     );
     if json {
@@ -366,7 +367,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         });
         rows.push(entry);
     }
-    let left_out = limits.left_out_summary(left_out, "models");
+    let left_out = limits.left_out_summary(left_out, "model", "models");
     if json {
         let mut out = serde_json::json!({
             "models": rows,

@@ -31,8 +31,8 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 
 - **`harness_order` is a preference, and a limit in pass 1.** The candidate list is built from
   four sources and deduped by name, first mention winning, so a harness named both on the command
-  line and in `harness_order` keeps the CLI's `RouteSource`. With `limit_to_order` (launch and
-  native emission in pass 1 of `build/policy/walk.rs`) and a `harness_order` that lists a known
+  line and in `harness_order` keeps the CLI's `RouteSource`. With `limit_to_order` (a launch
+  and a native copy of one, both through `Routes::evaluate`, in pass 1 of `build/policy/walk.rs`) and a `harness_order` that lists a known
   harness, the preferred harness, `default_harness` and the all-known tail are dropped unless
   listed; pass 2, `models resolve` and the listings leave it off, so there the order only ranks.
 - **`Eligibility` is computed, not stored.** Four fields must agree and the rules are in one

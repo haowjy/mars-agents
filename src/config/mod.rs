@@ -243,12 +243,30 @@ pub struct EffectiveProjectConfig {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl EffectiveProjectConfig {
+    /// What native emission routes with: the settings and the overlays of the agents it writes.
+    pub(crate) fn for_native(
+        settings: Settings,
+        list_sources: ListSources,
+        agents: IndexMap<String, AgentOverlay>,
+    ) -> Self {
+        Self {
+            settings,
+            list_sources,
+            agents,
+            ..Self::default()
+        }
+    }
+}
+
 /// The file that supplied a list setting, and the user config file whose list it replaced: a
 /// layer's list replaces the one below it whole, so a project can undo a user's pause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListSource {
     pub file: PathBuf,
     pub replaces: Option<PathBuf>,
+    /// What the replaced list held, to tell when it would have passed over what runs.
+    pub replaced: Vec<String>,
 }
 
 /// Where the two lists that limit automatic choices came from; `None` where the key is unset.
@@ -265,30 +283,33 @@ fn list_sources(
     user: &UserConfig,
     root: Option<&Path>,
 ) -> ListSources {
-    let layers = |sets_project: bool, sets_local: bool, sets_user: bool| {
+    let layers = |project: Option<&Vec<String>>,
+                  local: Option<&Vec<String>>,
+                  user_list: Option<&Vec<String>>| {
         ListSources::of(
-            (&user.path, sets_user),
-            root.map(|root| (root.join(CONFIG_FILE), sets_project)),
-            root.map(|root| (root.join(LOCAL_CONFIG_FILE), sets_local)),
+            (&user.path, user_list),
+            root.map(|root| (root.join(CONFIG_FILE), project.is_some())),
+            root.map(|root| (root.join(LOCAL_CONFIG_FILE), local.is_some())),
         )
     };
+    let user_settings = &user.local.settings;
     ListSources {
         harness_order: layers(
-            config.settings.harness_order.is_some(),
-            local.settings.harness_order.is_some(),
-            user.local.settings.harness_order.is_some(),
+            config.settings.harness_order.as_ref(),
+            local.settings.harness_order.as_ref(),
+            user_settings.harness_order.as_ref(),
         ),
         catalog_providers: layers(
-            config.settings.catalog_providers.is_some(),
-            local.settings.catalog_providers.is_some(),
-            user.local.settings.catalog_providers.is_some(),
+            config.settings.catalog_providers.as_ref(),
+            local.settings.catalog_providers.as_ref(),
+            user_settings.catalog_providers.as_ref(),
         ),
     }
 }
 
 impl ListSources {
     fn of(
-        user: (&Path, bool),
+        user: (&Path, Option<&Vec<String>>),
         project: Option<(PathBuf, bool)>,
         local: Option<(PathBuf, bool)>,
     ) -> Option<ListSource> {
@@ -297,13 +318,15 @@ impl ListSources {
             .flatten()
             .find_map(|(file, sets)| sets.then_some(file));
         match (winner, user) {
-            (Some(file), (user, sets)) => Some(ListSource {
-                replaces: sets.then(|| user.to_path_buf()),
+            (Some(file), (user, list)) => Some(ListSource {
+                replaces: list.map(|_| user.to_path_buf()),
+                replaced: list.cloned().unwrap_or_default(),
                 file,
             }),
-            (None, (user, true)) => Some(ListSource {
+            (None, (user, Some(_))) => Some(ListSource {
                 file: user.to_path_buf(),
                 replaces: None,
+                replaced: Vec::new(),
             }),
             (None, _) => None,
         }
@@ -924,7 +947,8 @@ pub fn save_local(layout: &Layout, local: &LocalConfig) -> Result<(), MarsError>
 mod tests {
     #[test]
     fn the_highest_layer_that_sets_a_list_supplies_it_and_names_the_user_list_it_replaced() {
-        let user = (Path::new("/u/config.toml"), true);
+        let listed = vec!["pi".to_string()];
+        let user = (Path::new("/u/config.toml"), Some(&listed));
         let project = Some((PathBuf::from("/p/mars.toml"), false));
         let local = Some((PathBuf::from("/p/mars.local.toml"), true));
         let source = ListSources::of(user, project.clone(), local).unwrap();
@@ -933,13 +957,11 @@ mod tests {
             source.replaces.as_deref(),
             Some(Path::new("/u/config.toml"))
         );
+        assert_eq!(source.replaced, ["pi"]);
         let source = ListSources::of(user, project, None).unwrap();
         assert_eq!(source.file, Path::new("/u/config.toml"));
         assert_eq!(source.replaces, None);
-        assert_eq!(
-            ListSources::of((Path::new("/u/c"), false), None, None),
-            None
-        );
+        assert_eq!(ListSources::of((Path::new("/u/c"), None), None, None), None);
     }
 
     use super::*;

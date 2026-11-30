@@ -87,7 +87,6 @@ pub(crate) struct Row {
 }
 
 pub(crate) struct AgentViews<'a> {
-    ctx: &'a MarsContext,
     config: &'a EffectiveProjectConfig,
     aliases: IndexMap<String, ModelAlias>,
     env: RouteEnv,
@@ -106,7 +105,6 @@ impl<'a> AgentViews<'a> {
         let aliases =
             models::merged_runtime_aliases(&lock.dependency_model_aliases, Some(&config.models));
         Ok(Self {
-            ctx,
             config,
             aliases,
             env: {
@@ -121,39 +119,12 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    /// The launch of `name` with no `-m`.
-    fn input<'b>(
-        ctx: &'b MarsContext,
-        aliases: &'b IndexMap<String, ModelAlias>,
-        excluded: &'b [HarnessId],
-        name: &'b str,
-        profile: &'b AgentProfile,
-    ) -> PolicyInput<'b> {
-        PolicyInput {
-            layout: &ctx.layout,
-            runtime_aliases: aliases,
-            agent: Some(name),
-            profile,
-            model_override: None,
-            literal_model: false,
-            harness_override: None,
-            excluded_harnesses: excluded,
-            effort_override: None,
-            config_effort: None,
-            approval_override: None,
-            sandbox_override: None,
-            network_override: None,
-            network_allow: &[],
-            network_deny: &[],
-        }
-    }
-
     fn evaluate(
         &mut self,
         name: &str,
         profile: &AgentProfile,
     ) -> Result<ResolvedPolicy, MarsError> {
-        let input = Self::input(self.ctx, &self.aliases, self.excluded, name, profile);
+        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         resolve_policy_in(&mut self.env, self.config, input)
     }
 
@@ -172,7 +143,13 @@ impl<'a> AgentViews<'a> {
                 let routing = policy.routing;
                 let alias = self.aliases.get(&routing.model_token);
                 Ok(Selected {
-                    model_id: self.model_id(&routing.model_token),
+                    model_id: self.model_id(&routing.model_token).or_else(|| {
+                        // Only every provider's catalog resolved the alias.
+                        policy
+                            .provenance
+                            .contains_key("model_every_provider")
+                            .then(|| routing.model.clone())
+                    }),
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
@@ -258,7 +235,7 @@ impl<'a> AgentViews<'a> {
         let routes = assess_entries(
             &mut self.env,
             self.config,
-            Self::input(self.ctx, &self.aliases, self.excluded, name, profile),
+            PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
         )?;
         Ok(list
             .entries()
@@ -266,13 +243,19 @@ impl<'a> AgentViews<'a> {
             .zip(routes)
             .map(|(entry, route)| {
                 let alias = self.aliases.get(&entry.token);
-                let (runs, harness, effort, reason) = match route {
-                    Ok(route) => (true, Some(route.harness), route.effort, route.note),
-                    Err(reason) => (false, None, None, Some(reason)),
+                let (runs, harness, effort, reason, model_id) = match route {
+                    Ok(route) => (
+                        true,
+                        Some(route.harness),
+                        route.effort,
+                        route.note,
+                        route.model_id,
+                    ),
+                    Err(reason) => (false, None, None, Some(reason), None),
                 };
                 Row {
                     model: entry.token.clone(),
-                    model_id: self.model_id(&entry.token),
+                    model_id: model_id.or_else(|| self.model_id(&entry.token)),
                     role: entry.role.label(),
                     when: entry.when.clone(),
                     description: alias.and_then(|alias| alias.description.clone()),
@@ -286,4 +269,23 @@ impl<'a> AgentViews<'a> {
             })
             .collect())
     }
+}
+
+/// One line per list a project's file replaced whole: the user's pause no longer applies.
+pub(crate) fn list_notices(config: &EffectiveProjectConfig) -> Vec<String> {
+    [
+        ("harness_order", &config.list_sources.harness_order),
+        ("catalog_providers", &config.list_sources.catalog_providers),
+    ]
+    .into_iter()
+    .filter_map(|(key, source)| {
+        let source = source.as_ref()?;
+        let replaces = source.replaces.as_ref()?;
+        Some(format!(
+            "{key} in {} replaces the list in {}: launches are limited by the project's list, not the user's",
+            source.file.display(),
+            replaces.display()
+        ))
+    })
+    .collect()
 }

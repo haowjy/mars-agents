@@ -46,11 +46,13 @@ pub struct ListReport {
 }
 
 /// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
-/// names (`harness_order` or `catalog_providers`), which `file` supplied.
+/// names (`harness_order` or `catalog_providers`), which `file` supplied. `setting` is
+/// `catalog` for a pattern alias that matched no row of the catalog the lists leave in: no list
+/// excluded it, and `outside` is the provider of the row every provider's catalog has, if any.
 #[derive(Debug, Clone, Serialize)]
 pub struct PassedOverReport {
     pub setting: &'static str,
-    pub outside: String,
+    pub outside: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,7 +61,16 @@ pub struct PassedOverReport {
 
 impl std::fmt::Display for PassedOverReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} is outside {}", self.outside, self.setting)?;
+        let outside = self.outside.as_deref();
+        if self.setting == "catalog" {
+            return match outside {
+                Some(provider) => {
+                    write!(f, "matches no model of the catalog set, only on {provider}")
+                }
+                None => write!(f, "matches no model of the catalog set"),
+            };
+        }
+        write!(f, "{} is outside {}", outside.unwrap_or("it"), self.setting)?;
         if let Some(file) = &self.file {
             write!(f, " ({file}")?;
             if let Some(replaces) = &self.replaces {

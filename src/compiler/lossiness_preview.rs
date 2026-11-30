@@ -20,7 +20,6 @@ use crate::compiler::native_agents::{
 };
 use crate::compiler::variants;
 use crate::config::Settings;
-use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::config::targets::configured_emit_harnesses;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, LossinessMode};
 use crate::error::MarsError;
@@ -67,16 +66,21 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         None,
     );
     let models_cache = ModelsCache::default();
-    let routing_settings = ResolvedRoutingSettings::from_settings(settings);
     let empty_model_aliases = indexmap::IndexMap::new();
     let model_aliases = lens
         .manifest
         .as_ref()
         .map(|manifest| &manifest.models)
         .unwrap_or(&empty_model_aliases);
-    let mut model_router =
-        NativeModelRoutingRuntime::collect(model_aliases, &models_cache, routing_settings)
-            .with_settings(settings.clone());
+    let mut model_router = NativeModelRoutingRuntime::collect(
+        model_aliases,
+        &models_cache,
+        crate::config::EffectiveProjectConfig::for_native(
+            settings.clone(),
+            lens.effective.list_sources.clone(),
+            indexmap::IndexMap::new(),
+        ),
+    );
 
     for definition in &prepared.definitions {
         let content = String::from_utf8_lossy(&definition.normalized_bytes);

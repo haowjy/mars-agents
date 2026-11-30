@@ -77,21 +77,29 @@ impl Reason {
         }
     }
 
-    /// Left out of pass 1 by a list; pass 2 takes the entry up again.
+    /// Set aside in pass 1: a list leaves the entry out, or (`setting: catalog`) a pattern alias
+    /// matched no row of the catalog the lists leave in, which no list excluded. Pass 2 takes
+    /// the entry up again.
     pub(crate) fn passed_over(outside: PassedOverReport) -> Self {
         Self {
-            code: PASSED_OVER,
+            code: if outside.setting == "catalog" {
+                NO_CATALOG_MATCH
+            } else {
+                PASSED_OVER
+            },
             message: outside.to_string(),
             passed_over: Some(outside),
         }
     }
 
-    fn is_passed_over(&self) -> bool {
-        self.code == PASSED_OVER
+    /// Whether pass 1 set the entry aside for pass 2.
+    fn deferred(&self) -> bool {
+        matches!(self.code, PASSED_OVER | NO_CATALOG_MATCH)
     }
 }
 
 const PASSED_OVER: &str = "passed_over";
+const NO_CATALOG_MATCH: &str = "no_catalog_match";
 
 /// Which entries an evaluation may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,11 +145,8 @@ impl<T> Evaluation<T> {
         }
     }
 
-    /// Left out of pass 1 by a list; pass 2 takes it up again.
-    pub(crate) fn passed_over(outside: PassedOverReport) -> Self {
-        Self::Unroutable {
-            reason: Reason::passed_over(outside),
-        }
+    pub(crate) fn deferred(reason: Reason) -> Self {
+        Self::Unroutable { reason }
     }
 }
 
@@ -158,6 +163,8 @@ pub(crate) enum Outcome<T> {
 pub(crate) struct Assessment<'a, T> {
     pub candidate: Candidate<'a>,
     pub outcome: Outcome<T>,
+    /// Why pass 1 set the entry aside, kept when pass 2 then evaluated it.
+    pub deferred: Option<Reason>,
 }
 
 /// The candidate the walk chose, and the evaluator's value for it.
@@ -199,7 +206,9 @@ impl<'a, T> Walk<'a, T> {
             .iter()
             .filter(|assessment| matches!(assessment.outcome, Outcome::Evaluated(_)))
             .count();
-        let Assessment { candidate, outcome } = self.assessments.swap_remove(index);
+        let Assessment {
+            candidate, outcome, ..
+        } = self.assessments.swap_remove(index);
         let Outcome::Evaluated(Evaluation::Routable { value, .. }) = outcome else {
             unreachable!("a chosen assessment holds a value")
         };
@@ -257,7 +266,11 @@ pub(crate) fn walk<'a, T, E>(
                 }
                 Outcome::Evaluated(evaluation)
             };
-            assessments.push(Assessment { candidate, outcome });
+            assessments.push(Assessment {
+                candidate,
+                outcome,
+                deferred: None,
+            });
         }
         Ok(Walk {
             assessments,
@@ -266,14 +279,25 @@ pub(crate) fn walk<'a, T, E>(
         })
     };
     let first = scan(Pass::Listed)?;
-    let passed_over = first.assessments.iter().any(|assessment| {
-        matches!(
-            &assessment.outcome,
-            Outcome::Evaluated(Evaluation::Unroutable { reason }) if reason.is_passed_over()
-        )
-    });
-    if first.chosen.is_none() && (limited || passed_over) {
-        scan(Pass::Any)
+    let deferred = |walked: &Walk<'a, T>| -> Vec<Option<Reason>> {
+        walked
+            .assessments
+            .iter()
+            .map(|assessment| match &assessment.outcome {
+                Outcome::Evaluated(Evaluation::Unroutable { reason }) if reason.deferred() => {
+                    Some(reason.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let deferred_first = deferred(&first);
+    if first.chosen.is_none() && (limited || deferred_first.iter().any(Option::is_some)) {
+        let mut second = scan(Pass::Any)?;
+        for (assessment, reason) in second.assessments.iter_mut().zip(deferred_first) {
+            assessment.deferred = reason;
+        }
+        Ok(second)
     } else {
         Ok(first)
     }
@@ -420,12 +444,14 @@ mod tests {
                 let name = token(candidate).to_string();
                 seen.push((name.clone(), pass));
                 if pass == Pass::Listed && name.starts_with('x') {
-                    return Ok(Evaluation::passed_over(PassedOverReport {
-                        setting: "harness_order",
-                        outside: name.clone(),
-                        file: None,
-                        replaces: None,
-                    }));
+                    return Ok(Evaluation::deferred(Reason::passed_over(
+                        PassedOverReport {
+                            setting: "harness_order",
+                            outside: Some(name.clone()),
+                            file: None,
+                            replaces: None,
+                        },
+                    )));
                 }
                 let verdict = verdicts
                     .split(',')

@@ -153,8 +153,8 @@ pub fn build_launch_bundle(
 
     let policy = resolve_policy(
         &effective_project_config,
+        &ctx.layout,
         PolicyInput {
-            layout: &ctx.layout,
             runtime_aliases: &runtime_aliases,
             agent: request.agent.as_deref(),
             profile: &profile,

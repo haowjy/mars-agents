@@ -62,15 +62,15 @@ pub(crate) fn model_id_of_token(
     }
 }
 
-/// The name of a pattern alias the step names that matches no row of `cache`, which has rows.
+/// The pattern alias the step names that matches no row of `cache`, which has rows.
 /// `resolve_model_token` would use the token as a model id; pass 1 passes the entry over
 /// instead, so pass 2 can try every provider's rows before that fallback.
 pub(crate) fn pattern_miss<'a>(
-    candidate: Candidate<'a>,
+    candidate: Candidate<'_>,
     literal_model: bool,
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &'a IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
-) -> Option<String> {
+) -> Option<&'a ModelAlias> {
     let literal = match candidate {
         Candidate::Unset => return None,
         Candidate::Asked(_) => literal_model,
@@ -80,8 +80,7 @@ pub(crate) fn pattern_miss<'a>(
     let alias = aliases.get(token)?;
     let pattern =
         alias.pinned_model_id().is_none() && !matches!(alias.spec, models::ModelSpec::Inherit);
-    (pattern && !cache.models.is_empty() && alias.resolve(&cache.models).is_none())
-        .then(|| models::provider_constraint_for_alias(alias).unwrap_or_else(|| token.to_string()))
+    (pattern && !cache.models.is_empty() && alias.resolve(&cache.models).is_none()).then_some(alias)
 }
 
 pub(super) fn resolve_model_token<'a>(

@@ -190,14 +190,16 @@ fn compile_inner(
     };
     let model_aliases =
         native_agents::merged_model_aliases_for_native_agents(&applied.planned.targeted.resolved);
-    let routing_settings =
-        crate::config::routing_settings::ResolvedRoutingSettings::from_settings(effective_settings);
+    let effective = &applied.planned.targeted.resolved.loaded.effective;
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &models_cache,
-        routing_settings,
-    )
-    .with_settings(effective_settings.clone());
+        crate::config::EffectiveProjectConfig::for_native(
+            effective.settings.clone(),
+            effective.list_sources.clone(),
+            effective.agents.clone(),
+        ),
+    );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
     warn_aliases_outside_catalog_providers(
         effective_settings,
@@ -470,6 +472,7 @@ fn warn_aliases_outside_catalog_providers(
         .iter()
         .map(|agent| {
             let list = router.model_list(native_agents::AgentRef {
+                name: &agent.agent_name,
                 profile: &agent.profile,
                 overlay: agent.overlay.as_ref(),
             });
@@ -485,7 +488,7 @@ fn warn_aliases_outside_catalog_providers(
             "alias-outside-catalog-providers",
             format!(
                 "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you and runs only when asked for",
-                outside.outside,
+                outside.outside.as_deref().unwrap_or_default(),
                 match &outside.file {
                     Some(file) => format!("catalog_providers ({file})"),
                     None => "catalog_providers".to_string(),

@@ -27,8 +27,6 @@ fn test_router<'a>(
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &'a ModelsCache,
 ) -> NativeModelRoutingRuntime<'a> {
-    let settings = crate::config::Settings::default();
-    let routing_settings = ResolvedRoutingSettings::from_settings(&settings);
     let session = CapabilitySession::collect_with_resolver(
         &CapabilityCollectionOptions {
             offline: true,
@@ -36,7 +34,12 @@ fn test_router<'a>(
         },
         &MissingResolver,
     );
-    NativeModelRoutingRuntime::with_session(aliases, cache, routing_settings, session)
+    NativeModelRoutingRuntime::with_session(
+        aliases,
+        cache,
+        crate::config::EffectiveProjectConfig::default(),
+        session,
+    )
 }
 
 fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> LockFile {

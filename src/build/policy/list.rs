@@ -427,10 +427,11 @@ fn splice(
             .iter()
             .any(|item| matches!(item, ModelsItem::Entry(entry) if entry.model == token))
     };
+    // The line names each model once and holds `...` at most once (a load error otherwise), and
+    // `...` leaves out what the line names, so no model appears twice.
     let mut out: Vec<Draft> = Vec::new();
-    let mut rest = Some(below.clone());
     for (index, item) in items.iter().enumerate() {
-        let added = match item {
+        match item {
             ModelsItem::Entry(entry) => {
                 let same = below.iter().find(|below| below.entry.token == entry.model);
                 let mut added = draft(entry, PolicyLayer::Overlay, layer.file.clone(), same);
@@ -439,19 +440,14 @@ fn splice(
                 if index == 0 {
                     added.no_fallback = false;
                 }
-                vec![added]
-            }
-            ModelsItem::Rest => rest
-                .take()
-                .into_iter()
-                .flatten()
-                .filter(|below| !named(&below.entry.token))
-                .collect(),
-        };
-        for added in added {
-            if !out.iter().any(|seen| seen.entry.token == added.entry.token) {
                 out.push(added);
             }
+            ModelsItem::Rest => out.extend(
+                below
+                    .iter()
+                    .filter(|below| !named(&below.entry.token))
+                    .cloned(),
+            ),
         }
     }
     // A list that had a default keeps one, whatever the line leaves in front. Only a profile

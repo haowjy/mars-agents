@@ -12,29 +12,18 @@ pub(super) struct HarnessResolution {
     pub(super) candidates_tried: Vec<String>,
     pub(super) route_trace: routing::RoutingTrace,
     pub(super) warnings: Vec<String>,
-    /// The model's provider's own harness, when `harness_order` leaves it out and another
-    /// harness runs the model instead.
-    pub(super) moved_from: Option<routing::report::PassedOverReport>,
 }
 
 pub(super) enum HarnessAttempt {
     Selected(HarnessResolution),
     Exhausted(routing::RoutingTrace),
-    /// The entry names a harness `harness_order` leaves out (pass 1 only).
-    PassedOver(routing::report::PassedOverReport),
-}
-
-pub(super) struct HarnessEvidence<'a> {
-    pub(super) routing: routing::RoutingEvidence<'a>,
-    /// The lists pass 1 holds the entry to; `None` in pass 2.
-    pub(super) limits: Option<&'a super::limits::Limits>,
 }
 
 pub(super) fn resolve_harness<F>(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
     overlay: Option<&ComposedOverlay>,
-    evidence: HarnessEvidence<'_>,
+    evidence: routing::RoutingEvidence<'_>,
     probe_resolver: &mut dyn routing::ProbeResolver,
     auth_check: F,
 ) -> Result<HarnessAttempt, MarsError>
@@ -60,27 +49,16 @@ where
             })
         })?;
     }
-    if let (Some(limits), Some(field)) = (evidence.limits, &preference)
-        && field.source != PolicySource::Cli
-        && let Some(passed_over) = limits.harness_outside(&field.value)
-    {
-        return Ok(HarnessAttempt::PassedOver(passed_over));
-    }
-    let normalized_default = routing::normalize_config_default_harness(
-        evidence.routing.config_default_harness,
-        &mut warnings,
-    );
-    let mut routing_input = evidence
-        .routing
-        .routing_input_with_config_default_harness(normalized_default.as_deref());
+    let normalized_default =
+        routing::normalize_config_default_harness(evidence.config_default_harness, &mut warnings);
+    let mut routing_input =
+        evidence.routing_input_with_config_default_harness(normalized_default.as_deref());
     let trace = if let Some(pin) = preference
         .as_ref()
         .filter(|field| field.source == PolicySource::Cli)
     {
-        routing_input.provider_for_order = routing::provider_for_order_for_fixed_harness(
-            evidence.routing.provider_for_order,
-            &pin.value,
-        );
+        routing_input.provider_for_order =
+            routing::provider_for_order_for_fixed_harness(evidence.provider_for_order, &pin.value);
         let assessment = routing::evaluate_fixed_harness_with_auth_and_probes(
             &routing_input,
             &pin.value,
@@ -119,24 +97,6 @@ where
     if trace.harness.is_empty() {
         return Ok(HarnessAttempt::Exhausted(trace));
     }
-    // A model that runs on a harness the agent did not name, while `harness_order` leaves out
-    // its provider's own harness.
-    let moved_from = evidence
-        .limits
-        .filter(|_| {
-            preference
-                .as_ref()
-                .is_none_or(|field| field.value != trace.harness)
-        })
-        .and_then(|limits| {
-            let home = routing_input
-                .provider_constraint
-                .or(routing_input.provider_for_order)
-                .and_then(crate::harness::registry::native_harness_for_provider)?;
-            (home.as_str() != trace.harness)
-                .then(|| limits.harness_outside(home.as_str()))
-                .flatten()
-        });
     warnings.extend(trace.selected_diagnostics().iter().cloned());
     let harness = preference
         .filter(|field| field.value == trace.harness)
@@ -151,7 +111,6 @@ where
         candidates_tried: trace.candidates_tried.clone(),
         route_trace: trace,
         warnings,
-        moved_from,
     }))
 }
 

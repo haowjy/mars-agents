@@ -9,6 +9,7 @@
 
 pub mod add;
 pub mod adopt;
+mod agent_models;
 pub mod agents;
 pub mod build;
 pub mod cache;

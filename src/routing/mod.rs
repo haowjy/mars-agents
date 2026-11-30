@@ -241,8 +241,6 @@ pub struct RoutingInput<'a> {
     pub provider_constraint: Option<&'a str>,
     pub settings_provider_order: Option<&'a [String]>,
     pub settings_harness_order: Option<&'a [String]>,
-    /// Choose among these harnesses only, as pass 1 of the walk does with `harness_order`.
-    pub allowed: Option<&'a [String]>,
     pub config_default_harness: Option<&'a str>,
     pub installed_harnesses: &'a HashSet<String>,
     pub harness_scope: HarnessScope,
@@ -507,7 +505,7 @@ where
 }
 
 /// The harnesses a route tries, in order, each with its place in `harness_order` and what put it
-/// there; denied ones are left out. The order is a preference; `allowed` limits it.
+/// there; denied ones are left out. The order is a preference, never permission.
 fn candidate_order(
     input: &RoutingInput<'_>,
     default_harness: Option<String>,
@@ -546,19 +544,6 @@ fn candidate_order(
             .filter(|id| registry::launched_by_meridian(**id))
             .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
     );
-    if let Some(listed) = input.allowed {
-        if let Some(default) = candidates
-            .iter()
-            .find(|(_, _, source)| *source == RouteSource::ConfigDefault)
-            && !listed.contains(&default.0)
-        {
-            diagnostics.push(format!(
-                "settings.default_harness `{}` is outside settings.harness_order; skipping it",
-                default.0
-            ));
-        }
-        candidates.retain(|(harness, _, _)| listed.contains(harness));
-    }
     let mut seen = HashSet::new();
     candidates.retain(|(harness, _, _)| {
         let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
@@ -568,13 +553,6 @@ fn candidate_order(
         denial.is_none() && seen.insert(harness.clone())
     });
     candidates
-}
-
-/// The harnesses a set `harness_order` limits automatic routing to, normalized; `None` when the
-/// key is unset or names no harness Mars knows (nothing is limited then).
-pub fn limited_harnesses(order: Option<&[String]>) -> Option<Vec<String>> {
-    let listed = models::harness::parse_settings_harness_order(order?).valid_candidates;
-    (!listed.is_empty()).then_some(listed)
 }
 
 /// Normalize and validate config default_harness. Returns normalized name or None with warning.
@@ -1087,7 +1065,6 @@ mod tests {
             provider_constraint: None,
             settings_provider_order: None,
             settings_harness_order,
-            allowed: None,
             config_default_harness,
             installed_harnesses,
             excluded_harnesses: &[],

@@ -646,28 +646,19 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
     toml::from_str::<Models>(content).map(|parsed| parsed.models)
 }
 
-/// What an overlay's `models` line refuses: an empty line, and `no-fallback` on the first entry,
-/// which is the default, as for a profile.
+/// What an overlay's `models` line refuses: what a profile's list refuses
+/// ([`crate::model_policy::list_problems`]).
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
     agents
         .iter()
-        .filter_map(|(name, overlay)| {
-            let issue = |message| ConfigIssue {
+        .flat_map(|(name, overlay)| {
+            let problems = overlay.models.as_ref().map_or_else(Vec::new, |items| {
+                crate::model_policy::list_problems(items.iter().map(ModelsItem::entry))
+            });
+            problems.into_iter().map(move |problem| ConfigIssue {
                 path: key_path(&["agents", name, "models"]),
-                message,
-            };
-            match overlay.models.as_ref()?.first() {
-                None => Some(issue(format!(
-                    "[agents.{name}] `models` is empty: remove the line, or name a model"
-                ))),
-                Some(ModelsItem::Entry(entry)) if entry.no_fallback == Some(true) => {
-                    Some(issue(format!(
-                        "[agents.{name}] `models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
-                        entry.model
-                    )))
-                }
-                _ => None,
-            }
+                message: format!("[agents.{name}] {}", problem.message),
+            })
         })
         .collect()
 }

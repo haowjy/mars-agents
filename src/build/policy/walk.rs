@@ -8,19 +8,11 @@
 //! entry, with the reason when it could not run, and can assess every entry (`assess_all`)
 //! for a view that shows them all.
 //!
-//! Two passes, when a limit is set: pass 1 evaluates `Pass::Listed`, where the evaluator passes
-//! over an entry that is outside `harness_order` or `catalog_providers` and routes the rest among
-//! the listed harnesses only; pass 2 runs only when pass 1 chose nothing, evaluating every entry
-//! again under `Pass::Any`, with no limit. So an inside entry that is unverified beats an
-//! outside one, and an agent is not left with nothing while some entry could run. The walk
-//! returns the pass that ran last, each entry keeping why pass 1 passed it over.
-//!
 //! What each kind of candidate means is defined here and nowhere else: `Unset` is the agent
 //! with no default, where the harness picks the model and a native file names none. Callers
 //! differ only in what they do with the chosen route.
 
 use super::list::{ListEntry, ModelList, Role};
-use crate::routing::report::{ListSetting, PassedOverReport};
 
 /// What one step of the walk evaluates.
 #[derive(Debug, Clone, Copy)]
@@ -63,9 +55,6 @@ impl Rank {
 pub(crate) struct Reason {
     pub code: &'static str,
     pub message: String,
-    /// For `passed_over`: the setting, the harness or provider outside it, and the file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub passed_over: Option<PassedOverReport>,
 }
 
 impl Reason {
@@ -73,41 +62,8 @@ impl Reason {
         Self {
             code,
             message: message.into(),
-            passed_over: None,
         }
     }
-
-    /// Set aside in pass 1: a list leaves the entry out, or (`setting: catalog`) a pattern alias
-    /// matched no row of the catalog the lists leave in, which no list excluded. Pass 2 takes
-    /// the entry up again.
-    pub(crate) fn passed_over(outside: PassedOverReport) -> Self {
-        Self {
-            code: if outside.setting == ListSetting::Catalog {
-                NO_CATALOG_MATCH
-            } else {
-                PASSED_OVER
-            },
-            message: outside.to_string(),
-            passed_over: Some(outside),
-        }
-    }
-
-    /// Whether pass 1 set the entry aside for pass 2.
-    fn deferred(&self) -> bool {
-        matches!(self.code, PASSED_OVER | NO_CATALOG_MATCH)
-    }
-}
-
-const PASSED_OVER: &str = "passed_over";
-const NO_CATALOG_MATCH: &str = "no_catalog_match";
-
-/// Which entries an evaluation may take.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pass {
-    /// Pass 1: only what the user's lists leave in.
-    Listed,
-    /// Pass 2, and every launch with nothing to pass over: no limit.
-    Any,
 }
 
 /// What the evaluator found for one candidate. `detail` is what the evaluator keeps about a
@@ -165,8 +121,6 @@ pub(crate) enum Outcome<T, D> {
 pub(crate) struct Assessment<'a, T, D> {
     pub candidate: Candidate<'a>,
     pub outcome: Outcome<T, D>,
-    /// Why pass 1 set the entry aside, in either pass.
-    pub deferred: Option<Reason>,
 }
 
 /// The candidate the walk chose, and the evaluator's value for it.
@@ -179,24 +133,22 @@ pub(crate) struct Selected<'a, T> {
 
 pub(crate) struct Walk<'a, T, D = ()> {
     pub assessments: Vec<Assessment<'a, T, D>>,
-    /// The last pass that ran; the one that chose, when something was chosen.
-    pub pass: Pass,
     /// Index into `assessments`.
     chosen: Option<usize>,
 }
 
 impl<'a, T, D> Walk<'a, T, D> {
-    /// Each candidate evaluated, in order, with why pass 1 passed it over.
-    pub(crate) fn evaluations(&self) -> impl Iterator<Item = (&Evaluation<T, D>, Option<&Reason>)> {
+    /// Each candidate evaluated, in order.
+    pub(crate) fn evaluations(&self) -> impl Iterator<Item = &Evaluation<T, D>> {
         self.assessments
             .iter()
             .filter_map(|assessment| match &assessment.outcome {
-                Outcome::Evaluated(evaluation) => Some((evaluation, assessment.deferred.as_ref())),
+                Outcome::Evaluated(evaluation) => Some(evaluation),
                 _ => None,
             })
     }
 
-    /// Why each candidate that could not run, or was passed over, did not, in order.
+    /// Why each candidate that could not run did not, in order.
     pub(crate) fn unroutable_reasons(&self) -> impl Iterator<Item = (Candidate<'a>, &Reason)> {
         self.assessments
             .iter()
@@ -206,10 +158,6 @@ impl<'a, T, D> Walk<'a, T, D> {
                 }
                 _ => None,
             })
-    }
-
-    pub(crate) fn chose(&self) -> bool {
-        self.chosen.is_some()
     }
 
     pub(crate) fn into_selected(mut self) -> Option<Selected<'a, T>> {
@@ -235,15 +183,11 @@ impl<'a, T, D> Walk<'a, T, D> {
 /// Evaluates `asked`, or else the default (`Unset` when there is none) and each backup in
 /// order, stopping at the first of the best rank unless `assess_all`, which evaluates every
 /// entry, on-request ones included (they are still never chosen).
-///
-/// Pass 2 runs when pass 1 chose nothing and either `limited` (the caller restricts routing in
-/// pass 1) or an entry was passed over.
 pub(crate) fn walk<'a, T, D, E>(
     list: &'a ModelList,
     asked: Option<&'a str>,
     assess_all: bool,
-    limited: bool,
-    mut evaluate: impl FnMut(Candidate<'a>, Pass) -> Result<Evaluation<T, D>, E>,
+    mut evaluate: impl FnMut(Candidate<'a>) -> Result<Evaluation<T, D>, E>,
 ) -> Result<Walk<'a, T, D>, E> {
     let candidates: Vec<Candidate<'a>> = match asked {
         Some(model) => vec![Candidate::Asked(model)],
@@ -255,57 +199,31 @@ pub(crate) fn walk<'a, T, D, E>(
             .chain(list.entries().iter().map(Candidate::Entry))
             .collect(),
     };
-    let mut scan = |pass: Pass| -> Result<Walk<'a, T, D>, E> {
-        let mut assessments = Vec::with_capacity(candidates.len());
-        let mut chosen: Option<(usize, Rank)> = None;
-        for &candidate in &candidates {
-            let on_request =
-                matches!(candidate, Candidate::Entry(entry) if entry.role == Role::OnRequest);
-            let outcome = if on_request && !assess_all {
-                Outcome::OnRequest
-            } else if !assess_all && chosen.is_some_and(|(_, rank)| rank == Rank::BEST) {
-                Outcome::NotReached
-            } else {
-                let evaluation = evaluate(candidate, pass)?;
-                if let Evaluation::Routable { rank, .. } = &evaluation
-                    && !on_request
-                    && chosen.is_none_or(|(_, best)| *rank > best)
-                {
-                    chosen = Some((assessments.len(), *rank));
-                }
-                Outcome::Evaluated(evaluation)
-            };
-            let deferred = match &outcome {
-                Outcome::Evaluated(Evaluation::Unroutable { reason, .. }) if reason.deferred() => {
-                    Some(reason.clone())
-                }
-                _ => None,
-            };
-            assessments.push(Assessment {
-                candidate,
-                outcome,
-                deferred,
-            });
-        }
-        Ok(Walk {
-            assessments,
-            pass,
-            chosen: chosen.map(|(index, _)| index),
-        })
-    };
-    let first = scan(Pass::Listed)?;
-    let passed_over = first
-        .assessments
-        .iter()
-        .any(|assessment| assessment.deferred.is_some());
-    if first.chosen.is_some() || !(limited || passed_over) {
-        return Ok(first);
+    let mut assessments = Vec::with_capacity(candidates.len());
+    let mut chosen: Option<(usize, Rank)> = None;
+    for candidate in candidates {
+        let on_request =
+            matches!(candidate, Candidate::Entry(entry) if entry.role == Role::OnRequest);
+        let outcome = if on_request && !assess_all {
+            Outcome::OnRequest
+        } else if !assess_all && chosen.is_some_and(|(_, rank)| rank == Rank::BEST) {
+            Outcome::NotReached
+        } else {
+            let evaluation = evaluate(candidate)?;
+            if let Evaluation::Routable { rank, .. } = &evaluation
+                && !on_request
+                && chosen.is_none_or(|(_, best)| *rank > best)
+            {
+                chosen = Some((assessments.len(), *rank));
+            }
+            Outcome::Evaluated(evaluation)
+        };
+        assessments.push(Assessment { candidate, outcome });
     }
-    let mut second = scan(Pass::Any)?;
-    for (assessment, earlier) in second.assessments.iter_mut().zip(first.assessments) {
-        assessment.deferred = earlier.deferred;
-    }
-    Ok(second)
+    Ok(Walk {
+        assessments,
+        chosen: chosen.map(|(index, _)| index),
+    })
 }
 
 #[cfg(test)]
@@ -353,12 +271,8 @@ mod tests {
         verdicts: &str,
     ) -> (Vec<String>, Walk<'a, bool>) {
         let mut seen = Vec::new();
-        let walked = walk::<bool, (), std::convert::Infallible>(
-            list,
-            asked,
-            assess_all,
-            false,
-            |candidate, _| {
+        let walked =
+            walk::<bool, (), std::convert::Infallible>(list, asked, assess_all, |candidate| {
                 let name = token(candidate).to_string();
                 seen.push(name.clone());
                 let verdict = verdicts
@@ -370,9 +284,8 @@ mod tests {
                     "u" => Evaluation::unverified(false),
                     _ => Evaluation::unroutable(format!("{name} does not run")),
                 })
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         (seen, walked)
     }
 
@@ -429,84 +342,5 @@ mod tests {
             .collect();
         assert_eq!(reasons, [("a".to_string(), "a does not run".to_string())]);
         assert_eq!(walked.into_selected().unwrap().position, 1);
-    }
-
-    type Chosen = (usize, String, Pass);
-
-    /// Tokens starting with `x` are outside in pass 1; verdicts as in `run`.
-    fn run_passes(
-        list: &ModelList,
-        limited: bool,
-        verdicts: &str,
-    ) -> (Vec<(String, Pass)>, Option<Chosen>) {
-        let mut seen = Vec::new();
-        let walked = walk::<bool, (), std::convert::Infallible>(
-            list,
-            None,
-            false,
-            limited,
-            |candidate, pass| {
-                let name = token(candidate).to_string();
-                seen.push((name.clone(), pass));
-                if pass == Pass::Listed && name.starts_with('x') {
-                    return Ok(Evaluation::Unroutable {
-                        reason: Reason::passed_over(PassedOverReport {
-                            setting: ListSetting::HarnessOrder,
-                            outside: Some(name.clone()),
-                            file: None,
-                            replaces: None,
-                        }),
-                        detail: (),
-                    });
-                }
-                let verdict = verdicts
-                    .split(',')
-                    .find_map(|pair| pair.strip_prefix(name.as_str())?.strip_prefix('='))
-                    .unwrap_or("-");
-                Ok(match verdict {
-                    "e" => Evaluation::eligible(true),
-                    "u" => Evaluation::unverified(false),
-                    _ => Evaluation::unroutable(format!("{name} does not run")),
-                })
-            },
-        )
-        .unwrap();
-        let pass = walked.pass;
-        let chosen = walked
-            .into_selected()
-            .map(|chosen| (chosen.position, token(chosen.candidate).to_string(), pass));
-        (seen, chosen)
-    }
-
-    #[test]
-    fn an_inside_entry_that_is_unverified_beats_an_outside_one() {
-        let (seen, chosen) = run_passes(&list("models: [xa, b]"), true, "xa=e,b=u");
-        assert_eq!(
-            seen,
-            [("xa".into(), Pass::Listed), ("b".into(), Pass::Listed)]
-        );
-        assert_eq!(chosen, Some((1, "b".into(), Pass::Listed)));
-    }
-
-    #[test]
-    fn with_everything_outside_the_first_runnable_entry_runs_in_pass_two() {
-        let (seen, chosen) = run_passes(&list("models: [xa, xb, xc]"), true, "xa=,xb=u,xc=e");
-        assert_eq!(seen.len(), 6);
-        assert!(seen[3..].iter().all(|(_, pass)| *pass == Pass::Any));
-        assert_eq!(chosen, Some((2, "xc".into(), Pass::Any)));
-    }
-
-    #[test]
-    fn pass_two_runs_when_the_limit_left_an_inside_entry_unroutable() {
-        let (seen, chosen) = run_passes(&list("models: [a]"), true, "a=");
-        assert_eq!(chosen, None);
-        assert_eq!(seen.len(), 2);
-    }
-
-    #[test]
-    fn nothing_is_walked_twice_without_a_limit_or_a_passed_over_entry() {
-        let (seen, chosen) = run_passes(&list("models: [a, b]"), false, "a=,b=");
-        assert_eq!(seen.len(), 2);
-        assert_eq!(chosen, None);
     }
 }

@@ -544,9 +544,13 @@ fn corrupt_fallback_lock_warns_and_skips_fallback_content() {
             .unwrap();
         assert!(output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("warning:"), "{stderr}");
-        assert!(stderr.contains("mars.lock"), "{stderr}");
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        // `agents` carries its warnings in the payload; `skills` prints them on stderr.
+        let warnings = match command {
+            "agents" => json["warnings"].to_string(),
+            _ => stderr,
+        };
+        assert!(warnings.contains("mars.lock"), "{warnings}");
         let entries = json[envelope].as_array().unwrap();
         assert!(entries.iter().any(|entry| entry["name"] == kept_name));
         assert!(!entries.iter().any(|entry| entry["name"] == skipped_name));

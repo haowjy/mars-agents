@@ -220,7 +220,7 @@ pub fn build_launch_bundle(
     })
 }
 
-fn empty_agent_profile() -> AgentProfile {
+pub(crate) fn empty_agent_profile() -> AgentProfile {
     AgentProfile {
         name: None,
         description: None,

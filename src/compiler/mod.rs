@@ -196,28 +196,15 @@ fn compile_inner(
         &models_cache,
         crate::config::EffectiveProjectConfig::for_native(
             effective.settings.clone(),
-            effective.list_sources.clone(),
             effective.agents.clone(),
             effective.agent_list_layers.clone(),
         ),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
-    warn_aliases_outside_catalog_providers(
-        effective_settings,
-        &applied
-            .planned
-            .targeted
-            .resolved
-            .loaded
-            .effective
-            .list_sources,
-        &agent_lists,
-        &model_aliases,
-        &models_cache,
-        diag,
-    );
-    warn_unknown_model_names(&agent_lists, &model_aliases, &models_cache, diag);
+    for (agent, list) in &agent_lists {
+        warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);
+    }
     warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
@@ -474,58 +461,26 @@ fn agent_lists<'a>(
         .collect()
 }
 
-/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
-fn warn_aliases_outside_catalog_providers(
-    settings: &crate::config::Settings,
-    list_sources: &crate::config::ListSources,
-    lists: &[(&str, crate::build::policy::ModelList)],
+/// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:
+/// a typo that the walk would otherwise pass over without a word. `suffix` ends each line.
+pub(crate) fn warn_unknown_models(
+    agent: &str,
+    list: &crate::build::policy::ModelList,
     aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
     cache: &crate::models::ModelsCache,
+    suffix: &str,
     diag: &mut DiagnosticCollector,
 ) {
-    let limits = crate::build::policy::Limits::new(settings, list_sources);
-    for (alias, outside, agent) in limits.aliases_outside(
-        lists.iter().map(|(name, list)| (*name, list)),
-        aliases,
-        cache,
-    ) {
-        diag.warn(
-            "alias-outside-catalog-providers",
-            format!(
-                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you; it runs when asked for, or when nothing else can",
-                outside.outside.as_deref().unwrap_or_default(),
-                match &outside.file {
-                    Some(file) => format!("catalog_providers ({file})"),
-                    None => "catalog_providers".to_string(),
-                }
-            ),
-        );
-    }
-}
-
-/// Warns once per name that an agent's list holds and that is neither an alias nor a model the
-/// catalog lists: a typo that the walk would otherwise pass over without a word.
-fn warn_unknown_model_names(
-    lists: &[(&str, crate::build::policy::ModelList)],
-    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
-    cache: &crate::models::ModelsCache,
-    diag: &mut DiagnosticCollector,
-) {
-    let mut warned = std::collections::HashSet::new();
-    for (agent, list) in lists {
-        for entry in list.entries() {
-            if crate::models::names_no_model(&entry.token, aliases, cache)
-                && warned.insert((*agent, entry.token.as_str()))
-            {
-                diag.warn(
-                    "unknown-model",
-                    format!(
-                        "agent `{agent}` lists `{}`: {}",
-                        entry.token,
-                        crate::models::no_such_model(&entry.token)
-                    ),
-                );
-            }
+    for entry in list.entries() {
+        if crate::models::names_no_model(&entry.token, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{agent}` lists `{}`: {}{suffix}",
+                    entry.token,
+                    crate::models::no_such_model(&entry.token)
+                ),
+            );
         }
     }
 }

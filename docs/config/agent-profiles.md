@@ -128,7 +128,7 @@ models:
 
 A profile that sets `models` sets no `model`, and its `model-policies` holds only glob rules. Config layers change the list with their own `models`; see [`[agents.<name>]`](mars-toml.md#agents). A package that uses `models` sets `requires-mars` to `>=0.42.0`; `mars check` says so.
 
-`mars check` reports as errors: `model` or a concrete `model-policies` rule beside `models`, a model listed twice, `no-fallback` on the first entry, and `...` (which stands for the list of the layer below; a profile has none). It warns when a `when` sits on a glob rule (only entries are shown) and when an agent that pins `harness:` lists an alias that pins another harness.
+`mars check` reports as errors: `model` or a concrete `model-policies` rule beside `models`, an empty `models`, a model listed twice, `no-fallback` on the first entry, and `...` (which stands for the list of the layer below; a profile has none). It warns when a `when` sits on a glob rule (only entries are shown) and when an agent that pins `harness:` lists an alias that pins another harness.
 
 ---
 

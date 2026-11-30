@@ -244,7 +244,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             };
         }
         let mut known_unsupported = false;
-        let walked = walk(list, None, false, false, |candidate, _| {
+        let walked = walk(list, None, false, |candidate| {
             let Some(token) = candidate.token() else {
                 return Ok::<Evaluation<_>, std::convert::Infallible>(Evaluation::eligible(None));
             };
@@ -315,8 +315,8 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
-        // A token the catalog doesn't resolve may still be what a spawn runs (a pattern alias
-        // pass 2 resolved over every provider, or a cold catalog): ask the launch's walk.
+        // A token the catalog doesn't resolve may still be what a spawn runs (a cold catalog):
+        // ask the launch's walk.
         let resolved = token.and_then(|token| {
             RoutedModel::resolve(token, self.aliases, self.env.cache()).or_else(|| {
                 self.spawn_route(agent, list)?
@@ -409,7 +409,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             provider_constraint: resolved.provider_constraint.as_deref(),
             settings_provider_order: provider_order.as_deref(),
             settings_harness_order: harness_order.as_deref(),
-            allowed: None,
             config_default_harness: default_harness.as_deref(),
             installed_harnesses: &self.installed_for_native_targets,
             excluded_harnesses: &[],

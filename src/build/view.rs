@@ -51,9 +51,6 @@ pub(crate) struct Selected {
     /// `[agents.NAME]` applied. `None` when no route was found.
     #[serde(skip)]
     pub execution: Option<ExecutionPolicy>,
-    /// A harness `harness_order` leaves out would have run it, and this one runs it instead.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub harness_moved: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,10 +83,9 @@ pub(crate) struct Row {
     pub harness: Option<String>,
     pub effort: Option<String>,
     /// `false` when no route exists for the row. A row with a `reason` that still runs, on
-    /// another harness, is `true`. `reason.code` is one of `harness_excluded`, `not_a_target`,
-    /// `not_launched`, `not_installed`, `no_model`, `no_route` (it can't run), or
-    /// `other_harness`, `unverified` (it runs); `passed_over` (a list leaves it out: `runs` is
-    /// `false` while another entry runs).
+    /// another harness, is `true`. `reason.code` is one of `excluded_by_caller`, `disabled_target`,
+    /// `not_launched_by_meridian`, `no_model`, `no_route` (it can't run), or
+    /// `other_harness`, `unverified` (it runs).
     pub runs: bool,
     pub reason: Option<Reason>,
 }
@@ -141,13 +137,7 @@ impl<'a> AgentViews<'a> {
                 let routing = policy.routing;
                 let alias = self.aliases.get(&routing.model_token);
                 Ok(Selected {
-                    model_id: self.model_id(&routing.model_token).or_else(|| {
-                        // Only every provider's catalog resolved the alias.
-                        policy
-                            .provenance
-                            .contains_key("model_every_provider")
-                            .then(|| routing.model.clone())
-                    }),
+                    model_id: self.model_id(&routing.model_token),
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
@@ -157,7 +147,6 @@ impl<'a> AgentViews<'a> {
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
                     execution: Some(policy.execution_policy),
-                    harness_moved: policy.provenance.get("harness_moved").cloned(),
                     model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })
             }
@@ -227,18 +216,12 @@ impl<'a> AgentViews<'a> {
             .into_iter()
             .map(|(entry, route)| {
                 let alias = self.aliases.get(&entry.token);
-                let (runs, harness, effort, reason, model_id) = match route {
-                    Ok(route) => (
-                        true,
-                        Some(route.harness),
-                        route.effort,
-                        route.note,
-                        route.model_id,
-                    ),
-                    Err(reason) => (false, None, None, Some(reason), None),
+                let (runs, harness, effort, reason) = match route {
+                    Ok(route) => (true, Some(route.harness), route.effort, route.note),
+                    Err(reason) => (false, None, None, Some(reason)),
                 };
                 Row {
-                    model_id: model_id.or_else(|| self.model_id(&entry.token)),
+                    model_id: self.model_id(&entry.token),
                     role: entry.role.label(),
                     when: entry.when,
                     model: entry.token,
@@ -253,23 +236,4 @@ impl<'a> AgentViews<'a> {
             })
             .collect())
     }
-}
-
-/// One line per list a project's file replaced whole: the user's pause no longer applies.
-pub(crate) fn list_notices(config: &EffectiveProjectConfig) -> Vec<String> {
-    [
-        ("harness_order", &config.list_sources.harness_order),
-        ("catalog_providers", &config.list_sources.catalog_providers),
-    ]
-    .into_iter()
-    .filter_map(|(key, source)| {
-        let source = source.as_ref()?;
-        let replaces = source.replaces.as_ref()?;
-        Some(format!(
-            "{key} in {} replaces the list in {}: launches are limited by the project's list, not the user's",
-            source.file.display(),
-            replaces.display()
-        ))
-    })
-    .collect()
 }

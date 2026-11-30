@@ -419,6 +419,70 @@ pub enum ModelsItem {
     Entry(ModelEntry),
 }
 
+impl ModelsItem {
+    /// The entry; `None` for [`MODELS_SPLICE`].
+    pub fn entry(&self) -> Option<&ModelEntry> {
+        match self {
+            Self::Rest => None,
+            Self::Entry(entry) => Some(entry),
+        }
+    }
+}
+
+/// Something a `models` list may not hold, in a profile or in a config file's line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListProblem {
+    pub code: &'static str,
+    /// The item at fault; `None` for the list as a whole.
+    pub index: Option<usize>,
+    pub message: String,
+}
+
+/// What every reader of a `models` list refuses: an empty list, a model listed twice,
+/// [`MODELS_SPLICE`] more than once, and `no-fallback` on the first entry, which is the
+/// default. `items` are the list's entries in order, `None` standing for `...`.
+pub fn list_problems<'a>(
+    items: impl IntoIterator<Item = Option<&'a ModelEntry>>,
+) -> Vec<ListProblem> {
+    let mut problems = Vec::new();
+    let mut problem = |code, index, message| {
+        problems.push(ListProblem {
+            code,
+            index,
+            message,
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    let (mut splices, mut len) = (0, 0);
+    for (index, item) in items.into_iter().enumerate() {
+        len += 1;
+        let Some(entry) = item else {
+            splices += 1;
+            if splices == 2 {
+                let message = format!("`{MODELS_SPLICE}` may appear once in `models`");
+                problem("models.splice-twice", Some(index), message);
+            }
+            continue;
+        };
+        if !seen.insert(entry.model.as_str()) {
+            let message = format!("`models` lists `{}` twice", entry.model);
+            problem("models.duplicate", Some(index), message);
+        }
+        if index == 0 && entry.no_fallback == Some(true) {
+            let message = format!(
+                "`models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
+                entry.model
+            );
+            problem("models.default-no-fallback", Some(index), message);
+        }
+    }
+    if len == 0 {
+        let message = "`models` is empty: remove the line, or name a model".to_string();
+        problem("models.empty", None, message);
+    }
+    problems
+}
+
 const ENTRY_KEYS: &[&str] = &[
     "model",
     "when",
@@ -555,17 +619,6 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
 impl<'de> Deserialize<'de> for ModelsItem {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(EntryVisitor)
-    }
-}
-
-impl<'de> Deserialize<'de> for ModelEntry {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match ModelsItem::deserialize(deserializer)? {
-            ModelsItem::Entry(entry) => Ok(entry),
-            ModelsItem::Rest => Err(serde::de::Error::custom(format!(
-                "`{MODELS_SPLICE}` stands for the list of the layer below; a profile has none"
-            ))),
-        }
     }
 }
 

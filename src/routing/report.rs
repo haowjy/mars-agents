@@ -15,83 +15,6 @@ pub struct RouteDecisionReport {
     pub model_attempts: Vec<ModelAttemptReport>,
     pub selected: Option<SelectedAssessment>,
     pub outcome: SelectionOutcome,
-    /// The lists that limited automatic choice, and the pass that chose. Present only when a
-    /// list changed the launch: an entry was passed over, or pass 2 chose.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limits: Option<LimitsReport>,
-}
-
-/// `harness_order` and `catalog_providers` as they limited this launch.
-///
-/// `pass` is 1 when an entry the lists leave in ran, and 2 when every entry the lists left in
-/// failed and a passed-over entry (or a model the launch asked for) ran with no limit.
-#[derive(Debug, Clone, Serialize)]
-pub struct LimitsReport {
-    pub pass: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub harness_order: Option<ListReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub catalog_providers: Option<ListReport>,
-}
-
-/// A list that limits choice. `file` is the file that supplied it; `replaces` is the user config
-/// file whose list `file` replaced, when a project layer set the key as well.
-#[derive(Debug, Clone, Serialize)]
-pub struct ListReport {
-    pub values: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<String>,
-}
-
-/// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
-/// names, which `file` supplied.
-#[derive(Debug, Clone, Serialize)]
-pub struct PassedOverReport {
-    pub setting: ListSetting,
-    pub outside: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ListSetting {
-    HarnessOrder,
-    CatalogProviders,
-    /// A pattern alias matched no row of the catalog the lists leave in: no list excluded it,
-    /// and `outside` is the alias's own `provider`, if it names one.
-    Catalog,
-}
-
-impl std::fmt::Display for PassedOverReport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let outside = self.outside.as_deref();
-        let setting = match self.setting {
-            ListSetting::HarnessOrder => "harness_order",
-            ListSetting::CatalogProviders => "catalog_providers",
-            ListSetting::Catalog => {
-                return match outside {
-                    Some(provider) => {
-                        write!(f, "no model of `{provider}` in the catalog set matches")
-                    }
-                    None => write!(f, "no provider in the catalog set has a match"),
-                };
-            }
-        };
-        write!(f, "{} is outside {setting}", outside.unwrap_or("it"))?;
-        if let Some(file) = &self.file {
-            write!(f, " ({file}")?;
-            if let Some(replaces) = &self.replaces {
-                write!(f, ", which replaces the list in {replaces}")?;
-            }
-            write!(f, ")")?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -138,9 +61,6 @@ pub struct ModelAttemptReport {
     pub candidates_tried: Vec<String>,
     pub assessments: Vec<AssessmentReport>,
     pub diagnostics: Vec<String>,
-    /// Why pass 1 skipped the entry, kept when pass 2 then ran it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub passed_over: Option<PassedOverReport>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -209,7 +129,6 @@ impl ModelAttemptReport {
                 })
                 .collect(),
             diagnostics: trace.selected_diagnostics().to_vec(),
-            passed_over: None,
         }
     }
 
@@ -227,7 +146,6 @@ impl ModelAttemptReport {
             candidates_tried: Vec::new(),
             assessments: Vec::new(),
             diagnostics: Vec::new(),
-            passed_over: None,
         }
     }
 
@@ -281,7 +199,6 @@ impl RouteDecisionReport {
             model_attempts: Vec::new(),
             selected: None,
             outcome: SelectionOutcome::Exhausted,
-            limits: None,
         }
     }
 

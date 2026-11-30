@@ -171,11 +171,23 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     );
     if trace.selected_harness().is_empty() {
         let tried = trace.candidates_tried.join(", ");
+        let failed_reads: String = trace
+            .candidates_tried
+            .iter()
+            .filter_map(|harness| {
+                let (age, error, retry) =
+                    session.failed_read(mars_schema::harness::parse(harness)?)?;
+                Some(format!(
+                    " Reading the model listing of {harness} failed {age}s ago ({error}), so a model \
+                     added there may not be seen yet; it is read again in {retry}s."
+                ))
+            })
+            .collect();
         return Err(MarsError::Selection {
             code: "model_candidates_exhausted",
             message: format!(
                 "No permitted, runnable harness for model '{}' (tried: {}); nothing was written. \
-                 Set the provider up in its harness, or pass `--harness` for a harness that can run it",
+                 Set the provider up in its harness, or pass `--harness` for a harness that can run it.{failed_reads}",
                 resolved.model_id,
                 if tried.is_empty() { "none" } else { &tried },
             ),

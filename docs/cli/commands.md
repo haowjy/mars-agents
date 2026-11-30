@@ -273,6 +273,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
 - `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
 - `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
+- `harness_moved`: only when the built-in harness order would have run the model on a harness `harness_order` leaves out and another harness runs it: the line a launch prints (`` `gpt-6.1-sol`: codex is outside harness_order (file); running it on `pi` ``). The row for that entry has the same text as its `other_harness` reason.
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
@@ -285,7 +286,7 @@ Each entry of `show`'s `models` carries the existing `model`, `role` (`default`,
 
 Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
 
-The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the alias description) and the reason in brackets.
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it, with the `harness_moved` line under it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
 
 A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
 
@@ -614,9 +615,11 @@ mars models resolve <alias>
 mars models resolve opus
 ```
 
+When `harness_order` or `catalog_providers` leaves the route out, the output adds a `Lists:` line (`outside_lists` in `--json`): it is outside the list, so a launch chooses it for no agent and runs it only when asked for.
+
 ### `mars models alias`
 
-Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
+Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`, which every project reads). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
 
 ```bash
 mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--note TEXT]
@@ -624,7 +627,26 @@ mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--
 ```
 
 | Argument/Flag | Description |
-|---
+|---|---|
+| `name` | Alias name to create |
+| `model-id` | Concrete model ID to pin |
+| `--harness` | Pin the alias to this harness. Without it the alias has no harness and routes by what the harnesses list, as a model named with `-m` does (before 0.42.0 it wrote `harness = "claude"`, which cannot run a model Claude does not serve) |
+| `--description` | Optional human-readable description |
+| `--note` | The alias's `note`: rules or cautions shown with it |
+| `--for AGENTS` | Add the alias to these agents' `models` in the same file, as an on-request entry after `"..."`: `models = ["...", { model = "qwen", no-fallback = true }]`. The agent keeps the package's list and its updates. An agent whose line has no `"..."` is appended to |
+| `--backup` | With `--for`: a backup (tried when the entries before it cannot run) instead of on-request |
+| `--first` | With `--for`: the agent's default instead. The line gains the alias at the front; with `"..."` the package's list follows as backups |
+| `--user-config` | Write to your user config (`config.toml`), which every project on the machine reads, instead of this level's file |
+
+The command decides the alias's route the way `mars models resolve` does, prints it, and writes nothing when no harness can run the model (exit 2). A harness model listing older than 60 seconds is read again before the model is rejected, so a model added to a harness a moment ago is found. When `catalog_providers` is set (in this file or a layer it merges with) and lacks the model's provider, the command adds the provider to this file's list and says so; otherwise a pattern alias would not see the new provider. A name in `--for` that is not an installed agent fails before anything is written. When the file already has an entry for the alias, the new `model` and `harness` replace its routing and its other fields stay. The file's comments and formatting are kept; the write is atomic. `--json` adds `route`, `catalog_providers_added`, `agents` and `placement` to the output.
+
+```bash
+mars models alias opus claude-opus-4-6
+mars models alias fast gpt-5.3-codex --harness codex --description "Fast coding model"
+mars --user models alias qwen opencode-go/qwen3.8-flash --note "bulk reads only" --for explorer,coder
+```
+
+---
 
 ## `mars check`
 

@@ -250,40 +250,43 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     for notice in list_notices(&config) {
         output::warn("list-replaced", notice);
     }
-    if json {
-        // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
-        let cached = crate::models::resolve_models_refresh_control(false, true)?;
-        let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
-        let listed = agents
-            .iter()
-            .map(|agent| {
-                let list = ModelList::build(
-                    &agent.profile,
-                    config.agents.get(&agent.entry.name),
-                    config.settings.default_model.as_deref(),
-                );
-                let default = views.selected(
-                    &agent.entry.name,
-                    &agent.profile,
-                    &list,
-                    &agent.entry.source_path,
-                    false,
-                )?;
-                Ok(ListedAgent {
-                    entry: &agent.entry,
-                    default,
-                })
+    // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
+    let cached = crate::models::resolve_models_refresh_control(false, true)?;
+    let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
+    let listed = agents
+        .iter()
+        .map(|agent| {
+            let list = ModelList::build(
+                &agent.profile,
+                config.agents.get(&agent.entry.name),
+                config.settings.default_model.as_deref(),
+            );
+            let default = views.selected(
+                &agent.entry.name,
+                &agent.profile,
+                &list,
+                &agent.entry.source_path,
+                false,
+            )?;
+            Ok(ListedAgent {
+                entry: &agent.entry,
+                default,
             })
-            .collect::<Result<Vec<_>, MarsError>>()?;
+        })
+        .collect::<Result<Vec<_>, MarsError>>()?;
+    if json {
         output::print_json(&serde_json::json!({ "agents": listed }));
     } else {
-        let rows: Vec<_> = agents
+        let runs_on: Vec<String> = listed.iter().map(|agent| runs_on(&agent.default)).collect();
+        let rows: Vec<_> = listed
             .iter()
-            .map(|agent| output::CatalogRow {
+            .zip(&runs_on)
+            .map(|(agent, runs_on)| output::CatalogRow {
                 name: &agent.entry.name,
                 kind: &agent.entry.mode,
                 model_invocable: agent.entry.model_invocable,
                 scope: &agent.entry.scope,
+                runs_on: Some(runs_on),
                 description: &agent.entry.description,
             })
             .collect();
@@ -312,7 +315,6 @@ fn run_show(
         return Err(not_found(&roots, name));
     };
 
-    let harness = profile.harness.as_ref().map_or("", |h| h.as_str());
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     for notice in list_notices(&config) {
         output::warn("list-replaced", notice);
@@ -334,10 +336,36 @@ fn run_show(
     )?;
     let selected = views.selected(&entry.name, &profile, &list, &entry.source_path, true)?;
     let models = views.rows(&entry.name, &profile, &list)?;
-    let approval = profile.approval.as_ref().map_or("", |a| a.as_str());
-    let sandbox = profile.sandbox.as_ref().map_or("", |s| s.as_str());
-    let network = profile.network.as_ref().map_or("", |n| n.as_str());
-    let effort = profile.effort.as_ref().map_or("", |e| e.as_str());
+    // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
+    // route there is no launch to read, and the profile's own values stand.
+    let overlay_harness = config
+        .agents
+        .get(&entry.name)
+        .and_then(|overlay| overlay.harness.as_deref())
+        .map(str::trim)
+        .filter(|harness| !harness.is_empty());
+    let harness = overlay_harness
+        .or(profile.harness.as_ref().map(|h| h.as_str()))
+        .unwrap_or("");
+    let execution = selected.execution.as_ref();
+    let approval = execution.map_or(profile.approval.as_ref().map(|a| a.as_str()), |e| {
+        e.approval.as_deref()
+    });
+    let sandbox = execution.map_or(profile.sandbox.as_ref().map(|s| s.as_str()), |e| {
+        e.sandbox.as_deref()
+    });
+    let network = execution.map_or(profile.network.as_ref().map(|n| n.as_str()), |e| {
+        e.network.mode.as_ref().map(|mode| mode.as_str())
+    });
+    let effort = execution.map_or(profile.effort.as_ref().map(|e| e.as_str()), |e| {
+        e.effort.as_deref()
+    });
+    let (approval, sandbox, network, effort) = (
+        approval.unwrap_or("").to_owned(),
+        sandbox.unwrap_or("").to_owned(),
+        network.unwrap_or("").to_owned(),
+        effort.unwrap_or("").to_owned(),
+    );
 
     if json {
         output::print_json(&AgentDetail {
@@ -349,10 +377,10 @@ fn run_show(
             models,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
-            approval,
-            sandbox,
-            network,
-            effort,
+            approval: &approval,
+            sandbox: &sandbox,
+            network: &network,
+            effort: &effort,
             rules: &profile.tools.rules,
             tools: profile.tools.rendered(ToolAction::Allow),
             disallowed_tools: profile.tools.rendered(ToolAction::Deny),
@@ -409,12 +437,34 @@ fn print_selected(selected: &Selected) {
         line.push_str(&format!("   [{layer}: {}]", path.display()));
     }
     println!("{line}");
+    if let Some(moved) = &selected.harness_moved {
+        println!("             {moved}");
+    }
     if let Some(from) = &selected.fell_back_from {
         println!("             the default `{from}` did not route; this backup replaces it");
     }
     if let Some(error) = &selected.error {
         println!("             {error}");
     }
+}
+
+/// The model and harness an agent runs on, for `list`'s table.
+fn runs_on(selected: &Selected) -> String {
+    let model = selected.model.as_deref().unwrap_or("(harness default)");
+    match &selected.harness {
+        Some(harness) => format!("{model} · {harness}"),
+        None => format!("{model} · no harness"),
+    }
+}
+
+/// A long description's first sentence: a row shows that much, `--json` the rest.
+fn first_sentence(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = text
+        .match_indices(['.', '!', '?'])
+        .find(|(at, _)| text[at + 1..].starts_with(' ') || at + 1 == text.len())
+        .map_or(text.len(), |(at, _)| at + 1);
+    text[..end].to_string()
 }
 
 fn print_rows(rows: &[Row]) {
@@ -426,14 +476,13 @@ fn print_rows(rows: &[Row]) {
             row.harness.as_deref().unwrap_or(""),
             row.effort.as_deref().unwrap_or("")
         );
-        let text = [
-            row.when.as_deref().or(row.description.as_deref()),
-            row.note.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
+        let description = row.when.as_deref().or(row.description.as_deref());
+        let text = match (description.map(first_sentence), row.note.as_deref()) {
+            (Some(description), Some(note)) => format!("{description} [{note}]"),
+            (Some(text), None) => text,
+            (None, Some(note)) => format!("[{note}]"),
+            (None, None) => String::new(),
+        };
         line.push_str(&format!(" {text}"));
         if let Some(reason) = &row.reason {
             line.push_str(&format!("  [{}]", reason.message));

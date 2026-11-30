@@ -950,7 +950,7 @@ Review code changes."#;
     let stderr = String::from_utf8(output.stderr).unwrap();
 
     assert!(stderr.contains("cli harness `claude` is not on PATH"));
-    assert!(stderr.contains("Skip: claude (not_installed)"));
+    assert!(stderr.contains("Skip: claude isn't installed"));
     assert!(
         !stderr.contains("pivoting via model-policies"),
         "explicit CLI harness must not auto-pivot: {stderr}"
@@ -2345,7 +2345,7 @@ harness = "codex""#;
     let output = cmd.assert().failure().code(2).get_output().clone();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("model fallback candidates exhausted"));
-    assert!(stderr.contains("provider_constraint_unsatisfied"));
+    assert!(stderr.contains("can't serve the provider the model needs"));
     assert!(output.stdout.is_empty());
 }
 

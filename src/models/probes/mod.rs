@@ -97,6 +97,8 @@ pub(super) fn probe_lock_blocking(file: &str) -> Option<crate::fs::FileLock> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProbeObservation {
     pub observed_at: Option<u64>,
+    /// When the latest read of the listing was made, whether or not it succeeded.
+    pub last_attempt_at: Option<u64>,
     pub last_error: Option<String>,
 }
 

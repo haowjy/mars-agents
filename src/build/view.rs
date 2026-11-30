@@ -14,6 +14,7 @@ use super::policy::{
     ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv, assess_entries,
     model_id_of_token, resolve_policy_in,
 };
+use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
@@ -46,6 +47,13 @@ pub(crate) struct Selected {
     /// The launch bundle's `routing.route_trace`: every harness tried, and why each lost.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_trace: Option<RouteDecisionReport>,
+    /// What the launch bundle's `execution_policy` says: the profile with the config's
+    /// `[agents.NAME]` applied. `None` when no route was found.
+    #[serde(skip)]
+    pub execution: Option<ExecutionPolicy>,
+    /// A harness `harness_order` leaves out would have run it, and this one runs it instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness_moved: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -153,11 +161,13 @@ impl<'a> AgentViews<'a> {
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
-                    effort: policy.execution_policy.effort,
+                    effort: policy.execution_policy.effort.clone(),
                     decided_by: self.decided_by(name, &routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
+                    execution: Some(policy.execution_policy),
+                    harness_moved: policy.provenance.get("harness_moved").cloned(),
                     model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })
             }
@@ -181,6 +191,8 @@ impl<'a> AgentViews<'a> {
                     effort: None,
                     fell_back_from: None,
                     error: Some(message),
+                    execution: None,
+                    harness_moved: None,
                     route_trace: with_route.then_some(*report),
                 })
             }

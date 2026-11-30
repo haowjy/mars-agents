@@ -922,6 +922,26 @@ pub fn save_local(layout: &Layout, local: &LocalConfig) -> Result<(), MarsError>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_highest_layer_that_sets_a_list_supplies_it_and_names_the_user_list_it_replaced() {
+        let user = (Path::new("/u/config.toml"), true);
+        let project = Some((PathBuf::from("/p/mars.toml"), false));
+        let local = Some((PathBuf::from("/p/mars.local.toml"), true));
+        let source = ListSources::of(user, project.clone(), local).unwrap();
+        assert_eq!(source.file, Path::new("/p/mars.local.toml"));
+        assert_eq!(
+            source.replaces.as_deref(),
+            Some(Path::new("/u/config.toml"))
+        );
+        let source = ListSources::of(user, project, None).unwrap();
+        assert_eq!(source.file, Path::new("/u/config.toml"));
+        assert_eq!(source.replaces, None);
+        assert_eq!(
+            ListSources::of((Path::new("/u/c"), false), None, None),
+            None
+        );
+    }
+
     use super::*;
     use mars_schema::model_policy::ModelPolicyMatchType;
     use tempfile::TempDir;

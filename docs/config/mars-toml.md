@@ -907,7 +907,7 @@ A launch picks an agent's model in two passes over the agent's list of models:
 `--model X` is a list of one entry that goes through both passes, so it runs when X is outside.
 Pass 1's choice is always an entry inside the lists when one can run; with no list set nothing
 changes. A project's `mars.toml` or `mars.local.toml` that sets either key replaces the user
-config's list, as any list does, and `mars agents show NAME` and the route report say so.
+config's list, as any list does, and the route report and the `passed_over` reason in `mars agents show NAME` name the file and what it replaces.
 
 `mars build launch-bundle` reports it in `routing.route_trace`: `limits` (present when a list
 changed the launch) holds `pass` (1 or 2) and each list as `values`, the `file` that supplied it and

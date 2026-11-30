@@ -379,8 +379,13 @@ impl<'a> Routes<'a, '_> {
         let input = launch.input;
         // Pass 2 resolves a pattern alias that matched nothing over every provider's rows.
         let widened = pass == Pass::Any
-            && model::pattern_miss(named, input.literal_model, input.runtime_aliases, launch.cache)
-                .is_some();
+            && model::pattern_miss(
+                named,
+                input.literal_model,
+                input.runtime_aliases,
+                launch.cache,
+            )
+            .is_some();
         let (cache, catalog_slugs) = if widened {
             let every = self.every_provider.get_or_init(|| {
                 let every = launch.cache.with_every_provider();
@@ -727,9 +732,9 @@ pub fn resolve_policy_in(
             launch.limits.limits_harnesses(),
             |position, candidate, pass| routes.evaluate(position, candidate, pass),
         )?;
-        // Only a launch a list changed carries the lists, so a list that left everything in
-        // adds nothing.
-        if walked.pass == Pass::Any
+        // Only a launch a list changed carries the lists: a list that left everything in, or
+        // a pass 2 that found nothing either, adds nothing.
+        if (walked.pass == Pass::Any && walked.chose())
             || routes
                 .report
                 .model_attempts

@@ -80,7 +80,8 @@ pub(crate) struct Row {
     /// `false` when no route exists for the row. A row with a `reason` that still runs, on
     /// another harness, is `true`. `reason.code` is one of `harness_excluded`, `not_a_target`,
     /// `not_launched`, `not_installed`, `no_model`, `no_route` (it can't run), or
-    /// `other_harness`, `unverified` (it runs); M5 adds `passed_over`.
+    /// `other_harness`, `unverified` (it runs); `passed_over` (a list leaves it out: `runs` is
+    /// `false` while another entry runs).
     pub runs: bool,
     pub reason: Option<Reason>,
 }

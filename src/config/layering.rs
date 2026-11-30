@@ -4,6 +4,7 @@ use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
 use mars_schema::alias::overlay_aliases;
+use mars_schema::model_policy::{ModelEntry, ModelsItem};
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
@@ -37,12 +38,126 @@ pub fn overlay_skill_overlays(
     merged
 }
 
+/// The agent's overlay from two layers, field by field: a field the higher layer leaves unset
+/// stays what the lower one set. Host sets and tool rules compose by their own rules, and the
+/// model fields by [`compose_models`].
 fn compose_agent_overlay(lower: &AgentOverlay, higher: &AgentOverlay) -> AgentOverlay {
-    let mut merged = higher.clone();
-    merged.network_allow = compose_permission_sets(&lower.network_allow, &higher.network_allow);
-    merged.network_deny = compose_permission_sets(&lower.network_deny, &higher.network_deny);
-    merged.tools = ToolRuleMap::merge_by_key(&lower.tools, &higher.tools);
-    merged
+    let (model, models) = compose_models(lower, higher);
+    AgentOverlay {
+        description: higher
+            .description
+            .clone()
+            .or_else(|| lower.description.clone()),
+        model,
+        models,
+        harness: higher.harness.clone().or_else(|| lower.harness.clone()),
+        effort: higher.effort.or(lower.effort),
+        approval: higher.approval.clone().or_else(|| lower.approval.clone()),
+        sandbox: higher.sandbox.clone().or_else(|| lower.sandbox.clone()),
+        network: higher.network.clone().or_else(|| lower.network.clone()),
+        network_allow: compose_permission_sets(&lower.network_allow, &higher.network_allow),
+        network_deny: compose_permission_sets(&lower.network_deny, &higher.network_deny),
+        model_invocable: higher.model_invocable.or(lower.model_invocable),
+        user_invocable: higher.user_invocable.or(lower.user_invocable),
+        tools: ToolRuleMap::merge_by_key(&lower.tools, &higher.tools),
+        model_policies: higher
+            .model_policies
+            .clone()
+            .or_else(|| lower.model_policies.clone()),
+    }
+}
+
+/// `(model, models)` of two layers applied lowest first. A layer's `models` replaces the list
+/// below it, or is spliced around it at `...`, so the pair stays one layer's worth: a `models`
+/// whose own `...` stands for the profile's list. Only `model` over `model` stays `model`, which
+/// replaces the profile's own default.
+fn compose_models(
+    lower: &AgentOverlay,
+    higher: &AgentOverlay,
+) -> (Option<String>, Option<Vec<ModelsItem>>) {
+    let entry = |model: &str| {
+        ModelsItem::Entry(ModelEntry {
+            model: model.to_string(),
+            ..ModelEntry::default()
+        })
+    };
+    let named = |items: &[ModelsItem]| {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                ModelsItem::Entry(entry) => Some(entry.model.clone()),
+                ModelsItem::Rest => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // What the higher layer's `...` stands for: the lower layer's list, if it set one.
+    let below = match (&lower.models, &lower.model) {
+        (Some(items), _) => Some(items.clone()),
+        (None, Some(model)) => Some(vec![entry(model), ModelsItem::Rest]),
+        (None, None) => None,
+    };
+    let higher_line = match (&higher.models, &higher.model) {
+        (Some(items), _) => Some(items.clone()),
+        (None, Some(model)) => Some(vec![entry(model), ModelsItem::Rest]),
+        (None, None) => None,
+    };
+    let Some(line) = higher_line else {
+        return (lower.model.clone(), lower.models.clone());
+    };
+    let Some(below) = below else {
+        return (higher.model.clone(), higher.models.clone());
+    };
+    if higher.models.is_none() && lower.models.is_none() {
+        return (higher.model.clone(), None);
+    }
+    let names = named(&line);
+    let splices = line.contains(&ModelsItem::Rest);
+    let mut composed = Vec::new();
+    for item in line {
+        match item {
+            // A model both layers name keeps what the lower layer said about it where the higher
+            // says nothing, as for any rule.
+            ModelsItem::Entry(mut entry) if splices => {
+                if let Some(ModelsItem::Entry(lower_entry)) = below.iter().find(
+                    |item| matches!(item, ModelsItem::Entry(lower) if lower.model == entry.model),
+                ) {
+                    fill_unset(&mut entry, lower_entry);
+                }
+                composed.push(ModelsItem::Entry(entry));
+            }
+            ModelsItem::Rest => {
+                for lower_item in &below {
+                    match lower_item {
+                        ModelsItem::Entry(lower_entry) if names.contains(&lower_entry.model) => {}
+                        other => composed.push(other.clone()),
+                    }
+                }
+            }
+            entry => composed.push(entry),
+        }
+    }
+    (None, Some(composed))
+}
+
+fn fill_unset(entry: &mut ModelEntry, lower: &ModelEntry) {
+    let overrides = &mut entry.overrides;
+    entry.when = entry.when.take().or_else(|| lower.when.clone());
+    overrides.effort = overrides
+        .effort
+        .take()
+        .or_else(|| lower.overrides.effort.clone());
+    overrides.sandbox = overrides
+        .sandbox
+        .take()
+        .or_else(|| lower.overrides.sandbox.clone());
+    overrides.approval = overrides
+        .approval
+        .take()
+        .or_else(|| lower.overrides.approval.clone());
+    overrides.network = overrides
+        .network
+        .take()
+        .or_else(|| lower.overrides.network.clone());
 }
 
 fn compose_skill_overlay(_lower: &SkillOverlay, higher: &SkillOverlay) -> SkillOverlay {

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::build::policy::ModelList;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::content::ContentRoots;
 use crate::error::MarsError;
@@ -39,7 +40,10 @@ struct AgentDetail<'a> {
     #[serde(rename = "user-invocable")]
     user_invocable: bool,
     harness: &'a str,
+    /// The list's default; empty when the agent has none.
     model: &'a str,
+    /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
+    models: Vec<ModelRow<'a>>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -51,6 +55,14 @@ struct AgentDetail<'a> {
     tools: Vec<String>,
     #[serde(rename = "disallowed-tools")]
     disallowed_tools: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ModelRow<'a> {
+    model: &'a str,
+    role: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    when: Option<&'a str>,
 }
 
 /// Arguments for `mars agents`.
@@ -237,7 +249,20 @@ fn run_show(
     };
 
     let harness = profile.harness.as_ref().map_or("", |h| h.as_str());
-    let model = profile.model.as_deref().unwrap_or("");
+    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+    let list = ModelList::build(&profile, config.agents.get(&entry.name));
+    let model = list
+        .default_entry()
+        .map_or("", |entry| entry.token.as_str());
+    let models: Vec<ModelRow<'_>> = list
+        .entries()
+        .iter()
+        .map(|entry| ModelRow {
+            model: &entry.token,
+            role: entry.role.label(),
+            when: entry.when.as_deref(),
+        })
+        .collect();
     let approval = profile.approval.as_ref().map_or("", |a| a.as_str());
     let sandbox = profile.sandbox.as_ref().map_or("", |s| s.as_str());
     let network = profile.network.as_ref().map_or("", |n| n.as_str());
@@ -249,6 +274,7 @@ fn run_show(
             user_invocable: profile.user_invocable,
             harness,
             model,
+            models,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
             approval,
@@ -269,6 +295,12 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
+        for row in &models {
+            match row.when {
+                Some(when) => println!("  {} ({}): {when}", row.model, row.role),
+                None => println!("  {} ({})", row.model, row.role),
+            }
+        }
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");

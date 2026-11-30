@@ -8,7 +8,7 @@ use super::models_common::{
     models_cache_ttl_hours,
 };
 use super::output;
-use crate::build::policy::{PolicyInput, resolve_policy};
+use crate::build::policy::{Matcher, ModelList, PolicyInput, resolve_policy};
 use crate::error::MarsError;
 use crate::models::{self, ModelAlias};
 use crate::types::MarsContext;
@@ -273,18 +273,18 @@ fn prompt_target_for_agent(
         &policy.routing,
         aliases,
     );
-    let guide = agent
-        .profile
-        .model_policies
+    let list = ModelList::build(&agent.profile, effective_config.agents.get(&agent.name));
+    let guide = list
+        .entries()
         .iter()
         .filter_map(|entry| {
             entry.when.as_ref().map(|when| {
-                let kind = match entry.match_type {
-                    mars_schema::model_policy::ModelPolicyMatchType::Alias => "alias",
-                    mars_schema::model_policy::ModelPolicyMatchType::Model => "model",
-                    mars_schema::model_policy::ModelPolicyMatchType::ModelGlob => "model-glob",
+                let kind = match entry.matcher {
+                    Matcher::Alias => "alias",
+                    Matcher::Name if aliases.contains_key(&entry.token) => "alias",
+                    _ => "model",
                 };
-                format!("- {kind} `{}`: {when}", entry.match_value)
+                format!("- {kind} `{}`: {when}", entry.token)
             })
         })
         .collect::<Vec<_>>();

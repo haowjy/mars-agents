@@ -424,6 +424,10 @@ fn parse_local(
             value.settings.min_mars_version.as_deref(),
         ),
     )?;
+    refuse(
+        path,
+        &mars_schema::config::agent_overlay_refusals(&value.agents),
+    )?;
     value.unknown_keys = unknown_keys;
     value.floor = floor;
     Ok(value)
@@ -448,46 +452,6 @@ pub fn load_local(layout: &Layout) -> Result<LocalConfig, MarsError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(LocalConfig::default()),
         Err(e) => Err(read_error(&path, e)),
     }
-}
-
-/// Base model precedence for the overlay+profile layer shared by native emission
-/// and launch-bundle: `overlay.model` wins over `profile.model`. Settings-level
-/// defaults (e.g. `settings.default_model`) are layered on by launch-bundle only.
-pub fn overlay_then_profile_model<'a>(
-    overlay: Option<&'a AgentOverlay>,
-    profile_model: Option<&'a str>,
-) -> Option<&'a str> {
-    overlay
-        .and_then(|entry| entry.model.as_deref())
-        .or(profile_model)
-}
-
-/// Model-policy precedence for the overlay+profile layer: overlay policies first,
-/// then profile policies. Each item carries `is_overlay` (its source layer) and the
-/// index within that layer's own list, so callers can index back into the originating
-/// slice. Launch-bundle appends `settings.model_policies` after this iterator; native
-/// emission consumes it directly (settings policies stay launch-bundle/spawn-only).
-pub fn overlay_then_profile_policies<'a>(
-    overlay: Option<&'a AgentOverlay>,
-    profile_policies: &'a [ModelPolicyRule],
-) -> impl Iterator<Item = (bool, usize, &'a ModelPolicyRule)> + 'a {
-    overlay
-        .into_iter()
-        .flat_map(|entry| {
-            entry
-                .model_policies
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (true, index, rule))
-        })
-        .chain(
-            profile_policies
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (false, index, rule)),
-        )
 }
 
 pub fn load_config_with_local(layout: &Layout) -> Result<(Config, LocalConfig), MarsError> {
@@ -1287,7 +1251,7 @@ override = { effort = "high" }
     }
 
     #[test]
-    fn merged_agent_overlays_replace_fields_and_compose_permissions() {
+    fn merged_agent_overlays_merge_field_by_field_and_compose_permissions() {
         let mut base_agents = IndexMap::new();
         base_agents.insert(
             "tech-lead".to_string(),
@@ -1336,11 +1300,15 @@ override = { effort = "high" }
 
         let merged = overlay_agent_overlays(&base_agents, &local.agents);
         let replaced = merged.get("tech-lead").expect("tech-lead should exist");
-        assert_eq!(replaced.description, None);
+        assert_eq!(
+            replaced.description.as_deref(),
+            Some("project description"),
+            "a field the higher layer leaves unset stays what the lower layer set"
+        );
         assert_eq!(replaced.model.as_deref(), Some("gptmini"));
-        assert_eq!(replaced.harness, None);
-        assert_eq!(replaced.effort, None);
-        assert_eq!(replaced.network, None);
+        assert_eq!(replaced.harness.as_deref(), Some("codex"));
+        assert!(replaced.effort.is_some());
+        assert_eq!(replaced.network, Some(NetworkPolicy::Deny));
         assert_eq!(
             replaced
                 .network_deny
@@ -1354,7 +1322,7 @@ override = { effort = "high" }
             rule_keys(&replaced.tools),
             ["Write=deny", "Bash(git *)=allow", "Agent=deny"]
         );
-        assert_eq!(replaced.model_policies, None);
+        assert_eq!(replaced.model_policies.as_ref().map(Vec::len), Some(1));
         assert_eq!(
             merged
                 .get("reviewer")

@@ -2362,7 +2362,7 @@ model = "gpt55""#;
 }
 
 #[test]
-fn build_launch_bundle_local_overlay_replaces_base_scalars_by_name() {
+fn build_launch_bundle_local_overlay_merges_with_base_field_by_field() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(&temp, &["codex", "pi"]);
     let agent_content = r#"---
@@ -2400,18 +2400,14 @@ model = "gptmini""#,
     let output = cmd.assert().success().get_output().clone();
     let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
 
+    // The local block sets only `model`: the project's `harness` and `effort` still apply.
     assert_eq!(bundle["routing"]["model_token"].as_str(), Some("gptmini"));
-    assert_eq!(bundle["routing"]["harness"].as_str(), Some("pi"));
     assert_eq!(
         bundle["provenance"]["model_source"].as_str(),
         Some("overlay")
     );
-    assert_eq!(
-        bundle["provenance"]["harness_source"].as_str(),
-        Some("alias")
-    );
-    assert!(bundle["execution_policy"]["effort"].is_null());
-    assert_eq!(selected_attempt(&bundle)["candidates_tried"][0], "pi");
+    assert_eq!(selected_attempt(&bundle)["candidates_tried"][0], "codex");
+    assert_eq!(bundle["execution_policy"]["effort"].as_str(), Some("high"));
 }
 
 #[test]

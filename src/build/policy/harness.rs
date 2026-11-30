@@ -1,4 +1,4 @@
-use crate::build::policy::{MatchedModelPolicy, PolicyInput, PolicySource, ResolvedField};
+use crate::build::policy::{PolicyInput, PolicySource, ResolvedField};
 use crate::config::AgentOverlay;
 use crate::error::{ConfigError, MarsError};
 use crate::models::ModelAlias;
@@ -27,7 +27,6 @@ pub(super) fn resolve_harness<F>(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
     overlay: Option<&AgentOverlay>,
-    _matched_policy: Option<&MatchedModelPolicy>,
     evidence: HarnessEvidence<'_>,
     probe_resolver: &mut dyn routing::ProbeResolver,
     auth_check: F,

@@ -108,7 +108,6 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 dry_run: false,
                 preview_warnings: false,
             },
-            fanout_agents: &[],
         },
         &crate::compiler::agent_surface_policy(None, None, None),
         &[agent],
@@ -192,7 +191,6 @@ fn compile_with_policy(
             dry_run: false,
             preview_warnings: false,
         },
-        fanout_agents: &[],
     };
     // Mirror the lifecycle: resolve overlays before compile (compile no longer merges).
     let resolved = resolve_native_agent_profiles(

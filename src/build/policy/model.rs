@@ -1,7 +1,6 @@
 use indexmap::IndexMap;
 
-use crate::build::policy::{PolicyInput, PolicySource};
-use crate::config::AgentOverlay;
+use crate::build::policy::{ModelList, PolicyInput, PolicyLayer, PolicySource};
 use crate::error::{ConfigError, MarsError};
 use crate::models::{self, ModelAlias, ModelsCache};
 
@@ -17,12 +16,12 @@ pub(super) struct ResolvedModel<'a> {
 
 /// Resolve model selection precedence for launch-bundle.
 ///
-/// Resolution order is `cli > overlay > profile > project > unset` where project maps to
-/// `settings.default_model` from `mars.toml`.
+/// Resolution order is `cli > the list's default (overlay or profile) > project > unset` where
+/// project maps to `settings.default_model` from `mars.toml`.
 pub(super) fn resolve_model<'a>(
     input: &PolicyInput<'_>,
     config_default_model: Option<&str>,
-    overlay: Option<&AgentOverlay>,
+    list: &ModelList,
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Result<ResolvedModel<'a>, MarsError> {
@@ -36,14 +35,17 @@ pub(super) fn resolve_model<'a>(
     }
     let (model_token, model_source) = match input.model_override {
         Some(model) => (model.to_string(), PolicySource::Cli),
-        None => match overlay.and_then(|entry| entry.model.as_deref()) {
-            Some(model) => (model.to_string(), PolicySource::Overlay),
-            None => match input.profile.model.as_deref() {
-                Some(model) => (model.to_string(), PolicySource::Profile),
-                None => match config_default_model {
-                    Some(model) => (model.to_string(), PolicySource::Project),
-                    None => (String::new(), PolicySource::Unset),
+        None => match list.default_entry() {
+            Some(entry) => (
+                entry.token.clone(),
+                match entry.layer {
+                    PolicyLayer::Overlay => PolicySource::Overlay,
+                    _ => PolicySource::Profile,
                 },
+            ),
+            None => match config_default_model {
+                Some(model) => (model.to_string(), PolicySource::Project),
+                None => (String::new(), PolicySource::Unset),
             },
         },
     };

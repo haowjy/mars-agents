@@ -14,7 +14,7 @@ use crate::alias::ModelAlias;
 use crate::dependency::RawEntry;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, unknown_field};
 use crate::keys;
-use crate::model_policy::ModelPolicyRule;
+use crate::model_policy::{ModelPolicyRule, ModelsItem};
 use crate::names::SourceName;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::package::PackageMetadata as PackageInfo;
@@ -119,8 +119,15 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
 pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Replaces the list's default (its first entry) and keeps the rest; applies before `models`.
+    /// Setting it beside `models` in one table is refused
+    /// ([`agent_overlay_refusals`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The agent's ordered list of models for this layer: entries, and [`ModelsItem::Rest`] for
+    /// the list the layer below produced. Without `Rest` it replaces that list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ModelsItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(
@@ -493,10 +500,11 @@ pub fn read_consumer(content: &str) -> ConsumerRead {
             config.unknown_keys = read.unknown_keys;
             config.unknown_keys.extend(config.dependency_unknown_keys());
             config.floor = read.floor;
-            let issues = settings_refusals(
+            let mut issues = settings_refusals(
                 Some(&config.settings.tools),
                 config.settings.min_mars_version.as_deref(),
             );
+            issues.extend(agent_overlay_refusals(&config.agents));
             ConsumerRead {
                 config,
                 issues,
@@ -552,6 +560,7 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     }
     config.models = read_entries(&table, "models", &mut unknown, &mut issues);
     config.agents = read_entries(&table, "agents", &mut unknown, &mut issues);
+    issues.extend(agent_overlay_refusals(&config.agents));
     config.skills = read_entries(&table, "skills", &mut unknown, &mut issues);
     config.dependencies = read_dependency_entries(&table, "dependencies", &mut unknown);
     config.local_dependencies = read_dependency_entries(&table, "local-dependencies", &mut unknown);
@@ -641,6 +650,20 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
 /// into an allowlist or sit ahead of every profile's `approval`, which already is the default for
 /// calls no rule matches. A `min_mars_version` that is not a requirement is refused because the
 /// key's job is to stop an older Mars (see [`parse_min_mars_version`]).
+/// An agent's `model` and `models` in one table say the same thing twice.
+pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
+    agents
+        .iter()
+        .filter(|(_, overlay)| overlay.model.is_some() && overlay.models.is_some())
+        .map(|(name, _)| ConfigIssue {
+            path: key_path(&["agents", name]),
+            message: format!(
+                "[agents.{name}] sets both `model` and `models`; `model = \"x\"` is short for `models = [\"x\", \"...\"]`, so use one"
+            ),
+        })
+        .collect()
+}
+
 pub fn settings_refusals(
     tools: Option<&ToolRuleMap>,
     min_mars_version: Option<&str>,

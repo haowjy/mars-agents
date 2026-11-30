@@ -494,9 +494,9 @@ fn lower_agent(
         );
     }
     qualify_agent_skills(&mut effective.skills, installed_skills);
+    let list = crate::build::policy::ModelList::build(&profile, overlay, None);
     let model = resolve_model(
-        effective.model.as_deref(),
-        &profile.model_policies,
+        &list,
         tree_profile.harness,
         tree_profile.native_model_aliases,
         input.aliases,
@@ -516,6 +516,7 @@ fn lower_agent(
     let resolved = crate::build::policy::profile_for_model(
         &effective,
         overlay,
+        &list,
         input.settings_policies,
         model_ref,
         &crate::build::policy::EffortRoute {

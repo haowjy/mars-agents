@@ -45,9 +45,11 @@ Default merge semantics:
 For keyed overlay tables:
 
 - `[models]` overlays merge **field by field** per alias entry; see [Merge Precedence](#merge-precedence).
-- `[agents]` and `[skills]` are also **replace-by-key** for scalars, options and model policies.
-  An agent's network host sets compose across matching project/local entries with the
-  add/replace rule, and its tool rule entries merge by key.
+- `[skills]` is **replace-by-key**. `[agents]` merges **field by field**: a field a higher
+  block does not set stays what the lower block set, so a project block that sets only `sandbox`
+  keeps the user's `models` and `effort`. An agent's network host sets compose across matching
+  entries with the add/replace rule, its tool rule entries merge by key, and its `models`
+  compose by [their own rule](#models-in-an-overlay).
 
 ### Adding to or replacing a permission list
 
@@ -385,7 +387,7 @@ include_fanout = false
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider. |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. Routing skips a harness Meridian does not launch (`agy`: only `--harness agy` reaches it) and says so in the route trace; the setting still loads |
-| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile sets one. |
+| `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile or an `[agents.<name>]` layer sets one. It is the agent's default entry, so native copies and `meridian spawn` agree on it. |
 | `default-network` | string | unset | Project-wide network mode (`allow`, `deny`, `allowlist`) when no higher policy layer sets one. |
 | `network-allow` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Allowed host permission set. Plain lists add across user/project/local/profile/overlay/CLI; `{ replace = [...] }` clears lower entries. |
 | `network-deny` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Denied host permission set, with the same merge rule. Denies win at enforcement. |
@@ -561,8 +563,10 @@ model = "opus"
 ```
 
 - Merging follows the usual rules: tables replace by key. A higher `[agents.<name>]` block
-  replaces the lower block field by field, except that the network and `tools` permission sets
-  compose (user hosts first) and tool rule entries merge by key.
+  merges with the lower one field by field: a field the higher block does not set stays what the
+  lower one set, so a project that sets only `sandbox` for an agent keeps the user's `models` and
+  `effort`. The network and `tools` permission sets compose (user hosts first), tool rule entries
+  merge by key, and `models` composes by the rules [below](#agentsname-overlay).
 - An `[agents.x]` or `[skills.x]` entry for something a project doesn't have is skipped without a
   diagnostic.
 - A key that belongs to one project is not read from this file: `[overrides]` (it would send
@@ -585,7 +589,7 @@ model = "opus"
 | `harnesses` | string[] | `[]` | Harnesses to receive selective native agent copies; each harness target must also be an effective managed target |
 | `include_fanout` | bool | `false` | Also qualify agents through their `model-policies` rules |
 
-Qualifying agents have a matching `harness:`, a `model:` alias that resolves to the listed harness, or — with `include_fanout = true` — a matching `model-policies` rule. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
+Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. `include_fanout` no longer widens which models count: the one list decides. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
 
 `[settings.meridian.fanout]` names agents that get the `include_fanout` treatment one by one, and that `mars agents` reports with `fanout: true`, so Meridian launches them even where they are native:
 
@@ -628,7 +632,8 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent |
+| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Setting both `model` and `models` in one table fails the load |
+| `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
 | `approval` | string | Approval mode: `default`, `auto`, `confirm`, `never` |
@@ -639,22 +644,57 @@ agent = "deny"
 | `model-invocable` | bool | Override the profile's `model-invocable` |
 | `user-invocable` | bool | Override the profile's `user-invocable` |
 | `tools` | table | Tool rules. Rule entries (`"bash(git push *)" = "ask"`) replace the same key in the profile and in `[settings.tools]` for this agent; see [Project-wide tool rules](#project-wide-tool-rules). Every key is a rule, so a value other than `allow`, `ask` or `deny` fails the load at that line, and a leftover `allowed`, `disallowed` or `mcp` list fails there. Names follow the profile grammar, and a malformed one (`mcp`, `mcp(`, `*(x)`) fails at load. Native agent files and the launch bundle read the same merged rules. For an MCP grant write `"mcp(server)" = "allow"` or `"mcp(server/tool)" = "allow"`. |
-| `model-policies` | table[] | Model policy rules; same shape as the profile's and checked when `mars.toml` loads |
+| `model-policies` | table[] | Model policy rules; same shape as the profile's and checked when `mars.toml` loads. They are settings rules, not list entries |
 
 An overlay's `effort`, `approval`, `sandbox` and `network` take the same values as an Agent file, and the file fails to load on any other, at the line of the value: ``mars.toml: TOML parse error at line 5 ... `approval` has invalid value `yolo`; allowed: default, auto, confirm, never``.
 
 An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow` and `network_deny` are read.
 
 Each `model-policies` rule has a `match` table with exactly one of `alias`, `model`,
-or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay/settings
-rules supply conditional settings. Profile rules also declare launch backups:
-all concrete, unflagged entries participate in declaration order, independently of
-the primary's active settings match. `no-fallback` excludes only its entry; it never
-vetoes the rest of the chain. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
-overlay → profile → settings model-policy precedence as `sandbox`; any other key, `harness` for
-instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. The first rule that matches the chosen model wins, overlay rules before the profile's and
-settings rules last; see [Model policies](schema-v1.md#model-policies) and the profile's
+or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay and
+settings rules supply conditional settings; only `models` entries (and a profile's older
+`model` and concrete rules) make the agent's list. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
+precedence as `sandbox`; any other key, `harness` for
+instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. Each setting comes from the first matching source that sets it, and one that leaves it unset passes it on: the overlay's entries and rules, then the profile's, then
+settings rules; see [Model policies](schema-v1.md#model-policies) and the profile's
 [`model-policies`](agent-profiles.md#model-policies).
+
+#### `models` in an overlay
+
+`models` is the agent's whole ordered list for this layer; the first entry is the default, and
+the rest are backups, or on-request choices with `no-fallback`. An entry is a string, or a table
+with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`.
+An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
+beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
+for that model (`"sol"` alone keeps the profile's `effort` and `when` for `sol`).
+
+```toml
+[agents.prober]
+models = ["terra", "luna", "sonnet"]          # replaces the package's list
+
+[agents.reviewer]
+effort = "medium"
+models = [
+  "opus",
+  { model = "sol", effort = "high", when = "Proving invariants, brute-forcing edge cases" },
+  { model = "fable", no-fallback = true, when = "Rare full step-back review" },
+  "...",                                      # then the list from the layer below
+]
+```
+
+- The string `"..."` stands for the list from the layer below (the project's, else the user's,
+  else the package's), minus any model the same line names. A line with `"..."` keeps following
+  the package as its list changes; a line without it replaces the list.
+- `model = "x"` replaces the list's first entry (the default) with `x`, removes `x` from later in
+  the list, and keeps the rest; the old default does not stay as a backup. It applies before the
+  same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
+  front.
+- A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
+  wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
+- Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
+  the layers below produced. Setting both `model` and `models` in one file's table is a load
+  error, and `"..."` in a profile is an error: there is no layer below it.
+- `-m X` on a spawn is unchanged: it runs `X` and nothing else.
 
 ### `[skills.<name>]` (overlay)
 
@@ -875,14 +915,15 @@ Local overlays can target:
 For local overlay semantics:
 
 - `[models.<alias>]` merges field by field over the same alias below it; see [Merge Precedence](#merge-precedence).
-- `[agents.<name>]` and `[skills.<name>]` replace the full keyed block for scalars, options
-  and model policies.
+- `[skills.<name>]` replaces the full keyed block. `[agents.<name>]` merges field by field: a
+  field the local block does not set stays what the project block set.
 - `network-allow` and `network-deny` are the exception: they compose across the matching
   project/local blocks with the permission-set add/replace rule. The `tools` rule entries merge
   by key too, so a project rule still applies when the matching local block does not name its key.
-- Other fields still follow whole-entry replacement. For example, adding only `network-deny` to
-  a local agent block drops the project block's `model`, `harness`, `description`, and
-  `model-policies`; repeat the needed project scalars and model policies in the local block.
+- `models` composes as in [`[agents.<name>]`](#models-in-an-overlay): the local line's `"..."`
+  stands for the project's list. `model-policies` rules merge by what they match: a local rule
+  for a model replaces the project's field by field, and the project's other rules stay after the
+  local ones.
 - Other arrays replace by value when authored locally.
 
 ### Keys Mars does not read

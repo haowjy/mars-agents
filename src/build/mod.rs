@@ -240,6 +240,7 @@ fn empty_agent_profile() -> AgentProfile {
         subagents: Vec::new(),
         tools: Default::default(),
         harness_overrides: Default::default(),
+        models: None,
         model_policies: Vec::new(),
     }
 }

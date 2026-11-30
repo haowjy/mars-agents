@@ -66,7 +66,6 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         agent_copy_spec.as_ref(),
         None,
     );
-    let fanout_agents = settings.meridian_fanout_agents();
     let models_cache = ModelsCache::default();
     let routing_settings = ResolvedRoutingSettings::from_settings(settings);
     let empty_model_aliases = indexmap::IndexMap::new();
@@ -88,7 +87,6 @@ pub fn collect_prepared_source_lossiness_diagnostics(
                     &definition.slug,
                     &policy,
                     &configured_harnesses,
-                    fanout_agents,
                     &mut model_router,
                     &mut diag,
                 )
@@ -122,7 +120,6 @@ fn collect_agent_content_lossiness(
     agent_name: &str,
     policy: &crate::compiler::AgentSurfacePolicy,
     configured_harnesses: &[HarnessId],
-    fanout_agents: &[String],
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> bool {
@@ -145,9 +142,7 @@ fn collect_agent_content_lossiness(
             profile: &profile,
             overlay: None,
         },
-        agent_name,
         policy,
-        fanout_agents,
         configured_harnesses,
         model_router,
     ) {

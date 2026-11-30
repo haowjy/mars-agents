@@ -62,6 +62,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 | `subagents` | list of names | The Agents this one may spawn. |
 | `tools` | map of capability to `allow`, `deny` or `ask` | See [Tool capabilities](#tool-capabilities). |
 | `harness-overrides` | map of harness or consumer name to a map of that consumer's keys | See [harness-overrides](#harness-overrides-and-the-consumer-namespaces). |
+| `models` | list of entries | The ordered list of models; the first is the default. See [Agent profiles](agent-profiles.md#models). |
 | `model-policies` | list of rules | See [Model policies](#model-policies). |
 
 Field-by-field behaviour is in [Agent profiles](agent-profiles.md).
@@ -157,6 +158,8 @@ The launch bundle carries the result as `execution_policy.network` (`{mode, allo
 
 ## Model policies
 
+An Agent has one ordered list of models, written as `models` or, in the older spelling, as `model` and `model-policies`. [Agent profiles](agent-profiles.md#models) describes the list; this section is the rules that set what runs with each model.
+
 `model-policies` lists per-model settings for one Agent. Each rule is:
 
 ```yaml
@@ -169,17 +172,19 @@ model-policies:
 
 - **`match`** holds exactly one of `alias` (the alias the model was chosen through), `model` (the concrete model ID) or `model-glob` (a glob over the concrete model ID).
 - **`override`** may set `effort`, `sandbox`, `approval` and `network`. Any other key, such as `harness`, is an error, and so are the host sets `network-allow` and `network-deny`: a rule picks the mode, and the hosts come from the Agent, the consumer and the command line.
-- **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting @agent` prints each rule's `when`. `mars check` warns when a rule's `alias` is not defined.
+- **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting @agent` prints each entry's `when`. `mars check` warns when a rule's `alias` is not defined, and when a glob rule has a `when`.
 - **`no-fallback`** keeps a rule from being a backup, at launch and in a plugin build. See [Agent profiles](agent-profiles.md#model-policies).
 
-**First match wins; there is no merging.** Mars looks for the first rule that matches the chosen model: the consumer's `[agents.<name>]` rules first, then the Agent's own, then `[[settings.model-policies]]`. Only that rule's `override` applies. A field the rule does not set falls through to the next layer below.
+An entry of `models` is a rule for its model: it is written with its settings flat (`{model: sol, effort: high}`), matches by name (an alias of that name, else the model ID), and sits in the same layer as the `model-policies` rules beside it, ahead of them.
+
+**Each setting comes from the highest source that sets it.** The sources that match the chosen model, in order: the consumer's `[agents.<name>]` entry for the model, then its matching rules in order; then the Agent's own entry and rules the same way; then `[[settings.model-policies]]`. An entry or rule that does not set a setting contributes nothing to it, so a bare `models` entry never hides a rule.
 
 **Precedence for `effort`, `sandbox`, `approval` and `network`**, highest first:
 
 1. the command line (`--effort`, `--sandbox`, `--approval`, `--network`)
-2. the consumer's `[agents.<name>]` overlay field
-3. the matched rule's `override`, when the rule comes from the overlay
-4. the matched rule's `override`, when the rule comes from the Agent
+2. the matched entry or rule's setting, when it comes from the consumer's `[agents.<name>]` overlay
+3. the consumer's `[agents.<name>]` overlay field
+4. the matched entry or rule's setting, when it comes from the Agent
 5. the Agent's top-level field
 6. the matched rule's `override`, when the rule comes from `[[settings.model-policies]]`
 7. the consumer's `[settings] default-network` (`network` only), then the user config's
@@ -188,7 +193,7 @@ model-policies:
 
 For `effort`, layer 7 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.
 
-So the Agent's own policy wins over its top-level field: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
+So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Before 0.42.0 an overlay's top-level field beat its own rules, so a rule beside it never applied. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
 
 ## harness-overrides and the consumer namespaces
 

@@ -91,7 +91,7 @@ stateDiagram-v2
   routing --> set: route accepted and the model id is usable
   routing --> candidate: harness or acceptance rejected
   candidate --> unchecked: none routes, every candidate named no alias or catalog model, emit_all
-  candidate --> clear: no candidate left, emit_all
+  candidate --> clear: the agent has no default (the harness picks), or no candidate left, emit_all
   candidate --> skip: no candidate left, selective
   set --> [*]
   unchecked --> [*]

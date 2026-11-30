@@ -1999,6 +1999,58 @@ model = "claude-opus-4-6""#;
 }
 
 #[test]
+fn build_launch_bundle_skips_a_backup_that_names_an_alias_with_no_model() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(&temp, &["claude"]);
+    let agent_content = r#"---
+name: reviewer
+models: [gpt55, ghost, sonnet]
+---
+Review code changes."#;
+
+    let extra_toml = r#"[settings]
+targets = [".claude"]
+
+[models.gpt55]
+model = "gpt-5"
+
+[models.ghost]
+note = "routes nowhere"
+
+[models.sonnet]
+model = "claude-opus-4-6""#;
+
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &[], extra_toml);
+
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args(["build", "launch-bundle", "--agent", "reviewer"]);
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    let output = cmd.assert().success().get_output().clone();
+    let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        bundle["provenance"]["model_fallback_to"].as_str(),
+        Some("sonnet")
+    );
+
+    // Asked for by name, the same alias is an error that says why.
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--model",
+        "ghost",
+    ]);
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    let output = cmd.assert().failure().get_output().clone();
+    let text = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("alias `ghost` has no model"), "{text}");
+}
+
+#[test]
 fn build_launch_bundle_cli_model_override_does_not_apply_model_policy_fallback() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(&temp, &["claude"]);
@@ -2362,7 +2414,7 @@ model = "gpt55""#;
 }
 
 #[test]
-fn build_launch_bundle_local_overlay_replaces_base_scalars_by_name() {
+fn build_launch_bundle_local_overlay_merges_with_base_field_by_field() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(&temp, &["codex", "pi"]);
     let agent_content = r#"---
@@ -2400,18 +2452,14 @@ model = "gptmini""#,
     let output = cmd.assert().success().get_output().clone();
     let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
 
+    // The local block sets only `model`: the project's `harness` and `effort` still apply.
     assert_eq!(bundle["routing"]["model_token"].as_str(), Some("gptmini"));
-    assert_eq!(bundle["routing"]["harness"].as_str(), Some("pi"));
     assert_eq!(
         bundle["provenance"]["model_source"].as_str(),
         Some("overlay")
     );
-    assert_eq!(
-        bundle["provenance"]["harness_source"].as_str(),
-        Some("alias")
-    );
-    assert!(bundle["execution_policy"]["effort"].is_null());
-    assert_eq!(selected_attempt(&bundle)["candidates_tried"][0], "pi");
+    assert_eq!(selected_attempt(&bundle)["candidates_tried"][0], "codex");
+    assert_eq!(bundle["execution_policy"]["effort"].as_str(), Some("high"));
 }
 
 #[test]

@@ -133,6 +133,13 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         let Some(profile) = reading.fields.as_ref() else {
             continue;
         };
+        warn_unrunnable_on_pinned_harness(
+            profile,
+            &definition.source_path,
+            &definition.slug,
+            &known_aliases,
+            &mut publish_diag,
+        );
         for policy in &profile.model_policies {
             if policy.match_type == mars_schema::model_policy::ModelPolicyMatchType::Alias
                 && !known_aliases.contains_key(&policy.match_value)
@@ -159,7 +166,7 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     {
         report
             .errors
-            .extend(crate::config::routing_less_package_alias(&config.models));
+            .extend(crate::config::routing_less_package_aliases(&config.models));
     }
     report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();
@@ -237,6 +244,37 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     if clean { Ok(0) } else { Ok(1) }
 }
 
+/// An agent that pins `harness:` and lists an alias that pins another harness: that entry can
+/// never run, so the list says something the agent cannot do.
+fn warn_unrunnable_on_pinned_harness(
+    profile: &mars_schema::agent::AgentProfile,
+    source_path: &str,
+    slug: &str,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    diag: &mut crate::diagnostic::DiagnosticCollector,
+) {
+    let Some(pinned) = &profile.harness else {
+        return;
+    };
+    let list = crate::build::policy::ModelList::build(profile, None, None);
+    for entry in list.entries() {
+        let other = aliases
+            .get(&entry.token)
+            .and_then(|alias| alias.harness.as_deref())
+            .and_then(mars_schema::harness::parse)
+            .filter(|harness| harness != pinned);
+        if let Some(other) = other {
+            diag.warn(
+                "model-needs-other-harness",
+                format!(
+                    "{source_path}: agent `{slug}` pins `harness: {pinned}` and lists `{}`, an alias that pins `{other}`; it can never run here",
+                    entry.token
+                ),
+            );
+        }
+    }
+}
+
 /// The Mars the package needs, from the keys it uses. `None` for a tree with no `[package]`:
 /// `requires-mars` is a `[package]` key. `manifest` is the `mars.toml` text, as written for
 /// `mars check`.
@@ -256,6 +294,9 @@ pub(crate) fn package_floor(
         let Some(agent) = &reading.fields else {
             continue;
         };
+        if agent.models.is_some() {
+            uses.push(keys::Used::profile_models(&definition.slug));
+        }
         // Each `effort` as its author wrote it: the reading holds only the parsed request, and a
         // floor message quotes the file.
         let written = |value: &OrderedValue| match value {

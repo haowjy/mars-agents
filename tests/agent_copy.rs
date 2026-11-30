@@ -34,7 +34,7 @@ model: gpt-5.3-codex
 
 const DUAL_POLICY_AGENT: &str = r#"---
 name: policy-picker
-description: First qualifying policy wins
+description: No default, two backups
 model-policies:
   - match:
       alias: sonnet
@@ -194,7 +194,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_first_qualifying_policy_wins() {
+fn agent_copy_names_no_model_when_the_agent_has_no_default() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
     let project = dir.child("project");
@@ -208,7 +208,48 @@ targets = [".claude"]
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = true
+
+[models.sonnet]
+model = "claude-sonnet-4-6"
+provider = "anthropic"
+
+[models.opus]
+model = "claude-opus-4-6"
+provider = "anthropic"
+
+[dependencies.src]
+path = "{}"
+"#,
+            source.display().to_string().replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&project, Some("1"));
+
+    let native = claude_native_content(&project, "policy-picker");
+    // `meridian spawn` leaves the choice to the harness for an agent with no default, so the
+    // copy does too; the backups do not stand in for it.
+    assert!(
+        !native.contains("model:"),
+        "an agent with no default names no model: {native}"
+    );
+}
+
+#[test]
+fn agent_copy_names_the_settings_default_model_when_the_agent_has_none() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
+    let project = dir.child("project");
+    project.create_dir_all().unwrap();
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            r#"
+[settings]
+targets = [".claude"]
+default_model = "opus"
+
+[settings.meridian.agent_copy]
+harnesses = ["claude"]
 
 [models.sonnet]
 model = "claude-sonnet-4-6"
@@ -228,12 +269,8 @@ path = "{}"
 
     let native = claude_native_content(&project, "policy-picker");
     assert!(
-        native.contains("model: claude-sonnet-4-6"),
-        "first qualifying model-policy should emit pinned id: {native}"
-    );
-    assert!(
-        !native.contains("model: claude-opus-4-6"),
-        "later qualifying policies must not override the first: {native}"
+        native.contains("model: claude-opus-4-6"),
+        "`meridian spawn` tries `default_model` first, so the copy names it: {native}"
     );
 }
 

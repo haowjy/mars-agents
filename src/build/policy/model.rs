@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 
-use crate::build::policy::{PolicyInput, PolicySource};
-use crate::config::AgentOverlay;
+use crate::build::policy::walk::Candidate;
+use crate::build::policy::{Matcher, PolicyLayer, PolicySource, Role};
 use crate::error::{ConfigError, MarsError};
 use crate::models::{self, ModelAlias, ModelsCache};
 
@@ -15,40 +15,38 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) warnings: Vec<String>,
 }
 
-/// Resolve model selection precedence for launch-bundle.
-///
-/// Resolution order is `cli > overlay > profile > project > unset` where project maps to
-/// `settings.default_model` from `mars.toml`.
-pub(super) fn resolve_model<'a>(
-    input: &PolicyInput<'_>,
-    config_default_model: Option<&str>,
-    overlay: Option<&AgentOverlay>,
+/// Where a step of the walk's model came from: the command line, the default's layer (the
+/// config's `default_model` is the project's), or a backup's.
+pub(super) fn candidate_source(candidate: Candidate<'_>) -> PolicySource {
+    match candidate {
+        Candidate::Unset => PolicySource::Unset,
+        Candidate::Asked(_) => PolicySource::Cli,
+        Candidate::Entry(entry) => match (entry.role, entry.layer) {
+            (Role::Default, PolicyLayer::Overlay) => PolicySource::Overlay,
+            (Role::Default, PolicyLayer::Profile) => PolicySource::Profile,
+            (Role::Default, PolicyLayer::Settings) => PolicySource::Project,
+            (_, PolicyLayer::Overlay) => PolicySource::OverlayModelPolicy,
+            (_, _) => PolicySource::ProfileModelPolicy,
+        },
+    }
+}
+
+/// The model a step of the walk names.
+pub(super) fn resolve_candidate<'a>(
+    candidate: Candidate<'_>,
+    literal_model: bool,
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Result<ResolvedModel<'a>, MarsError> {
-    if input.literal_model {
-        let token = input.model_override.ok_or_else(|| {
-            MarsError::Config(ConfigError::Invalid {
-                message: "literal model selection requires a model override".into(),
-            })
-        })?;
-        return Ok(resolve_literal_model(token.to_string(), PolicySource::Cli));
+    let source = candidate_source(candidate);
+    let token = candidate.token().unwrap_or_default().to_string();
+    match candidate {
+        Candidate::Asked(_) if literal_model => Ok(resolve_literal_model(token, source)),
+        Candidate::Entry(entry) if entry.matcher == Matcher::Model => {
+            Ok(resolve_literal_model(token, source))
+        }
+        _ => resolve_model_token(token, source, aliases, cache),
     }
-    let (model_token, model_source) = match input.model_override {
-        Some(model) => (model.to_string(), PolicySource::Cli),
-        None => match overlay.and_then(|entry| entry.model.as_deref()) {
-            Some(model) => (model.to_string(), PolicySource::Overlay),
-            None => match input.profile.model.as_deref() {
-                Some(model) => (model.to_string(), PolicySource::Profile),
-                None => match config_default_model {
-                    Some(model) => (model.to_string(), PolicySource::Project),
-                    None => (String::new(), PolicySource::Unset),
-                },
-            },
-        },
-    };
-
-    resolve_model_token(model_token, model_source, aliases, cache)
 }
 
 pub(super) fn resolve_model_token<'a>(
@@ -65,9 +63,7 @@ pub(super) fn resolve_model_token<'a>(
         && matches!(alias.spec, models::ModelSpec::Inherit)
     {
         return Err(MarsError::Config(ConfigError::Invalid {
-            message: format!(
-                "alias `{model_token}` has no model: it sets none and no layer below defines `{model_token}`"
-            ),
+            message: models::alias_has_no_model(&model_token),
         }));
     }
     let model = if let Some(alias) = alias {

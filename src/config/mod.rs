@@ -363,17 +363,20 @@ fn read_file<T: DeserializeOwned>(
     mars_schema::config::read(content, document).map_err(|error| parse_failed(path, &error))
 }
 
-/// The refusal for a package that ships an alias with no `model` or `match`: packages don't
+/// The refusals for the aliases a package ships with no `model` or `match`: packages don't
 /// layer on each other, so such an alias has nothing below it and would resolve nothing.
-pub(crate) fn routing_less_package_alias(
+pub(crate) fn routing_less_package_aliases(
     models: &IndexMap<String, crate::models::ModelAlias>,
-) -> Option<String> {
-    let (name, _) = models
+) -> Vec<String> {
+    models
         .iter()
-        .find(|(_, alias)| matches!(alias.spec, crate::models::ModelSpec::Inherit))?;
-    Some(format!(
-        "[models.{name}] sets no `model` or `match`; a package's alias can't build on another layer, so it would resolve nothing"
-    ))
+        .filter(|(_, alias)| matches!(alias.spec, crate::models::ModelSpec::Inherit))
+        .map(|(name, _)| {
+            format!(
+                "[models.{name}] sets no `model` or `match`; a package's alias can't build on another layer, so it would resolve nothing"
+            )
+        })
+        .collect()
 }
 
 /// Interpret consumer-owned manifest sections from bytes already normalized by
@@ -392,9 +395,10 @@ pub(crate) fn parse_prepared_manifest(
     let Some(package) = reading.package.fields.clone() else {
         return Ok(None);
     };
-    if let Some(message) = routing_less_package_alias(&models) {
+    let routing_less = routing_less_package_aliases(&models);
+    if !routing_less.is_empty() {
         return Err(crate::error::ConfigError::Invalid {
-            message: format!("{}: {message}", authored_path.display()),
+            message: format!("{}: {}", authored_path.display(), routing_less.join("; ")),
         }
         .into());
     }
@@ -424,6 +428,10 @@ fn parse_local(
             value.settings.min_mars_version.as_deref(),
         ),
     )?;
+    refuse(
+        path,
+        &mars_schema::config::agent_overlay_refusals(&value.agents),
+    )?;
     value.unknown_keys = unknown_keys;
     value.floor = floor;
     Ok(value)
@@ -448,46 +456,6 @@ pub fn load_local(layout: &Layout) -> Result<LocalConfig, MarsError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(LocalConfig::default()),
         Err(e) => Err(read_error(&path, e)),
     }
-}
-
-/// Base model precedence for the overlay+profile layer shared by native emission
-/// and launch-bundle: `overlay.model` wins over `profile.model`. Settings-level
-/// defaults (e.g. `settings.default_model`) are layered on by launch-bundle only.
-pub fn overlay_then_profile_model<'a>(
-    overlay: Option<&'a AgentOverlay>,
-    profile_model: Option<&'a str>,
-) -> Option<&'a str> {
-    overlay
-        .and_then(|entry| entry.model.as_deref())
-        .or(profile_model)
-}
-
-/// Model-policy precedence for the overlay+profile layer: overlay policies first,
-/// then profile policies. Each item carries `is_overlay` (its source layer) and the
-/// index within that layer's own list, so callers can index back into the originating
-/// slice. Launch-bundle appends `settings.model_policies` after this iterator; native
-/// emission consumes it directly (settings policies stay launch-bundle/spawn-only).
-pub fn overlay_then_profile_policies<'a>(
-    overlay: Option<&'a AgentOverlay>,
-    profile_policies: &'a [ModelPolicyRule],
-) -> impl Iterator<Item = (bool, usize, &'a ModelPolicyRule)> + 'a {
-    overlay
-        .into_iter()
-        .flat_map(|entry| {
-            entry
-                .model_policies
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (true, index, rule))
-        })
-        .chain(
-            profile_policies
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (false, index, rule)),
-        )
 }
 
 pub fn load_config_with_local(layout: &Layout) -> Result<(Config, LocalConfig), MarsError> {
@@ -1287,7 +1255,7 @@ override = { effort = "high" }
     }
 
     #[test]
-    fn merged_agent_overlays_replace_fields_and_compose_permissions() {
+    fn merged_agent_overlays_merge_field_by_field_and_compose_permissions() {
         let mut base_agents = IndexMap::new();
         base_agents.insert(
             "tech-lead".to_string(),
@@ -1336,11 +1304,15 @@ override = { effort = "high" }
 
         let merged = overlay_agent_overlays(&base_agents, &local.agents);
         let replaced = merged.get("tech-lead").expect("tech-lead should exist");
-        assert_eq!(replaced.description, None);
+        assert_eq!(
+            replaced.description.as_deref(),
+            Some("project description"),
+            "a field the higher layer leaves unset stays what the lower layer set"
+        );
         assert_eq!(replaced.model.as_deref(), Some("gptmini"));
-        assert_eq!(replaced.harness, None);
-        assert_eq!(replaced.effort, None);
-        assert_eq!(replaced.network, None);
+        assert_eq!(replaced.harness.as_deref(), Some("codex"));
+        assert!(replaced.effort.is_some());
+        assert_eq!(replaced.network, Some(NetworkPolicy::Deny));
         assert_eq!(
             replaced
                 .network_deny
@@ -1354,7 +1326,7 @@ override = { effort = "high" }
             rule_keys(&replaced.tools),
             ["Write=deny", "Bash(git *)=allow", "Agent=deny"]
         );
-        assert_eq!(replaced.model_policies, None);
+        assert_eq!(replaced.model_policies.as_ref().map(Vec::len), Some(1));
         assert_eq!(
             merged
                 .get("reviewer")
@@ -1362,14 +1334,29 @@ override = { effort = "high" }
             Some("gpt-5.4-mini")
         );
 
-        local.agents.get_mut("tech-lead").unwrap().model_policies = Some(Vec::new());
-        assert!(
-            overlay_agent_overlays(&base_agents, &local.agents)["tech-lead"]
-                .model_policies
-                .as_ref()
-                .unwrap()
-                .is_empty(),
-            "an authored empty local list should replace the project list"
+        let rule = |value: &str, effort: Option<&str>| ModelPolicyRule {
+            match_type: ModelPolicyMatchType::Alias,
+            match_value: value.to_string(),
+            no_fallback: false,
+            overrides: mars_schema::model_policy::ModelPolicyOverride {
+                effort: effort.map(str::to_string),
+                ..Default::default()
+            },
+            when: None,
+        };
+        local.agents.get_mut("tech-lead").unwrap().model_policies = Some(vec![
+            rule("other", None),
+            rule("project-policy", Some("high")),
+        ]);
+        let merged = overlay_agent_overlays(&base_agents, &local.agents);
+        let rules = merged["tech-lead"].model_policies.as_ref().unwrap();
+        assert_eq!(
+            rules
+                .iter()
+                .map(|rule| (rule.match_value.as_str(), rule.overrides.effort.as_deref()))
+                .collect::<Vec<_>>(),
+            [("other", None), ("project-policy", Some("high"))],
+            "rules merge by what they match; the higher layer's come first"
         );
     }
 

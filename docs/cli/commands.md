@@ -241,7 +241,7 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `f
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it, so Meridian launches it even where it is native.
 - `subagents`: the profile's list of agents it may spawn.
 
-`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none), and `models` is that list in order: each `{model, role, when?}` with `role` `default`, `backup` or `on-request`. A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
 
 ### Provided content
 
@@ -542,7 +542,7 @@ Print the prompting guidance for an alias or an Agent, with the alias's `note` a
 mars models prompting <reference> [--json]
 ```
 
-A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide the Agent's own `model-policies` rules declare, one line for each rule that has a `when`, ahead of the alias's text.
+A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide its list of models declares (with the config's `[agents.<name>]` applied), one line for each entry that has a `when`, ahead of the alias's text.
 
 ```text
 $ mars models prompting @coder
@@ -550,7 +550,7 @@ Model guide for coder:
 - model-glob `gpt-*`: for small edits
 ```
 
-Each line is the rule's `match` kind and value, then its `when` text. `--json` returns `ref`, `ref_kind` (`agent` or `alias`), `agent_name`, `model_alias`, `model_name`, `found` and `prompting`. An unknown reference exits 1. See [`when`](../config/schema-v1.md#model-policies).
+Each line is the entry's kind (`alias` or `model`) and name, then its `when` text. `--json` returns `ref`, `ref_kind` (`agent` or `alias`), `agent_name`, `model_alias`, `model_name`, `found` and `prompting`. An unknown reference exits 1. See [`when`](../config/schema-v1.md#model-policies).
 
 ### `mars models resolve`
 
@@ -917,9 +917,10 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Reads `.mars/agents/<name>.md` from the nearest `mars.toml` project, then from `--fallback-root`, then `agents/<name>.md` from `--provided-root` ([Provided content](#provided-content))
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
-- Inherits the profile's fields (model, harness, effort, approval, sandbox, network, skills, tools, model-policies)
-- Model precedence is `--model` > the `[agents.<name>]` overlay > profile model > `settings.default_model`.
-- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, overlay field, the first matching `model-policies` rule, the profile's own value, then (`network` only) the `[settings]` and user-config `default-network`, or (`effort` only) the alias's `default_effort`.
+- Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
+- The model is `--model`, else the default of the agent's list (the `[agents.<name>]` overlay's `models` or `model`, else the profile's), else `settings.default_model`. Without `--model`, the list's backups follow the default, in order.
+- The list is built once for every caller: launch, native copies, plugin builds, `mars agents show` and `mars models prompting`.
+- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, the overlay's entry or rule for the chosen model, the overlay field, the profile's entry or rule, the profile's own value, then (`network` only) the `[settings]` and user-config `default-network`, or (`effort` only) the alias's `default_effort`.
 
 | Flag | Description |
 |---|---|

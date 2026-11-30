@@ -1,11 +1,11 @@
-use mars_schema::model_policy::{ModelPolicyMatchType, ModelPolicyRule};
-use std::collections::{BTreeMap, HashSet};
+use mars_schema::model_policy::ModelPolicyRule;
+use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 
 use crate::build::bundle::ExecutionPolicy;
 use crate::config::{AgentOverlay, EffectiveProjectConfig};
-use crate::error::MarsError;
+use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
 use crate::models::{self, ModelAlias};
 use crate::routing;
@@ -15,9 +15,15 @@ use mars_schema::permission_set::PermissionSet;
 
 mod execution;
 mod harness;
+mod list;
 mod model;
 mod runnable;
+pub(crate) mod walk;
 use crate::models::reasoning;
+pub(crate) use harness::preferred_harness;
+use list::MatchedPolicies;
+pub(crate) use list::{Matcher, ModelList, Role};
+use walk::Evaluation;
 
 pub struct PolicyInput<'a> {
     pub layout: &'a crate::layout::Layout,
@@ -50,8 +56,8 @@ pub struct ResolvedPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PolicySource {
     Cli,
-    Overlay,
     OverlayModelPolicy,
+    Overlay,
     ProfileModelPolicy,
     Profile,
     SettingsModelPolicy,
@@ -100,7 +106,7 @@ impl From<crate::routing::RouteSource> for PolicySource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PolicyLayer {
+pub(crate) enum PolicyLayer {
     Overlay,
     Profile,
     Settings,
@@ -143,18 +149,36 @@ pub(super) struct ResolvedField<T> {
     pub(super) matched_rule: Option<MatchedPolicyRuleRef>,
 }
 
+/// The rules of one layer that are about the chosen model, as `(index in the layer, settings)`.
 #[derive(Debug, Clone)]
 pub(super) struct MatchedModelPolicy {
     pub(super) layer: PolicyLayer,
-    pub(super) index: usize,
-    pub(super) rule: ModelPolicyRule,
+    pub(super) rules: Vec<(usize, mars_schema::model_policy::ModelPolicyOverride)>,
 }
 
 impl MatchedModelPolicy {
+    /// The first rule that sets `key`, and its value.
+    pub(super) fn setting(&self, key: &str) -> Option<(MatchedPolicyRuleRef, &str)> {
+        self.rules.iter().find_map(|(index, overrides)| {
+            let rule = MatchedPolicyRuleRef {
+                layer: self.layer,
+                index: *index,
+            };
+            Some((rule, overrides.get(key)?))
+        })
+    }
+
+    /// What names the match when no single setting decides: the first rule that sets anything,
+    /// else the first rule.
     pub(super) fn matched_rule_ref(&self) -> MatchedPolicyRuleRef {
+        let (index, _) = self
+            .rules
+            .iter()
+            .find(|(_, overrides)| !overrides.is_empty())
+            .unwrap_or(&self.rules[0]);
         MatchedPolicyRuleRef {
             layer: self.layer,
-            index: self.index,
+            index: *index,
         }
     }
 }
@@ -164,6 +188,14 @@ fn selected_alias_token<'a, 'm>(resolved_model: &'a model::ResolvedModel<'m>) ->
         .alias
         .is_some()
         .then_some(resolved_model.model_token.as_str())
+}
+
+/// What went wrong with one entry, without the error's category prefix.
+fn reason_of(err: &MarsError) -> String {
+    match err {
+        MarsError::Config(ConfigError::Invalid { message }) => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 pub fn resolve_policy(
@@ -214,52 +246,42 @@ pub fn resolve_policy(
             .map(|diagnostic| diagnostic.message),
     );
     let catalog_slugs = models::catalog_model_slugs(&cache);
-    let primary_model = model::resolve_model(
-        &input,
-        effective_config.settings.default_model.as_deref(),
+    let list = ModelList::build(
+        input.profile,
         overlay,
-        aliases,
-        &cache,
-    )?;
-    warnings.extend(primary_model.warnings.iter().cloned());
-    let primary_model_token = primary_model.model_token.clone();
-    let primary_names_no_model = !input.literal_model
-        && primary_model.alias.is_none()
-        && models::names_no_model(&primary_model_token, aliases, &cache);
-    let primary_kind = if primary_model.alias.is_some() {
-        ModelPolicyMatchType::Alias
+        effective_config.settings.default_model.as_deref(),
+    );
+    if input.literal_model && input.model_override.is_none() {
+        return Err(MarsError::Config(ConfigError::Invalid {
+            message: "literal model selection requires a model override".into(),
+        }));
+    }
+    // The model a launch tries first: what the caller asked for, else the list's default.
+    let primary_model_token = input
+        .model_override
+        .or_else(|| list.default_entry().map(|entry| entry.token.as_str()))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let (primary, primary_model) = if primary_model_token.is_empty() {
+        let unset = "the harness's default model (the agent sets none)";
+        (unset.to_string(), unset.to_string())
     } else {
-        ModelPolicyMatchType::Model
+        (
+            format!("`{primary_model_token}`"),
+            format!("model `{primary_model_token}`"),
+        )
     };
-    let backup_models = fallback_model_policy_entries(&input.profile.model_policies)
-        .filter(|(kind, token)| {
-            input.model_override.is_none()
-                && (*kind, *token) != (primary_kind, primary_model_token.trim())
-        })
-        .map(|(match_type, token)| match match_type {
-            ModelPolicyMatchType::Alias => model::resolve_model_token(
-                token.to_string(),
-                PolicySource::ProfileModelPolicy,
-                aliases,
-                &cache,
-            ),
-            ModelPolicyMatchType::Model => Ok(model::resolve_literal_model(
-                token.to_string(),
-                PolicySource::ProfileModelPolicy,
-            )),
-            ModelPolicyMatchType::ModelGlob => {
-                unreachable!("model-glob policies are filtered out of model fallback candidates")
-            }
-        });
-    let model_candidates = std::iter::once(Ok(primary_model)).chain(backup_models);
+    let primary_names_no_model = !input.literal_model
+        && !primary_model_token.is_empty()
+        && !aliases.contains_key(&primary_model_token)
+        && models::names_no_model(&primary_model_token, aliases, &cache);
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: crate::models::is_mars_offline(),
         probe_refresh: input.models_refresh.probe_refresh,
     });
     let installed_harnesses = capability_session.installed_harnesses();
     let native_auth = crate::harness::host::NativeAuthCache::default();
-    let mut first_unverified = None;
-    let mut selected = None;
     let mut report = routing::report::RouteDecisionReport::new(
         &harness_scope,
         &effective_config.target_source,
@@ -270,14 +292,26 @@ pub fn resolve_policy(
         crate::config::targets::HarnessScope::Unrestricted
     );
 
-    for (attempt_index, candidate) in model_candidates.enumerate() {
-        let candidate = candidate?;
-        let matched_policy = match_model_policy(
-            effective_policies(
-                overlay,
-                &input.profile.model_policies,
-                settings_model_policies,
-            ),
+    // A model named on the command line runs alone; otherwise the default and then the backups.
+    let walked = walk::walk(&list, input.model_override, false, |position, candidate| {
+        let named = candidate;
+        // A model the caller asked for fails the launch; an entry of the list that cannot be
+        // resolved is skipped.
+        let candidate = match model::resolve_candidate(named, input.literal_model, aliases, &cache)
+        {
+            Ok(candidate) => candidate,
+            Err(err) if matches!(named, walk::Candidate::Entry(_)) => {
+                let token = named.token().unwrap_or_default();
+                report.push_unassessed(token, "", model::candidate_source(named).label());
+                return Ok(Evaluation::unroutable(reason_of(&err)));
+            }
+            Err(err) => return Err(err),
+        };
+        if position == 0 {
+            warnings.extend(candidate.warnings.iter().cloned());
+        }
+        let matched_policy = list.match_policies(
+            settings_model_policies,
             &candidate.model,
             selected_alias_token(&candidate),
         );
@@ -285,7 +319,6 @@ pub fn resolve_policy(
             &input,
             candidate.alias,
             overlay,
-            matched_policy.as_ref(),
             harness::HarnessEvidence {
                 routing: routing::RoutingEvidence {
                     model_id: &candidate.model,
@@ -315,14 +348,15 @@ pub fn resolve_policy(
                     assessment.harness == resolution.route_trace.harness
                         && assessment.eligibility() == routing::Eligibility::Eligible
                 });
-                let attempt = (attempt_index, candidate, matched_policy, resolution);
-                if eligible || attempt.3.route_trace.selected_by_preference {
-                    selected = Some(attempt);
-                    break;
-                }
-                // Preserve the whole attempt: later candidates must not overwrite
-                // the deferred model's settings, provider constraints or provenance.
-                first_unverified.get_or_insert(attempt);
+                let verified = eligible || resolution.route_trace.selected_by_preference;
+                // The whole attempt travels with the result: a deferred model's settings,
+                // provider constraints and provenance must not be overwritten by a later one.
+                let attempt = (candidate, matched_policy, resolution);
+                Ok(if verified {
+                    Evaluation::eligible(attempt)
+                } else {
+                    Evaluation::unverified(attempt)
+                })
             }
             Ok(harness::HarnessAttempt::Exhausted(trace)) => {
                 let pin_denied = input.harness_override.is_some()
@@ -346,9 +380,16 @@ pub fn resolve_policy(
                             "explicit_harness_excluded: harness `{}` is not permitted by configured targets and caller exclusions",
                             input.harness_override.unwrap()
                         ),
-                        report: Box::new(report),
+                        report: Box::new(report.clone()),
                     });
                 }
+                Ok(Evaluation::unroutable(
+                    if candidate.model_token.is_empty() {
+                        "no harness can run the harness's default model".to_string()
+                    } else {
+                        format!("no harness can run `{}`", candidate.model_token)
+                    },
+                ))
             }
             Err(err) => {
                 report.push_unassessed(
@@ -356,23 +397,33 @@ pub fn resolve_policy(
                     &candidate.model,
                     candidate.model_source.label(),
                 );
+                if matches!(named, walk::Candidate::Entry(_)) {
+                    return Ok(Evaluation::unroutable(reason_of(&err)));
+                }
                 report.outcome = routing::report::SelectionOutcome::ExplicitConstraintError;
-                return Err(MarsError::Selection {
+                Err(MarsError::Selection {
                     code: "invalid_config",
                     message: err.to_string(),
-                    report: Box::new(report),
-                });
+                    report: Box::new(report.clone()),
+                })
             }
         }
-    }
+    })?;
 
-    let Some((selected_index, resolved_model, matched_policy, harness_resolution)) =
-        selected.or(first_unverified)
+    let reasons: String = walked
+        .unroutable_reasons()
+        .map(|(_, reason)| format!("; {reason}"))
+        .collect();
+    let Some(walk::Selected {
+        position: selected_index,
+        value: (resolved_model, matched_policy, harness_resolution),
+        ..
+    }) = walked.into_selected()
     else {
         return Err(MarsError::Selection {
             code: "model_candidates_exhausted",
             message: format!(
-                "model fallback candidates exhausted for `{primary_model_token}`{}",
+                "model fallback candidates exhausted for {primary}{}",
                 if linked_exhaustion {
                     " on linked harnesses"
                 } else {
@@ -384,7 +435,7 @@ pub fn resolve_policy(
                 )
             } else {
                 String::new()
-            },
+            } + &reasons,
             report: Box::new(report),
         });
     };
@@ -392,7 +443,7 @@ pub fn resolve_policy(
     let model_fallback = (selected_index != 0).then(|| {
         warnings.extend(resolved_model.warnings.iter().cloned());
         warnings.push(format!(
-            "no eligible route for model `{primary_model_token}`{}; fell back to `{}` on `{}`",
+            "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
             if linked_exhaustion {
                 " on linked harnesses"
             } else {
@@ -455,7 +506,7 @@ pub fn resolve_policy(
         &input,
         resolved_model.alias,
         overlay,
-        matched_policy.as_ref(),
+        &matched_policy,
         &effective_config.settings,
         native_config,
     );
@@ -504,7 +555,7 @@ pub fn resolve_policy(
         .or(execution_resolution.network.mode.matched_rule)
         .or_else(|| {
             matched_policy
-                .as_ref()
+                .first()
                 .map(MatchedModelPolicy::matched_rule_ref)
         });
     if let Some(matched_rule) = matched_rule {
@@ -608,46 +659,48 @@ pub(crate) struct ModelProfile {
 /// The project's `[settings]` network is not the Agent's: a package build never receives it, and
 /// sync reports it once per target instead of once per Agent.
 ///
-/// `profile` is the overlay-resolved native profile, whose `model_policies` already start
-/// with the overlay's own, so they are matched here as one list ahead of the settings policies.
+/// `list` is the agent's [`ModelList`], whose rules are matched here ahead of the settings policies.
 pub(crate) fn profile_for_model(
     profile: &AgentProfile,
     overlay: Option<&AgentOverlay>,
+    list: &ModelList,
     settings_policies: &[ModelPolicyRule],
     model: Option<ModelRef<'_>>,
     route: &EffortRoute<'_>,
 ) -> ModelProfile {
     use mars_schema::agent::{ApprovalMode, SandboxMode};
-    let matched = model.as_ref().and_then(|model| {
-        match_model_policy(
-            effective_policies(None, &profile.model_policies, settings_policies),
-            model.canonical_id,
-            model.alias.map(|_| model.token),
-        )
-    });
+    let matched = model
+        .as_ref()
+        .map(|model| {
+            list.match_policies(
+                settings_policies,
+                model.canonical_id,
+                model.alias.map(|_| model.token),
+            )
+        })
+        .unwrap_or_default();
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
-    resolved.effort =
-        execution::effort_layer(None, None, profile, alias, overlay, matched.as_ref())
-            .value
-            .and_then(|request| {
-                let effort = reasoning::resolve_for_route(
-                    request,
-                    route.catalog,
-                    route.harness,
-                    model.as_ref().map_or("", |model| model.canonical_id),
-                    "",
-                    reasoning::harness_set(route.harness),
-                );
-                effort_moved = effort.warning;
-                effort.resolution.level.map(EffortRequest::Level)
-            });
-    resolved.approval = execution::resolve_approval(None, profile, overlay, matched.as_ref())
+    resolved.effort = execution::effort_layer(None, None, profile, alias, overlay, &matched)
+        .value
+        .and_then(|request| {
+            let effort = reasoning::resolve_for_route(
+                request,
+                route.catalog,
+                route.harness,
+                model.as_ref().map_or("", |model| model.canonical_id),
+                "",
+                reasoning::harness_set(route.harness),
+            );
+            effort_moved = effort.warning;
+            effort.resolution.level.map(EffortRequest::Level)
+        });
+    resolved.approval = execution::resolve_approval(None, profile, overlay, &matched)
         .value
         .as_deref()
         .and_then(ApprovalMode::parse);
-    resolved.sandbox = execution::resolve_sandbox(None, profile, overlay, matched.as_ref())
+    resolved.sandbox = execution::resolve_sandbox(None, profile, overlay, &matched)
         .value
         .as_deref()
         .and_then(SandboxMode::parse);
@@ -659,7 +712,7 @@ pub(crate) fn profile_for_model(
         },
         profile,
         overlay,
-        matched.as_ref(),
+        &matched,
         None,
     )
     .policy;
@@ -672,88 +725,15 @@ pub(crate) fn profile_for_model(
     }
 }
 
-pub(super) fn policy_override_string(rule: &ModelPolicyRule, key: &str) -> Option<String> {
-    rule.overrides.get(key).map(str::to_string)
-}
-
 pub(super) fn matched_policy_string_override(
-    matched_policy: Option<&MatchedModelPolicy>,
+    matched: &MatchedPolicies,
     key: &str,
+    layer: PolicyLayer,
 ) -> Option<ResolvedField<String>> {
-    let policy = matched_policy?;
-    let value = policy_override_string(&policy.rule, key)?;
+    let (rule, value) = matched.layer(layer)?.setting(key)?;
     Some(ResolvedField {
-        value,
-        source: policy.layer.field_source(),
-        matched_rule: Some(policy.matched_rule_ref()),
+        value: value.to_string(),
+        source: layer.field_source(),
+        matched_rule: Some(rule),
     })
-}
-
-fn effective_policies<'a>(
-    overlay: Option<&'a AgentOverlay>,
-    profile_policies: &'a [ModelPolicyRule],
-    settings_policies: &'a [ModelPolicyRule],
-) -> impl Iterator<Item = (PolicyLayer, usize, &'a ModelPolicyRule)> + 'a {
-    // Overlay->profile ordering (with per-layer indices) is shared with native
-    // emission via the config helper; launch-bundle alone appends settings policies.
-    crate::config::overlay_then_profile_policies(overlay, profile_policies)
-        .map(|(is_overlay, index, rule)| {
-            let layer = if is_overlay {
-                PolicyLayer::Overlay
-            } else {
-                PolicyLayer::Profile
-            };
-            (layer, index, rule)
-        })
-        .chain(
-            settings_policies
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| (PolicyLayer::Settings, index, rule)),
-        )
-}
-
-/// Concrete profile fallback entries in declaration order, independent of settings matching.
-/// Native fanout intentionally has different rules (including globs and flagged entries).
-pub(super) fn fallback_model_policy_entries(
-    policies: &[ModelPolicyRule],
-) -> impl Iterator<Item = (ModelPolicyMatchType, &str)> {
-    let mut seen = HashSet::new();
-    policies.iter().filter_map(move |policy| {
-        if policy.no_fallback || policy.match_type == ModelPolicyMatchType::ModelGlob {
-            return None;
-        }
-        let token = policy.match_value.trim();
-        (!token.is_empty() && seen.insert((policy.match_type, token)))
-            .then_some((policy.match_type, token))
-    })
-}
-
-fn match_model_policy<'a>(
-    policies: impl Iterator<Item = (PolicyLayer, usize, &'a ModelPolicyRule)>,
-    canonical_model_id: &str,
-    selected_alias_token: Option<&str>,
-) -> Option<MatchedModelPolicy> {
-    if canonical_model_id.is_empty() {
-        return None;
-    }
-
-    for (layer, index, rule) in policies {
-        let matched = match rule.match_type {
-            ModelPolicyMatchType::Model => rule.match_value == canonical_model_id,
-            ModelPolicyMatchType::Alias => selected_alias_token == Some(rule.match_value.as_str()),
-            ModelPolicyMatchType::ModelGlob => {
-                crate::models::glob_match(&rule.match_value, canonical_model_id)
-            }
-        };
-        if matched {
-            return Some(MatchedModelPolicy {
-                layer,
-                index,
-                rule: rule.clone(),
-            });
-        }
-    }
-
-    None
 }

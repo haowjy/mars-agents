@@ -104,11 +104,27 @@ export interface ModelPolicyRule {
   when?: string;
 }
 
+/** An entry of an agent's `models` list; a bare name is `{ model }`. The first entry is the default. */
+export interface ModelEntry {
+  /** An alias, else a model ID. */
+  model: string;
+  /** One non-empty line. */
+  when?: string;
+  /** Used only when a caller asks for it. */
+  "no-fallback"?: boolean;
+  effort?: Effort | "auto";
+  sandbox?: Sandbox;
+  approval?: Approval;
+  network?: Network;
+}
+
 export interface AgentFields {
   name: string | null;
   description: string | null;
   harness: Harness | null;
   model: string | null;
+  /** The ordered list of models, when the profile writes `models`; absent otherwise. */
+  models?: ModelEntry[];
   mode: "primary" | "subagent" | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
@@ -207,7 +223,10 @@ export interface ModelAlias {
 /** Launch overrides for one agent, `[agents.<name>]`. Omitted keys are unset. */
 export interface AgentOverlay {
   description?: string;
+  /** The short form of `models = [model, "..."]`; not valid beside `models`. */
   model?: string;
+  /** An entry, or `"..."` for the list of the layer below. */
+  models?: (string | ModelEntry | "...")[];
   harness?: string;
   effort?: Effort | "auto";
   approval?: Approval;

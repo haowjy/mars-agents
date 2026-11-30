@@ -247,7 +247,6 @@ fn compile_inner(
     } else {
         &ownership_lock
     };
-    let fanout_agents = loaded.effective.settings.meridian_fanout_agents();
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
@@ -262,7 +261,6 @@ fn compile_inner(
             dry_run: request.options.dry_run,
             preview_warnings: request.options.preview_warnings,
         },
-        fanout_agents,
     };
     (synced.compiled_native_outputs, synced.native_removals) =
         native_agents::run_native_agent_post_sync_lifecycle(

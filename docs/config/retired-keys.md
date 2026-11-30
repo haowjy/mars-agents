@@ -72,10 +72,6 @@ Keys that belonged to one host moved under that host's block in `harness-overrid
 
 `fanout` is the consumer's. Put the candidates in `[settings.meridian.fanout]` of the project's `mars.toml`.
 
-## Agent models
-
-`models` became `model-policies`; see [Model policies](schema-v1.md#model-policies).
-
 ## Agent autocompact
 
 `autocompact` and `autocompact_pct` moved onto the model alias, in the consumer's `[models.<alias>]`.

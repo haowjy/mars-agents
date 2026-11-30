@@ -108,7 +108,6 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 dry_run: false,
                 preview_warnings: false,
             },
-            fanout_agents: &[],
         },
         &crate::compiler::agent_surface_policy(None, None, None),
         &[agent],
@@ -192,7 +191,6 @@ fn compile_with_policy(
             dry_run: false,
             preview_warnings: false,
         },
-        fanout_agents: &[],
     };
     // Mirror the lifecycle: resolve overlays before compile (compile no longer merges).
     let resolved = resolve_native_agent_profiles(
@@ -279,4 +277,34 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
         !native.contains("Profile desc"),
         "profile description must be replaced: {native}"
     );
+}
+
+#[test]
+fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
+    let profile = mars_schema::agent::read(
+        "---\nname: a\nmodel-policies:\n  - {match: {alias: sonnet}}\n---\nbody\n",
+    )
+    .fields
+    .unwrap();
+    let aliases = IndexMap::from([(
+        "sonnet".to_string(),
+        pinned_alias_with_harness("claude-sonnet-4-6", "claude", None),
+    )]);
+    let cache = empty_models_cache();
+    let mut router = test_router(&aliases, &cache);
+    let agent = AgentRef {
+        profile: &profile,
+        overlay: None,
+    };
+    let list = router.model_list(agent);
+    // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
+    for emit_all in [true, false] {
+        assert!(
+            matches!(
+                router.decision_for_profile(agent, &list, &HarnessId::Claude, emit_all),
+                NativeModelDecision::Clear
+            ),
+            "emit_all = {emit_all}"
+        );
+    }
 }

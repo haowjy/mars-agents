@@ -567,6 +567,14 @@ impl<'a> AgentLoweringCtx<'a> {
             !self.profile.model_policies.is_empty(),
             Lossiness::MeridianOnly,
         );
+        self.record_if_present(
+            "models",
+            self.profile
+                .models
+                .as_ref()
+                .is_some_and(|models| models.len() > 1),
+            Lossiness::MeridianOnly,
+        );
     }
 
     fn finish(mut self) -> LoweredOutput {
@@ -856,6 +864,17 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
     if !profile.model_policies.is_empty() {
         lossy.push(LossyField {
             field: "model-policies".into(),
+            target: target.into(),
+            classification: Lossiness::MeridianOnly,
+        });
+    }
+    if profile
+        .models
+        .as_ref()
+        .is_some_and(|models| models.len() > 1)
+    {
+        lossy.push(LossyField {
+            field: "models".into(),
             target: target.into(),
             classification: Lossiness::MeridianOnly,
         });

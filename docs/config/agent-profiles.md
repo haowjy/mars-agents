@@ -8,7 +8,6 @@ This page describes each field. The format's contract (what schema 1 promises, t
 ---
 name: coder
 description: Implementation agent for code changes
-model: opus
 harness: claude
 mode: subagent
 approval: auto
@@ -29,13 +28,10 @@ tools:
 harness-overrides:
   codex:
     model_reasoning_summary: concise
-model-policies:
-  - match:
-      alias: opus
-    no-fallback: true
-    override:
-      effort: high
-    when: Default choice for implementation
+models:
+  - opus
+  - {model: sol, effort: high, when: Default choice for implementation}
+  - {model: fable, no-fallback: true, when: Rare full step-back review}
 ---
 
 # Coder
@@ -111,6 +107,31 @@ description: Implementation agent for code changes
 
 ---
 
+### `models`
+
+| | |
+|---|---|
+| Type | list of entries |
+| Required | no |
+| Default | none (harness default) |
+
+The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
+
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting @agent` prints it).
+
+```yaml
+models:
+  - opus
+  - {model: sol, effort: high, when: "Proving invariants, brute-forcing edge cases"}
+  - {model: fable, no-fallback: true, when: "Rare full step-back review"}
+```
+
+A profile that sets `models` sets no `model`, and its `model-policies` holds only glob rules. Config layers change the list with their own `models`; see [`[agents.<name>]`](mars-toml.md#agents). A package that uses `models` sets `requires-mars` to `>=0.42.0`; `mars check` says so.
+
+`mars check` reports as errors: `model` or a concrete `model-policies` rule beside `models`, a model listed twice, `no-fallback` on the first entry, and `...` (which stands for the list of the layer below; a profile has none). It warns when a `when` sits on a glob rule (only entries are shown) and when an agent that pins `harness:` lists an alias that pins another harness.
+
+---
+
 ### `model`
 
 | | |
@@ -119,12 +140,14 @@ description: Implementation agent for code changes
 | Required | no |
 | Default | none (harness default) |
 
-Model alias or concrete model ID. Aliases defined in `[models]` in `mars.toml` are resolved per-target during compilation. If omitted, the harness uses its default model.
+The older spelling of the first entry of `models`: model alias or concrete model ID. Aliases defined in `[models]` in `mars.toml` are resolved per-target during compilation. If omitted, the harness uses its default model.
 
 ```yaml
 model: gpt55                # an alias
 # model: claude-opus-4-6    # or a concrete model ID
 ```
+
+Mars reads `model` with the concrete [`model-policies`](#model-policies) rules as the same list: `model` is the first entry (the default) and each rule that is not a glob is a following entry, in order. A rule that names the default again is that entry's settings, not a second entry. A profile with rules and no `model` has no default: the harness picks, and the rules are settings and backups.
 
 ---
 
@@ -502,7 +525,7 @@ Use top-level fields for Mars semantics. Use `harness-overrides` for harness-spe
 
 ### `model-policies`
 
-Conditional model settings, declared backups and a per-model guide for this agent. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval` and `network`, an optional `when`, and an optional `no-fallback`.
+Per-model settings, and, in a profile that has no `models`, declared backups and a per-model guide. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval` and `network`, an optional `when`, and an optional `no-fallback`. In a profile with `models`, write entries there; `model-policies` keeps glob rules.
 
 ```yaml
 model-policies:
@@ -521,29 +544,20 @@ model-policies:
     no-fallback: true
 ```
 
-Mars takes the first rule that matches the chosen model; only that rule's `override` applies, and it outranks the agent's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval` and `network` is an error, and the host sets `network-allow` and `network-deny` are not valid there.
+Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval` and `network` is an error, and the host sets `network-allow` and `network-deny` are not valid there.
 
-**Declared backups.** For an implicit model choice, launch fallback scans **all concrete profile rules**
-in declaration order after trying the primary. It does not depend on where the
-primary's settings matched. `no-fallback: true` excludes only that entry from
-fallback; it cannot stop later entries or prevent using the model as primary or
-explicitly. Flagged entries still supply settings when they match the chosen model.
-Explicit model requests do not use model backups.
+**Declared backups.** One function builds the agent's list (`src/build/policy`): the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
 
-Fallback skips globs and deduplicates by selector kind/token. Distinct aliases are
-not merged because they resolve to the same model. Overlay/global rules provide
-settings, not additional profile fallback candidates. Empty overrides stay valid, and a
-rule with no `override` is a candidate-only entry.
+A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry.
 
 These rules describe automatic fallback, not equivalent explicit overrides:
 `--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.
 
-**Guide.** `mars models prompting @agent` lists each rule that has a `when`, in declaration order, ahead of the model alias's own `prompting` text.
+**Guide.** `mars models prompting @agent` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`).
 
-The rule list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same backups to pick each tree's model when the agent's own `model:` doesn't run on that harness; see [Fallback models](../plugin-authoring.md#fallback-models).
-Native agent materialization applies `[settings.meridian.agent_copy] include_fanout`: with
-it, flagged rules and expanded globs can also qualify an agent for a harness. Launch fallback
-filtering does not change native emission or reconciliation.
+The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../plugin-authoring.md#fallback-models).
+
+A native copy follows the list. Under `[settings.meridian.agent_copy]`, an agent gets a copy for a harness only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. Standalone emission (`agent_emission = "always"` or `auto` outside Meridian) writes a file for each configured harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
 
 Mars parses the `match`/`override` structure when it reads the profile and reports a malformed
 shape as an error; `mars check` also warns when a rule's `alias` is not a defined alias.
@@ -556,8 +570,9 @@ Mars reads every profile with the schema reader and reports diagnostics, each wi
 
 | Condition | Severity |
 |---|---|
-| A list-form `tools`, an invalid value (`effort: ultra`, `approval: yolo`), malformed `model-policies`, an unclosed or non-mapping frontmatter, a duplicate key | Error |
+| A list-form `tools`, an invalid value (`effort: ultra`, `approval: yolo`), malformed `model-policies` or `models`, `model` or a concrete rule beside `models`, a duplicate or `...` entry in `models`, `no-fallback` on its first entry, an unclosed or non-mapping frontmatter, a duplicate key | Error |
 | An unknown harness name in `harness:` | Error |
+| A `when` on a glob rule; an alias in `models` that pins a harness other than the agent's `harness:` | Warning |
 | An unknown top-level field | Info — the field stays in the file but reaches no native file; put harness-specific keys under `harness-overrides.<harness>` |
 | An unknown name in `harness-overrides` (other than `meridian-flow` and `meridian-cli`) | Warning — the block is preserved |
 

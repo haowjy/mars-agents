@@ -60,9 +60,9 @@ impl Limits {
         }
     }
 
-    /// Whether `harness_order` limits routing in pass 1.
-    pub(crate) fn limits_harnesses(&self) -> bool {
-        self.harnesses.is_some()
+    /// The harnesses `harness_order` limits routing to in pass 1.
+    pub(crate) fn harnesses(&self) -> Option<&[String]> {
+        self.harnesses.as_deref()
     }
 
     /// The report of what limits a launch: the lists and their files.

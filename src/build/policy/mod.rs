@@ -595,7 +595,7 @@ impl<'a> Routes<'a, '_> {
                     settings_provider_order: launch.config.settings.provider_order.as_deref(),
                     config_default_harness: launch.config.settings.default_harness.as_deref(),
                     settings_harness_order: Some(harness_order),
-                    limit_to_order: limits.is_some_and(Limits::limits_harnesses),
+                    allowed: limits.and_then(Limits::harnesses),
                     installed_harnesses: &self.installed,
                     harness_scope: launch.scope.clone(),
                     excluded_harnesses: input.excluded_harnesses,
@@ -857,7 +857,7 @@ pub fn resolve_policy_in(
             list,
             input.model_override,
             false,
-            launch.limits.limits_harnesses(),
+            launch.limits.harnesses().is_some(),
             |candidate, pass| routes.evaluate(candidate, pass),
         )?;
         let mut report = launch.report(&walked);
@@ -1025,7 +1025,7 @@ pub(crate) fn spawn_route(
             list,
             None,
             false,
-            launch.limits.limits_harnesses(),
+            launch.limits.harnesses().is_some(),
             |candidate, pass| routes.evaluate(candidate, pass),
         )?;
         Ok(walked.into_selected().and_then(|chosen| {
@@ -1054,7 +1054,7 @@ pub(crate) fn assess_entries(
             list,
             None,
             true,
-            launch.limits.limits_harnesses(),
+            launch.limits.harnesses().is_some(),
             |candidate, pass| routes.evaluate(candidate, pass),
         )?;
         let report = launch.report(&walked);

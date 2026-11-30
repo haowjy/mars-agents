@@ -241,9 +241,8 @@ pub struct RoutingInput<'a> {
     pub provider_constraint: Option<&'a str>,
     pub settings_provider_order: Option<&'a [String]>,
     pub settings_harness_order: Option<&'a [String]>,
-    /// Choose among the harnesses `settings_harness_order` lists only, as pass 1 of the walk
-    /// does. A list naming no known harness limits nothing.
-    pub limit_to_order: bool,
+    /// Choose among these harnesses only, as pass 1 of the walk does with `harness_order`.
+    pub allowed: Option<&'a [String]>,
     pub config_default_harness: Option<&'a str>,
     pub installed_harnesses: &'a HashSet<String>,
     pub harness_scope: HarnessScope,
@@ -293,34 +292,7 @@ pub trait ProbeResolver {
     /// Re-reads those of `harnesses` whose listing was served past its freshness; whether any was.
     fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool;
     fn listing(&mut self, harness: HarnessId) -> Option<Listing>;
-    /// The listing already read or saved on disk; never probes.
-    fn saved_listing(&mut self, harness: HarnessId) -> Option<Listing>;
     fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence;
-}
-
-/// A resolver that reads only saved listings and refreshes nothing.
-struct SavedOnly<'p, P: ?Sized>(&'p mut P);
-
-impl<P: ProbeResolver + ?Sized> ProbeResolver for SavedOnly<'_, P> {
-    fn refresh_stale(&mut self, _: &[HarnessId]) -> bool {
-        false
-    }
-
-    fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
-        self.0.saved_listing(harness)
-    }
-
-    fn saved_listing(&mut self, harness: HarnessId) -> Option<Listing> {
-        self.0.saved_listing(harness)
-    }
-
-    fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence {
-        let listing = self.0.saved_listing(harness);
-        ListingEvidence {
-            succeeded: listing.as_ref().is_some_and(Listing::is_evidence),
-            latest_attempt_ok: listing.is_some(),
-        }
-    }
 }
 
 impl ProbeResolver for CapabilitySession {
@@ -330,10 +302,6 @@ impl ProbeResolver for CapabilitySession {
 
     fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
         CapabilitySession::listing(self, harness)
-    }
-
-    fn saved_listing(&mut self, harness: HarnessId) -> Option<Listing> {
-        CapabilitySession::saved_listing(self, harness)
     }
 
     fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence {
@@ -539,14 +507,13 @@ where
 }
 
 /// The harnesses a route tries, in order, each with its place in `harness_order` and what put it
-/// there; denied ones are left out. The order is a preference unless `limit_to_order`.
+/// there; denied ones are left out. The order is a preference; `allowed` limits it.
 fn candidate_order(
     input: &RoutingInput<'_>,
     default_harness: Option<String>,
     diagnostics: &mut Vec<String>,
 ) -> Vec<(String, Option<usize>, RouteSource)> {
     let mut candidates = Vec::new();
-    let mut listed = None;
     if let Some((harness, source)) = input.preferred_harness {
         candidates.push((harness.to_string(), None, source));
     }
@@ -555,8 +522,6 @@ fn candidate_order(
         diagnostics.extend(parsed.warnings);
         if parsed.valid_candidates.is_empty() {
             diagnostics.push("settings.harness_order has no candidates; trying default and remaining permitted harnesses".to_string());
-        } else if input.limit_to_order {
-            listed = Some(parsed.valid_candidates.clone());
         }
         candidates.extend(
             parsed
@@ -581,7 +546,7 @@ fn candidate_order(
             .filter(|id| registry::launched_by_meridian(**id))
             .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
     );
-    if let Some(listed) = &listed {
+    if let Some(listed) = input.allowed {
         if let Some(default) = candidates
             .iter()
             .find(|(_, _, source)| *source == RouteSource::ConfigDefault)
@@ -603,37 +568,6 @@ fn candidate_order(
         denial.is_none() && seen.insert(harness.clone())
     });
     candidates
-}
-
-/// The first harness of `input`'s order that offers the model on what is known without touching
-/// it: permitted, installed, and offering the model by the catalog or a listing already saved.
-/// Never checks sign-in and never probes, so it may name a harness `harness_order` leaves out
-/// because it is broken or out of quota.
-pub fn first_offering<P>(input: &RoutingInput<'_>, probe_resolver: &mut P) -> Option<String>
-where
-    P: ProbeResolver + ?Sized,
-{
-    let provider_order = parse_settings_provider_order(input.settings_provider_order);
-    let default_harness =
-        normalize_config_default_harness(input.config_default_harness, &mut Vec::new());
-    let mut saved = SavedOnly(probe_resolver);
-    candidate_order(input, default_harness, &mut Vec::new())
-        .into_iter()
-        .map(|(harness, _, _)| harness)
-        .find(|harness| {
-            let assessment = candidate_support_evidence(
-                input,
-                harness,
-                mars_schema::harness::parse(harness),
-                Some(&provider_order),
-                &mut saved,
-            );
-            assessment.skip_reason.is_none()
-                && matches!(
-                    assessment.match_evidence,
-                    Some(MatchEvidence::Confirmed | MatchEvidence::Constrained)
-                )
-        })
 }
 
 /// The harnesses a set `harness_order` limits automatic routing to, normalized; `None` when the
@@ -1108,10 +1042,6 @@ mod tests {
             None
         }
 
-        fn saved_listing(&mut self, _: HarnessId) -> Option<Listing> {
-            None
-        }
-
         fn listing_evidence(&mut self, _: HarnessId) -> ListingEvidence {
             ListingEvidence::default()
         }
@@ -1157,7 +1087,7 @@ mod tests {
             provider_constraint: None,
             settings_provider_order: None,
             settings_harness_order,
-            limit_to_order: false,
+            allowed: None,
             config_default_harness,
             installed_harnesses,
             excluded_harnesses: &[],

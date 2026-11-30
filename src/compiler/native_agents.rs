@@ -424,7 +424,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             provider_constraint: resolved.provider_constraint.as_deref(),
             settings_provider_order: provider_order.as_deref(),
             settings_harness_order: harness_order.as_deref(),
-            limit_to_order: false,
+            allowed: None,
             config_default_harness: default_harness.as_deref(),
             installed_harnesses: &self.installed_for_native_targets,
             excluded_harnesses: &[],

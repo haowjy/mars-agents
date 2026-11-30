@@ -17,6 +17,9 @@ pub struct CapabilityCollectionOptions {
     /// `MARS_OFFLINE` — skip network/catalog assumptions; probes treat env as offline.
     pub offline: bool,
     pub probe_refresh: ProbeRefreshMode,
+    /// Lets [`CapabilitySession::refresh_stale`] read a listing again. Only a command about to
+    /// refuse a model sets it; a bulk pass (sync's native copies) must not pay a probe per route.
+    pub reread_stale: bool,
 }
 
 impl Default for CapabilityCollectionOptions {
@@ -24,6 +27,7 @@ impl Default for CapabilityCollectionOptions {
         Self {
             offline: false,
             probe_refresh: ProbeRefreshMode::Background,
+            reread_stale: false,
         }
     }
 }
@@ -45,6 +49,9 @@ pub struct CapabilitySession {
     installed: HashSet<String>,
     offline: bool,
     probe_refresh: ProbeRefreshMode,
+    reread_stale: bool,
+    /// Harnesses already read again: a listing is re-read at most once per session.
+    reread: HashSet<HarnessId>,
     outcomes: BTreeMap<HarnessId, ObservedOutcome<CachedProbeOutcome<Listing>>>,
 }
 
@@ -67,6 +74,8 @@ impl CapabilitySession {
             installed,
             offline: options.offline,
             probe_refresh: options.probe_refresh,
+            reread_stale: options.reread_stale,
+            reread: HashSet::new(),
             outcomes: BTreeMap::new(),
         }
     }
@@ -101,33 +110,39 @@ impl CapabilitySession {
         &self.observed(harness).outcome
     }
 
-    /// Reads again, once, each loaded listing that is past its freshness (served stale), so a
-    /// route can be decided on the current listing. Returns whether any was re-read. Does nothing
-    /// offline or when the command said not to probe (`--no-refresh-models`).
-    pub fn refresh_stale(&mut self) -> bool {
-        if self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
+    /// Reads again, once per session, each of `harnesses` whose loaded listing was served past
+    /// its freshness, so a route can be decided on the current listing; returns whether any was.
+    /// A listing whose latest attempt failed is not read again: that attempt was just made.
+    /// Does nothing offline, under `--no-refresh-models`, or unless the session allows it.
+    pub fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
+        if !self.reread_stale || self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
             return false;
         }
-        let stale: Vec<HarnessId> = self
-            .outcomes
-            .iter()
-            .filter(|(_, observed)| {
-                matches!(
-                    observed.outcome,
-                    CachedProbeOutcome::Stale(_) | CachedProbeOutcome::StaleFailed(_)
-                )
-            })
-            .map(|(&harness, _)| harness)
-            .collect();
-        for &harness in &stale {
+        let mut any = false;
+        for &harness in harnesses {
+            let stale = matches!(
+                self.outcomes
+                    .get(&harness)
+                    .map(|observed| &observed.outcome),
+                Some(CachedProbeOutcome::Stale(_))
+            );
+            if !stale || !self.reread.insert(harness) {
+                continue;
+            }
             if let Some(spec) = registry::probe_spec(harness) {
                 let reread =
                     spec.probe
                         .load(&self.installed, self.offline, ProbeRefreshMode::Synchronous);
                 self.outcomes.insert(harness, reread);
+                any = true;
             }
         }
-        !stale.is_empty()
+        any
+    }
+
+    /// Makes [`Self::refresh_stale`] do nothing for the rest of the session.
+    pub fn forbid_reread(&mut self) {
+        self.reread_stale = false;
     }
 
     /// The outcome already loaded for routing or listing; never probes.
@@ -401,6 +416,7 @@ mod tests {
             &CapabilityCollectionOptions {
                 offline: true,
                 probe_refresh: ProbeRefreshMode::Skip,
+                ..Default::default()
             },
             &resolver,
         );

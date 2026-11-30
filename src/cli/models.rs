@@ -424,6 +424,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        reread_stale: true,
     });
     let installed = capability_session.installed_harnesses();
 

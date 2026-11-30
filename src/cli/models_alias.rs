@@ -122,6 +122,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     let mut session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        ..Default::default()
     });
     let installed = session.installed_harnesses();
     let mut resolved =

@@ -269,15 +269,15 @@ pub const NOT_LAUNCHED: &str = "not_launched_by_meridian";
 
 /// The probe-backed harnesses' listings, read lazily.
 pub trait ProbeResolver {
-    /// Re-reads each listing that was served past its freshness; whether any was.
-    fn refresh_stale(&mut self) -> bool;
+    /// Re-reads those of `harnesses` whose listing was served past its freshness; whether any was.
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool;
     fn listing(&mut self, harness: HarnessId) -> Option<Listing>;
     fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence;
 }
 
 impl ProbeResolver for CapabilitySession {
-    fn refresh_stale(&mut self) -> bool {
-        CapabilitySession::refresh_stale(self)
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
+        CapabilitySession::refresh_stale(self, harnesses)
     }
 
     fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
@@ -364,7 +364,15 @@ where
             trace.match_evidence,
             MatchEvidence::Confirmed | MatchEvidence::Constrained
         );
-    if confirmed || !probe_resolver.refresh_stale() {
+    if confirmed {
+        return trace;
+    }
+    let considered: Vec<HarnessId> = trace
+        .assessments
+        .iter()
+        .filter_map(|assessment| mars_schema::harness::parse(&assessment.harness))
+        .collect();
+    if !probe_resolver.refresh_stale(&considered) {
         return trace;
     }
     evaluate_once(input, probe_resolver, &auth_check)
@@ -999,7 +1007,7 @@ mod tests {
     struct NoProbes;
 
     impl ProbeResolver for NoProbes {
-        fn refresh_stale(&mut self) -> bool {
+        fn refresh_stale(&mut self, _: &[HarnessId]) -> bool {
             false
         }
 

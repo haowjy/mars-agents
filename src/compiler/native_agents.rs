@@ -175,6 +175,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         let session = CapabilitySession::collect(&CapabilityCollectionOptions {
             offline: crate::models::is_mars_offline(),
             probe_refresh: crate::models::probes::ProbeRefreshMode::Background,
+            ..Default::default()
         });
         Self::with_session(aliases, cache, config, session)
     }

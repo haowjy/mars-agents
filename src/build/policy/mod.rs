@@ -313,6 +313,7 @@ impl RouteEnv {
             session: CapabilitySession::collect(&CapabilityCollectionOptions {
                 offline: crate::models::is_mars_offline(),
                 probe_refresh: refresh.probe_refresh,
+                reread_stale: true,
             }),
             native_auth: crate::harness::host::NativeAuthCache::default(),
             sync: false,
@@ -355,8 +356,10 @@ impl RouteEnv {
     }
 
     /// Skips every harness auth command: each native harness is `Assumed`, so the walk ranks
-    /// as a launch does when the harness is logged in.
+    /// as a launch does when the harness is logged in. It reads no listing again either: a
+    /// listing past its freshness is used as it is.
     pub(crate) fn without_auth_probe(mut self) -> Self {
+        self.session.forbid_reread();
         self.native_auth = crate::harness::host::NativeAuthCache::assumed();
         self
     }

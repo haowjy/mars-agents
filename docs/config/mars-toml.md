@@ -631,7 +631,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
+| `model` | string | Model token or alias for this agent: it replaces the list's default, goes first, and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
@@ -661,7 +661,8 @@ settings rules; see [Model policies](schema-v1.md#model-policies) and the profil
 #### `models` in an overlay
 
 `models` is the agent's whole ordered list for this layer; the first entry is the default, and
-the rest are backups, or on-request choices with `no-fallback`. An entry is a string, or a table
+the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
+default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table
 with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`.
 An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
 beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
@@ -684,11 +685,15 @@ models = [
 - The string `"..."` stands for the list from the layer below (the project's, else the user's,
   else the package's), minus any model the same line names. A line with `"..."` keeps following
   the package as its list changes; a line without it replaces the list. A list that had a default
-  keeps one: when the line puts a model of the layer below first, that model is the default (`["...",
-  "opus"]` over `[opus, sonnet]` makes `sonnet` the default). Only a profile with `model-policies`
-  rules and no `model` has no default. An empty `models = []` is an error: remove the line, or name a
-  model.
-- `model = "x"` replaces the list's first entry (the default) with `x`, removes `x` from later in
+  keeps one: when the line puts models of the layer below first, the first of them that is not
+  on-request is the default (`["...", "opus"]` over `[opus, sonnet]` makes `sonnet` the default; over
+  `[opus, { model = "fable", no-fallback = true }, sonnet]` too, with `fable` left in front as an
+  on-request choice). A line's own first entry is its default even when the layer below has that
+  model on request. Only a profile with `model-policies` rules and no `model` has no default, and a
+  line that leaves every entry on request: the harness then picks the model (or `[settings]
+  default_model` does, when set), and `mars sync` and `mars validate` warn (`models.no-default`). An
+  empty `models = []` is an error: remove the line, or name a model.
+- `model = "x"` replaces the list's default with `x`, puts it first, removes `x` from later in
   the list, and keeps the rest; the old default does not stay as a backup. It applies before the
   same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
   front.

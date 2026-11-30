@@ -109,8 +109,10 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
   token is rejected and the next candidate is tried. A bare model id is never written for
   OpenCode.
 - **`Route` keeps two rejections apart.** `Unsupported` is a model Mars knows that the harness
-  cannot run: nothing is written. `Unknown` names no alias and no catalog model (`sonnet` in a
-  project with no such alias, a typo, a model newer than the catalog): Mars cannot say it is
+  cannot run: nothing is written. `Unknown` names no alias and no model of any catalog provider,
+  `catalog_providers` or not (`sonnet` in a project with no such alias, a typo, a model newer than
+  the catalog); a model of a provider the list leaves out is known, so it is `Unsupported` where
+  the harness can't run it: Mars cannot say it is
   wrong. That needs a loaded catalog: with an empty one (offline first sync, failed refresh, the
   lossiness preview) `names_no_model` is false, the token is `Unsupported`, and nothing is written. It is the walk's deferred candidate: a later candidate that routes outranks it, and a
   known candidate the harness cannot run (`Unsupported`) cancels it, since that shows the

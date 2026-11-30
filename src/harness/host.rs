@@ -177,6 +177,20 @@ impl CapabilitySession {
             .map(|observed| &observed.outcome)
     }
 
+    /// The listing already loaded, else the one on disk, however old: never probes and never
+    /// starts a refresh.
+    pub fn saved_listing(&self, harness: HarnessId) -> Option<Listing> {
+        match self.outcomes.get(&harness) {
+            Some(observed) => observed.outcome.result().cloned(),
+            None => registry::probe_spec(harness)?
+                .probe
+                .load(&self.installed, self.offline, ProbeRefreshMode::Skip)
+                .outcome
+                .result()
+                .cloned(),
+        }
+    }
+
     pub fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
         self.outcome(harness).result().cloned()
     }

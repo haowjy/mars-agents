@@ -155,6 +155,21 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 35, 0),
         gate: Gate::Value(new_default_effort),
     },
+    // A model alias's `note`. Mars before 0.42.0 refuses the unknown key and fails the whole sync.
+    Gated {
+        key: "note",
+        surfaces: &[ModelAlias],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
+    // A `[models.<alias>]` with no routing field (it only adds to the layer below). Mars before
+    // 0.42.0 refuses it as "must have either 'model' or 'match'". `scan_aliases` reports it.
+    Gated {
+        key: "routing-less",
+        surfaces: &[ModelAlias],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
 ];
 
 /// A key a file uses, as [`floor`] reads it.
@@ -345,7 +360,16 @@ fn scan_aliases(document: &toml::Table, scan: &mut impl FnMut(Surface, String, &
     let aliases = document.get("models").and_then(toml::Value::as_table);
     for (name, alias) in aliases.into_iter().flatten() {
         if let Some(alias) = alias.as_table() {
-            scan(ModelAlias, format!("models.{name}"), alias);
+            let label = format!("models.{name}");
+            scan(ModelAlias, label.clone(), alias);
+            let routes = ["model", "match", "exclude", "provider", "harness"]
+                .iter()
+                .any(|key| alias.contains_key(*key));
+            if !routes {
+                let mut marker = toml::Table::new();
+                marker.insert("routing-less".into(), "routing-less".into());
+                scan(ModelAlias, label, &marker);
+            }
         }
     }
 }

@@ -577,22 +577,25 @@ fn run_alias(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, 
             })
         })?;
     let mut config = crate::config::load(&ctx.layout)?;
-    config.models.insert(
-        args.name.clone(),
-        ModelAlias {
-            harness: Some(normalized_harness.clone()),
-            description: args.description.clone(),
-            prompting: None,
-            note: None,
-            default_effort: None,
-            autocompact: None,
-            autocompact_pct: None,
-            spec: ModelSpec::Pinned {
-                model: args.model_id.clone(),
-                provider: None,
-            },
+    // The new routing goes over the entry the file already has, which keeps its other fields.
+    let routing = ModelAlias {
+        harness: Some(normalized_harness.clone()),
+        description: args.description.clone(),
+        prompting: None,
+        note: None,
+        default_effort: None,
+        autocompact: None,
+        autocompact_pct: None,
+        spec: ModelSpec::Pinned {
+            model: args.model_id.clone(),
+            provider: None,
         },
-    );
+    };
+    let entry = match config.models.get(&args.name) {
+        Some(existing) => routing.over(existing),
+        None => routing,
+    };
+    config.models.insert(args.name.clone(), entry);
     crate::config::save(&ctx.layout, &config)?;
 
     if json {

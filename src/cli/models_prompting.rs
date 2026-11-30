@@ -309,11 +309,13 @@ fn prompt_target_for_routing(
     let prompting = model_alias
         .as_deref()
         .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.prompting.clone());
+        .and_then(|alias| alias.prompting())
+        .map(str::to_owned);
     let note = model_alias
         .as_deref()
         .and_then(|alias| aliases.get(alias))
-        .and_then(|alias| alias.note.clone());
+        .and_then(|alias| alias.note())
+        .map(str::to_owned);
     let model_name = runnable_model_name(routing);
 
     PromptTarget {
@@ -351,8 +353,8 @@ fn prompt_target_for_model(
         agent_name: None,
         model_alias: Some(alias_name.to_string()),
         model_name: Some(model_name_for_alias(alias_name, alias, &cache)),
-        prompting: alias.prompting.clone(),
-        note: alias.note.clone(),
+        prompting: alias.prompting().map(str::to_owned),
+        note: alias.note().map(str::to_owned),
     }
 }
 

@@ -42,10 +42,24 @@ impl ModelAlias {
         }
     }
 
+    /// The text fields as shown: an empty one is a layer clearing the text below it, and reads
+    /// as none. Layers keep the empty string so it can clear.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref().filter(|text| !text.is_empty())
+    }
+
+    pub fn prompting(&self) -> Option<&str> {
+        self.prompting.as_deref().filter(|text| !text.is_empty())
+    }
+
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref().filter(|text| !text.is_empty())
+    }
+
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
-    /// them drops all of `lower`'s. The rest inherit when unset. `description = ""` clears the
-    /// lower one and stays empty through every layer, so show it as none.
+    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`
+    /// or `prompting` clears the lower one (see the accessors).
     pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
         let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
             (lower.harness.clone(), lower.spec.clone())
@@ -366,5 +380,44 @@ impl ModelAlias {
                 exclude_patterns,
             } => auto_resolve_all(provider.as_deref(), match_patterns, exclude_patterns, rows),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alias(toml_text: &str) -> ModelAlias {
+        toml::from_str(toml_text).unwrap()
+    }
+
+    #[test]
+    fn routing_fields_move_as_one_group() {
+        let lower = alias("model = \"a\"\nharness = \"codex\"\ndescription = \"low\"");
+        let higher = alias("match = [\"b*\"]");
+        let merged = higher.over(&lower);
+        assert_eq!(merged.spec, higher.spec);
+        assert_eq!(merged.harness, None);
+        assert_eq!(merged.description.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn an_entry_without_routing_takes_it_from_below() {
+        let lower = alias("model = \"a\"\nharness = \"codex\"");
+        let merged = alias("note = \"n\"\ndefault_effort = \"high\"").over(&lower);
+        assert_eq!(merged.spec, lower.spec);
+        assert_eq!(merged.harness.as_deref(), Some("codex"));
+        assert_eq!(merged.note.as_deref(), Some("n"));
+        assert!(merged.default_effort.is_some());
+    }
+
+    #[test]
+    fn an_empty_text_field_clears_the_one_below() {
+        let lower = alias("model = \"a\"\ndescription = \"d\"\nnote = \"n\"\nprompting = \"p\"");
+        let merged = alias("description = \"\"\nnote = \"\"\nprompting = \"\"").over(&lower);
+        assert_eq!(merged.description(), None);
+        assert_eq!(merged.note(), None);
+        assert_eq!(merged.prompting(), None);
+        assert_eq!(merged.spec, lower.spec);
     }
 }

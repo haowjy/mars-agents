@@ -773,7 +773,7 @@ exclude = ["thinking"]
 | `harness` | string | yes | Which harness runs this model (`claude`, `codex`, `opencode`, `agy`, etc.) |
 | `model` | string | no | Explicit model ID. If set, skips auto-resolution. |
 | `provider` | string | no | API provider name for auto-resolution filtering |
-| `description` | string | no | Human-readable alias description shown in `mars models aliases`. `description = ""` clears the description a lower layer set |
+| `description` | string | no | Human-readable alias description shown in `mars models aliases`. an empty value clears the description a lower layer set |
 | `note` | string | no | One line of plain text for local rules (quota, privacy, effort quirks), printed next to the description in `mars models aliases`, `resolve` and `prompting` and in their JSON |
 | `match` | string[] | no | Glob patterns matched against the model catalog |
 | `exclude` | string[] | no | Glob patterns to exclude from matches |
@@ -836,9 +836,9 @@ Conflicts never block sync — they warn and continue.
 An alias a higher layer sets over a lower one merges **field by field**, the same way between a dependency's alias and the consumer's and between config layers (`~/.mars/config.toml` < `mars.toml` < `mars.local.toml`):
 
 - `model`, `match`, `exclude`, `provider` and `harness` move as one group. A higher layer that sets any of them replaces all of the lower layer's, so a pin inherits neither the package's globs nor the harness chosen for them, and routes as it did before.
-- `description`, `prompting`, `note`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. `description = ""` clears the description.
+- `description`, `prompting`, `note`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting` or `note` clears the text below it and shows as none.
 
-An entry that sets none of the routing fields (for example `[models.opus]` with only `note`) is valid and adds to the alias below it. With no alias below it, the entry routes nothing.
+An entry that sets none of the routing fields (for example `[models.opus]` with only `note`) is valid in a project, user or local file and adds to the alias below it; the built-in aliases are below it even when other entries replace them. With nothing below it, `mars validate` warns and a launch naming it fails with "alias `x` has no model". A package manifest may not ship one: `mars check` and a dependent's sync refuse it. `note` and such an entry need Mars 0.42.0.
 
 ### Persistence
 

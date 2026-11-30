@@ -156,21 +156,43 @@ pub fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String,
     merged
 }
 
+/// The aliases a project resolves against: built-ins when no layer sets routing, else the layers
+/// alone. A consumer entry with no routing still has the built-in of its name below it.
 pub fn merged_runtime_aliases(
     dependency_aliases: &IndexMap<String, ModelAlias>,
     project_aliases: Option<&IndexMap<String, ModelAlias>>,
 ) -> IndexMap<String, ModelAlias> {
-    let has_project_aliases = project_aliases.is_some_and(|aliases| !aliases.is_empty());
-    let merged = if dependency_aliases.is_empty() && !has_project_aliases {
-        builtin_aliases()
-    } else {
-        IndexMap::new()
+    let project = project_aliases.cloned().unwrap_or_default();
+    let merged = overlay_aliases(
+        &builtin_floor(dependency_aliases, &project),
+        dependency_aliases,
+    );
+    overlay_aliases(&merged, &project)
+}
+
+/// What sits below the layers: every built-in when no layer sets routing, else only the
+/// built-ins a routing-less consumer entry names, so its note or effort lands on something.
+fn builtin_floor(
+    dependency_aliases: &IndexMap<String, ModelAlias>,
+    consumer: &IndexMap<String, ModelAlias>,
+) -> IndexMap<String, ModelAlias> {
+    let routes = |aliases: &IndexMap<String, ModelAlias>| {
+        aliases
+            .values()
+            .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
     };
-    let merged = overlay_aliases(&merged, dependency_aliases);
-    match project_aliases {
-        Some(project_aliases) => overlay_aliases(&merged, project_aliases),
-        None => merged,
+    let builtins = builtin_aliases();
+    if !routes(dependency_aliases) && !routes(consumer) {
+        return builtins;
     }
+    builtins
+        .into_iter()
+        .filter(|(name, _)| {
+            consumer
+                .get(name)
+                .is_some_and(|alias| matches!(alias.spec, ModelSpec::Inherit))
+        })
+        .collect()
 }
 
 pub fn resolve_with_alias_prefix_static(
@@ -247,8 +269,8 @@ pub fn resolve_with_alias_prefix_static(
         harness_source: HarnessSource::Unavailable,
         harness_candidates: harness::harness_candidates_for_provider(&provider),
         description: winner.description.clone(),
-        prompting: base_alias.and_then(|a| a.prompting.clone()),
-        note: base_alias.and_then(|a| a.note.clone()),
+        prompting: base_alias.and_then(|a| a.prompting()).map(str::to_owned),
+        note: base_alias.and_then(|a| a.note()).map(str::to_owned),
         default_effort,
         autocompact,
         autocompact_pct,
@@ -341,12 +363,8 @@ pub fn merge_model_config(
         alias: ModelAlias,
     }
 
-    let has_dep_aliases = deps.iter().any(|dep| !dep.models.is_empty());
-    let mut merged = if consumer.is_empty() && !has_dep_aliases {
-        builtin_aliases()
-    } else {
-        IndexMap::new()
-    };
+    let dep_aliases = dependency_alias_snapshot(deps);
+    let mut merged = builtin_floor(&dep_aliases, consumer);
 
     let mut dep_provided: std::collections::HashMap<String, DepWinner> =
         std::collections::HashMap::new();
@@ -396,7 +414,19 @@ pub fn merge_model_config(
         }
     }
 
-    overlay_aliases(&merged, consumer)
+    let merged = overlay_aliases(&merged, consumer);
+    for name in consumer.keys() {
+        if matches!(
+            merged.get(name).map(|alias| &alias.spec),
+            Some(ModelSpec::Inherit)
+        ) {
+            diag.warn(
+                "model-alias-unrouted",
+                format!("`[models.{name}]` sets no model and no layer below defines `{name}`"),
+            );
+        }
+    }
+    merged
 }
 pub fn resolve_all_static(
     aliases: &IndexMap<String, ModelAlias>,
@@ -424,9 +454,9 @@ pub fn resolve_one_static(
         harness: None,
         harness_source: HarnessSource::Unavailable,
         harness_candidates: Vec::new(),
-        description: alias.description.clone().filter(|text| !text.is_empty()),
-        prompting: alias.prompting.clone(),
-        note: alias.note.clone(),
+        description: alias.description().map(str::to_owned),
+        prompting: alias.prompting().map(str::to_owned),
+        note: alias.note().map(str::to_owned),
         default_effort: alias.default_effort,
         autocompact: alias.autocompact,
         autocompact_pct: alias.autocompact_pct,
@@ -532,3 +562,80 @@ pub fn split_provider_constrained_model_token(token: &str) -> (String, Option<St
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note_only(note: &str) -> ModelAlias {
+        ModelAlias {
+            harness: None,
+            description: None,
+            prompting: None,
+            note: Some(note.into()),
+            default_effort: None,
+            autocompact: None,
+            autocompact_pct: None,
+            spec: ModelSpec::Inherit,
+        }
+    }
+
+    fn pinned(model: &str) -> ModelAlias {
+        ModelAlias {
+            spec: ModelSpec::Pinned {
+                model: model.into(),
+                provider: None,
+            },
+            note: None,
+            ..note_only("")
+        }
+    }
+
+    fn one(name: &str, alias: ModelAlias) -> IndexMap<String, ModelAlias> {
+        IndexMap::from([(name.to_string(), alias)])
+    }
+
+    #[test]
+    fn a_routing_less_entry_over_nothing_keeps_the_builtins() {
+        let project = one("opus", note_only("ask first"));
+        let merged = merged_runtime_aliases(&IndexMap::new(), Some(&project));
+        assert_eq!(merged.len(), builtin_aliases().len());
+        assert_eq!(merged["opus"].note.as_deref(), Some("ask first"));
+        assert_eq!(merged["opus"].spec, builtin_aliases()["opus"].spec);
+    }
+
+    #[test]
+    fn a_routing_entry_replaces_the_builtins_and_a_routing_less_one_still_sits_on_its_own() {
+        let mut project = one("mine", pinned("m-1"));
+        project.insert("opus".into(), note_only("ask first"));
+        let merged = merged_runtime_aliases(&IndexMap::new(), Some(&project));
+        assert_eq!(merged.keys().collect::<Vec<_>>(), ["opus", "mine"]);
+        assert_eq!(merged["opus"].spec, builtin_aliases()["opus"].spec);
+        assert_eq!(merged["opus"].note.as_deref(), Some("ask first"));
+    }
+
+    #[test]
+    fn merge_model_config_warns_for_a_routing_less_entry_with_nothing_below() {
+        let mut consumer = one("mine", pinned("m-1"));
+        consumer.insert("ghost".into(), note_only("x"));
+        let mut diag = DiagnosticCollector::new();
+        let merged = merge_model_config(&consumer, &[], &mut diag, None);
+        assert!(matches!(merged["ghost"].spec, ModelSpec::Inherit));
+        let warnings = diag.drain();
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0]
+                .message
+                .contains("`[models.ghost]` sets no model")
+        );
+    }
+
+    #[test]
+    fn merge_model_config_layers_a_routing_less_entry_over_a_builtin_silently() {
+        let consumer = one("opus", note_only("ask first"));
+        let mut diag = DiagnosticCollector::new();
+        let merged = merge_model_config(&consumer, &[], &mut diag, None);
+        assert_eq!(merged["opus"].spec, builtin_aliases()["opus"].spec);
+        assert!(diag.drain().is_empty());
+    }
+}

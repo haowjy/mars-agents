@@ -3,6 +3,7 @@ pub mod bundle;
 pub mod plugin;
 pub mod policy;
 pub mod prompt;
+pub(crate) mod view;
 
 use std::path::PathBuf;
 
@@ -168,8 +169,8 @@ pub fn build_launch_bundle(
             network_override: request.network.as_ref(),
             network_allow: &request.network_allow,
             network_deny: &request.network_deny,
-            models_refresh: request.models_refresh,
         },
+        request.models_refresh,
     )?;
 
     diagnostics.extend(

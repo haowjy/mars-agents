@@ -172,6 +172,9 @@ pub enum AuthState {
     Unchecked,
     /// A native status command succeeded.
     Authenticated,
+    /// A view that starts no harness command takes an installed native harness as a launch
+    /// would find it: it ranks like `Authenticated`, and nothing was checked.
+    Assumed,
     /// A credential-gated listing succeeded on its latest attempt.
     ImpliedByListing,
     /// A credential-gated listing's latest attempt failed (possibly logged out); support
@@ -186,7 +189,10 @@ pub enum AuthState {
 impl AuthState {
     /// Whether this observation counts as runtime auth evidence for eligibility.
     pub fn is_runtime_evidence(&self) -> bool {
-        matches!(self, Self::Authenticated | Self::ImpliedByListing)
+        matches!(
+            self,
+            Self::Authenticated | Self::Assumed | Self::ImpliedByListing
+        )
     }
 }
 
@@ -221,10 +227,22 @@ impl ExecutableResolver for PathExecutableResolver {
 #[derive(Debug, Default)]
 pub struct NativeAuthCache {
     states: std::cell::RefCell<BTreeMap<HarnessId, AuthState>>,
+    /// A view that runs no harness command: every state is `Assumed`.
+    assumed: bool,
 }
 
 impl NativeAuthCache {
+    pub fn assumed() -> Self {
+        Self {
+            assumed: true,
+            ..Self::default()
+        }
+    }
+
     pub fn state(&self, harness: &str) -> AuthState {
+        if self.assumed {
+            return AuthState::Assumed;
+        }
         let Some(id) = mars_schema::harness::parse(harness) else {
             return AuthState::Unknown {
                 reason: "unknown harness".to_string(),

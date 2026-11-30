@@ -220,8 +220,8 @@ Default view shows name + description from frontmatter (the YAML metadata block 
 Inspect the installed agents or skills, after variants and overrides are applied.
 
 ```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
-mars agents show NAME
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
+mars agents show NAME [--exclude-harness HARNESS]...
 mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
 mars skills show NAME
 ```
@@ -232,16 +232,61 @@ mars skills show NAME
 | `--type TYPE` | Skills only: match `metadata.type` exactly |
 | `--model-invocable` | Only items a model may pick for itself |
 | `--source NAME` | Filter by dependency name |
+| `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
 | `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
 | `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](#provided-content) |
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
 
-- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent, which is launched as its own session even where `agent_emission = "always"` wrote its file.
+- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
 
-`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none), and `models` is that list in order: each `{model, role, when?}` with `role` `default`, `backup` or `on-request`. A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
+
+#### What an agent runs on
+
+Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
+
+- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
+- `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
+
+```json
+{
+  "name": "reviewer",
+  "default": {
+    "model": "opus",
+    "model_id": "claude-opus-5-5",
+    "harness": "claude",
+    "effort": "medium",
+    "decided_by": {"layer": "overlay", "path": "/home/me/.mars/config.toml"}
+  }
+}
+```
+
+`default` (in `list`) and `selected` (in `show`) share one shape:
+
+- `model`: the alias or model ID as written in the list; `null` when the agent has no default. `harness` is still the one a launch runs the harness's own default model on, or the backup it falls back to.
+- `model_id`: the model it names; `null` for an alias the cached catalog cannot resolve.
+- `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
+- `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
+- `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
+- `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
+- `error`: only when no route exists; `harness` is then `null`.
+- `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
+
+Each entry of `show`'s `models` carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
+
+- `model_id`, `harness`, `effort`: as above, for that entry alone.
+- `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
+- `runs`: `false` when no route exists for the entry.
+- `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `harness_excluded` (`--exclude-harness`), `not_a_target` (the project's targets leave the harness out), `not_launched` (a harness Meridian never launches, `agy`), `not_installed`, `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the listing is unconfirmed, so a launch prefers a verified backup), `no_model` (the alias names no model) or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; an entry with no preferred harness and no route is `no_route`. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
+
+Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
+
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the alias description) and the reason in brackets.
+
+A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
 
 ### Provided content
 

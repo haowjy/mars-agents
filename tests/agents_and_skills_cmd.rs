@@ -148,9 +148,11 @@ fn agents_list_json_reports_routing_fields() {
 
     let worker = entry("worker");
     assert_eq!(worker["model-invocable"], true, "{stdout}");
+    // A fan-out agent is spawned through Meridian even where `agent_emission = "always"`
+    // wrote its file.
     assert_eq!(
         worker["native-harnesses"],
-        serde_json::json!(["claude"]),
+        serde_json::json!([]),
         "{stdout}"
     );
     assert_eq!(worker["fanout"], true, "{stdout}");
@@ -193,7 +195,7 @@ fn agents_list_json_reports_routing_fields() {
     let show: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(show["model-invocable"], true);
     assert_eq!(show["user-invocable"], true);
-    assert_eq!(show["native-harnesses"], serde_json::json!(["claude"]));
+    assert_eq!(show["native-harnesses"], serde_json::json!([]));
     assert_eq!(show["fanout"], true);
 }
 

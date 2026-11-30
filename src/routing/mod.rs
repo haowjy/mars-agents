@@ -249,7 +249,7 @@ pub fn permission_denial(
 /// that says Meridian does not launch it. A pin to such a harness routes (Meridian prints the
 /// command); a profile, overlay, alias, `harness_order`, `default_harness` or provider
 /// fallback never reaches it.
-fn unpinned_denial(
+pub fn unpinned_denial(
     scope: &HarnessScope,
     excluded: &[HarnessId],
     harness: &str,

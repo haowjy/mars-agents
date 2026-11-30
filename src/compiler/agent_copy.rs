@@ -17,9 +17,15 @@ impl AgentCopySpec {
     /// Whether the harness's own agent tool is a route for this agent: a primary is launched
     /// as a session and a fan-out agent through `meridian spawn`, so neither gets a copy.
     pub fn copies(&self, name: &str, mode: Option<&AgentMode>) -> bool {
-        mode != Some(&AgentMode::Primary)
-            && !self.fanout.iter().any(|f| f.eq_ignore_ascii_case(name))
+        is_native_route(name, mode, &self.fanout)
     }
+}
+
+/// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
+/// written (`agent_emission = "always"` writes one for every agent). `mars agents` reads this
+/// too.
+pub fn is_native_route(name: &str, mode: Option<&AgentMode>, fanout: &[String]) -> bool {
+    mode != Some(&AgentMode::Primary) && !fanout.iter().any(|f| f.eq_ignore_ascii_case(name))
 }
 
 /// Validate `agent_copy.harnesses` and build a spec for the compiler.

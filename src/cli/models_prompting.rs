@@ -263,8 +263,8 @@ fn prompt_target_for_agent(
             network_override: None,
             network_allow: &[],
             network_deny: &[],
-            models_refresh: refresh,
         },
+        refresh,
     )?;
 
     let mut target = prompt_target_for_routing(

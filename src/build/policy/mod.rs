@@ -780,7 +780,9 @@ fn with_routes<R>(
         .and_then(|name| effective_config.agents.get(name));
     let list = ModelList::build(
         input.profile,
-        overlay,
+        input
+            .agent
+            .map_or(&[], |name| effective_config.list_layers(name)),
         effective_config.settings.default_model.as_deref(),
     );
     let RouteEnv {
@@ -1042,7 +1044,7 @@ pub(crate) fn assess_entries(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
-) -> Result<Vec<(ListEntry, Result<EntryRoute, walk::Reason>)>, MarsError> {
+) -> Result<Vec<(ListEntry, EntryOutcome)>, MarsError> {
     with_routes(env, effective_config, &input, |list, launch, routes| {
         let walked = walk::walk(
             list,
@@ -1082,6 +1084,9 @@ pub(crate) fn assess_entries(
         Ok(rows)
     })
 }
+
+/// Where an entry runs, or why it cannot.
+pub(crate) type EntryOutcome = Result<EntryRoute, walk::Reason>;
 
 /// An entry that can run: where, and what to say about it.
 pub(crate) struct EntryRoute {

@@ -308,7 +308,7 @@ mod tests {
             mars_schema::agent::read(&format!("---\nname: a\n{frontmatter}\n---\n"))
                 .fields
                 .expect("profile");
-        ModelList::build(&profile, None, None)
+        ModelList::build(&profile, &[], None)
     }
 
     fn token(candidate: Candidate<'_>) -> &str {

@@ -198,6 +198,7 @@ fn compile_inner(
             effective.settings.clone(),
             effective.list_sources.clone(),
             effective.agents.clone(),
+            effective.agent_lists.clone(),
         ),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);

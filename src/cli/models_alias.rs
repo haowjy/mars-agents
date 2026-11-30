@@ -346,8 +346,8 @@ fn current_placement(
     profile: &AgentProfile,
     alias: &str,
 ) -> Result<Option<Placement>, MarsError> {
-    let (overlay, default_model) = file.agent_through_here(agent)?;
-    let list = ModelList::build(profile, overlay.as_ref(), default_model.as_deref());
+    let (layers, default_model) = file.agent_through_here(agent)?;
+    let list = ModelList::build(profile, &layers, default_model.as_deref());
     Ok(list
         .entries()
         .iter()

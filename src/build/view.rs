@@ -140,7 +140,7 @@ impl<'a> AgentViews<'a> {
     ) -> Result<Selected, MarsError> {
         let list = ModelList::build(
             profile,
-            self.config.agents.get(name),
+            self.config.list_layers(name),
             self.config.settings.default_model.as_deref(),
         );
         match self.evaluate(name, profile) {
@@ -159,7 +159,7 @@ impl<'a> AgentViews<'a> {
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
                     effort: policy.execution_policy.effort.clone(),
-                    decided_by: self.decided_by(name, &routing.model_token, &list, source_path),
+                    decided_by: self.decided_by(&routing.model_token, &list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
@@ -180,7 +180,7 @@ impl<'a> AgentViews<'a> {
                     model_id: token.as_deref().and_then(|token| self.model_id(token)),
                     decided_by: token
                         .as_deref()
-                        .and_then(|token| self.decided_by(name, token, &list, source_path)),
+                        .and_then(|token| self.decided_by(token, &list, source_path)),
                     model: token,
                     error: Some(message),
                     route_trace: with_route.then_some(*report),
@@ -199,23 +199,12 @@ impl<'a> AgentViews<'a> {
     }
 
     /// The file that wrote the list entry `token`, the model the view names.
-    fn decided_by(
-        &self,
-        name: &str,
-        token: &str,
-        list: &ModelList,
-        source_path: &Path,
-    ) -> Option<DecidedBy> {
+    fn decided_by(&self, token: &str, list: &ModelList, source_path: &Path) -> Option<DecidedBy> {
         let entry = list.entries().iter().find(|entry| entry.token == token)?;
         Some(match entry.layer {
             PolicyLayer::Overlay => DecidedBy {
                 layer: "overlay",
-                path: self
-                    .config
-                    .agent_model_files
-                    .get(name)
-                    .and_then(|files| files.get(token))
-                    .cloned(),
+                path: entry.file.clone(),
             },
             PolicyLayer::Profile => DecidedBy {
                 layer: "profile",

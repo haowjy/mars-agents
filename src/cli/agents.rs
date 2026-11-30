@@ -315,7 +315,7 @@ fn run_show(
     }
     let list = ModelList::build(
         &profile,
-        config.agents.get(&entry.name),
+        config.list_layers(&entry.name),
         config.settings.default_model.as_deref(),
     );
     let model = list

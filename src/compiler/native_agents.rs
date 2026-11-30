@@ -185,7 +185,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     pub(crate) fn model_list(&self, agent: AgentRef<'_>) -> ModelList {
         ModelList::build(
             agent.profile,
-            agent.overlay,
+            self.config.list_layers(agent.name),
             self.config.settings.default_model.as_deref(),
         )
     }

@@ -494,7 +494,8 @@ fn lower_agent(
         );
     }
     qualify_agent_skills(&mut effective.skills, installed_skills);
-    let list = crate::build::policy::ModelList::build(&profile, overlay, None);
+    let layer = overlay.and_then(|overlay| crate::config::ListLayer::of(None, overlay));
+    let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
     let model = resolve_model(
         &list,
         tree_profile.harness,

@@ -220,8 +220,10 @@ pub struct EffectiveConfig {
     pub list_sources: ListSources,
     /// Model aliases from the user config, mars.toml and mars.local.toml, composed once.
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once.
+    /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once: every
+    /// field but the model lines, which stay with their file in `agent_lists`.
     pub agents: IndexMap<String, AgentOverlay>,
+    pub agent_lists: AgentLists,
     /// Skill overlays from the user config, mars.toml and mars.local.toml (carried for staging).
     pub skills: IndexMap<String, SkillOverlay>,
 }
@@ -235,11 +237,9 @@ pub struct EffectiveProjectConfig {
     pub target_source: targets::TargetSource,
     pub list_sources: ListSources,
     pub models: IndexMap<String, crate::models::ModelAlias>,
+    /// Every field but the model lines, which stay with their file in `agent_lists`.
     pub agents: IndexMap<String, AgentOverlay>,
-    /// Per agent, the config file that wrote each model token of its overlay's list: the
-    /// highest layer (`mars.local.toml`, `mars.toml`, the user's `config.toml`) that names it
-    /// in `model` or `models`.
-    pub agent_model_files: IndexMap<String, IndexMap<String, PathBuf>>,
+    pub agent_lists: AgentLists,
     /// The config file that sets `[settings] default_model`: the highest layer that does.
     pub default_model_file: Option<PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
@@ -252,14 +252,71 @@ impl EffectiveProjectConfig {
         settings: Settings,
         list_sources: ListSources,
         agents: IndexMap<String, AgentOverlay>,
+        agent_lists: AgentLists,
     ) -> Self {
         Self {
             settings,
             list_sources,
             agents,
+            agent_lists,
             ..Self::default()
         }
     }
+
+    /// The model lines the config files hold for `agent`, lowest layer first.
+    pub(crate) fn list_layers(&self, agent: &str) -> &[ListLayer] {
+        self.agent_lists.get(agent).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// One config file's model lines for an agent: `model`, `models` and `model-policies` of its
+/// `[agents.<name>]` table, and the file. `ModelList::build` applies an agent's layers lowest
+/// first, so each file's lines edit the list the files below it left.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ListLayer {
+    pub file: Option<PathBuf>,
+    pub model: Option<String>,
+    pub models: Option<Vec<mars_schema::model_policy::ModelsItem>>,
+    pub model_policies: Vec<mars_schema::model_policy::ModelPolicyRule>,
+}
+
+impl ListLayer {
+    pub fn of(file: Option<PathBuf>, overlay: &AgentOverlay) -> Option<Self> {
+        let layer = Self {
+            file,
+            model: overlay.model.clone(),
+            models: overlay.models.clone(),
+            model_policies: overlay.model_policies.clone().unwrap_or_default(),
+        };
+        (layer.model.is_some() || layer.models.is_some() || !layer.model_policies.is_empty())
+            .then_some(layer)
+    }
+}
+
+/// Each agent's [`ListLayer`]s, lowest first.
+pub type AgentLists = IndexMap<String, Vec<ListLayer>>;
+
+/// The model lines of the user config, `mars.toml` and `mars.local.toml`, per agent.
+fn agent_lists(
+    config: &Config,
+    local: &LocalConfig,
+    user: &UserConfig,
+    root: Option<&Path>,
+) -> AgentLists {
+    let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
+    let mut lists = AgentLists::new();
+    for (file, agents) in [
+        (user_path, &user.local.agents),
+        (root.map(|root| root.join(CONFIG_FILE)), &config.agents),
+        (root.map(|root| root.join(LOCAL_CONFIG_FILE)), &local.agents),
+    ] {
+        for (name, overlay) in agents {
+            if let Some(layer) = ListLayer::of(file.clone(), overlay) {
+                lists.entry(name.clone()).or_default().push(layer);
+            }
+        }
+    }
+    lists
 }
 
 /// The file that supplied a list setting, and the user config file whose list it replaced: a
@@ -583,37 +640,7 @@ fn effective_project_config(
         targets::TargetOrigin::Local => Some(layout.local_config()),
         targets::TargetOrigin::Unset => None,
     });
-    // Lowest layer first, so a higher layer's file wins a token both name.
     let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
-    let layers: [(Option<PathBuf>, &IndexMap<String, AgentOverlay>); 3] = [
-        (user_path.clone(), &user.local.agents),
-        (layout.map(Layout::manifest), &config.agents),
-        (layout.map(Layout::local_config), &local.agents),
-    ];
-    let mut agent_model_files: IndexMap<String, IndexMap<String, PathBuf>> = IndexMap::new();
-    for (path, agents) in &layers {
-        let Some(path) = path else { continue };
-        for (name, overlay) in *agents {
-            let tokens = overlay.model.iter().map(|model| model.trim()).chain(
-                overlay
-                    .models
-                    .iter()
-                    .flatten()
-                    .filter_map(|item| match item {
-                        mars_schema::model_policy::ModelsItem::Entry(entry) => {
-                            Some(entry.model.as_str())
-                        }
-                        mars_schema::model_policy::ModelsItem::Rest => None,
-                    }),
-            );
-            for token in tokens {
-                agent_model_files
-                    .entry(name.clone())
-                    .or_default()
-                    .insert(token.to_string(), path.clone());
-            }
-        }
-    }
     let default_model_file = [
         (user_path, user.local.settings.default_model.is_some()),
         (
@@ -635,7 +662,7 @@ fn effective_project_config(
         list_sources,
         models,
         agents,
-        agent_model_files,
+        agent_lists: agent_lists(config, local, user, layout.map(Layout::root)),
         default_model_file,
         diagnostics: project_config_diagnostics(config, local, user),
     }
@@ -851,6 +878,7 @@ pub fn merge_with_root(
             list_sources: list_sources(&config, &local, user, Some(root)),
             models: layers.models,
             agents: layers.agents,
+            agent_lists: agent_lists(&config, &local, user, Some(root)),
             skills: layers.skills,
         },
         diagnostics,
@@ -1467,7 +1495,7 @@ override = { effort = "high" }
                 ..AgentOverlay::default()
             },
         );
-        let mut local = LocalConfig {
+        let local = LocalConfig {
             agents: local_agents,
             ..LocalConfig::default()
         };
@@ -1479,7 +1507,11 @@ override = { effort = "high" }
             Some("project description"),
             "a field the higher layer leaves unset stays what the lower layer set"
         );
-        assert_eq!(replaced.model.as_deref(), Some("gptmini"));
+        assert_eq!(
+            (&replaced.model, &replaced.models, &replaced.model_policies),
+            (&None, &None, &None),
+            "the model lines stay with their file"
+        );
         assert_eq!(replaced.harness.as_deref(), Some("codex"));
         assert!(replaced.effort.is_some());
         assert_eq!(replaced.network, Some(NetworkPolicy::Deny));
@@ -1495,38 +1527,6 @@ override = { effort = "high" }
         assert_eq!(
             rule_keys(&replaced.tools),
             ["Write=deny", "Bash(git *)=allow", "Agent=deny"]
-        );
-        assert_eq!(replaced.model_policies.as_ref().map(Vec::len), Some(1));
-        assert_eq!(
-            merged
-                .get("reviewer")
-                .and_then(|overlay| overlay.model.as_deref()),
-            Some("gpt-5.4-mini")
-        );
-
-        let rule = |value: &str, effort: Option<&str>| ModelPolicyRule {
-            match_type: ModelPolicyMatchType::Alias,
-            match_value: value.to_string(),
-            no_fallback: false,
-            overrides: mars_schema::model_policy::ModelPolicyOverride {
-                effort: effort.map(str::to_string),
-                ..Default::default()
-            },
-            when: None,
-        };
-        local.agents.get_mut("tech-lead").unwrap().model_policies = Some(vec![
-            rule("other", None),
-            rule("project-policy", Some("high")),
-        ]);
-        let merged = overlay_agent_overlays(&base_agents, &local.agents);
-        let rules = merged["tech-lead"].model_policies.as_ref().unwrap();
-        assert_eq!(
-            rules
-                .iter()
-                .map(|rule| (rule.match_value.as_str(), rule.overrides.effort.as_deref()))
-                .collect::<Vec<_>>(),
-            [("other", None), ("project-policy", Some("high"))],
-            "rules merge by what they match; the higher layer's come first"
         );
     }
 

@@ -275,7 +275,7 @@ fn prompt_target_for_agent(
     );
     let list = ModelList::build(
         &agent.profile,
-        effective_config.agents.get(&agent.name),
+        effective_config.list_layers(&agent.name),
         effective_config.settings.default_model.as_deref(),
     );
     let guide = list

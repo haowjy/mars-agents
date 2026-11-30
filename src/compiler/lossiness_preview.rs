@@ -79,6 +79,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
             settings.clone(),
             lens.effective.list_sources.clone(),
             indexmap::IndexMap::new(),
+            indexmap::IndexMap::new(),
         ),
     );
 

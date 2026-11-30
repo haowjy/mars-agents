@@ -220,6 +220,9 @@ pub struct RoutingInput<'a> {
     pub provider_constraint: Option<&'a str>,
     pub settings_provider_order: Option<&'a [String]>,
     pub settings_harness_order: Option<&'a [String]>,
+    /// Choose among the harnesses `settings_harness_order` lists only, as pass 1 of the walk
+    /// does. A list naming no known harness limits nothing.
+    pub limit_to_order: bool,
     pub config_default_harness: Option<&'a str>,
     pub installed_harnesses: &'a HashSet<String>,
     pub harness_scope: HarnessScope,
@@ -361,8 +364,9 @@ where
         diagnostics.push("settings.default_harness is excluded by known linked harness constraints; ignoring fallback".to_string());
     }
 
-    // Ordering is preference, never permission. Every route is assessed once.
+    // Every route is assessed once. The order is a preference unless `limit_to_order`.
     let mut candidates = Vec::new();
+    let mut listed = None;
     if let Some((harness, source)) = input.preferred_harness {
         candidates.push((harness.to_string(), None, source));
     }
@@ -371,6 +375,8 @@ where
         diagnostics.extend(parsed.warnings);
         if parsed.valid_candidates.is_empty() {
             diagnostics.push("settings.harness_order has no candidates; trying default and remaining permitted harnesses".to_string());
+        } else if input.limit_to_order {
+            listed = Some(parsed.valid_candidates.clone());
         }
         candidates.extend(
             parsed
@@ -395,6 +401,19 @@ where
             .filter(|id| registry::launched_by_meridian(**id))
             .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
     );
+    if let Some(listed) = &listed {
+        if let Some(default) = candidates
+            .iter()
+            .find(|(_, _, source)| *source == RouteSource::ConfigDefault)
+            && !listed.contains(&default.0)
+        {
+            diagnostics.push(format!(
+                "settings.default_harness `{}` is outside settings.harness_order; skipping it",
+                default.0
+            ));
+        }
+        candidates.retain(|(harness, _, _)| listed.contains(harness));
+    }
     let mut seen = HashSet::new();
     candidates.retain(|(harness, _, _)| {
         let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
@@ -484,6 +503,13 @@ where
         }
     }
     trace
+}
+
+/// The harnesses a set `harness_order` limits automatic routing to, normalized; `None` when the
+/// key is unset or names no harness Mars knows (nothing is limited then).
+pub fn limited_harnesses(order: Option<&[String]>) -> Option<Vec<String>> {
+    let listed = models::harness::parse_settings_harness_order(order?).valid_candidates;
+    (!listed.is_empty()).then_some(listed)
 }
 
 /// Normalize and validate config default_harness. Returns normalized name or None with warning.
@@ -992,6 +1018,7 @@ mod tests {
             provider_constraint: None,
             settings_provider_order: None,
             settings_harness_order,
+            limit_to_order: false,
             config_default_harness,
             installed_harnesses,
             excluded_harnesses: &[],

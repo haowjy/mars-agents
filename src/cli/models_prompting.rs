@@ -247,8 +247,8 @@ fn prompt_target_for_agent(
         .unwrap_or_default();
     let policy = resolve_policy(
         &effective_config,
+        &ctx.layout,
         PolicyInput {
-            layout: &ctx.layout,
             runtime_aliases: aliases,
             agent: Some(&agent.name),
             profile: &agent.profile,

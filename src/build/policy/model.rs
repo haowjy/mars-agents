@@ -13,6 +13,8 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) provider_for_order: Option<String>,
     pub(super) provider_constraint: Option<String>,
     pub(super) warnings: Vec<String>,
+    /// An alias the cached catalog resolves to no model: the token stands in as the model ID.
+    pub(super) unresolved_alias: bool,
 }
 
 /// Where a step of the walk's model came from: the command line, the default's layer (the
@@ -62,6 +64,27 @@ pub(crate) fn model_id_of_token(
     }
 }
 
+/// The pattern alias the step names that matches no row of `cache`, which has rows.
+/// `resolve_model_token` would use the token as a model id; pass 1 passes the entry over
+/// instead, so pass 2 can try every provider's rows before that fallback.
+pub(crate) fn pattern_miss<'a>(
+    candidate: Candidate<'_>,
+    literal_model: bool,
+    aliases: &'a IndexMap<String, ModelAlias>,
+    cache: &ModelsCache,
+) -> Option<&'a ModelAlias> {
+    let literal = match candidate {
+        Candidate::Unset => return None,
+        Candidate::Asked(_) => literal_model,
+        Candidate::Entry(entry) => entry.matcher == Matcher::Model,
+    };
+    let token = candidate.token().filter(|_| !literal)?;
+    let alias = aliases.get(token)?;
+    let pattern =
+        alias.pinned_model_id().is_none() && !matches!(alias.spec, models::ModelSpec::Inherit);
+    (pattern && !cache.models.is_empty() && alias.resolve(&cache.models).is_none()).then_some(alias)
+}
+
 pub(super) fn resolve_model_token<'a>(
     model_token: String,
     model_source: PolicySource,
@@ -79,7 +102,9 @@ pub(super) fn resolve_model_token<'a>(
             message: models::alias_has_no_model(&model_token),
         }));
     }
-    let model = model_id_of_token(&model_token, aliases, cache).unwrap_or_else(|| {
+    let resolved = model_id_of_token(&model_token, aliases, cache);
+    let unresolved_alias = resolved.is_none();
+    let model = resolved.unwrap_or_else(|| {
         warnings.push(format!(
             "model alias `{model_token}` did not resolve from cached catalog; using token as model id"
         ));
@@ -105,6 +130,7 @@ pub(super) fn resolve_model_token<'a>(
         provider_for_order,
         provider_constraint,
         warnings,
+        unresolved_alias,
     })
 }
 
@@ -126,5 +152,6 @@ pub(super) fn resolve_literal_model(
         provider_for_order,
         provider_constraint,
         warnings: Vec::new(),
+        unresolved_alias: false,
     }
 }

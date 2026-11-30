@@ -126,6 +126,7 @@ fn duplicate_source_identity_detects_same_url_and_subpath() {
         },
     );
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
@@ -222,6 +223,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
         },
     );
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
@@ -379,6 +381,7 @@ fn resolver_reads_manifest_from_package_root_not_checkout_root() {
         },
     );
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
@@ -447,6 +450,7 @@ fn ssh_and_https_direct_deps_same_repo_detected_as_duplicate() {
         },
     );
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies: deps,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),

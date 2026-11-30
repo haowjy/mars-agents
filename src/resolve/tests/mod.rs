@@ -217,6 +217,7 @@ fn make_config(sources: Vec<(&str, SourceSpec)>) -> EffectiveConfig {
         );
     }
     EffectiveConfig {
+        list_sources: Default::default(),
         dependencies: map,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),

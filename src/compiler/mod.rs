@@ -190,15 +190,32 @@ fn compile_inner(
     };
     let model_aliases =
         native_agents::merged_model_aliases_for_native_agents(&applied.planned.targeted.resolved);
-    let routing_settings =
-        crate::config::routing_settings::ResolvedRoutingSettings::from_settings(effective_settings);
+    let effective = &applied.planned.targeted.resolved.loaded.effective;
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &models_cache,
-        routing_settings,
-    )
-    .with_settings(effective_settings.clone());
+        crate::config::EffectiveProjectConfig::for_native(
+            effective.settings.clone(),
+            effective.list_sources.clone(),
+            effective.agents.clone(),
+        ),
+    );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    warn_aliases_outside_catalog_providers(
+        effective_settings,
+        &applied
+            .planned
+            .targeted
+            .resolved
+            .loaded
+            .effective
+            .list_sources,
+        &mars_agent_scan,
+        &native_model_router,
+        &model_aliases,
+        &models_cache,
+        diag,
+    );
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
     if mars_agent_scan.has_agents()
@@ -436,6 +453,48 @@ fn agent_outcomes_for_target(
             omit_agent_outcomes(outcomes)
         }
         AgentSurfaceMode::EmitAll => outcomes.to_vec(),
+    }
+}
+
+/// Warns once per alias that an agent's list names and a set `catalog_providers` leaves out.
+fn warn_aliases_outside_catalog_providers(
+    settings: &crate::config::Settings,
+    list_sources: &crate::config::ListSources,
+    scan: &native_agents::MarsAgentScan,
+    router: &native_agents::NativeModelRoutingRuntime<'_>,
+    aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+    cache: &crate::models::ModelsCache,
+    diag: &mut DiagnosticCollector,
+) {
+    let limits = crate::build::policy::Limits::new(settings, list_sources);
+    let lists: Vec<_> = scan
+        .agents()
+        .iter()
+        .map(|agent| {
+            let list = router.model_list(native_agents::AgentRef {
+                name: &agent.agent_name,
+                profile: &agent.profile,
+                overlay: agent.overlay.as_ref(),
+            });
+            (agent.agent_name.as_str(), list)
+        })
+        .collect();
+    for (alias, outside, agent) in limits.aliases_outside(
+        lists.iter().map(|(name, list)| (*name, list)),
+        aliases,
+        cache,
+    ) {
+        diag.warn(
+            "alias-outside-catalog-providers",
+            format!(
+                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you; it runs when asked for, or when nothing else can",
+                outside.outside.as_deref().unwrap_or_default(),
+                match &outside.file {
+                    Some(file) => format!("catalog_providers ({file})"),
+                    None => "catalog_providers".to_string(),
+                }
+            ),
+        );
     }
 }
 

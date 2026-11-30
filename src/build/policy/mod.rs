@@ -15,6 +15,7 @@ use mars_schema::permission_set::PermissionSet;
 
 mod execution;
 mod harness;
+mod limits;
 mod list;
 mod model;
 pub(crate) use model::model_id_of_token;
@@ -22,12 +23,12 @@ mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
 pub(crate) use harness::preferred_harness;
+pub(crate) use limits::Limits;
 use list::MatchedPolicies;
 pub(crate) use list::{Matcher, ModelList, Role};
-use walk::Evaluation;
+use walk::{Evaluation, Pass};
 
 pub struct PolicyInput<'a> {
-    pub layout: &'a crate::layout::Layout,
     pub runtime_aliases: &'a IndexMap<String, ModelAlias>,
     pub agent: Option<&'a str>,
     pub profile: &'a AgentProfile,
@@ -42,6 +43,33 @@ pub struct PolicyInput<'a> {
     pub network_override: Option<&'a NetworkPolicy>,
     pub network_allow: &'a [NetworkHost],
     pub network_deny: &'a [NetworkHost],
+}
+
+impl<'a> PolicyInput<'a> {
+    /// A launch of `agent` with no `-m`, `--harness` or other setting from the caller.
+    pub(crate) fn for_agent(
+        agent: &'a str,
+        profile: &'a AgentProfile,
+        runtime_aliases: &'a IndexMap<String, ModelAlias>,
+        excluded_harnesses: &'a [mars_schema::HarnessId],
+    ) -> Self {
+        Self {
+            runtime_aliases,
+            agent: Some(agent),
+            profile,
+            model_override: None,
+            literal_model: false,
+            harness_override: None,
+            excluded_harnesses,
+            effort_override: None,
+            config_effort: None,
+            approval_override: None,
+            sandbox_override: None,
+            network_override: None,
+            network_allow: &[],
+            network_deny: &[],
+        }
+    }
 }
 
 pub struct ResolvedPolicy {
@@ -183,11 +211,41 @@ impl MatchedModelPolicy {
     }
 }
 
+/// Records that pass 1 skipped `candidate` and says so to the walk.
+fn pass_over<T>(
+    report: &mut routing::report::RouteDecisionReport,
+    position: usize,
+    candidate: walk::Candidate<'_>,
+    model: &str,
+    outside: routing::report::PassedOverReport,
+) -> Evaluation<T> {
+    report.push_passed_over(
+        position,
+        candidate.token().unwrap_or_default(),
+        model,
+        model::candidate_source(candidate).label(),
+        outside.clone(),
+    );
+    Evaluation::deferred(walk::Reason::passed_over(outside))
+}
+
 fn selected_alias_token<'a, 'm>(resolved_model: &'a model::ResolvedModel<'m>) -> Option<&'a str> {
     resolved_model
         .alias
         .is_some()
         .then_some(resolved_model.model_token.as_str())
+}
+
+/// Every provider's rows, decoded on first use.
+fn every_provider<'c>(
+    cell: &'c std::cell::OnceCell<(models::ModelsCache, Vec<String>)>,
+    cache: &models::ModelsCache,
+) -> &'c (models::ModelsCache, Vec<String>) {
+    cell.get_or_init(|| {
+        let every = cache.with_every_provider();
+        let slugs = models::catalog_model_slugs(&every);
+        (every, slugs)
+    })
 }
 
 /// What went wrong with one entry, without the error's category prefix.
@@ -206,6 +264,9 @@ pub struct RouteEnv {
     catalog_slugs: Vec<String>,
     session: CapabilitySession,
     native_auth: crate::harness::host::NativeAuthCache,
+    /// Routing for a native copy at sync: an alias that names no model of the catalog is no model
+    /// (a copy names a model ID, never a guess).
+    sync: bool,
     /// What loading the catalog has to say, repeated in every route's warnings.
     warnings: Vec<String>,
 }
@@ -254,8 +315,43 @@ impl RouteEnv {
                 probe_refresh: refresh.probe_refresh,
             }),
             native_auth: crate::harness::host::NativeAuthCache::default(),
+            sync: false,
             warnings,
         }
+    }
+
+    /// What sync routes against: it cannot see which harnesses the machine has, so every one
+    /// counts as installed and no authentication is probed (a native harness is `Assumed`).
+    pub(crate) fn for_sync(
+        settings: &crate::config::Settings,
+        cache: models::ModelsCache,
+        mut session: CapabilitySession,
+    ) -> Self {
+        let mut installed = session.installed_harnesses();
+        installed.extend(
+            mars_schema::harness::ALL
+                .iter()
+                .map(|harness| harness.as_str().to_string()),
+        );
+        session.extend_installed_harnesses(installed);
+        Self {
+            harness_scope: crate::config::targets::effective_links(settings).harness_scope(),
+            catalog_slugs: models::catalog_model_slugs(&cache),
+            cache,
+            session,
+            native_auth: crate::harness::host::NativeAuthCache::assumed(),
+            sync: true,
+            warnings: Vec::new(),
+        }
+    }
+
+    pub(crate) fn installed_harnesses(&self) -> std::collections::HashSet<String> {
+        self.session.installed_harnesses()
+    }
+
+    /// The capability session and the catalog's model slugs, for a route of one model.
+    pub(crate) fn session_and_slugs(&mut self) -> (&mut CapabilitySession, &[String]) {
+        (&mut self.session, &self.catalog_slugs)
     }
 
     /// Skips every harness auth command: each native harness is `Assumed`, so the walk ranks
@@ -277,6 +373,9 @@ struct Attempt<'a> {
     model: model::ResolvedModel<'a>,
     matched: MatchedPolicies,
     resolution: harness::HarnessResolution,
+    /// A pattern alias that matched no row of the catalog the lists leave in, resolved over
+    /// every provider's rows.
+    widened: bool,
     /// Why the route is not what the entry looks like: a preferred harness out of reach or
     /// named by the agent but unable to run it, or a route that is not confirmed.
     note: Option<walk::Reason>,
@@ -291,6 +390,7 @@ struct Launch<'a> {
     scope: &'a crate::config::targets::HarnessScope,
     cache: &'a models::ModelsCache,
     catalog_slugs: &'a [String],
+    limits: Limits,
 }
 
 /// The evaluator the walk calls for each candidate.
@@ -298,9 +398,12 @@ struct Routes<'a, 'e> {
     launch: &'a Launch<'a>,
     session: &'e mut CapabilitySession,
     native_auth: &'e crate::harness::host::NativeAuthCache,
+    sync: bool,
     installed: std::collections::HashSet<String>,
     report: routing::report::RouteDecisionReport,
     warnings: Vec<String>,
+    /// Every provider's rows, decoded when pass 2 first needs them.
+    every_provider: std::cell::OnceCell<(models::ModelsCache, Vec<String>)>,
 }
 
 impl<'a> Routes<'a, '_> {
@@ -343,35 +446,119 @@ impl<'a> Routes<'a, '_> {
         })
     }
 
+    /// Every entry the walk evaluates has a row in the report at its position, whichever branch
+    /// of `evaluate_entry` returned: a missing row would shift every later one.
     fn evaluate<'m>(
         &mut self,
         position: usize,
         named: walk::Candidate<'_>,
+        pass: Pass,
+    ) -> Result<Evaluation<Attempt<'m>>, MarsError>
+    where
+        'a: 'm,
+    {
+        let evaluation = self.evaluate_entry(position, named, pass);
+        if self.report.model_attempts.len() <= position {
+            self.report.push_unassessed(
+                position,
+                named.token().unwrap_or_default(),
+                "",
+                model::candidate_source(named).label(),
+            );
+        }
+        evaluation
+    }
+
+    fn evaluate_entry<'m>(
+        &mut self,
+        position: usize,
+        named: walk::Candidate<'_>,
+        pass: Pass,
     ) -> Result<Evaluation<Attempt<'m>>, MarsError>
     where
         'a: 'm,
     {
         let launch = self.launch;
         let input = launch.input;
+        // Pass 2 resolves a pattern alias that matched nothing over every provider's rows.
+        let widened = pass == Pass::Any
+            && model::pattern_miss(
+                named,
+                input.literal_model,
+                input.runtime_aliases,
+                launch.cache,
+            )
+            .is_some();
+        let (cache, catalog_slugs) = if widened {
+            let every = every_provider(&self.every_provider, launch.cache);
+            (&every.0, every.1.as_slice())
+        } else {
+            (launch.cache, launch.catalog_slugs)
+        };
+        // With no list set nothing is passed over, and a launch runs as it always has.
+        let limits = (pass == Pass::Listed && launch.limits.is_set()).then_some(&launch.limits);
+        if let Some(limits) = limits
+            && limits.limits_catalog()
+            && let Some(alias) =
+                model::pattern_miss(named, input.literal_model, input.runtime_aliases, cache)
+        {
+            let found = models::resolve_provider_for_alias(alias, cache);
+            let outside = limits.pattern_unmatched(found);
+            return Ok(pass_over(&mut self.report, position, named, "", outside));
+        }
         // A model the caller asked for fails the launch; an entry of the list that cannot be
         // resolved is skipped.
         let candidate = match model::resolve_candidate(
             named,
             input.literal_model,
             input.runtime_aliases,
-            launch.cache,
+            cache,
         ) {
             Ok(candidate) => candidate,
             Err(err) if matches!(named, walk::Candidate::Entry(_)) => {
                 let token = named.token().unwrap_or_default();
-                self.report
-                    .push_unassessed(token, "", model::candidate_source(named).label());
+                self.report.push_unassessed(
+                    position,
+                    token,
+                    "",
+                    model::candidate_source(named).label(),
+                );
                 return Ok(Evaluation::Unroutable {
                     reason: walk::Reason::new("no_model", reason_of(&err)),
                 });
             }
             Err(err) => return Err(err),
         };
+        if let Some(outside) = limits.and_then(|limits| {
+            limits.provider_outside(
+                candidate
+                    .provider_constraint
+                    .as_deref()
+                    .or(candidate.provider_for_order.as_deref()),
+            )
+        }) {
+            return Ok(pass_over(
+                &mut self.report,
+                position,
+                named,
+                &candidate.model,
+                outside,
+            ));
+        }
+        if self.sync && candidate.unresolved_alias {
+            self.report.push_unassessed(
+                position,
+                &candidate.model_token,
+                "",
+                candidate.model_source.label(),
+            );
+            return Ok(Evaluation::Unroutable {
+                reason: walk::Reason::new(
+                    "no_model",
+                    format!("`{}` names no model of the catalog", candidate.model_token),
+                ),
+            });
+        }
         if position == 0 {
             self.warnings.extend(candidate.warnings.iter().cloned());
         }
@@ -393,6 +580,7 @@ impl<'a> Routes<'a, '_> {
             candidate.alias,
             launch.overlay,
             harness::HarnessEvidence {
+                limits,
                 routing: routing::RoutingEvidence {
                     model_id: &candidate.model,
                     provider_for_order: candidate.provider_for_order.as_deref(),
@@ -400,10 +588,11 @@ impl<'a> Routes<'a, '_> {
                     settings_provider_order: launch.config.settings.provider_order.as_deref(),
                     config_default_harness: launch.config.settings.default_harness.as_deref(),
                     settings_harness_order: Some(harness_order),
+                    limit_to_order: limits.is_some_and(Limits::limits_harnesses),
                     installed_harnesses: &self.installed,
                     harness_scope: launch.scope.clone(),
                     excluded_harnesses: input.excluded_harnesses,
-                    catalog_model_slugs: Some(launch.catalog_slugs),
+                    catalog_model_slugs: Some(catalog_slugs),
                 },
             },
             &mut *self.session,
@@ -412,7 +601,8 @@ impl<'a> Routes<'a, '_> {
         let preference = self.preference(candidate.alias);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
-                self.report.push(
+                self.report.push_trace(
+                    position,
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -461,6 +651,7 @@ impl<'a> Routes<'a, '_> {
                     model: candidate,
                     matched,
                     resolution,
+                    widened,
                     note,
                 };
                 Ok(if verified {
@@ -477,7 +668,8 @@ impl<'a> Routes<'a, '_> {
                             Some("disabled_target" | "excluded_by_caller")
                         )
                     });
-                self.report.push(
+                self.report.push_trace(
+                    position,
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -516,8 +708,22 @@ impl<'a> Routes<'a, '_> {
                 };
                 Ok(Evaluation::Unroutable { reason })
             }
+            // A harness Meridian can't use here is a denial in both passes; it is no pause.
+            Ok(harness::HarnessAttempt::PassedOver(outside)) => {
+                match preference.and_then(|preferred| preferred.denial) {
+                    Some(reason) => Ok(Evaluation::Unroutable { reason }),
+                    None => Ok(pass_over(
+                        &mut self.report,
+                        position,
+                        named,
+                        &candidate.model,
+                        outside,
+                    )),
+                }
+            }
             Err(err) => {
                 self.report.push_unassessed(
+                    position,
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -547,10 +753,11 @@ struct Preference {
 
 pub fn resolve_policy(
     effective_config: &EffectiveProjectConfig,
+    layout: &crate::layout::Layout,
     input: PolicyInput<'_>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<ResolvedPolicy, MarsError> {
-    let mut env = RouteEnv::load(effective_config, input.layout, refresh);
+    let mut env = RouteEnv::load(effective_config, layout, refresh);
     resolve_policy_in(&mut env, effective_config, input)
 }
 
@@ -576,6 +783,7 @@ fn with_routes<R>(
         catalog_slugs,
         session,
         native_auth,
+        sync,
         warnings,
     } = env;
     let launch = Launch {
@@ -586,18 +794,21 @@ fn with_routes<R>(
         scope: harness_scope,
         cache,
         catalog_slugs,
+        limits: Limits::new(&effective_config.settings, &effective_config.list_sources),
     };
     let mut routes = Routes {
         launch: &launch,
         installed: session.installed_harnesses(),
         session,
         native_auth,
+        sync: *sync,
         report: routing::report::RouteDecisionReport::new(
             harness_scope,
             &effective_config.target_source,
             input.excluded_harnesses,
         ),
         warnings: warnings.clone(),
+        every_provider: std::cell::OnceCell::new(),
     };
     body(&list, &launch, &mut routes)
 }
@@ -640,13 +851,29 @@ pub fn resolve_policy_in(
         );
 
         // A model named on the command line runs alone; otherwise the default and then the backups.
-        let walked = walk::walk(list, input.model_override, false, |position, candidate| {
-            routes.evaluate(position, candidate)
-        })?;
+        let walked = walk::walk(
+            list,
+            input.model_override,
+            false,
+            launch.limits.limits_harnesses(),
+            |position, candidate, pass| routes.evaluate(position, candidate, pass),
+        )?;
+        // Only a launch a list changed carries the lists: a list that left everything in, or
+        // a pass 2 that found nothing either, adds nothing.
+        if (walked.pass == Pass::Any && walked.chose())
+            || routes
+                .report
+                .model_attempts
+                .iter()
+                .any(|attempt| attempt.passed_over.is_some())
+        {
+            routes.report.limits = Some(launch.limits_report(walked.pass));
+        }
         let reasons: String = walked
             .unroutable_reasons()
             .map(|(_, reason)| format!("; {}", reason.message))
             .collect();
+        let pass = walked.pass;
         let Some(walk::Selected {
             position: selected_index,
             value: attempt,
@@ -672,22 +899,70 @@ pub fn resolve_policy_in(
                 report: Box::new(routes.report.clone()),
             });
         };
+        if pass == Pass::Any {
+            // Pass 1's rows for entries after the chosen one are moot: pass 2 never evaluated them.
+            routes.report.model_attempts.truncate(selected_index + 1);
+        }
+        // The project's list replaced the user's: say so when the user's would have passed over
+        // what runs.
+        let user = launch.limits.replaced();
+        if routes.report.limits.is_none()
+            && user.is_set()
+            && (user
+                .harness_outside(&attempt.resolution.harness.value)
+                .is_some()
+                || user
+                    .provider_outside(
+                        attempt
+                            .model
+                            .provider_constraint
+                            .as_deref()
+                            .or(attempt.model.provider_for_order.as_deref()),
+                    )
+                    .is_some())
+        {
+            routes.report.limits = Some(launch.limits_report(pass));
+        }
         let mut report = routes.report.clone();
         report.select(selected_index);
         let mut warnings = std::mem::take(&mut routes.warnings);
         let mut provenance = BTreeMap::new();
-        let model_fallback = (selected_index != 0).then(|| {
-            warnings.extend(attempt.model.warnings.iter().cloned());
+        if attempt.widened {
+            provenance.insert("model_every_provider".to_string(), "true".to_string());
+        }
+        // `--harness` runs wherever it is asked; the lists limit only what is chosen for it.
+        if let Some(outside) = input
+            .harness_override
+            .and_then(|harness| launch.limits.harness_outside(harness))
+        {
+            warnings.push(format!("{outside}; running it because it was asked for"));
+        }
+        if selected_index == 0
+            && let Some(passed_over) = &report.model_attempts[0].passed_over
+        {
             warnings.push(format!(
-                "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
-                if linked_exhaustion {
-                    " on linked harnesses"
-                } else {
-                    ""
-                },
-                attempt.model.model_token,
+                "{primary_model} passed over ({passed_over}); running it on `{}` because nothing the lists leave in could run",
                 attempt.resolution.harness.value
             ));
+        }
+        let model_fallback = (selected_index != 0).then(|| {
+            warnings.extend(attempt.model.warnings.iter().cloned());
+            warnings.push(match &report.model_attempts[0].passed_over {
+                Some(passed_over) => format!(
+                    "{primary_model} passed over ({passed_over}); running `{}` on `{}`",
+                    attempt.model.model_token, attempt.resolution.harness.value
+                ),
+                None => format!(
+                    "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
+                    if linked_exhaustion {
+                        " on linked harnesses"
+                    } else {
+                        ""
+                    },
+                    attempt.model.model_token,
+                    attempt.resolution.harness.value
+                ),
+            });
             (
                 primary_model_token.clone(),
                 attempt.model.model_token.clone(),
@@ -705,6 +980,45 @@ pub fn resolve_policy_in(
     })
 }
 
+/// What `meridian spawn` would run for an agent, as sync can tell it.
+pub(crate) struct SpawnRoute {
+    pub harness: mars_schema::HarnessId,
+    /// `None` when the agent sets no model and the harness picks.
+    pub token: Option<String>,
+    /// The model the token names, as the launch resolved it.
+    pub model_id: String,
+    pub provider_for_order: Option<String>,
+    pub provider_constraint: Option<String>,
+}
+
+/// The harness and model of a launch of the agent with no `-m`: the launch's own walk, so a copy
+/// written at sync names what a spawn runs. `None` when nothing routes; an error is a launch that would fail.
+pub(crate) fn spawn_route(
+    env: &mut RouteEnv,
+    effective_config: &EffectiveProjectConfig,
+    input: PolicyInput<'_>,
+) -> Result<Option<SpawnRoute>, MarsError> {
+    with_routes(env, effective_config, &input, |list, launch, routes| {
+        let walked = walk::walk(
+            list,
+            None,
+            false,
+            launch.limits.limits_harnesses(),
+            |position, candidate, pass| routes.evaluate(position, candidate, pass),
+        )?;
+        Ok(walked.into_selected().and_then(|chosen| {
+            let attempt = chosen.value;
+            Some(SpawnRoute {
+                harness: mars_schema::harness::parse(&attempt.resolution.harness.value)?,
+                token: chosen.candidate.token().map(str::to_string),
+                model_id: attempt.model.model,
+                provider_for_order: attempt.model.provider_for_order,
+                provider_constraint: attempt.model.provider_constraint,
+            })
+        }))
+    })
+}
+
 /// How each entry of an agent's list would route, in list order: the harness and effort it runs
 /// with and what to note about the route, or why it cannot run. The same walk and evaluator as a
 /// launch, assessing every entry.
@@ -714,9 +1028,13 @@ pub(crate) fn assess_entries(
     input: PolicyInput<'_>,
 ) -> Result<Vec<Result<EntryRoute, walk::Reason>>, MarsError> {
     with_routes(env, effective_config, &input, |list, launch, routes| {
-        let walked = walk::walk(list, None, true, |position, candidate| {
-            routes.evaluate(position, candidate)
-        })?;
+        let walked = walk::walk(
+            list,
+            None,
+            true,
+            launch.limits.limits_harnesses(),
+            |position, candidate, pass| routes.evaluate(position, candidate, pass),
+        )?;
         let mut rows = Vec::new();
         for (position, assessment) in walked.assessments.into_iter().enumerate() {
             if !matches!(assessment.candidate, walk::Candidate::Entry(_)) {
@@ -728,11 +1046,14 @@ pub(crate) fn assess_entries(
             rows.push(match evaluation {
                 Evaluation::Unroutable { reason } => Err(reason),
                 Evaluation::Routable { value: attempt, .. } => {
-                    let note = attempt.note.clone();
+                    // Pass 2 ran an entry pass 1 set aside: the row keeps why.
+                    let note = assessment.deferred.or_else(|| attempt.note.clone());
+                    let model_id = attempt.widened.then(|| attempt.model.model.clone());
                     let mut report = routes.report.clone();
                     report.select(position);
                     let policy = launch.finish(attempt, report, Vec::new(), BTreeMap::new());
                     Ok(EntryRoute {
+                        model_id,
                         harness: policy.routing.harness,
                         effort: policy.execution_policy.effort,
                         note,
@@ -746,12 +1067,23 @@ pub(crate) fn assess_entries(
 
 /// An entry that can run: where, and what to say about it.
 pub(crate) struct EntryRoute {
+    /// The model ID, when only every provider's catalog resolves the alias.
+    pub model_id: Option<String>,
     pub harness: String,
     pub effort: Option<String>,
     pub note: Option<walk::Reason>,
 }
 
 impl Launch<'_> {
+    fn limits_report(&self, pass: Pass) -> routing::report::LimitsReport {
+        let (harness_order, catalog_providers) = self.limits.report();
+        routing::report::LimitsReport {
+            pass: if pass == Pass::Any { 2 } else { 1 },
+            harness_order,
+            catalog_providers,
+        }
+    }
+
     /// The policy of the chosen attempt: its execution fields and the routing a launch bundle
     /// carries. `warnings` and `provenance` hold what the caller already learned.
     fn finish(

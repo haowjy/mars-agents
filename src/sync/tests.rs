@@ -129,6 +129,7 @@ fn make_graph_config(
     }
 
     let config = EffectiveConfig {
+        list_sources: Default::default(),
         dependencies: config_dependencies,
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),

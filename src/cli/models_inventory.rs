@@ -21,6 +21,7 @@ use super::models_common::{
     models_cache_ttl_hours,
 };
 use super::output;
+use crate::build::policy::Limits;
 
 fn catalog(
     ctx: &MarsContext,
@@ -112,7 +113,21 @@ pub(super) fn run_aliases(
         args.refresh_models,
         args.no_refresh_models,
     )?;
-    let resolved = models::resolve_all_static(&aliases, &cache);
+    let limits = limits_of(config.as_ref());
+    let mut resolved = models::resolve_all_static(&aliases, &cache);
+    resolved.retain(|name, _| {
+        aliases
+            .get(name)
+            .is_none_or(|alias| !limits.leaves_out_alias(alias, &cache))
+    });
+    let left_out = limits.left_out_summary(
+        aliases
+            .values()
+            .filter(|alias| limits.leaves_out_alias(alias, &cache))
+            .count(),
+        "alias",
+        "aliases",
+    );
     if json {
         let rows = resolved
             .values()
@@ -128,12 +143,16 @@ pub(super) fn run_aliases(
                 value
             })
             .collect::<Vec<_>>();
-        super::output::print_json_pretty(&serde_json::json!({
+        let mut out = serde_json::json!({
             "aliases": rows,
             "cache_available": cache.fetched_at.is_some(),
             "cache_warning": warning(&outcome),
             "cache_refresh": outcome,
-        }));
+        });
+        if let Some(left_out) = &left_out {
+            out["left_out"] = serde_json::json!(left_out);
+        }
+        super::output::print_json_pretty(&out);
     } else {
         print_cache_warning(&outcome);
         println!(
@@ -149,6 +168,9 @@ pub(super) fn run_aliases(
                 alias.model_id,
                 alias_text(alias)
             );
+        }
+        if let Some(left_out) = &left_out {
+            println!("{left_out}");
         }
     }
     Ok(0)
@@ -263,11 +285,20 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let catalog_slugs = models::catalog_model_slugs(&cache);
     let mut rows = Vec::new();
     let mut effort_texts = Vec::new();
+    let limits = limits_of(config.as_ref());
+    let mut left_out = 0;
     for row in &view.rows {
         if !args.all && !matches!(row.decision, Decision::Shown { .. }) {
             continue;
         }
         if harness.is_some_and(|id| id != row.key.harness) {
+            continue;
+        }
+        if limits
+            .provider_outside(row.key.provider.as_deref())
+            .is_some()
+        {
+            left_out += 1;
             continue;
         }
         if args.r#match.as_ref().is_some_and(|pattern| {
@@ -336,14 +367,19 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         });
         rows.push(entry);
     }
+    let left_out = limits.left_out_summary(left_out, "model", "models");
     if json {
-        super::output::print_json_pretty(&serde_json::json!({
+        let mut out = serde_json::json!({
             "models": rows,
             "diagnostics": diagnostics,
             "routing_diagnostics": routing_diagnostics,
             "cache_warning": warning(&outcome),
             "cache_refresh": outcome,
-        }));
+        });
+        if let Some(left_out) = &left_out {
+            out["left_out"] = serde_json::json!(left_out);
+        }
+        super::output::print_json_pretty(&out);
     } else {
         print_cache_warning(&outcome);
         print_warnings(&diagnostics);
@@ -378,8 +414,19 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                     .unwrap_or_default()
             );
         }
+        if let Some(left_out) = &left_out {
+            println!("{left_out}");
+        }
     }
     Ok(0)
+}
+
+/// The lists the project sets, which `models aliases` and `models list` honor when they show
+/// what is chosen for you.
+fn limits_of(config: Option<&crate::config::LoadedProjectConfig>) -> Limits {
+    config.map_or_else(Limits::default, |loaded| {
+        Limits::new(&loaded.effective.settings, &loaded.effective.list_sources)
+    })
 }
 
 /// The levels a row can send.

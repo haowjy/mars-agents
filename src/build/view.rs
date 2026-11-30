@@ -211,6 +211,9 @@ impl<'a> AgentViews<'a> {
     }
 
     fn model_id(&self, token: &str) -> Option<String> {
+        if token.is_empty() {
+            return None;
+        }
         model_id_of_token(token, &self.aliases, self.env.cache())
     }
 

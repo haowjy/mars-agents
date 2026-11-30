@@ -248,7 +248,7 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `f
 
 Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
 
-- `list --json` reads cached data only: no harness probe (every harness's authentication counts as unchecked, as in native emission), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
+- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
 - `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
 
 ```json

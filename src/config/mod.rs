@@ -499,26 +499,18 @@ fn effective_project_config(
     for (path, agents) in &layers {
         let Some(path) = path else { continue };
         for (name, overlay) in *agents {
-            let rules = overlay.model_policies.iter().flatten().filter(|rule| {
-                rule.match_type != mars_schema::model_policy::ModelPolicyMatchType::ModelGlob
-            });
-            let tokens = overlay
-                .model
-                .iter()
-                .map(|model| model.trim())
-                .chain(
-                    overlay
-                        .models
-                        .iter()
-                        .flatten()
-                        .filter_map(|item| match item {
-                            mars_schema::model_policy::ModelsItem::Entry(entry) => {
-                                Some(entry.model.as_str())
-                            }
-                            mars_schema::model_policy::ModelsItem::Rest => None,
-                        }),
-                )
-                .chain(rules.map(|rule| rule.match_value.as_str()));
+            let tokens = overlay.model.iter().map(|model| model.trim()).chain(
+                overlay
+                    .models
+                    .iter()
+                    .flatten()
+                    .filter_map(|item| match item {
+                        mars_schema::model_policy::ModelsItem::Entry(entry) => {
+                            Some(entry.model.as_str())
+                        }
+                        mars_schema::model_policy::ModelsItem::Rest => None,
+                    }),
+            );
             for token in tokens {
                 agent_model_files
                     .entry(name.clone())

@@ -270,3 +270,65 @@ fn agents_show_reports_the_launch_per_row_and_per_file() {
     assert_eq!(nodef["selected"]["harness"], "claude");
     assert!(nodef["selected"]["decided_by"].is_null());
 }
+
+/// `agents list` ranks as a launch does without starting an auth command: an entry whose route
+/// is unverified (OpenCode's ungated listing) loses to an eligible backup in both, for every agent.
+#[test]
+fn agents_list_default_equals_the_launch_for_every_agent() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(&temp, &["claude", "opencode"]);
+    let agents = [
+        (
+            "prober",
+            "---
+name: prober
+models:
+  - gpt55
+  - sonnet
+---
+Probe.",
+        ),
+        (
+            "plain",
+            "---
+name: plain
+models:
+  - sonnet
+---
+Plain.",
+        ),
+        (
+            "nodef",
+            "---
+name: nodef
+---
+No model.",
+        ),
+    ];
+    let config = "[settings]\ntargets = [\".claude\", \".opencode\"]\nharness_order = [\"opencode\", \"claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n";
+    let (server, project_root) = super::common::setup_bundle_project_with_agents(
+        &temp,
+        "bundle-source",
+        &agents,
+        &[],
+        config,
+    );
+    let run = |args: &[&str]| -> Value {
+        let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+        cmd.args(args).env("PATH", replace_path_with(&bin_dir));
+        serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap()
+    };
+    let listed = run(&["agents", "list", "--json"]);
+    let listed = listed["agents"].as_array().unwrap();
+    assert_eq!(listed.len(), agents.len());
+    for agent in listed {
+        let name = agent["name"].as_str().unwrap();
+        let bundle = run(&["build", "launch-bundle", "--agent", name]);
+        let default = &agent["default"];
+        assert_eq!(default["harness"], bundle["routing"]["harness"], "{name}");
+        let launched = bundle["routing"]["model"]
+            .as_str()
+            .filter(|id| !id.is_empty());
+        assert_eq!(default["model_id"].as_str(), launched, "{name}");
+    }
+}

@@ -18,13 +18,14 @@ stateDiagram-v2
  [*] --> Unauthenticated: native binary missing, or the status command exited non-zero
  [*] --> Authenticated: claude auth status / codex login status succeeded
  [*] --> Unknown: spawn failure, wait error, or timeout after killing the child
+ [*] --> Assumed: a view that starts no command (`agents list`, sync) takes a native harness as logged in
  [*] --> ImpliedByListing: gated listing succeeded on its latest attempt
  [*] --> ListingFailed: gated listing failed, last good listing retained
  Authenticated --> [*]
  Unknown --> [*]: cached for the command, not retried
 ```
 
-- **`is_runtime_evidence` treats `Authenticated` and `ImpliedByListing` as equal strength**:
+- **`is_runtime_evidence` treats `Authenticated`, `Assumed` and `ImpliedByListing` as equal strength**:
   credentials configured, not proven valid or funded. Marking `ListingFailed` as evidence, or
   making `Unknown` mean "not logged in", breaks that first.
 - **`NativeAuthCache` memoizes per command and caches `Unknown` too**, so a backup route or another

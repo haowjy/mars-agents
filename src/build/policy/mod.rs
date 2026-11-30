@@ -258,9 +258,10 @@ impl RouteEnv {
         }
     }
 
-    /// Skips every harness auth command: each harness's auth is `Unchecked`.
+    /// Skips every harness auth command: each native harness is `Assumed`, so the walk ranks
+    /// as a launch does when the harness is logged in.
     pub(crate) fn without_auth_probe(mut self) -> Self {
-        self.native_auth = crate::harness::host::NativeAuthCache::unchecked();
+        self.native_auth = crate::harness::host::NativeAuthCache::assumed();
         self
     }
 

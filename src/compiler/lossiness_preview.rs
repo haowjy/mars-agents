@@ -57,7 +57,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     let mut diag = DiagnosticCollector::with_lossiness_mode(mode).rerun_verbose_with(rerun_verbose);
     let mut codex_emitted = false;
     let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        settings.meridian_agent_copy(),
+        settings,
         &crate::config::targets::managed_targets(settings),
         &mut diag,
     );
@@ -139,6 +139,7 @@ fn collect_agent_content_lossiness(
         effort_moved,
     } in qualifying_agent_emissions(
         AgentRef {
+            name: agent_name,
             profile: &profile,
             overlay: None,
         },

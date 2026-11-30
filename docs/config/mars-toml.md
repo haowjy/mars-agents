@@ -374,7 +374,6 @@ catalog_providers = ["anthropic", "openai", "google", "meta", "deepseek", "xai",
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = false
 
 ```
 
@@ -587,11 +586,11 @@ model = "opus"
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `harnesses` | string[] | `[]` | Harnesses to receive selective native agent copies; each harness target must also be an effective managed target |
-| `include_fanout` | bool | `false` | Also qualify agents through their `model-policies` rules |
+| `include_fanout` | bool | unset | Deprecated, read as nothing; a sync warns. Delete it: it goes in the next minor release |
 
-Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. `include_fanout` no longer widens which models count: the one list decides. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
+Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. A `mode: primary` agent and an agent in `[settings.meridian.fanout]` never qualify, and a copy that no longer qualifies is removed by the next sync. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
 
-`[settings.meridian.fanout]` names agents that get the `include_fanout` treatment one by one, and that `mars agents` reports with `fanout: true`, so Meridian launches them even where they are native:
+`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy under `agent_copy`, and `mars agents` reports them with `fanout: true`:
 
 ```toml
 [settings.meridian.fanout]

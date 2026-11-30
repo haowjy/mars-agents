@@ -237,8 +237,8 @@ mars skills show NAME
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
 
-- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively.
-- `fanout`: `true` when `[settings.meridian.fanout].agents` names it, so Meridian launches it even where it is native.
+- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent, which is launched as its own session even where `agent_emission = "always"` wrote its file.
+- `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
 
 `show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none), and `models` is that list in order: each `{model, role, when?}` with `role` `default`, `backup` or `on-request`. A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.

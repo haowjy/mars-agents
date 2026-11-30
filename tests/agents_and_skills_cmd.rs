@@ -155,10 +155,11 @@ fn agents_list_json_reports_routing_fields() {
     );
     assert_eq!(worker["fanout"], true, "{stdout}");
 
+    // A primary is launched as its own session: no native route, though its file exists.
     let orchestrator = entry("orchestrator");
     assert_eq!(
         orchestrator["native-harnesses"],
-        serde_json::json!(["claude"]),
+        serde_json::json!([]),
         "{stdout}"
     );
     assert_eq!(orchestrator["fanout"], false, "{stdout}");

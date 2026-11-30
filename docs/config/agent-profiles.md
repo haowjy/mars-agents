@@ -557,7 +557,7 @@ These rules describe automatic fallback, not equivalent explicit overrides:
 
 The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../plugin-authoring.md#fallback-models).
 
-A native copy follows the list. Under `[settings.meridian.agent_copy]`, an agent gets a copy for a harness only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. Standalone emission (`agent_emission = "always"` or `auto` outside Meridian) writes a file for each configured harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
+A native copy follows the list. Under `[settings.meridian.agent_copy]`, a `mode: primary` agent and an agent in `[settings.meridian.fanout]` get none, and any other agent gets a copy for a harness only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. Standalone emission (`agent_emission = "always"` or `auto` outside Meridian) writes a file for each configured harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
 
 Mars parses the `match`/`override` structure when it reads the profile and reports a malformed
 shape as an error; `mars check` also warns when a rule's `alias` is not a defined alias.

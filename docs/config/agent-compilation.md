@@ -30,7 +30,9 @@ can be launched by Meridian against any harness. In standalone/default
 Meridian-managed suppression they remain canonical-only unless
 `[settings.meridian.agent_copy]` creates a qualifying native copy through the
 agent's list of models: it qualifies when the first model of the list that routes, the one
-`meridian spawn` would run, runs on that harness, and the copy has that model.
+`meridian spawn` would run, runs on that harness, and the copy has that model. A `mode: primary`
+agent and an agent in `[settings.meridian.fanout]` never qualify: neither is launched through a
+harness's own agent tool.
 
 ### Models Mars does not know
 
@@ -72,7 +74,6 @@ agent_emission = "never"  # optional
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = false
 ```
 
 Each harness in `harnesses` must also have an effective managed target (from
@@ -81,9 +82,14 @@ then emits only agents that qualify for that harness: profiles with a
 matching `harness:`, and profiles whose list of models routes there: the first entry that
 routes anywhere, with the agent's `harness` preference first and the project's targets as the
 scope, runs on that harness, and the copy names that model. A config's `models` therefore
-decides whether a copy exists. `include_fanout` no longer changes this. This is the
-intentional path for Claude-native `Agent()` copies while Meridian still owns
-normal delegation through `.mars/agents/`.
+decides whether a copy exists. A `mode: primary` agent and an agent named in
+`[settings.meridian.fanout]` get no copy whatever their models. This is the
+intentional path for Claude-native `Agent()` copies of leaf agents while Meridian still owns
+normal delegation through `.mars/agents/`; a lead is started as its own session, and a fan-out
+agent through `meridian spawn`. The next sync removes copies that no longer qualify.
+
+`include_fanout` is deprecated and read as nothing: a sync that finds it warns
+(`agent-copy-include-fanout-deprecated`). Delete it; it goes in the next minor release.
 
 When a native artifact is not emitted because emission is disabled or
 selective copy does not qualify it, Mars reconciles all harness shapes in

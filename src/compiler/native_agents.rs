@@ -649,6 +649,7 @@ fn desired_native_agent_outputs(
     }) {
         for NativeEmission { harness, .. } in qualifying_agent_emissions(
             AgentRef {
+                name: &agent.agent_name,
                 profile: &agent.profile,
                 overlay: agent.overlay.as_ref(),
             },
@@ -724,6 +725,7 @@ pub(crate) fn compile_native_agents<'a>(
         let mut unchecked = UncheckedModel::default();
         for emission in qualifying_agent_emissions(
             AgentRef {
+                name: &agent.agent_name,
                 profile: effective_profile,
                 overlay: agent.overlay.as_ref(),
             },
@@ -899,6 +901,7 @@ pub(crate) fn effective_native_profile(
 /// model list.
 #[derive(Clone, Copy)]
 pub(crate) struct AgentRef<'a> {
+    pub name: &'a str,
     pub profile: &'a mars_schema::agent::AgentProfile,
     pub overlay: Option<&'a crate::config::AgentOverlay>,
 }
@@ -967,7 +970,9 @@ pub(crate) fn qualifying_agent_emissions(
         };
         emissions.push(NativeEmission::new(*harness, model, resolved));
     }
-    if let AgentSurfaceMode::EmitSelective(spec) = &policy.delivered {
+    if let AgentSurfaceMode::EmitSelective(spec) = &policy.delivered
+        && spec.copies(agent.name, agent.profile.mode.as_ref())
+    {
         for harness in spec
             .harnesses
             .iter()

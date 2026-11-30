@@ -310,11 +310,12 @@ pub struct Settings {
 pub struct AgentCopyConfig {
     #[serde(default)]
     pub harnesses: Vec<String>,
-    #[serde(default)]
-    pub include_fanout: bool,
+    /// Deprecated, read and ignored: a fan-out agent never gets a native copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_fanout: Option<bool>,
 }
 
-/// Fanout agent list for native emission qualification and `mars agents` routing output.
+/// Agents launched by `meridian spawn` only: no native copy, and `mars agents` marks them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FanoutConfig {
     #[serde(default)]

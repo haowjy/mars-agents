@@ -133,7 +133,7 @@ pub(crate) fn push_invalid(
     } else {
         Severity::Error
     };
-    let display_field = if matches!(path.first(), Some(PathSegment::Key(key)) if key == "model-policies")
+    let display_field = if matches!(path.first(), Some(PathSegment::Key(key)) if key == "model-policies" || key == "models")
     {
         path.iter()
             .map(|segment| match segment {

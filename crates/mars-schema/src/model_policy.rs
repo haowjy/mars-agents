@@ -103,6 +103,14 @@ pub enum ModelPolicyRuleParseError {
     WhenInvalid {
         found: String,
     },
+    /// An entry of a `models` list is neither a model name nor a mapping.
+    EntryMustBeNameOrMapping {
+        found: String,
+    },
+    EntryModelMissing,
+    EntryModelInvalid {
+        found: String,
+    },
 }
 
 impl ModelPolicyRuleParseError {
@@ -149,6 +157,12 @@ impl ModelPolicyRuleParseError {
                 "model policy `when` must be a non-empty one-line string".to_string()
             }
             Self::RuleMustBeMapping { .. } => "model policy rule must be a mapping".to_string(),
+            Self::EntryMustBeNameOrMapping { .. } => {
+                "a `models` entry must be a model name or a mapping".to_string()
+            }
+            Self::EntryModelMissing | Self::EntryModelInvalid { .. } => {
+                "a `models` entry needs `model`, a non-empty string".to_string()
+            }
         }
     }
 }
@@ -201,31 +215,8 @@ pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
         _ => ModelPolicyOverride::default(),
     };
 
-    let no_fallback = match rule.get(serde_yaml::Value::String("no-fallback".to_string())) {
-        None | Some(serde_yaml::Value::Null) => false,
-        Some(serde_yaml::Value::Bool(value)) => *value,
-        Some(value) => {
-            errors.push(Error::NoFallbackMustBeBoolean {
-                found: crate::ordered::plain(value),
-            });
-            false
-        }
-    };
-
-    let when = match rule.get(serde_yaml::Value::String("when".to_string())) {
-        None | Some(serde_yaml::Value::Null) => None,
-        Some(serde_yaml::Value::String(value))
-            if !value.is_empty() && !value.contains(['\n', '\r']) =>
-        {
-            Some(value.clone())
-        }
-        Some(value) => {
-            errors.push(Error::WhenInvalid {
-                found: crate::ordered::plain(value),
-            });
-            None
-        }
-    };
+    let no_fallback = read_no_fallback(rule, &mut errors);
+    let when = read_when(rule, &mut errors);
 
     let rule = match matched {
         Some((match_type, match_value)) if errors.is_empty() => Ok(ModelPolicyRule {
@@ -238,6 +229,42 @@ pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
         _ => Err(errors),
     };
     RuleReading { rule, unknown }
+}
+
+fn read_no_fallback(
+    mapping: &serde_yaml::Mapping,
+    errors: &mut Vec<ModelPolicyRuleParseError>,
+) -> bool {
+    match mapping.get(serde_yaml::Value::String("no-fallback".to_string())) {
+        None | Some(serde_yaml::Value::Null) => false,
+        Some(serde_yaml::Value::Bool(value)) => *value,
+        Some(value) => {
+            errors.push(ModelPolicyRuleParseError::NoFallbackMustBeBoolean {
+                found: crate::ordered::plain(value),
+            });
+            false
+        }
+    }
+}
+
+fn read_when(
+    mapping: &serde_yaml::Mapping,
+    errors: &mut Vec<ModelPolicyRuleParseError>,
+) -> Option<String> {
+    match mapping.get(serde_yaml::Value::String("when".to_string())) {
+        None | Some(serde_yaml::Value::Null) => None,
+        Some(serde_yaml::Value::String(value))
+            if !value.is_empty() && !value.contains(['\n', '\r']) =>
+        {
+            Some(value.clone())
+        }
+        Some(value) => {
+            errors.push(ModelPolicyRuleParseError::WhenInvalid {
+                found: crate::ordered::plain(value),
+            });
+            None
+        }
+    }
 }
 
 fn unknown_keys(mapping: &serde_yaml::Mapping, known: &[&str]) -> Vec<String> {
@@ -366,6 +393,209 @@ fn allowed_override_values(key: &str) -> &'static str {
         "approval" => ApprovalMode::ALLOWED,
         "network" => NetworkPolicy::ALLOWED,
         _ => "effort, sandbox, approval, network",
+    }
+}
+
+/// One entry of an agent's `models` list: a model the agent can run, with what to say about it
+/// and the settings that apply when it runs. The first entry of a list is the agent's default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelEntry {
+    /// An alias or a model ID, as `-m` takes it.
+    pub model: String,
+    pub when: Option<String>,
+    /// Shown with its `when`, and used only when a caller asks for it.
+    pub no_fallback: bool,
+    pub overrides: ModelPolicyOverride,
+}
+
+/// The line of a config layer's `models` that stands for the list the layer below produced.
+pub const MODELS_SPLICE: &str = "...";
+
+/// One item of a config layer's `models`: an entry, or [`MODELS_SPLICE`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelsItem {
+    Rest,
+    Entry(ModelEntry),
+}
+
+const ENTRY_KEYS: &[&str] = &[
+    "model",
+    "when",
+    "no-fallback",
+    "effort",
+    "sandbox",
+    "approval",
+    "network",
+];
+
+pub(crate) struct EntryReading {
+    pub entry: Result<ModelEntry, Vec<ModelPolicyRuleParseError>>,
+    pub unknown: Vec<String>,
+}
+
+/// Reads an entry written as a name or as a mapping with flat settings.
+pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
+    use ModelPolicyRuleParseError as Error;
+    let fail = |error| EntryReading {
+        entry: Err(vec![error]),
+        unknown: Vec::new(),
+    };
+    let named = |name: &str| {
+        let name = name.trim();
+        (!name.is_empty()).then(|| ModelEntry {
+            model: name.to_string(),
+            ..ModelEntry::default()
+        })
+    };
+    let mapping = match value {
+        serde_yaml::Value::String(name) => {
+            return match named(name) {
+                Some(entry) => EntryReading {
+                    entry: Ok(entry),
+                    unknown: Vec::new(),
+                },
+                None => fail(Error::EntryModelInvalid {
+                    found: crate::ordered::plain(value),
+                }),
+            };
+        }
+        serde_yaml::Value::Mapping(mapping) => mapping,
+        other => {
+            return fail(Error::EntryMustBeNameOrMapping {
+                found: crate::ordered::plain(other),
+            });
+        }
+    };
+    let mut errors = Vec::new();
+    let unknown = unknown_keys(mapping, ENTRY_KEYS);
+    let model = match mapping.get(serde_yaml::Value::String("model".to_string())) {
+        None => {
+            errors.push(Error::EntryModelMissing);
+            None
+        }
+        Some(serde_yaml::Value::String(name)) if !name.trim().is_empty() => {
+            Some(name.trim().to_string())
+        }
+        Some(other) => {
+            errors.push(Error::EntryModelInvalid {
+                found: crate::ordered::plain(other),
+            });
+            None
+        }
+    };
+    let settings: serde_yaml::Mapping = mapping
+        .iter()
+        .filter(|(key, _)| {
+            key.as_str()
+                .is_some_and(|key| matches!(key, "effort" | "sandbox" | "approval" | "network"))
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let overrides = read_overrides(&settings, &mut errors);
+    let no_fallback = read_no_fallback(mapping, &mut errors);
+    let when = read_when(mapping, &mut errors);
+    let entry = match model {
+        Some(model) if errors.is_empty() => Ok(ModelEntry {
+            model,
+            when,
+            no_fallback,
+            overrides,
+        }),
+        _ => Err(errors),
+    };
+    EntryReading { entry, unknown }
+}
+
+fn entry_error(errors: &[ModelPolicyRuleParseError]) -> String {
+    errors
+        .iter()
+        .map(ModelPolicyRuleParseError::deserialize_message)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Collects the keys an entry reads and hands every other value to serde as ignored, so a
+/// reader that reports ignored keys sees an unknown field of an entry.
+struct EntryVisitor;
+
+impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+    type Value = ModelsItem;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a model name, `...`, or a mapping with `model`")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Self::Value, E> {
+        if name == MODELS_SPLICE {
+            return Ok(ModelsItem::Rest);
+        }
+        read_model_entry(&serde_yaml::Value::String(name.to_string()))
+            .entry
+            .map(ModelsItem::Entry)
+            .map_err(|errors| E::custom(entry_error(&errors)))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut entry = serde_yaml::Mapping::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if ENTRY_KEYS.contains(&key.as_str()) {
+                entry.insert(key.into(), map.next_value::<serde_yaml::Value>()?);
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        read_model_entry(&serde_yaml::Value::Mapping(entry))
+            .entry
+            .map(ModelsItem::Entry)
+            .map_err(|errors| serde::de::Error::custom(entry_error(&errors)))
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelsItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(EntryVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match ModelsItem::deserialize(deserializer)? {
+            ModelsItem::Entry(entry) => Ok(entry),
+            ModelsItem::Rest => Err(serde::de::Error::custom(format!(
+                "`{MODELS_SPLICE}` stands for the list of the layer below; a profile has none"
+            ))),
+        }
+    }
+}
+
+impl Serialize for ModelEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.when.is_none() && !self.no_fallback && self.overrides.is_empty() {
+            return serializer.serialize_str(&self.model);
+        }
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("model", &self.model)?;
+        if let Some(when) = &self.when {
+            map.serialize_entry("when", when)?;
+        }
+        if self.no_fallback {
+            map.serialize_entry("no-fallback", &true)?;
+        }
+        for key in ["effort", "sandbox", "approval", "network"] {
+            if let Some(value) = self.overrides.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+impl Serialize for ModelsItem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Rest => serializer.serialize_str(MODELS_SPLICE),
+            Self::Entry(entry) => entry.serialize(serializer),
+        }
     }
 }
 

@@ -148,6 +148,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 35, 0),
         gate: Gate::Value(new_effort_request),
     },
+    // An agent's `models` list, in a profile and in an overlay. Mars before 0.42.0 ignores the key
+    // and, for a profile with no `model`, runs the harness's own default.
+    Gated {
+        key: "models",
+        surfaces: &[AgentProfile, AgentOverlay],
+        since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
     // A model alias's `default_effort`. Mars before 0.35.0 refuses `none` and `minimal`.
     Gated {
         key: "default_effort",
@@ -205,6 +213,16 @@ impl Used {
             key: "effort".into(),
             value: Some(value.into()),
             at: format!("agent `{agent}` {label} = {shown}"),
+        }
+    }
+
+    /// An agent's frontmatter `models` list.
+    pub fn profile_models(agent: &str) -> Self {
+        Self {
+            surface: AgentProfile,
+            key: "models".into(),
+            value: None,
+            at: format!("agent `{agent}` `models`"),
         }
     }
 

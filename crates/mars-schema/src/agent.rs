@@ -8,7 +8,7 @@ use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::harness_overrides::{HarnessOverrides, parse_harness_overrides};
 use crate::invocability::parse_invocability_axis;
 use crate::item::DefinitionKind;
-use crate::model_policy::ModelPolicyRule;
+use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule};
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::permission_set::PermissionSet;
 use crate::tool_policy::{self, EffectiveToolPolicy};
@@ -265,6 +265,10 @@ pub struct AgentProfile {
 
     // --- Model fields ---
     pub model: Option<String>,
+    /// The agent's ordered `models` list; the first entry is the default. `None` when the
+    /// profile uses the older `model` and `model-policies` spelling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ModelEntry>>,
 
     // --- Runtime policy fields ---
     pub mode: Option<AgentMode>,
@@ -335,13 +339,16 @@ fn push_unknown_harness(diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>, va
     ));
 }
 
+/// `field` is the list the rule or entry sits in: `model-policies` or `models`. An entry writes
+/// its settings flat, a rule under `override`.
 fn push_model_policy_parse_error(
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
+    field: &str,
     position: usize,
     error: crate::model_policy::ModelPolicyRuleParseError,
 ) {
     use crate::diagnostic::{PathSegment, key_path};
-    let mut rule_path = key_path("model-policies");
+    let mut rule_path = key_path(field);
     rule_path.push(PathSegment::Index(position));
     let child = |key: &str| {
         let mut path = rule_path.clone();
@@ -349,6 +356,9 @@ fn push_model_policy_parse_error(
         path
     };
     let grandchild = |first: &str, second: &str| {
+        if field == "models" {
+            return child(second);
+        }
         let mut path = child(first);
         path.push(PathSegment::Key(second.to_owned()));
         path
@@ -430,6 +440,20 @@ fn push_model_policy_parse_error(
         crate::model_policy::ModelPolicyRuleParseError::WhenInvalid { found } => {
             push_agent_invalid(diags, child("when"), found, "non-empty one-line string");
         }
+        crate::model_policy::ModelPolicyRuleParseError::EntryMustBeNameOrMapping { found } => {
+            push_agent_invalid(
+                diags,
+                rule_path,
+                found,
+                "model name or mapping with `model`",
+            );
+        }
+        crate::model_policy::ModelPolicyRuleParseError::EntryModelMissing => {
+            push_agent_invalid(diags, child("model"), "<missing>", "non-empty string");
+        }
+        crate::model_policy::ModelPolicyRuleParseError::EntryModelInvalid { found } => {
+            push_agent_invalid(diags, child("model"), found, "non-empty string");
+        }
     }
 }
 
@@ -464,7 +488,62 @@ fn parse_model_policies(
             Ok(rule) => out.push(rule),
             Err(errors) => {
                 for error in errors {
-                    push_model_policy_parse_error(diags, index, error);
+                    push_model_policy_parse_error(diags, "model-policies", index, error);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_models(
+    val: &Value,
+    diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
+) -> Vec<ModelEntry> {
+    let Some(seq) = val.as_sequence() else {
+        push_agent_invalid(
+            diags,
+            crate::diagnostic::key_path("models"),
+            crate::ordered::plain(val),
+            "sequence of model names or mappings",
+        );
+        return vec![];
+    };
+
+    let mut out = Vec::new();
+    for (index, entry) in seq.iter().enumerate() {
+        let entry_path = || {
+            let mut path = crate::diagnostic::key_path("models");
+            path.push(crate::diagnostic::PathSegment::Index(index));
+            path
+        };
+        if entry.as_str() == Some(crate::model_policy::MODELS_SPLICE) {
+            diags.push(crate::diagnostic::SchemaDiagnostic::new(
+                "models.splice",
+                crate::diagnostic::Severity::Error,
+                entry_path(),
+                format!(
+                    "`models[{index}]` is `{}`, which stands for the list of the layer below; a profile has none",
+                    crate::model_policy::MODELS_SPLICE
+                ),
+            ));
+            continue;
+        }
+        let reading = crate::model_policy::read_model_entry(entry);
+        for unknown in reading.unknown {
+            let mut path = entry_path();
+            path.push(crate::diagnostic::PathSegment::Key(unknown.clone()));
+            diags.push(crate::diagnostic::unknown_field(
+                path,
+                &format!("models[{index}]"),
+                &unknown,
+            ));
+        }
+        match reading.entry {
+            Ok(entry) => out.push(entry),
+            Err(errors) => {
+                for error in errors {
+                    push_model_policy_parse_error(diags, "models", index, error);
                 }
             }
         }
@@ -658,6 +737,7 @@ pub(crate) fn read_fields(
         description: None,
         harness: None,
         model: None,
+        models: None,
         mode: None,
         model_invocable: true,
         user_invocable: true,
@@ -802,11 +882,85 @@ pub(crate) fn read_fields(
                 profile.harness_overrides = parse_harness_overrides("agent", value, diags);
             }
             "model-policies" => profile.model_policies = parse_model_policies(value, diags),
+            "models" => profile.models = Some(parse_models(value, diags)),
             _ => diags.push(unrecognized_field(DefinitionKind::Agent, &key)),
         }
     }
 
+    check_model_list(&profile, diags);
     profile
+}
+
+/// What the profile's two spellings of its model list may not do together, and what a list may
+/// not repeat. Mars still reads such a profile: `models` wins and the concrete rules stay settings.
+fn check_model_list(profile: &AgentProfile, diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>) {
+    use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, key_path};
+    for (index, rule) in profile.model_policies.iter().enumerate() {
+        if rule.match_type != ModelPolicyMatchType::ModelGlob || rule.when.is_none() {
+            continue;
+        }
+        let mut path = key_path("model-policies");
+        path.extend([PathSegment::Index(index), PathSegment::Key("when".into())]);
+        diags.push(SchemaDiagnostic::new(
+            "models.glob-when",
+            Severity::Warning,
+            path,
+            format!(
+                "`model-policies[{index}]` is a glob rule, and only list entries show their `when`"
+            ),
+        ));
+    }
+    let Some(models) = &profile.models else {
+        return;
+    };
+    let error = |code: &str, path, message: String| {
+        SchemaDiagnostic::new(code, Severity::Error, path, message)
+    };
+    if profile.model.is_some() {
+        diags.push(error(
+            "models.with-model",
+            key_path("model"),
+            "`model` beside `models`: the first entry of `models` is the default; delete `model`"
+                .into(),
+        ));
+    }
+    for (index, rule) in profile.model_policies.iter().enumerate() {
+        if rule.match_type == ModelPolicyMatchType::ModelGlob {
+            continue;
+        }
+        let mut path = key_path("model-policies");
+        path.push(PathSegment::Index(index));
+        diags.push(error(
+            "models.with-rule",
+            path,
+            format!(
+                "`model-policies[{index}]` names `{}` beside `models`: write it as an entry of `models`; `model-policies` keeps only glob rules there",
+                rule.match_value
+            ),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (index, entry) in models.iter().enumerate() {
+        let mut path = key_path("models");
+        path.push(PathSegment::Index(index));
+        if !seen.insert(entry.model.as_str()) {
+            diags.push(error(
+                "models.duplicate",
+                path.clone(),
+                format!("`models` lists `{}` twice", entry.model),
+            ));
+        }
+        if index == 0 && entry.no_fallback {
+            diags.push(error(
+                "models.default-no-fallback",
+                path,
+                format!(
+                    "`models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
+                    entry.model
+                ),
+            ));
+        }
+    }
 }
 
 /// Read an Agent definition through the versioned schema contract.

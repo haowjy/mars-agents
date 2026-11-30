@@ -3,7 +3,16 @@
     [
       "models",
       [
-        "x"
+        "opus",
+        {
+          "model": "sol",
+          "effort": "high",
+          "when": "Proving invariants"
+        },
+        {
+          "model": "fable",
+          "no-fallback": true
+        }
       ]
     ]
   ],
@@ -12,6 +21,18 @@
     "description": null,
     "harness": null,
     "model": null,
+    "models": [
+      "opus",
+      {
+        "model": "sol",
+        "when": "Proving invariants",
+        "effort": "high"
+      },
+      {
+        "model": "fable",
+        "no-fallback": true
+      }
+    ],
     "mode": null,
     "model-invocable": true,
     "user-invocable": true,
@@ -31,15 +52,5 @@
     "model-policies": []
   },
   "body": "",
-  "diagnostics": [
-    {
-      "code": "field.retired",
-      "severity": "warning",
-      "path": [
-        "models"
-      ],
-      "message": "`models` is a key Mars no longer reads, so what it set has no effect: https://github.com/haowjy/mars-agents/blob/main/docs/config/retired-keys.md#agent-models",
-      "lost": true
-    }
-  ]
+  "diagnostics": []
 }

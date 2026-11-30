@@ -31,7 +31,6 @@ const RETIRED: &[(Scope, &str, &str)] = &[
     (Scope::Agent, "resident-rearm-budget", "agent-host-keys"),
     (Scope::Agent, "meridian-capabilities", "agent-host-keys"),
     (Scope::Agent, "fanout", "agent-fanout"),
-    (Scope::Agent, "models", "agent-models"),
     (Scope::Agent, "autocompact", "agent-autocompact"),
     (Scope::Agent, "autocompact_pct", "agent-autocompact"),
     (Scope::Skill, "type", "skill-type-and-when_to_use"),

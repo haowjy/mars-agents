@@ -712,10 +712,7 @@ impl<'a> Routes<'a, '_> {
                                 launch.cache,
                             )
                         {
-                            format!(
-                                "no alias or model named `{0}` exists. Define one with `mars models alias {0} <model-id>`",
-                                candidate.model_token
-                            )
+                            models::no_such_model(&candidate.model_token)
                         } else {
                             format!(
                                 "no installed, permitted harness offers `{}`",

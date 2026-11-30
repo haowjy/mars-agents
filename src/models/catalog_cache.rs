@@ -35,6 +35,16 @@ pub struct ModelsCache {
 }
 
 impl ModelsCache {
+    /// The cache with every provider's rows, for resolving what a launch asked for or what pass
+    /// 2 of the walk takes up. Decodes the providers `catalog_providers` left out, and skips a
+    /// provider whose rows do not decode.
+    pub fn with_every_provider(&self) -> ModelsCache {
+        ModelsCache {
+            models: self.catalog.rows_where(|_| true),
+            ..self.clone()
+        }
+    }
+
     /// The catalog is a pre-0.35 seed: it has rows but no model's reasoning.
     pub fn reasoning_data_missing(&self) -> bool {
         !self.models.is_empty() && self.models.iter().all(|model| model.reasoning.is_none())

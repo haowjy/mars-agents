@@ -10,8 +10,9 @@ use super::agents::opencode_permission;
 use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
 use super::{AgentSurfaceMode, AgentSurfacePolicy};
+use crate::build::policy::Limits;
 use crate::build::policy::ModelList;
-use crate::build::policy::walk::{Evaluation, walk};
+use crate::build::policy::walk::{Evaluation, Pass, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
@@ -257,7 +258,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             };
         }
         let mut known_unsupported = false;
-        let walked = walk(list, None, false, |_, candidate| {
+        let walked = walk(list, None, false, false, |_, candidate, _| {
             let Some(token) = candidate.token() else {
                 return Ok::<_, std::convert::Infallible>(Evaluation::eligible(None));
             };
@@ -308,37 +309,84 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         list: &ModelList,
     ) -> Option<(mars_schema::HarnessId, Option<String>)> {
         let scope = crate::config::targets::effective_links(&self.settings).harness_scope();
-        let walked = walk(list, None, false, |_, candidate| {
-            let resolved = match candidate.token() {
-                None => NativeResolvedModel::unset(),
-                Some(token) => match self.resolve_candidate(token) {
-                    Some(resolved) => resolved,
-                    None => {
-                        return Ok::<_, std::convert::Infallible>(Evaluation::unroutable(format!(
-                            "`{token}` names no model"
-                        )));
+        let limits = Limits::new(&self.settings, &crate::config::ListSources::default());
+        let (aliases, base_cache) = (self.aliases, self.cache);
+        // Pass 2 resolves over every provider's rows, decoded when it first runs.
+        let every_provider = std::cell::OnceCell::new();
+        let walked = walk(
+            list,
+            None,
+            false,
+            limits.limits_harnesses(),
+            |_, candidate, pass| {
+                let (cache, slugs) = match pass {
+                    Pass::Listed => (base_cache, None),
+                    Pass::Any => {
+                        let (every, slugs) = every_provider.get_or_init(|| {
+                            let every = base_cache.with_every_provider();
+                            let slugs = crate::models::catalog_model_slugs(&every);
+                            (every, slugs)
+                        });
+                        (every, Some(slugs.as_slice()))
                     }
-                },
-            };
-            let preferred = crate::build::policy::preferred_harness(
-                agent.overlay.and_then(|overlay| overlay.harness.as_deref()),
-                agent
-                    .profile
-                    .harness
-                    .as_ref()
-                    .map(|harness| harness.as_str()),
-                resolved.alias.and_then(|alias| alias.harness.as_deref()),
-            );
-            let trace = self.evaluate_route(&resolved, scope.clone(), preferred);
-            Ok(
-                match mars_schema::harness::parse(trace.selected_harness()) {
-                    Some(harness) => {
-                        Evaluation::eligible((harness, candidate.token().map(str::to_string)))
-                    }
-                    None => Evaluation::unroutable("no harness can run it"),
-                },
-            )
-        })
+                };
+                let limits = (pass == Pass::Listed).then_some(&limits);
+                let resolved = match candidate.token() {
+                    None => NativeResolvedModel::unset(),
+                    Some(token) => match Self::resolve_candidate(aliases, cache, token) {
+                        Some(resolved) => resolved,
+                        None => {
+                            let miss = limits.and_then(|limits| {
+                                crate::build::policy::pattern_miss(candidate, false, aliases, cache)
+                                    .map(|outside| limits.pattern_outside(outside))
+                            });
+                            return Ok::<_, std::convert::Infallible>(match miss {
+                                Some(outside) => Evaluation::passed_over(outside),
+                                None => Evaluation::unroutable(format!("`{token}` names no model")),
+                            });
+                        }
+                    },
+                };
+                let preferred = crate::build::policy::preferred_harness(
+                    agent.overlay.and_then(|overlay| overlay.harness.as_deref()),
+                    agent
+                        .profile
+                        .harness
+                        .as_ref()
+                        .map(|harness| harness.as_str()),
+                    resolved.alias.and_then(|alias| alias.harness.as_deref()),
+                );
+                if let Some(limits) = limits
+                    && let Some(outside) = preferred
+                        .and_then(|(harness, _)| limits.harness_outside(harness))
+                        .or_else(|| {
+                            limits.provider_outside(
+                                resolved
+                                    .provider_constraint
+                                    .as_deref()
+                                    .or(resolved.provider_for_order.as_deref()),
+                            )
+                        })
+                {
+                    return Ok(Evaluation::passed_over(outside));
+                }
+                let trace = self.evaluate_route(
+                    &resolved,
+                    scope.clone(),
+                    preferred,
+                    limits.is_some_and(Limits::limits_harnesses),
+                    slugs,
+                );
+                Ok(
+                    match mars_schema::harness::parse(trace.selected_harness()) {
+                        Some(harness) => {
+                            Evaluation::eligible((harness, candidate.token().map(str::to_string)))
+                        }
+                        None => Evaluation::unroutable("no harness can run it"),
+                    },
+                )
+            },
+        )
         .unwrap_or_else(|never| match never {});
         walked.into_selected().map(|selected| selected.value)
     }
@@ -352,7 +400,12 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
-        let resolved = token.and_then(|token| Some((token, self.resolve_candidate(token)?)));
+        let resolved = token.and_then(|token| {
+            Some((
+                token,
+                Self::resolve_candidate(self.aliases, self.cache, token)?,
+            ))
+        });
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
@@ -394,10 +447,10 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: &str,
         target_harness: &mars_schema::HarnessId,
     ) -> Option<String> {
-        let resolved = self.resolve_candidate(token)?;
+        let resolved = Self::resolve_candidate(self.aliases, self.cache, token)?;
         let scope =
             crate::config::targets::HarnessScope::Only([*target_harness].into_iter().collect());
-        let trace = self.evaluate_route(&resolved, scope, None);
+        let trace = self.evaluate_route(&resolved, scope, None, false, None);
         if trace.selected_harness() != target_harness.as_str() {
             return None;
         }
@@ -416,6 +469,8 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         resolved: &NativeResolvedModel<'_>,
         harness_scope: crate::config::targets::HarnessScope,
         preferred_harness: Option<(&str, crate::routing::RouteSource)>,
+        limit_to_order: bool,
+        catalog_slugs: Option<&[String]>,
     ) -> crate::routing::RoutingTrace {
         let provider_order = self.routing_settings.provider_order_names();
         let harness_order = self.routing_settings.harness_order_names();
@@ -431,24 +486,29 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             provider_constraint: resolved.provider_constraint.as_deref(),
             settings_provider_order: provider_order.as_deref(),
             settings_harness_order: harness_order.as_deref(),
+            limit_to_order,
             config_default_harness: default_harness.as_deref(),
             installed_harnesses: &self.installed_for_native_targets,
             excluded_harnesses: &[],
             harness_scope,
-            catalog_model_slugs: Some(self.catalog_model_slugs.as_slice()),
+            catalog_model_slugs: Some(catalog_slugs.unwrap_or(self.catalog_model_slugs.as_slice())),
         };
         crate::routing::evaluate_candidates(&input, &mut self.session, |_| {
             crate::harness::host::AuthState::Unchecked
         })
     }
 
-    fn resolve_candidate(&self, token: &str) -> Option<NativeResolvedModel<'a>> {
-        let alias = self.aliases.get(token);
+    fn resolve_candidate(
+        aliases: &'a IndexMap<String, ModelAlias>,
+        cache: &ModelsCache,
+        token: &str,
+    ) -> Option<NativeResolvedModel<'a>> {
+        let alias = aliases.get(token);
         let (raw_model_token, token_provider_constraint) =
             crate::models::split_provider_constrained_model_token(token);
         let explicit_provider = token_provider_constraint.is_some();
         let model_id = match alias {
-            Some(alias) => crate::models::resolve_model_id_for_alias(alias, self.cache)?,
+            Some(alias) => crate::models::resolve_model_id_for_alias(alias, cache)?,
             None => raw_model_token.clone(),
         };
         if model_id.trim().is_empty() {
@@ -459,7 +519,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             .and_then(provider_constraint_for_alias)
             .or(token_provider_constraint.clone());
         let provider_for_order = alias
-            .and_then(|alias| crate::models::resolve_provider_for_alias(alias, self.cache))
+            .and_then(|alias| crate::models::resolve_provider_for_alias(alias, cache))
             .or_else(|| {
                 token_provider_constraint.or_else(|| {
                     crate::models::infer_provider_from_model_id(&model_id).map(str::to_string)

@@ -15,6 +15,60 @@ pub struct RouteDecisionReport {
     pub model_attempts: Vec<ModelAttemptReport>,
     pub selected: Option<SelectedAssessment>,
     pub outcome: SelectionOutcome,
+    /// The lists that limited automatic choice, and the pass that chose. Absent when no list
+    /// is set and pass 1 chose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<LimitsReport>,
+}
+
+/// `harness_order` and `catalog_providers` as they limited this launch.
+///
+/// `pass` is 1 when an entry the lists leave in ran, and 2 when every entry the lists left in
+/// failed and a passed-over entry (or a model the launch asked for) ran with no limit.
+#[derive(Debug, Clone, Serialize)]
+pub struct LimitsReport {
+    pub pass: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness_order: Option<ListReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_providers: Option<ListReport>,
+}
+
+/// A list that limits choice. `file` is the file that supplied it; `replaces` is the user config
+/// file whose list `file` replaced, when a project layer set the key as well.
+#[derive(Debug, Clone, Serialize)]
+pub struct ListReport {
+    pub values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+
+/// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
+/// names (`harness_order` or `catalog_providers`), which `file` supplied.
+#[derive(Debug, Clone, Serialize)]
+pub struct PassedOverReport {
+    pub setting: &'static str,
+    pub outside: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+
+impl std::fmt::Display for PassedOverReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is outside {}", self.outside, self.setting)?;
+        if let Some(file) = &self.file {
+            write!(f, " ({file}")?;
+            if let Some(replaces) = &self.replaces {
+                write!(f, ", which replaces the list in {replaces}")?;
+            }
+            write!(f, ")")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -61,6 +115,9 @@ pub struct ModelAttemptReport {
     pub candidates_tried: Vec<String>,
     pub assessments: Vec<AssessmentReport>,
     pub diagnostics: Vec<String>,
+    /// Why pass 1 skipped the entry, kept when pass 2 then ran it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_over: Option<PassedOverReport>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -129,6 +186,25 @@ impl ModelAttemptReport {
                 })
                 .collect(),
             diagnostics: trace.selected_diagnostics().to_vec(),
+            passed_over: None,
+        }
+    }
+
+    fn unassessed(token: &str, model: &str, source: &str) -> Self {
+        Self {
+            model_token: token.into(),
+            canonical_model: model.into(),
+            model_source: source.into(),
+            source: String::new(),
+            selection_kind: String::new(),
+            selected_by_preference: false,
+            match_evidence: "none".into(),
+            harness: String::new(),
+            harness_order_position: None,
+            candidates_tried: Vec::new(),
+            assessments: Vec::new(),
+            diagnostics: Vec::new(),
+            passed_over: None,
         }
     }
 
@@ -182,29 +258,54 @@ impl RouteDecisionReport {
             model_attempts: Vec::new(),
             selected: None,
             outcome: SelectionOutcome::Exhausted,
+            limits: None,
         }
     }
 
-    pub fn push(&mut self, token: &str, model: &str, source: &str, trace: &RoutingTrace) {
-        self.model_attempts
-            .push(ModelAttemptReport::from_trace(token, model, source, trace));
+    /// Records the attempt for the entry at `position`, replacing what pass 1 recorded for it
+    /// and keeping why pass 1 passed it over.
+    pub fn push(&mut self, position: usize, mut attempt: ModelAttemptReport) {
+        if let Some(earlier) = self.model_attempts.get_mut(position) {
+            attempt.passed_over = earlier.passed_over.take();
+            *earlier = attempt;
+        } else {
+            self.model_attempts.push(attempt);
+        }
     }
 
-    pub fn push_unassessed(&mut self, token: &str, model: &str, source: &str) {
-        self.model_attempts.push(ModelAttemptReport {
-            model_token: token.into(),
-            canonical_model: model.into(),
-            model_source: source.into(),
-            source: String::new(),
-            selection_kind: String::new(),
-            selected_by_preference: false,
-            match_evidence: "none".into(),
-            harness: String::new(),
-            harness_order_position: None,
-            candidates_tried: Vec::new(),
-            assessments: Vec::new(),
-            diagnostics: Vec::new(),
-        });
+    pub fn push_trace(
+        &mut self,
+        position: usize,
+        token: &str,
+        model: &str,
+        source: &str,
+        trace: &RoutingTrace,
+    ) {
+        self.push(
+            position,
+            ModelAttemptReport::from_trace(token, model, source, trace),
+        );
+    }
+
+    pub fn push_unassessed(&mut self, position: usize, token: &str, model: &str, source: &str) {
+        self.push(
+            position,
+            ModelAttemptReport::unassessed(token, model, source),
+        );
+    }
+
+    /// Pass 1 skipped the entry at `position`.
+    pub fn push_passed_over(
+        &mut self,
+        position: usize,
+        token: &str,
+        model: &str,
+        source: &str,
+        passed_over: PassedOverReport,
+    ) {
+        let mut attempt = ModelAttemptReport::unassessed(token, model, source);
+        attempt.passed_over = Some(passed_over);
+        self.push(position, attempt);
     }
 
     pub fn select(&mut self, attempt_index: usize) {

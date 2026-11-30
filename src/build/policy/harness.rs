@@ -17,10 +17,14 @@ pub(super) struct HarnessResolution {
 pub(super) enum HarnessAttempt {
     Selected(HarnessResolution),
     Exhausted(routing::RoutingTrace),
+    /// The entry names a harness `harness_order` leaves out (pass 1 only).
+    PassedOver(routing::report::PassedOverReport),
 }
 
 pub(super) struct HarnessEvidence<'a> {
     pub(super) routing: routing::RoutingEvidence<'a>,
+    /// The lists pass 1 holds the entry to; `None` in pass 2.
+    pub(super) limits: Option<&'a super::limits::Limits>,
 }
 
 pub(super) fn resolve_harness<F>(
@@ -52,6 +56,12 @@ where
                 message: format!("invalid {} harness `{}`", field.source.label(), field.value),
             })
         })?;
+    }
+    if let (Some(limits), Some(field)) = (evidence.limits, &preference)
+        && field.source != PolicySource::Cli
+        && let Some(passed_over) = limits.harness_outside(&field.value)
+    {
+        return Ok(HarnessAttempt::PassedOver(passed_over));
     }
     let normalized_default = routing::normalize_config_default_harness(
         evidence.routing.config_default_harness,

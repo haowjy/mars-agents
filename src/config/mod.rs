@@ -229,6 +229,7 @@ pub struct EffectiveConfig {
 pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
+    pub list_sources: ListSources,
     pub models: IndexMap<String, crate::models::ModelAlias>,
     pub agents: IndexMap<String, AgentOverlay>,
     /// Per agent, the config file that wrote each model token of its overlay's list: the
@@ -239,6 +240,45 @@ pub struct EffectiveProjectConfig {
     pub default_model_file: Option<PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The file that supplied a list setting, and the user config file whose list it replaced: a
+/// layer's list replaces the one below it whole, so a project can undo a user's pause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSource {
+    pub file: PathBuf,
+    pub replaces: Option<PathBuf>,
+}
+
+/// Where the two lists that limit automatic choices came from; `None` where the key is unset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListSources {
+    pub harness_order: Option<ListSource>,
+    pub catalog_providers: Option<ListSource>,
+}
+
+impl ListSources {
+    fn of(
+        user: (&Path, bool),
+        project: Option<(PathBuf, bool)>,
+        local: Option<(PathBuf, bool)>,
+    ) -> Option<ListSource> {
+        let winner = [local, project]
+            .into_iter()
+            .flatten()
+            .find_map(|(file, sets)| sets.then_some(file));
+        match (winner, user) {
+            (Some(file), (user, sets)) => Some(ListSource {
+                replaces: sets.then(|| user.to_path_buf()),
+                file,
+            }),
+            (None, (user, true)) => Some(ListSource {
+                file: user.to_path_buf(),
+                replaces: None,
+            }),
+            (None, _) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -533,9 +573,27 @@ fn effective_project_config(
     .into_iter()
     .filter_map(|(path, sets)| path.filter(|_| sets))
     .next_back();
+    let sources = |sets: fn(&Settings) -> bool, sets_local: fn(&LocalSettings) -> bool| {
+        ListSources::of(
+            (&user.path, sets_local(&user.local.settings)),
+            layout.map(|layout| (layout.manifest(), sets(&config.settings))),
+            layout.map(|layout| (layout.local_config(), sets_local(&local.settings))),
+        )
+    };
+    let list_sources = ListSources {
+        harness_order: sources(
+            |settings| settings.harness_order.is_some(),
+            |settings| settings.harness_order.is_some(),
+        ),
+        catalog_providers: sources(
+            |settings| settings.catalog_providers.is_some(),
+            |settings| settings.catalog_providers.is_some(),
+        ),
+    };
     EffectiveProjectConfig {
         settings,
         target_source,
+        list_sources,
         models,
         agents,
         agent_model_files,

@@ -462,7 +462,7 @@ default_harness = "claude""#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("pi,opencode,codex,claude")
+        Some("pi,opencode,codex")
     );
     assert!(bundle["routing"]["route_trace"].is_object());
     assert_eq!(
@@ -798,7 +798,7 @@ harness_order = ["pi", "opencode"]"#;
 }
 
 #[test]
-fn build_launch_bundle_profile_harness_beats_settings_harness_order() {
+fn build_launch_bundle_profile_harness_outside_harness_order_runs_in_pass_two() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(&temp, &["claude", "codex", "opencode"]);
     let agent_content = r#"---
@@ -851,6 +851,13 @@ harness_order = ["codex", "opencode"]"#;
         Some("claude")
     );
     assert!(bundle["provenance"]["harness_order_position"].is_null());
+    // `claude` is not in `harness_order`: the only entry is passed over, then runs with no limit.
+    let report = &bundle["routing"]["route_trace"];
+    assert_eq!(report["limits"]["pass"], 2);
+    assert_eq!(
+        report["model_attempts"][0]["passed_over"]["outside"],
+        "claude"
+    );
 }
 
 #[test]
@@ -1003,7 +1010,7 @@ Review code changes."#;
 }
 
 #[test]
-fn build_launch_bundle_alias_harness_beats_settings_harness_order() {
+fn build_launch_bundle_alias_harness_outside_harness_order_runs_in_pass_two() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(&temp, &["pi", "opencode", "codex"]);
     let agent_content = r#"---
@@ -1063,6 +1070,12 @@ harness = "codex""#;
         Some("codex")
     );
     assert!(bundle["provenance"]["harness_order_position"].is_null());
+    let report = &bundle["routing"]["route_trace"];
+    assert_eq!(report["limits"]["pass"], 2);
+    assert_eq!(
+        report["model_attempts"][0]["passed_over"]["outside"],
+        "codex"
+    );
 }
 
 #[test]

@@ -367,7 +367,7 @@ fn model_report(
 ) -> RouteDecisionReport {
     let mut report =
         RouteDecisionReport::new(&settings.harness_scope, &settings.target_source, &[]);
-    report.push(name, model, source, trace);
+    report.push_trace(0, name, model, source, trace);
     report.select(0);
     report
 }

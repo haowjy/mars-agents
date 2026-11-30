@@ -190,6 +190,14 @@ fn selected_alias_token<'a, 'm>(resolved_model: &'a model::ResolvedModel<'m>) ->
         .then_some(resolved_model.model_token.as_str())
 }
 
+/// What went wrong with one entry, without the error's category prefix.
+fn reason_of(err: &MarsError) -> String {
+    match err {
+        MarsError::Config(ConfigError::Invalid { message }) => message.clone(),
+        other => other.to_string(),
+    }
+}
+
 pub fn resolve_policy(
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
@@ -255,10 +263,14 @@ pub fn resolve_policy(
         .unwrap_or_default()
         .trim()
         .to_string();
-    let primary = if primary_model_token.is_empty() {
-        "the harness's default model (the agent sets none)".to_string()
+    let (primary, primary_model) = if primary_model_token.is_empty() {
+        let unset = "the harness's default model (the agent sets none)";
+        (unset.to_string(), unset.to_string())
     } else {
-        format!("`{primary_model_token}`")
+        (
+            format!("`{primary_model_token}`"),
+            format!("model `{primary_model_token}`"),
+        )
     };
     let primary_names_no_model = !input.literal_model
         && !primary_model_token.is_empty()
@@ -291,7 +303,7 @@ pub fn resolve_policy(
             Err(err) if matches!(named, walk::Candidate::Entry(_)) => {
                 let token = named.token().unwrap_or_default();
                 report.push_unassessed(token, "", model::candidate_source(named).label());
-                return Ok(Evaluation::unroutable(err.to_string()));
+                return Ok(Evaluation::unroutable(reason_of(&err)));
             }
             Err(err) => return Err(err),
         };
@@ -371,10 +383,13 @@ pub fn resolve_policy(
                         report: Box::new(report.clone()),
                     });
                 }
-                Ok(Evaluation::unroutable(format!(
-                    "no harness can run `{}`",
-                    candidate.model_token
-                )))
+                Ok(Evaluation::unroutable(
+                    if candidate.model_token.is_empty() {
+                        "no harness can run the harness's default model".to_string()
+                    } else {
+                        format!("no harness can run `{}`", candidate.model_token)
+                    },
+                ))
             }
             Err(err) => {
                 report.push_unassessed(
@@ -383,7 +398,7 @@ pub fn resolve_policy(
                     candidate.model_source.label(),
                 );
                 if matches!(named, walk::Candidate::Entry(_)) {
-                    return Ok(Evaluation::unroutable(err.to_string()));
+                    return Ok(Evaluation::unroutable(reason_of(&err)));
                 }
                 report.outcome = routing::report::SelectionOutcome::ExplicitConstraintError;
                 Err(MarsError::Selection {
@@ -428,7 +443,7 @@ pub fn resolve_policy(
     let model_fallback = (selected_index != 0).then(|| {
         warnings.extend(resolved_model.warnings.iter().cloned());
         warnings.push(format!(
-            "no eligible route for {primary}{}; fell back to `{}` on `{}`",
+            "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
             if linked_exhaustion {
                 " on linked harnesses"
             } else {

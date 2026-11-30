@@ -278,3 +278,33 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
         "profile description must be replaced: {native}"
     );
 }
+
+#[test]
+fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
+    let profile = mars_schema::agent::read(
+        "---\nname: a\nmodel-policies:\n  - {match: {alias: sonnet}}\n---\nbody\n",
+    )
+    .fields
+    .unwrap();
+    let aliases = IndexMap::from([(
+        "sonnet".to_string(),
+        pinned_alias_with_harness("claude-sonnet-4-6", "claude", None),
+    )]);
+    let cache = empty_models_cache();
+    let mut router = test_router(&aliases, &cache);
+    let agent = AgentRef {
+        profile: &profile,
+        overlay: None,
+    };
+    let list = router.model_list(agent);
+    // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
+    for emit_all in [true, false] {
+        assert!(
+            matches!(
+                router.decision_for_profile(agent, &list, &HarnessId::Claude, emit_all),
+                NativeModelDecision::Clear
+            ),
+            "emit_all = {emit_all}"
+        );
+    }
+}

@@ -1,5 +1,5 @@
 use crate::build::policy::{PolicyInput, PolicySource, ResolvedField};
-use crate::config::AgentOverlay;
+use crate::config::ComposedOverlay;
 use crate::error::{ConfigError, MarsError};
 use crate::models::ModelAlias;
 use crate::routing;
@@ -12,8 +12,8 @@ pub(super) struct HarnessResolution {
     pub(super) candidates_tried: Vec<String>,
     pub(super) route_trace: routing::RoutingTrace,
     pub(super) warnings: Vec<String>,
-    /// The harness the built-in order would have chosen for the model, when `harness_order`
-    /// leaves it out and another harness runs the model instead.
+    /// The model's provider's own harness, when `harness_order` leaves it out and another
+    /// harness runs the model instead.
     pub(super) moved_from: Option<routing::report::PassedOverReport>,
 }
 
@@ -33,7 +33,7 @@ pub(super) struct HarnessEvidence<'a> {
 pub(super) fn resolve_harness<F>(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     evidence: HarnessEvidence<'_>,
     probe_resolver: &mut dyn routing::ProbeResolver,
     auth_check: F,
@@ -119,25 +119,23 @@ where
     if trace.harness.is_empty() {
         return Ok(HarnessAttempt::Exhausted(trace));
     }
-    // A model no harness is named for takes the next listed harness with nothing said otherwise:
-    // the harness the built-in order would have given it is the one the list left out. A
-    // left-out harness is paused because it is broken or out of quota, so it is judged on what
-    // is known without running it.
+    // A model that runs on a harness the agent did not name, while `harness_order` leaves out
+    // its provider's own harness.
     let moved_from = evidence
         .limits
-        .filter(|limits| {
-            limits.limits_harnesses()
-                && routing_input.limit_to_order
-                && preference
-                    .as_ref()
-                    .is_none_or(|field| field.source != PolicySource::Cli)
+        .filter(|_| {
+            preference
+                .as_ref()
+                .is_none_or(|field| field.value != trace.harness)
         })
         .and_then(|limits| {
-            routing_input.limit_to_order = false;
-            routing_input.settings_harness_order = None;
-            routing::first_offering(&routing_input, probe_resolver)
-                .filter(|harness| *harness != trace.harness)
-                .and_then(|harness| limits.harness_outside(&harness))
+            let home = routing_input
+                .provider_constraint
+                .or(routing_input.provider_for_order)
+                .and_then(crate::harness::registry::native_harness_for_provider)?;
+            (home.as_str() != trace.harness)
+                .then(|| limits.harness_outside(home.as_str()))
+                .flatten()
         });
     warnings.extend(trace.selected_diagnostics().iter().cloned());
     let harness = preference

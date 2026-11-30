@@ -8,7 +8,7 @@ use super::models_common::{
     models_cache_ttl_hours,
 };
 use super::output;
-use crate::build::policy::{Matcher, ModelList, PolicyInput, resolve_policy};
+use crate::build::policy::{Matcher, ModelList, PolicyInput, RouteEnv, resolve_policy_in};
 use crate::error::MarsError;
 use crate::models::{self, ModelAlias};
 use crate::types::MarsContext;
@@ -245,9 +245,10 @@ fn prompt_target_for_agent(
     let effective_config = project_config
         .map(|loaded| loaded.effective.clone())
         .unwrap_or_default();
-    let policy = resolve_policy(
+    let list = ModelList::for_agent(&effective_config, Some(&agent.name), &agent.profile);
+    let policy = resolve_policy_in(
+        &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true),
         &effective_config,
-        &ctx.layout,
         PolicyInput {
             runtime_aliases: aliases,
             agent: Some(&agent.name),
@@ -264,7 +265,7 @@ fn prompt_target_for_agent(
             network_allow: &[],
             network_deny: &[],
         },
-        refresh,
+        &list,
     )?;
 
     let mut target = prompt_target_for_routing(
@@ -272,11 +273,6 @@ fn prompt_target_for_agent(
         PromptRefKind::Agent,
         &policy.routing,
         aliases,
-    );
-    let list = ModelList::build(
-        &agent.profile,
-        effective_config.agents.get(&agent.name),
-        effective_config.settings.default_model.as_deref(),
     );
     let guide = list
         .entries()

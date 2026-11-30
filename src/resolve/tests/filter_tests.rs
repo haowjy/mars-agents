@@ -106,6 +106,7 @@ fn filtered_parent_transitive_dep_materializes_only_frontmatter_required_items()
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
 

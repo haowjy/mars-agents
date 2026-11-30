@@ -4,23 +4,70 @@ use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
 use mars_schema::alias::overlay_aliases;
-use mars_schema::model_policy::{ModelEntry, ModelPolicyOverride, ModelPolicyRule, ModelsItem};
+use mars_schema::network::{NetworkHost, NetworkPolicy};
+use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
-pub fn overlay_agent_overlays(
-    base: &IndexMap<String, AgentOverlay>,
-    higher_overlays: &IndexMap<String, AgentOverlay>,
-) -> IndexMap<String, AgentOverlay> {
-    let mut merged = base.clone();
-    for (name, higher) in higher_overlays {
-        let overlay = match base.get(name) {
-            Some(lower) => compose_agent_overlay(lower, higher),
-            None => higher.clone(),
-        };
-        merged.insert(name.clone(), overlay);
+/// An agent's overlay composed across the config files: every field but the model lines, which
+/// stay with their file ([`super::ListLayer`]) so nothing can read a merged copy of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ComposedOverlay {
+    pub description: Option<String>,
+    pub harness: Option<String>,
+    pub effort: Option<mars_schema::agent::EffortRequest>,
+    pub approval: Option<String>,
+    pub sandbox: Option<String>,
+    pub network: Option<NetworkPolicy>,
+    pub network_allow: PermissionSet<NetworkHost>,
+    pub network_deny: PermissionSet<NetworkHost>,
+    pub model_invocable: Option<bool>,
+    pub user_invocable: Option<bool>,
+    pub tools: ToolRuleMap,
+}
+
+impl ComposedOverlay {
+    /// This overlay with a higher layer's on top, field by field: a field the higher layer leaves
+    /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
+    fn under(&self, higher: &AgentOverlay) -> Self {
+        Self {
+            description: higher
+                .description
+                .clone()
+                .or_else(|| self.description.clone()),
+            harness: higher.harness.clone().or_else(|| self.harness.clone()),
+            effort: higher.effort.or(self.effort),
+            approval: higher.approval.clone().or_else(|| self.approval.clone()),
+            sandbox: higher.sandbox.clone().or_else(|| self.sandbox.clone()),
+            network: higher.network.clone().or_else(|| self.network.clone()),
+            network_allow: compose_permission_sets(&self.network_allow, &higher.network_allow),
+            network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
+            model_invocable: higher.model_invocable.or(self.model_invocable),
+            user_invocable: higher.user_invocable.or(self.user_invocable),
+            tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
+        }
     }
-    merged
+}
+
+impl From<&AgentOverlay> for ComposedOverlay {
+    /// One file's overlay alone.
+    fn from(overlay: &AgentOverlay) -> Self {
+        Self::default().under(overlay)
+    }
+}
+
+/// Each agent's overlay composed from its layers, lowest first.
+pub fn compose_agent_overlays<'a>(
+    layers: impl IntoIterator<Item = &'a IndexMap<String, AgentOverlay>>,
+) -> IndexMap<String, ComposedOverlay> {
+    let mut composed: IndexMap<String, ComposedOverlay> = IndexMap::new();
+    for layer in layers {
+        for (name, higher) in layer {
+            let entry = composed.entry(name.clone()).or_default();
+            *entry = entry.under(higher);
+        }
+    }
+    composed
 }
 
 pub fn overlay_skill_overlays(
@@ -38,186 +85,6 @@ pub fn overlay_skill_overlays(
     merged
 }
 
-/// The agent's overlay from two layers, field by field: a field the higher layer leaves unset
-/// stays what the lower one set. Host sets and tool rules compose by their own rules, and the
-/// model fields by [`compose_models`].
-fn compose_agent_overlay(lower: &AgentOverlay, higher: &AgentOverlay) -> AgentOverlay {
-    let (model, models) = compose_models(lower, higher);
-    AgentOverlay {
-        description: higher
-            .description
-            .clone()
-            .or_else(|| lower.description.clone()),
-        model,
-        models,
-        harness: higher.harness.clone().or_else(|| lower.harness.clone()),
-        effort: higher.effort.or(lower.effort),
-        approval: higher.approval.clone().or_else(|| lower.approval.clone()),
-        sandbox: higher.sandbox.clone().or_else(|| lower.sandbox.clone()),
-        network: higher.network.clone().or_else(|| lower.network.clone()),
-        network_allow: compose_permission_sets(&lower.network_allow, &higher.network_allow),
-        network_deny: compose_permission_sets(&lower.network_deny, &higher.network_deny),
-        model_invocable: higher.model_invocable.or(lower.model_invocable),
-        user_invocable: higher.user_invocable.or(lower.user_invocable),
-        tools: ToolRuleMap::merge_by_key(&lower.tools, &higher.tools),
-        model_policies: compose_rules(
-            lower.model_policies.as_deref(),
-            higher.model_policies.as_deref(),
-        ),
-    }
-}
-
-/// Settings rules from two layers, matched by what they match: the higher layer's rule for a
-/// model wins field by field, and rules it doesn't repeat stay, after its own.
-fn compose_rules(
-    lower: Option<&[ModelPolicyRule]>,
-    higher: Option<&[ModelPolicyRule]>,
-) -> Option<Vec<ModelPolicyRule>> {
-    let (lower, higher) = match (lower, higher) {
-        (None, None) => return None,
-        (lower, higher) => (lower.unwrap_or_default(), higher.unwrap_or_default()),
-    };
-    let same = |a: &ModelPolicyRule, b: &ModelPolicyRule| {
-        a.match_type == b.match_type && a.match_value == b.match_value
-    };
-    let mut composed: Vec<ModelPolicyRule> = Vec::new();
-    for rule in higher {
-        let mut rule = rule.clone();
-        if let Some(below) = lower.iter().find(|below| same(below, &rule)) {
-            rule.when = rule.when.take().or_else(|| below.when.clone());
-            fill_overrides(&mut rule.overrides, &below.overrides);
-        }
-        composed.push(rule);
-    }
-    composed.extend(
-        lower
-            .iter()
-            .filter(|below| !higher.iter().any(|rule| same(below, rule)))
-            .cloned(),
-    );
-    Some(composed)
-}
-
-/// `(model, models)` of two layers applied lowest first. The pair is one overlay: `model`
-/// replaces the default, then `models` replaces the list or splices around it at `...`.
-/// A layer that sets both is applied as two steps in that order.
-fn compose_models(
-    lower: &AgentOverlay,
-    higher: &AgentOverlay,
-) -> (Option<String>, Option<Vec<ModelsItem>>) {
-    if higher.model.is_some() && higher.models.is_some() {
-        let (model, models) = compose_models(
-            lower,
-            &AgentOverlay {
-                models: None,
-                ..higher.clone()
-            },
-        );
-        let middle = AgentOverlay {
-            model,
-            models,
-            ..AgentOverlay::default()
-        };
-        return compose_models(
-            &middle,
-            &AgentOverlay {
-                model: None,
-                ..higher.clone()
-            },
-        );
-    }
-    let lower_entry = |model: &str| {
-        lower.models.iter().flatten().find_map(|item| match item {
-            ModelsItem::Entry(entry) if entry.model == model => Some(entry),
-            _ => None,
-        })
-    };
-    // What the higher layer's entry for `model` is: its own words, and the lower layer's where
-    // it says nothing, as for any rule.
-    let entry_over_lower = |mut entry: ModelEntry| {
-        if let Some(below) = lower_entry(&entry.model) {
-            fill_unset(&mut entry, below);
-        }
-        ModelsItem::Entry(entry)
-    };
-    if let Some(items) = &higher.models {
-        let names: Vec<&str> = items
-            .iter()
-            .filter_map(|item| match item {
-                ModelsItem::Entry(entry) => Some(entry.model.as_str()),
-                ModelsItem::Rest => None,
-            })
-            .collect();
-        let mut spliced = false;
-        let mut composed = Vec::new();
-        for item in items {
-            match item {
-                ModelsItem::Entry(entry) => composed.push(entry_over_lower(entry.clone())),
-                ModelsItem::Rest if spliced => {}
-                ModelsItem::Rest => {
-                    spliced = true;
-                    match &lower.models {
-                        Some(below) => composed.extend(below.iter().filter(|item| {
-                            !matches!(item, ModelsItem::Entry(entry) if names.contains(&entry.model.as_str()))
-                        }).cloned()),
-                        None => composed.push(ModelsItem::Rest),
-                    }
-                }
-            }
-        }
-        // A line without `...` replaces the list below it, `model` included.
-        let model = spliced.then(|| lower.model.clone()).flatten();
-        return (model, Some(composed));
-    }
-    let Some(model) = &higher.model else {
-        return (lower.model.clone(), lower.models.clone());
-    };
-    let Some(below) = &lower.models else {
-        return (Some(model.clone()), None);
-    };
-    match below.first() {
-        // The line's first entry is its default: the new one takes its place.
-        Some(ModelsItem::Entry(_)) => {
-            let first = lower_entry(model).cloned().unwrap_or_else(|| ModelEntry {
-                model: model.clone(),
-                ..ModelEntry::default()
-            });
-            let rest = below
-                .iter()
-                .skip(1)
-                .filter(|item| !matches!(item, ModelsItem::Entry(entry) if entry.model == *model));
-            let composed = std::iter::once(ModelsItem::Entry(first)).chain(rest.cloned());
-            (lower.model.clone(), Some(composed.collect()))
-        }
-        // The line leaves the default alone, so `model` replaces it first and the line applies to
-        // what is left. Settings the line gave `model` itself are not kept.
-        _ => (
-            Some(model.clone()),
-            Some(
-                below
-                    .iter()
-                    .filter(
-                        |item| !matches!(item, ModelsItem::Entry(entry) if entry.model == *model),
-                    )
-                    .cloned()
-                    .collect(),
-            ),
-        ),
-    }
-}
-
-fn fill_unset(entry: &mut ModelEntry, lower: &ModelEntry) {
-    entry.when = entry.when.take().or_else(|| lower.when.clone());
-    fill_overrides(&mut entry.overrides, &lower.overrides);
-}
-
-fn fill_overrides(overrides: &mut ModelPolicyOverride, lower: &ModelPolicyOverride) {
-    overrides.effort = overrides.effort.take().or_else(|| lower.effort.clone());
-    overrides.sandbox = overrides.sandbox.take().or_else(|| lower.sandbox.clone());
-    overrides.approval = overrides.approval.take().or_else(|| lower.approval.clone());
-    overrides.network = overrides.network.take().or_else(|| lower.network.clone());
-}
-
 fn compose_skill_overlay(_lower: &SkillOverlay, higher: &SkillOverlay) -> SkillOverlay {
     higher.clone()
 }
@@ -228,7 +95,7 @@ pub(super) struct ComposedLayers {
     pub settings: Settings,
     pub target_source: TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    pub agents: IndexMap<String, AgentOverlay>,
+    pub agents: IndexMap<String, ComposedOverlay>,
     pub skills: IndexMap<String, SkillOverlay>,
 }
 
@@ -255,10 +122,7 @@ pub(super) fn compose_layers(
             &overlay_aliases(&user.models, &config.models),
             &local.models,
         ),
-        agents: overlay_agent_overlays(
-            &overlay_agent_overlays(&user.agents, &config.agents),
-            &local.agents,
-        ),
+        agents: compose_agent_overlays([&user.agents, &config.agents, &local.agents]),
         skills: overlay_skill_overlays(
             &overlay_skill_overlays(&user.skills, &config.skills),
             &local.skills,

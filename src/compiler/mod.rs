@@ -198,10 +198,11 @@ fn compile_inner(
             effective.settings.clone(),
             effective.list_sources.clone(),
             effective.agents.clone(),
+            effective.agent_list_layers.clone(),
         ),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
-    let agent_lists = agent_lists(&mars_agent_scan, &effective.agents, &native_model_router);
+    let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
     warn_aliases_outside_catalog_providers(
         effective_settings,
         &applied
@@ -459,20 +460,15 @@ fn agent_outcomes_for_target(
 }
 
 /// Each agent's list of models, as native emission builds it: the scan holds the profiles, and
-/// the configured `[agents.<name>]` overlays are applied here.
+/// the router the config files' model lines.
 fn agent_lists<'a>(
     scan: &'a native_agents::MarsAgentScan,
-    overlays: &indexmap::IndexMap<String, crate::config::AgentOverlay>,
     router: &native_agents::NativeModelRoutingRuntime<'_>,
 ) -> Vec<(&'a str, crate::build::policy::ModelList)> {
     scan.agents()
         .iter()
         .map(|agent| {
-            let list = router.model_list(native_agents::AgentRef {
-                name: &agent.agent_name,
-                profile: &agent.profile,
-                overlay: overlays.get(&agent.agent_name),
-            });
+            let list = router.model_list(&agent.agent_name, &agent.profile);
             (agent.agent_name.as_str(), list)
         })
         .collect()

@@ -4,7 +4,7 @@ use crate::build::policy::list::MatchedPolicies;
 use crate::build::policy::{
     PolicyInput, PolicyLayer, PolicySource, ResolvedField, matched_policy_string_override,
 };
-use crate::config::{AgentOverlay, Settings};
+use crate::config::{ComposedOverlay, Settings};
 use crate::models::ModelAlias;
 use mars_schema::agent::{AgentProfile, ApprovalMode, EffortRequest, SandboxMode};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
@@ -25,7 +25,7 @@ pub(super) struct ExecutionResolution {
 pub(super) fn resolve_execution_policy(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
     settings: &Settings,
     native_config: Option<serde_json::Map<String, serde_json::Value>>,
@@ -163,7 +163,7 @@ pub(super) fn effort_layer(
     config: Option<EffortRequest>,
     profile: &AgentProfile,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<EffortRequest>> {
     resolve_policy_field(
@@ -191,7 +191,7 @@ pub(super) fn effort_layer(
 pub(super) fn resolve_approval(
     cli: Option<&str>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<String>> {
     resolve_policy_field(
@@ -217,7 +217,7 @@ pub(super) fn resolve_approval(
 pub(super) fn resolve_sandbox(
     cli: Option<&str>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<String>> {
     resolve_policy_field(
@@ -259,7 +259,7 @@ pub(super) struct ResolvedNetwork {
 pub(super) fn resolve_network(
     cli: CliNetwork<'_>,
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
     settings: Option<&Settings>,
 ) -> ResolvedNetwork {

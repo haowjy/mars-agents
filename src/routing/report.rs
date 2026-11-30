@@ -46,12 +46,10 @@ pub struct ListReport {
 }
 
 /// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
-/// names (`harness_order` or `catalog_providers`), which `file` supplied. `setting` is
-/// `catalog` for a pattern alias that matched no row of the catalog the lists leave in: no list
-/// excluded it, and `outside` is the alias's own `provider`, if it names one.
+/// names, which `file` supplied.
 #[derive(Debug, Clone, Serialize)]
 pub struct PassedOverReport {
-    pub setting: &'static str,
+    pub setting: ListSetting,
     pub outside: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -59,16 +57,32 @@ pub struct PassedOverReport {
     pub replaces: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListSetting {
+    HarnessOrder,
+    CatalogProviders,
+    /// A pattern alias matched no row of the catalog the lists leave in: no list excluded it,
+    /// and `outside` is the alias's own `provider`, if it names one.
+    Catalog,
+}
+
 impl std::fmt::Display for PassedOverReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let outside = self.outside.as_deref();
-        if self.setting == "catalog" {
-            return match outside {
-                Some(provider) => write!(f, "no model of `{provider}` in the catalog set matches"),
-                None => write!(f, "no provider in the catalog set has a match"),
-            };
-        }
-        write!(f, "{} is outside {}", outside.unwrap_or("it"), self.setting)?;
+        let setting = match self.setting {
+            ListSetting::HarnessOrder => "harness_order",
+            ListSetting::CatalogProviders => "catalog_providers",
+            ListSetting::Catalog => {
+                return match outside {
+                    Some(provider) => {
+                        write!(f, "no model of `{provider}` in the catalog set matches")
+                    }
+                    None => write!(f, "no provider in the catalog set has a match"),
+                };
+            }
+        };
+        write!(f, "{} is outside {setting}", outside.unwrap_or("it"))?;
         if let Some(file) = &self.file {
             write!(f, " ({file}")?;
             if let Some(replaces) = &self.replaces {
@@ -199,7 +213,7 @@ impl ModelAttemptReport {
         }
     }
 
-    fn unassessed(token: &str, model: &str, source: &str) -> Self {
+    pub fn unassessed(token: &str, model: &str, source: &str) -> Self {
         Self {
             model_token: token.into(),
             canonical_model: model.into(),
@@ -269,52 +283,6 @@ impl RouteDecisionReport {
             outcome: SelectionOutcome::Exhausted,
             limits: None,
         }
-    }
-
-    /// Records the attempt for the entry at `position`, replacing what pass 1 recorded for it
-    /// and keeping why pass 1 passed it over.
-    pub fn push(&mut self, position: usize, mut attempt: ModelAttemptReport) {
-        if let Some(earlier) = self.model_attempts.get_mut(position) {
-            attempt.passed_over = earlier.passed_over.take();
-            *earlier = attempt;
-        } else {
-            self.model_attempts.push(attempt);
-        }
-    }
-
-    pub fn push_trace(
-        &mut self,
-        position: usize,
-        token: &str,
-        model: &str,
-        source: &str,
-        trace: &RoutingTrace,
-    ) {
-        self.push(
-            position,
-            ModelAttemptReport::from_trace(token, model, source, trace),
-        );
-    }
-
-    pub fn push_unassessed(&mut self, position: usize, token: &str, model: &str, source: &str) {
-        self.push(
-            position,
-            ModelAttemptReport::unassessed(token, model, source),
-        );
-    }
-
-    /// Pass 1 skipped the entry at `position`.
-    pub fn push_passed_over(
-        &mut self,
-        position: usize,
-        token: &str,
-        model: &str,
-        source: &str,
-        passed_over: PassedOverReport,
-    ) {
-        let mut attempt = ModelAttemptReport::unassessed(token, model, source);
-        attempt.passed_over = Some(passed_over);
-        self.push(position, attempt);
     }
 
     pub fn select(&mut self, attempt_index: usize) {

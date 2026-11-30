@@ -371,7 +371,11 @@ pub(super) fn model_report(
 ) -> RouteDecisionReport {
     let mut report =
         RouteDecisionReport::new(&settings.harness_scope, &settings.target_source, &[]);
-    report.push_trace(0, name, model, source, trace);
+    report
+        .model_attempts
+        .push(crate::routing::report::ModelAttemptReport::from_trace(
+            name, model, source, trace,
+        ));
     report.select(0);
     report
 }

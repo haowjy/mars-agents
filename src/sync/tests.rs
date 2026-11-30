@@ -134,6 +134,7 @@ fn make_graph_config(
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
     (

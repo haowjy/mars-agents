@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use indexmap::IndexMap;
 
-use super::{AgentOverlay, Config, LocalConfig};
+use super::{AgentOverlay, Config, ListLayer, LocalConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::layout::Layout;
 use crate::models::ModelAlias;
@@ -76,27 +76,37 @@ impl OverlayFile {
         }
     }
 
-    /// What the layers up to and including this file say about `agent`: its composed overlay and
+    /// What the layers up to and including this file say about `agent`: their model lines and
     /// the `default_model` in force there. Whatever lies above this file is left out, since the
     /// edit is judged by the list it leaves for the layers above to build on.
     pub fn agent_through_here(
         &self,
         agent: &str,
-    ) -> Result<(Option<AgentOverlay>, Option<String>), MarsError> {
+    ) -> Result<(Vec<ListLayer>, Option<String>), MarsError> {
+        let layer = |agents: &IndexMap<String, AgentOverlay>| {
+            agents
+                .get(agent)
+                .and_then(|overlay| ListLayer::of(None, overlay))
+        };
         match self {
             Self::UserConfig { local, .. } => Ok((
-                local.agents.get(agent).cloned(),
+                layer(&local.agents).into_iter().collect(),
                 local.settings.default_model.clone(),
             )),
             Self::Manifest(config) => {
                 let user = super::load_user_config()?;
-                let agents = super::overlay_agent_overlays(&user.local.agents, &config.agents);
                 let default_model = config.settings.default_model.clone().or(user
                     .local
                     .settings
                     .default_model
                     .clone());
-                Ok((agents.get(agent).cloned(), default_model))
+                Ok((
+                    layer(&user.local.agents)
+                        .into_iter()
+                        .chain(layer(&config.agents))
+                        .collect(),
+                    default_model,
+                ))
             }
         }
     }

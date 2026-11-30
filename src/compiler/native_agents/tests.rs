@@ -4,6 +4,7 @@ use crate::harness::host::{
     CapabilityCollectionOptions, CapabilitySession, ExecutableResolver, ExecutableState,
 };
 use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+use crate::models::ModelSpec;
 use crate::models::{ModelAlias, ModelsCache};
 use indexmap::IndexMap;
 use mars_schema::HarnessId;
@@ -163,7 +164,7 @@ fn compile_emit_all_with_overlays(
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
     aliases: &IndexMap<String, ModelAlias>,
-    overlays: &IndexMap<String, crate::config::AgentOverlay>,
+    overlays: &IndexMap<String, crate::config::ComposedOverlay>,
 ) -> Vec<CompiledNativeOutput> {
     compile_with_policy(
         dir,
@@ -180,7 +181,7 @@ fn compile_with_policy(
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
     aliases: &IndexMap<String, ModelAlias>,
-    overlays: &IndexMap<String, crate::config::AgentOverlay>,
+    overlays: &IndexMap<String, crate::config::ComposedOverlay>,
     policy: &AgentSurfacePolicy,
 ) -> Vec<CompiledNativeOutput> {
     let mut diag = DiagnosticCollector::new();
@@ -250,10 +251,10 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
         "---\nname: worker\ndescription: Profile desc\nmodel: opus\ntools:\n  '*': deny\n  Bash: allow\n---\n# Worker\n",
         "worker",
     );
-    let mut overlays: IndexMap<String, crate::config::AgentOverlay> = IndexMap::new();
+    let mut overlays: IndexMap<String, crate::config::ComposedOverlay> = IndexMap::new();
     overlays.insert(
         "worker".to_string(),
-        crate::config::AgentOverlay {
+        crate::config::ComposedOverlay {
             description: Some("Overlay description".to_string()),
             tools: toml::from_str("Write = 'deny'").unwrap(),
             ..Default::default()
@@ -301,7 +302,7 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
         profile: &profile,
         overlay: None,
     };
-    let list = router.model_list(agent);
+    let list = router.model_list(agent.name, agent.profile);
     // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
     for emit_all in [true, false] {
         assert!(

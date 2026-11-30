@@ -266,7 +266,7 @@ fn warn_unknown_models(
     unconsulted: &str,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) {
-    let list = crate::build::policy::ModelList::build(profile, None, None);
+    let list = crate::build::policy::ModelList::build(profile, &[], None);
     for entry in list.entries() {
         if crate::models::names_no_model(&entry.token, aliases, cache) {
             diag.warn(
@@ -293,7 +293,7 @@ fn warn_unrunnable_on_pinned_harness(
     let Some(pinned) = &profile.harness else {
         return;
     };
-    let list = crate::build::policy::ModelList::build(profile, None, None);
+    let list = crate::build::policy::ModelList::build(profile, &[], None);
     for entry in list.entries() {
         let other = aliases
             .get(&entry.token)

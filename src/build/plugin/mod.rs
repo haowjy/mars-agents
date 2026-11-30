@@ -459,6 +459,7 @@ fn implicit_consumer_config(
         },
         models: lens.effective.models.clone(),
         agents: lens.effective.agents.clone(),
+        agent_list_layers: lens.effective.agent_list_layers.clone(),
         skills: lens.effective.skills.clone(),
     })
 }

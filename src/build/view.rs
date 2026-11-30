@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use super::policy::walk::Reason;
 use super::policy::{
-    ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv, assess_entries,
-    model_id_of_token, resolve_policy_in,
+    ModelList, PolicyInput, PolicyLayer, RouteEnv, assess_entries, model_id_of_token,
+    resolve_policy_in,
 };
 use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
@@ -24,7 +24,7 @@ use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(crate) struct Selected {
     /// The alias or model ID as written in the list. `null` when the agent has no default.
     pub model: Option<String>,
@@ -115,25 +115,14 @@ impl<'a> AgentViews<'a> {
         Ok(Self {
             config,
             aliases,
-            env: {
-                let env = RouteEnv::load(config, &ctx.layout, refresh);
-                if probe_auth {
-                    env
-                } else {
-                    env.without_auth_probe()
-                }
-            },
+            env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth),
             excluded,
         })
     }
 
-    fn evaluate(
-        &mut self,
-        name: &str,
-        profile: &AgentProfile,
-    ) -> Result<ResolvedPolicy, MarsError> {
-        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
-        resolve_policy_in(&mut self.env, self.config, input)
+    /// The agent's list, as a launch builds it: what [`Self::selected`] and [`Self::rows`] read.
+    pub(crate) fn list(&self, name: &str, profile: &AgentProfile) -> ModelList {
+        ModelList::for_agent(self.config, Some(name), profile)
     }
 
     /// What a launch with no `-m` runs on, under `refresh`. `source_path` is the agent's file.
@@ -146,7 +135,8 @@ impl<'a> AgentViews<'a> {
         source_path: &Path,
         with_route: bool,
     ) -> Result<Selected, MarsError> {
-        match self.evaluate(name, profile) {
+        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
+        match resolve_policy_in(&mut self.env, self.config, input, list) {
             Ok(policy) => {
                 let routing = policy.routing;
                 let alias = self.aliases.get(&routing.model_token);
@@ -162,7 +152,7 @@ impl<'a> AgentViews<'a> {
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
                     effort: policy.execution_policy.effort.clone(),
-                    decided_by: self.decided_by(name, &routing.model_token, list, source_path),
+                    decided_by: self.decided_by(&routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
@@ -181,19 +171,13 @@ impl<'a> AgentViews<'a> {
                     .filter(|token| !token.is_empty());
                 Ok(Selected {
                     model_id: token.as_deref().and_then(|token| self.model_id(token)),
-                    note: None,
-                    prompting: None,
                     decided_by: token
                         .as_deref()
-                        .and_then(|token| self.decided_by(name, token, list, source_path)),
+                        .and_then(|token| self.decided_by(token, list, source_path)),
                     model: token,
-                    harness: None,
-                    effort: None,
-                    fell_back_from: None,
                     error: Some(message),
-                    execution: None,
-                    harness_moved: None,
                     route_trace: with_route.then_some(*report),
+                    ..Selected::default()
                 })
             }
             Err(error) => Err(error),
@@ -208,23 +192,12 @@ impl<'a> AgentViews<'a> {
     }
 
     /// The file that wrote the list entry `token`, the model the view names.
-    fn decided_by(
-        &self,
-        name: &str,
-        token: &str,
-        list: &ModelList,
-        source_path: &Path,
-    ) -> Option<DecidedBy> {
+    fn decided_by(&self, token: &str, list: &ModelList, source_path: &Path) -> Option<DecidedBy> {
         let entry = list.entries().iter().find(|entry| entry.token == token)?;
         Some(match entry.layer {
             PolicyLayer::Overlay => DecidedBy {
                 layer: "overlay",
-                path: self
-                    .config
-                    .agent_model_files
-                    .get(name)
-                    .and_then(|files| files.get(token))
-                    .cloned(),
+                path: entry.file.clone(),
             },
             PolicyLayer::Profile => DecidedBy {
                 layer: "profile",
@@ -237,7 +210,7 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    /// Every entry of `list`, as the walk a launch makes assesses it.
+    /// Every entry of the agent's list, as the walk a launch makes assesses it.
     pub(crate) fn rows(
         &mut self,
         name: &str,
@@ -248,11 +221,10 @@ impl<'a> AgentViews<'a> {
             &mut self.env,
             self.config,
             PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
+            list,
         )?;
-        Ok(list
-            .entries()
-            .iter()
-            .zip(routes)
+        Ok(routes
+            .into_iter()
             .map(|(entry, route)| {
                 let alias = self.aliases.get(&entry.token);
                 let (runs, harness, effort, reason, model_id) = match route {
@@ -266,10 +238,10 @@ impl<'a> AgentViews<'a> {
                     Err(reason) => (false, None, None, Some(reason), None),
                 };
                 Row {
-                    model: entry.token.clone(),
                     model_id: model_id.or_else(|| self.model_id(&entry.token)),
                     role: entry.role.label(),
-                    when: entry.when.clone(),
+                    when: entry.when,
+                    model: entry.token,
                     description: alias.and_then(|alias| alias.description.clone()),
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),

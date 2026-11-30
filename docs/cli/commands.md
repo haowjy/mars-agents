@@ -616,7 +616,7 @@ mars models resolve opus
 
 ### `mars models alias`
 
-Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
+Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`, which every project reads). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
 
 ```bash
 mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--note TEXT]
@@ -624,7 +624,26 @@ mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--
 ```
 
 | Argument/Flag | Description |
-|---
+|---|---|
+| `name` | Alias name to create |
+| `model-id` | Concrete model ID to pin |
+| `--harness` | Pin the alias to this harness. Without it the alias has no harness and routes by what the harnesses list, as a model named with `-m` does (before 0.42.0 it wrote `harness = "claude"`, which cannot run a model Claude does not serve) |
+| `--description` | Optional human-readable description |
+| `--note` | The alias's `note`: rules or cautions shown with it |
+| `--for AGENTS` | Add the alias to these agents' `models` in the same file, as an on-request entry after `"..."`: `models = ["...", { model = "qwen", no-fallback = true }]`. The agent keeps the package's list and its updates. An agent whose line has no `"..."` is appended to |
+| `--backup` | With `--for`: a backup (tried when the entries before it cannot run) instead of on-request |
+| `--first` | With `--for`: the agent's default instead. The line gains the alias at the front; with `"..."` the package's list follows as backups |
+| `--user-config` | Write to your user config (`config.toml`), which every project on the machine reads, instead of this level's file |
+
+The command decides the alias's route the way `mars models resolve` does, prints it, and writes nothing when no harness can run the model (exit 2). A harness model listing older than 60 seconds is read again before the model is rejected, so a model added to a harness a moment ago is found. When `catalog_providers` is set (in this file or a layer it merges with) and lacks the model's provider, the command adds the provider to this file's list and says so; otherwise a pattern alias would not see the new provider. A name in `--for` that is not an installed agent fails before anything is written. When the file already has an entry for the alias, the new `model` and `harness` replace its routing and its other fields stay. The file's comments and formatting are kept; the write is atomic. `--json` adds `route`, `catalog_providers_added`, `agents` and `placement` to the output.
+
+```bash
+mars models alias opus claude-opus-4-6
+mars models alias fast gpt-5.3-codex --harness codex --description "Fast coding model"
+mars --user models alias qwen opencode-go/qwen3.8-flash --note "bulk reads only" --for explorer,coder
+```
+
+---
 
 ## `mars check`
 

@@ -217,6 +217,7 @@ fn compile_inner(
         diag,
     );
     warn_unknown_model_names(&agent_lists, &model_aliases, &models_cache, diag);
+    warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
     // is not repeated beside it.
     if mars_agent_scan.has_agents()
@@ -529,6 +530,26 @@ fn warn_unknown_model_names(
                     ),
                 );
             }
+        }
+    }
+}
+
+/// Warns of an agent whose layers left every model of its list on request: it had a default and
+/// now runs whatever its harness picks.
+fn warn_lists_left_without_default(
+    lists: &[(&str, crate::build::policy::ModelList)],
+    diag: &mut DiagnosticCollector,
+) {
+    for (agent, list) in lists {
+        if list.lost_default() {
+            diag.warn(
+                "models.no-default",
+                format!(
+                    "agent `{agent}`: every model in its list is on request (`no-fallback`), so it \
+                     has no default and runs the harness's own model; make one a backup, or set \
+                     `[agents.{agent}] model`"
+                ),
+            );
         }
     }
 }

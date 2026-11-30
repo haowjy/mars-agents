@@ -302,7 +302,25 @@ fn sync_and_the_model_views_say_what_catalog_providers_leaves_out() {
 fn a_model_that_changes_harness_under_a_pause_says_so() {
     let agent = "---\nname: reviewer\nmodel: gpt-5\n---\nReview changes.";
     let project = Project::new("harness_order = [\"claude\", \"pi\"]", agent, "", "");
+    // The paused harness is broken or out of quota: the launch must not run it to say so.
+    let calls = project.temp.path().join("codex-calls");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let codex = project.bin_dir.join("codex");
+        std::fs::write(
+            &codex,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let bundle = project.mars(&["build", "launch-bundle", "--agent", "reviewer"]);
+    assert!(
+        !calls.exists(),
+        "{}",
+        std::fs::read_to_string(&calls).unwrap_or_default()
+    );
     assert_eq!(bundle["routing"]["harness"], "pi");
     let warnings = bundle["warnings"].to_string();
     assert!(
@@ -320,6 +338,35 @@ fn a_model_that_changes_harness_under_a_pause_says_so() {
             .contains("codex is outside harness_order"),
         "{show}"
     );
+}
+
+#[test]
+fn a_model_outside_catalog_providers_whose_harness_is_excluded_names_the_exclusion() {
+    let project = Project::new("catalog_providers = [\"openai\"]", AGENT, "", "");
+    let mut cmd = mars_cmd(
+        &project.root,
+        project.temp.path(),
+        &project.server.url(API_PATH),
+    );
+    cmd.args([
+        "build",
+        "launch-bundle",
+        "--model",
+        "claude-opus-4-6",
+        "--exclude-harness",
+        "claude",
+        "--exclude-harness",
+        "pi",
+    ])
+    .env("PATH", replace_path_with(&project.bin_dir));
+    let output = cmd.assert().failure().get_output().clone();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr
+            .contains("exhausted for `claude-opus-4-6`; `claude` is excluded (--exclude-harness)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no alias or model named"), "{stderr}");
 }
 
 #[test]

@@ -124,6 +124,8 @@ struct Draft {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModelList {
     entries: Vec<ListEntry>,
+    /// The layers gave the list a default and left every entry on request.
+    lost_default: bool,
     /// The overlay's entries, then its `model-policies`.
     overlay_rules: Vec<Rule>,
     /// The profile's `models` entries when it has them, then its `model-policies`.
@@ -140,12 +142,15 @@ impl ModelList {
     /// (the default) and keeps the rest; then its `models` replaces the list, or splices it in
     /// at `...`. `config_default` (`[settings] default_model`) is the default when no profile
     /// or layer sets one.
+    ///
+    /// The default is the first entry that is not on request ([`default_of`]), wherever the
+    /// layers leave it; a list whose entries are all on request has none.
     pub(crate) fn build(
         profile: &AgentProfile,
         overlay: Option<&AgentOverlay>,
         config_default: Option<&str>,
     ) -> Self {
-        let (mut drafts, mut first_is_default) = profile_drafts(profile);
+        let (mut drafts, mut has_default) = profile_drafts(profile);
         let mut profile_rules: Vec<Rule> = Vec::new();
         if let Some(models) = &profile.models {
             profile_rules.extend(models.iter().map(Rule::of_entry));
@@ -155,33 +160,35 @@ impl ModelList {
         let mut overlay_rules = Vec::new();
         if let Some(overlay) = overlay {
             if let Some(model) = &overlay.model {
-                (drafts, first_is_default) = put_first(model, drafts, first_is_default);
+                (drafts, has_default) = put_first(model, drafts, has_default);
             }
             if let Some(items) = &overlay.models {
                 overlay_rules.extend(items.iter().filter_map(|item| match item {
                     ModelsItem::Entry(entry) => Some(Rule::of_entry(entry)),
                     ModelsItem::Rest => None,
                 }));
-                (drafts, first_is_default) = splice(items, drafts, first_is_default);
+                (drafts, has_default) = splice(items, drafts, has_default);
             }
             overlay_rules.extend(overlay.model_policies.iter().flatten().map(Rule::of));
         }
 
         fold_default_repeats(&mut drafts);
-        if !first_is_default
+        if default_of(&drafts, has_default).is_none()
             && let Some(model) = config_default
                 .map(str::trim)
                 .filter(|model| !model.is_empty())
         {
             drafts.retain(|draft| draft.entry.token != model);
             drafts.insert(0, bare_draft(model, PolicyLayer::Settings));
-            first_is_default = true;
+            has_default = true;
         }
+        let default = default_of(&drafts, has_default);
+        let lost_default = has_default && default.is_none();
         let entries = drafts
             .into_iter()
             .enumerate()
             .map(|(index, draft)| ListEntry {
-                role: if index == 0 && first_is_default {
+                role: if Some(index) == default {
                     Role::Default
                 } else if draft.no_fallback {
                     Role::OnRequest
@@ -193,6 +200,7 @@ impl ModelList {
             .collect();
         Self {
             entries,
+            lost_default,
             overlay_rules,
             profile_rules,
         }
@@ -206,8 +214,14 @@ impl ModelList {
     /// The entry an agent runs unless told otherwise; `None` when it has no default.
     pub(crate) fn default_entry(&self) -> Option<&ListEntry> {
         self.entries
-            .first()
-            .filter(|entry| entry.role == Role::Default)
+            .iter()
+            .find(|entry| entry.role == Role::Default)
+    }
+
+    /// Whether the layers gave the agent a default and then left every entry on request, so it
+    /// has none and the harness picks its model.
+    pub(crate) fn lost_default(&self) -> bool {
+        self.lost_default
     }
 
     /// The rules of each layer that are about the model `canonical_id` names, ordered by
@@ -309,7 +323,16 @@ fn bare_draft(model: &str, layer: PolicyLayer) -> Draft {
     }
 }
 
-/// The profile's entries, and whether the first is the default.
+/// Where the default is: the first entry not on request, in a list that has one. An on-request
+/// entry never holds the default, wherever a layer puts it; a list of only on-request entries has
+/// none. Every role and every replacement of the default is decided here.
+fn default_of(drafts: &[Draft], has_default: bool) -> Option<usize> {
+    has_default
+        .then(|| drafts.iter().position(|draft| !draft.no_fallback))
+        .flatten()
+}
+
+/// The profile's entries, and whether the list has a default.
 fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
     let mut drafts: Vec<Draft> = Vec::new();
     if let Some(models) = &profile.models {
@@ -318,7 +341,7 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
                 drafts.push(draft(entry, PolicyLayer::Profile, None));
             }
         }
-        // The first entry is the default; `no-fallback` there is a check error and means nothing.
+        // `no-fallback` on the first entry is a check error; the default is then the next one.
         return (drafts, true);
     }
 
@@ -384,11 +407,7 @@ fn fold_default_repeats(drafts: &mut Vec<Draft>) {
 }
 
 /// An overlay's `models` applied to the list below it.
-fn splice(
-    items: &[ModelsItem],
-    below: Vec<Draft>,
-    below_first_is_default: bool,
-) -> (Vec<Draft>, bool) {
+fn splice(items: &[ModelsItem], below: Vec<Draft>, below_has_default: bool) -> (Vec<Draft>, bool) {
     let named = |token: &str| {
         items
             .iter()
@@ -396,11 +415,17 @@ fn splice(
     };
     let mut out: Vec<Draft> = Vec::new();
     let mut rest = Some(below.clone());
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let added = match item {
             ModelsItem::Entry(entry) => {
                 let same = below.iter().find(|below| below.entry.token == entry.model);
-                vec![draft(entry, PolicyLayer::Overlay, same)]
+                let mut added = draft(entry, PolicyLayer::Overlay, same);
+                // A line's first entry is the default it names (`no-fallback` there is a load
+                // error), so it does not take up the on-request mark the model has below.
+                if index == 0 {
+                    added.no_fallback = false;
+                }
+                vec![added]
             }
             ModelsItem::Rest => rest
                 .take()
@@ -416,28 +441,25 @@ fn splice(
         }
     }
     // A list that had a default keeps one, whatever the line leaves in front. Only a profile
-    // with rules and no model has none, unless the line itself names a model first.
-    let first_is_default = below_first_is_default
+    // with rules and no model has none, unless the line's own model comes before the rest.
+    let has_default = below_has_default
         || out
-            .first()
+            .iter()
+            .find(|draft| !draft.no_fallback)
             .is_some_and(|first| first.entry.layer == PolicyLayer::Overlay);
-    (out, first_is_default)
+    (out, has_default)
 }
 
 /// An overlay's `model`: it replaces the default and the rest of the list stays. With no
 /// default below, it goes in front.
-fn put_first(
-    model: &str,
-    mut below: Vec<Draft>,
-    below_first_is_default: bool,
-) -> (Vec<Draft>, bool) {
+fn put_first(model: &str, mut below: Vec<Draft>, below_has_default: bool) -> (Vec<Draft>, bool) {
     let model = model.trim();
     let when = below
         .iter()
         .find(|below| below.entry.token == model)
         .and_then(|below| below.entry.when.clone());
-    if below_first_is_default {
-        below.remove(0);
+    if let Some(default) = default_of(&below, below_has_default) {
+        below.remove(default);
     }
     below.retain(|below| below.entry.token != model);
     let mut first = bare_draft(model, PolicyLayer::Overlay);
@@ -644,6 +666,55 @@ mod tests {
         // glob rule still supplies the settings the alias rule leaves unset.
         assert_eq!(value(PolicyLayer::Profile, "effort"), Some("low"));
         assert_eq!(value(PolicyLayer::Profile, "sandbox"), Some("read-only"));
+    }
+
+    #[test]
+    fn an_on_request_entry_never_holds_the_default() {
+        let own = profile("models: [opus, astra, sol, {model: fable, no-fallback: true}]");
+        // Moving the default back leaves the on-request entry in front: the default is the first
+        // entry that is not on request.
+        let list = ModelList::build(
+            &own,
+            Some(&overlay(r#"models = ["...", "opus", "astra", "sol"]"#)),
+            None,
+        );
+        assert_eq!(
+            shape(&list),
+            [
+                "fable:on-request",
+                "opus:default",
+                "astra:backup",
+                "sol:backup"
+            ]
+        );
+        assert_eq!(
+            list.default_entry().map(|entry| entry.token.as_str()),
+            Some("opus")
+        );
+        // `model` replaces the default, not the on-request entry in front of it.
+        let front = profile("models: [{model: fable, no-fallback: true}, opus, sol]");
+        let list = ModelList::build(&front, Some(&overlay(r#"model = "luna""#)), None);
+        assert_eq!(
+            shape(&list),
+            ["luna:default", "fable:on-request", "sol:backup"]
+        );
+        // A line's first entry is its default even when the model is on request below.
+        let list = ModelList::build(&own, Some(&overlay(r#"models = ["fable", "..."]"#)), None);
+        assert_eq!(
+            list.default_entry().map(|entry| entry.token.as_str()),
+            Some("fable")
+        );
+        // A list left with only on-request entries has no default, unless the settings name one.
+        let only = overlay(r#"models = ["...", { model = "opus", no-fallback = true }]"#);
+        let own = profile("models: [opus, {model: fable, no-fallback: true}]");
+        let list = ModelList::build(&own, Some(&only), None);
+        assert_eq!(shape(&list), ["fable:on-request", "opus:on-request"]);
+        assert!(list.default_entry().is_none() && list.lost_default());
+        let list = ModelList::build(&own, Some(&only), Some("sonnet"));
+        assert_eq!(
+            list.default_entry().map(|entry| entry.token.as_str()),
+            Some("sonnet")
+        );
     }
 
     #[test]

@@ -120,7 +120,9 @@ where
         return Ok(HarnessAttempt::Exhausted(trace));
     }
     // A model no harness is named for takes the next listed harness with nothing said otherwise:
-    // the harness the built-in order would have given it is the one the list left out.
+    // the harness the built-in order would have given it is the one the list left out. A
+    // left-out harness is paused because it is broken or out of quota, so it is judged on what
+    // is known without running it.
     let moved_from = evidence
         .limits
         .filter(|limits| {
@@ -133,11 +135,9 @@ where
         .and_then(|limits| {
             routing_input.limit_to_order = false;
             routing_input.settings_harness_order = None;
-            let unlimited =
-                routing::evaluate_candidates(&routing_input, probe_resolver, &auth_check);
-            (unlimited.harness != trace.harness)
-                .then(|| limits.harness_outside(&unlimited.harness))
-                .flatten()
+            routing::first_offering(&routing_input, probe_resolver)
+                .filter(|harness| *harness != trace.harness)
+                .and_then(|harness| limits.harness_outside(&harness))
         });
     warnings.extend(trace.selected_diagnostics().iter().cloned());
     let harness = preference

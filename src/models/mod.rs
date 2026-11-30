@@ -73,18 +73,20 @@ pub struct ResolvedAlias {
     pub availability: Option<ModelAvailability>,
 }
 
-/// Whether `token` is neither an alias nor a model the loaded catalog lists, so Mars cannot say
-/// whether it is valid. An empty catalog (offline first sync, failed refresh, a preview) lists
-/// nothing for any token, so it never says "unknown": it can't tell.
+/// Whether `token` is neither an alias nor a model any provider of the catalog lists, so no
+/// launch could run it. A model of a provider outside `catalog_providers` exists: a list passes
+/// it over, and asking for it runs it. An empty catalog (offline first sync, failed refresh, a
+/// preview) lists nothing for any token, so it never says "unknown": it can't tell.
 pub fn names_no_model(
     token: &str,
     aliases: &indexmap::IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> bool {
     let (raw, _) = split_provider_constrained_model_token(token);
-    !cache.models.is_empty()
+    !(cache.models.is_empty() && cache.catalog.is_empty())
         && !aliases.contains_key(token)
         && !cache.models.iter().any(|model| model.id == raw)
+        && !cache.catalog.lists(&raw)
 }
 
 /// What to say of a name that is neither an alias nor a model the catalog lists.

@@ -425,28 +425,57 @@ impl<'a> Routes<'a, '_> {
             profile,
             alias.and_then(|alias| alias.harness.as_deref()),
         )?;
-        let denial =
-            routing::unpinned_denial(launch.scope, launch.input.excluded_harnesses, harness).map(
-                |code| match code {
-                    "excluded_by_caller" => walk::Reason::new(
-                        "harness_excluded",
-                        format!("`{harness}` is excluded (--exclude-harness)"),
-                    ),
-                    "disabled_target" => walk::Reason::new(
-                        "not_a_target",
-                        format!("`{harness}` is not a target of this project"),
-                    ),
-                    _ => walk::Reason::new(
-                        "not_launched",
-                        format!("`{harness}` is a harness Meridian never launches"),
-                    ),
-                },
-            );
         Some(Preference {
             harness: harness.to_string(),
             named_by_agent: source != routing::RouteSource::Alias,
-            denial,
+            denial: self.denial(harness),
         })
+    }
+
+    /// Why `harness` can't be chosen for this launch: the project's targets, the caller's
+    /// exclusions, or a harness Meridian never launches.
+    fn denial(&self, harness: &str) -> Option<walk::Reason> {
+        let launch = self.launch;
+        routing::unpinned_denial(launch.scope, launch.input.excluded_harnesses, harness).map(
+            |code| match code {
+                "excluded_by_caller" => walk::Reason::new(
+                    "harness_excluded",
+                    format!("`{harness}` is excluded (--exclude-harness)"),
+                ),
+                "disabled_target" => walk::Reason::new(
+                    "not_a_target",
+                    format!("`{harness}` is not a target of this project"),
+                ),
+                _ => walk::Reason::new(
+                    "not_launched",
+                    format!("`{harness}` is a harness Meridian never launches"),
+                ),
+            },
+        )
+    }
+
+    /// Why no harness offered `model`: the denial of the harness its provider makes it for, when
+    /// that harness can't be chosen. A model outside `catalog_providers` has its provider read
+    /// from every provider's rows.
+    fn denied_home(&self, model: &model::ResolvedModel<'_>) -> Option<walk::Reason> {
+        let providers: Vec<String> = match model
+            .provider_constraint
+            .as_deref()
+            .or(model.provider_for_order.as_deref())
+        {
+            Some(provider) => vec![provider.to_string()],
+            None => every_provider(&self.every_provider, self.launch.cache)
+                .0
+                .models
+                .iter()
+                .filter(|row| row.id == model.model)
+                .map(|row| routing::slug::normalize_provider(&row.provider))
+                .collect(),
+        };
+        providers
+            .iter()
+            .filter_map(|provider| crate::harness::registry::native_harness_for_provider(provider))
+            .find_map(|harness| self.denial(harness.as_str()))
     }
 
     /// Every entry the walk evaluates has a row in the report at its position, whichever branch
@@ -699,27 +728,29 @@ impl<'a> Routes<'a, '_> {
                         report: Box::new(self.report.clone()),
                     });
                 }
-                let reason = match preference.and_then(|preferred| preferred.denial) {
-                    Some(denial) => denial,
-                    None => walk::Reason::new(
+                let reason = if let Some(denial) = preference.and_then(|preferred| preferred.denial)
+                {
+                    denial
+                } else if candidate.model_token.is_empty() {
+                    walk::Reason::new("no_route", "no harness can run the harness's default model")
+                } else if !input.literal_model
+                    && models::names_no_model(
+                        &candidate.model_token,
+                        input.runtime_aliases,
+                        launch.cache,
+                    )
+                {
+                    walk::Reason::new("no_route", models::no_such_model(&candidate.model_token))
+                } else if let Some(denial) = self.denied_home(&candidate) {
+                    denial
+                } else {
+                    walk::Reason::new(
                         "no_route",
-                        if candidate.model_token.is_empty() {
-                            "no harness can run the harness's default model".to_string()
-                        } else if !input.literal_model
-                            && models::names_no_model(
-                                &candidate.model_token,
-                                input.runtime_aliases,
-                                launch.cache,
-                            )
-                        {
-                            models::no_such_model(&candidate.model_token)
-                        } else {
-                            format!(
-                                "no installed, permitted harness offers `{}`",
-                                candidate.model_token
-                            )
-                        },
-                    ),
+                        format!(
+                            "no installed, permitted harness offers `{}`",
+                            candidate.model_token
+                        ),
+                    )
                 };
                 Ok(Evaluation::Unroutable { reason })
             }
@@ -833,7 +864,6 @@ pub fn resolve_policy_in(
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
 ) -> Result<ResolvedPolicy, MarsError> {
-    let aliases = input.runtime_aliases;
     if input.literal_model && input.model_override.is_none() {
         return Err(MarsError::Config(ConfigError::Invalid {
             message: "literal model selection requires a model override".into(),
@@ -856,10 +886,6 @@ pub fn resolve_policy_in(
                 format!("model `{primary_model_token}`"),
             )
         };
-        let primary_names_no_model = !input.literal_model
-            && !primary_model_token.is_empty()
-            && !aliases.contains_key(&primary_model_token)
-            && models::names_no_model(&primary_model_token, aliases, launch.cache);
         let linked_exhaustion = !matches!(
             launch.scope,
             crate::config::targets::HarnessScope::Unrestricted
@@ -904,11 +930,7 @@ pub fn resolve_policy_in(
                     } else {
                         ""
                     }
-                ) + &if primary_names_no_model {
-                    format!("; {}", models::no_such_model(&primary_model_token))
-                } else {
-                    String::new()
-                } + &reasons,
+                ) + &reasons,
                 report: Box::new(routes.report.clone()),
             });
         };

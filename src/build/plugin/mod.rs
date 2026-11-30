@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use serde::Serialize;
 
-use crate::config::{Config, EffectiveConfig, EffectiveDependency, Settings, SourceSpec};
+use crate::config::{
+    Config, EffectiveConfig, EffectiveDependency, EffectiveProjectConfig, Settings, SourceSpec,
+};
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, LossinessMode};
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::{PublishLens, ResolveOptions};
@@ -447,19 +449,18 @@ fn implicit_consumer_config(
     }
     Ok(EffectiveConfig {
         dependencies,
-        settings: Settings {
-            targets: Some(
-                profiles
-                    .iter()
-                    .map(|profile| profile.harness.target_dir())
-                    .collect(),
-            ),
-            ..Settings::default()
+        project: EffectiveProjectConfig {
+            settings: Settings {
+                targets: Some(
+                    profiles
+                        .iter()
+                        .map(|profile| profile.harness.target_dir())
+                        .collect(),
+                ),
+                ..Settings::default()
+            },
+            ..lens.effective.project.clone()
         },
-        models: lens.effective.models.clone(),
-        agents: lens.effective.agents.clone(),
-        agent_list_layers: lens.effective.agent_list_layers.clone(),
-        skills: lens.effective.skills.clone(),
     })
 }
 

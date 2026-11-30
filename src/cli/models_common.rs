@@ -29,15 +29,15 @@ pub(super) fn catalog_providers(
         .unwrap_or_else(models::default_catalog_providers)
 }
 
-/// Load model aliases by combining lock-persisted dependency aliases with effective
-/// project/local consumer aliases.
+/// Load model aliases by combining lock-persisted dependency aliases with the composed
+/// consumer aliases.
 pub(super) fn load_merged_aliases(
     layout: &crate::layout::Layout,
-    project_config: Option<&crate::config::LoadedProjectConfig>,
+    consumer: Option<&indexmap::IndexMap<String, ModelAlias>>,
 ) -> Result<indexmap::IndexMap<String, ModelAlias>, MarsError> {
     let lock = crate::lock::load_for_runtime_aliases(layout)?;
     Ok(models::merged_runtime_aliases(
         &lock.dependency_model_aliases,
-        project_config.map(|loaded| &loaded.effective.models),
+        consumer,
     ))
 }

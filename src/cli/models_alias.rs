@@ -6,9 +6,9 @@ use clap::Parser;
 use mars_schema::agent::AgentProfile;
 
 use super::agent_models::{needs_placement, place_model};
-use super::models_common::{load_merged_aliases, load_project_config_layers_optional};
+use super::models_common::load_merged_aliases;
 use crate::build::policy::{ModelList, PolicyInput, Role, resolve_policy};
-use crate::config::OverlayFile;
+use crate::config::{EffectiveProjectConfig, OverlayFile};
 use crate::error::{ConfigError, MarsError};
 use crate::models::{self, ModelAlias, ModelSpec};
 use crate::types::MarsContext;
@@ -61,11 +61,6 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
             })
         })
         .transpose()?;
-    let agents = if args.for_agents.is_empty() {
-        Vec::new()
-    } else {
-        super::agents::installed_agents(ctx, &args.for_agents)?
-    };
     let role = match (args.first, args.backup) {
         (true, _) => Role::Default,
         (_, true) => Role::Backup,
@@ -73,6 +68,11 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     };
 
     let mut file = OverlayFile::open(&ctx.layout, args.user_config)?;
+    let agents = if args.for_agents.is_empty() {
+        Vec::new()
+    } else {
+        super::agents::installed_agents(ctx, &file.composed(), &args.for_agents)?
+    };
     // The new routing goes over the entry the file already has, which keeps its other fields.
     let routing = ModelAlias {
         harness: pinned.clone(),
@@ -91,19 +91,12 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
         Some(existing) => routing.over(existing),
         None => routing,
     };
+    file.models().insert(args.name.clone(), entry);
 
     // The route is decided before anything is written: an alias nothing can run is refused. It
-    // is the route a launch's `-m <alias>` takes.
-    let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let mut merged = load_merged_aliases(&ctx.layout, project_config.as_ref())?;
-    let effective = match merged.get(&args.name) {
-        Some(lower) => entry.over(lower),
-        None => entry.clone(),
-    };
-    merged.insert(args.name.clone(), effective);
-    let config = project_config
-        .map(|loaded| loaded.effective)
-        .unwrap_or_default();
+    // is checked on the stack as it will stand, so it is the route a launch's `-m <alias>` takes.
+    let config = file.composed();
+    let merged = load_merged_aliases(&ctx.layout, Some(&config.models))?;
     let profile = crate::build::empty_agent_profile();
     let policy = resolve_policy(
         &config,
@@ -131,10 +124,11 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     })?;
     let report = policy.routing.route_trace;
 
-    file.models().insert(args.name.clone(), entry);
+    let below = file.composed_through_here();
+    let shadowed_by = file.alias_shadowed_by(&args.name);
     let mut kept: Vec<(&str, Role)> = Vec::new();
     for (agent, profile) in &agents {
-        let current = current_role(&file, agent, profile, &args.name)?;
+        let current = current_role(&below, agent, profile, &args.name);
         if let Some(current) = current
             && !needs_placement(role, Some(current))
         {
@@ -166,10 +160,18 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
             "agents": agent_names,
             "already_listed": kept.iter().map(|(agent, role)| serde_json::json!({"agent": agent, "role": role.label()})).collect::<Vec<_>>(),
             "placement": (!agent_names.is_empty()).then(|| role.label()),
+            "shadowed_by": shadowed_by,
         }));
     } else {
         println!("Added alias `{}` → {}", args.name, args.model_id);
         super::models::print_route_text(&report);
+        if let Some(file) = &shadowed_by {
+            println!(
+                "`{}` is also defined in {}, which takes precedence: launches use that one, not this",
+                args.name,
+                file.display()
+            );
+        }
         for (agent, role) in &kept {
             println!(
                 "`{}` is already in the models of {agent} as its {}; left as it is",
@@ -191,16 +193,18 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
 
 /// The role `alias` has in `agent`'s list as the layers up to this file leave it.
 fn current_role(
-    file: &OverlayFile,
+    below: &EffectiveProjectConfig,
     agent: &str,
     profile: &AgentProfile,
     alias: &str,
-) -> Result<Option<Role>, MarsError> {
-    let (layers, default_model) = file.agent_through_here(agent)?;
-    let list = ModelList::build(profile, &layers, default_model.as_deref());
-    Ok(list
-        .entries()
+) -> Option<Role> {
+    let list = ModelList::build(
+        profile,
+        below.list_layers(agent),
+        below.settings.default_model.as_deref(),
+    );
+    list.entries()
         .iter()
         .find(|entry| entry.token == alias)
-        .map(|entry| entry.role))
+        .map(|entry| entry.role)
 }

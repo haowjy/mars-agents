@@ -111,7 +111,7 @@ fn compile_inner(
             &targeted.facts,
             &mut targeted.target,
             &rendered_hooks,
-            &crate::config::targets::managed_targets(&loaded.effective.settings),
+            &crate::config::targets::managed_targets(&loaded.effective.project.settings),
             &crate::config::targets::project_targets(&loaded.config),
             targeted
                 .resolved
@@ -157,7 +157,14 @@ fn compile_inner(
     }
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
-    let effective_settings = &applied.planned.targeted.resolved.loaded.effective.settings;
+    let effective_settings = &applied
+        .planned
+        .targeted
+        .resolved
+        .loaded
+        .effective
+        .project
+        .settings;
     let agent_copy_spec = agent_copy::build_agent_copy_spec(
         effective_settings,
         &crate::config::targets::managed_targets(effective_settings),
@@ -194,11 +201,7 @@ fn compile_inner(
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &models_cache,
-        crate::config::EffectiveProjectConfig::for_native(
-            effective.settings.clone(),
-            effective.agents.clone(),
-            effective.agent_list_layers.clone(),
-        ),
+        effective.project.clone(),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
@@ -275,8 +278,8 @@ fn compile_inner(
             &agent_surface_policy,
             &mars_agent_scan,
             native_agents::ToolConfig {
-                agent_overlays: &loaded.effective.agents,
-                project_tools: &loaded.effective.settings.tools,
+                agent_overlays: &loaded.effective.project.agents,
+                project_tools: &loaded.effective.project.settings.tools,
             },
             &native_compile_ctx,
             &mut native_model_router,

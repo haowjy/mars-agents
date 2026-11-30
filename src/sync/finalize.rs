@@ -123,6 +123,7 @@ pub(crate) fn finalize(
                     .resolved
                     .loaded
                     .effective
+                    .project
                     .settings,
             ),
         )?);

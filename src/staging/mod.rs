@@ -84,7 +84,7 @@ pub(crate) fn materialize_prepared_graph(
             source_name,
             node.rooted_ref.clone(),
             Arc::clone(prepared),
-            &effective.skills,
+            &effective.project.skills,
             renames,
             staging_root,
             diag,

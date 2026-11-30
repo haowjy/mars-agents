@@ -64,7 +64,8 @@ pub(crate) fn compile_config_entries(
     use crate::compiler::mcp::check_env_refs;
 
     let effective = &applied.planned.targeted.resolved.loaded.effective;
-    let target_roots: Vec<String> = crate::config::targets::managed_targets(&effective.settings);
+    let target_roots: Vec<String> =
+        crate::config::targets::managed_targets(&effective.project.settings);
     let old_lock = &applied.planned.targeted.resolved.loaded.old_lock;
 
     // Env ref preflight (non-strict by default). A server selected for several

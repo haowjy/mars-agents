@@ -200,7 +200,7 @@ pub(crate) fn apply_local_mutation(
                     project_root,
                 )?;
                 if !mars_schema::package::requirement_has_floor(
-                    effective.settings.min_mars_version.as_deref(),
+                    effective.project.settings.min_mars_version.as_deref(),
                     &floor,
                 ) {
                     local.settings.min_mars_version = Some(floor.to_string());

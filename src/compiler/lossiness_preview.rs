@@ -46,7 +46,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     mode: LossinessMode,
     rerun_verbose: &'static str,
 ) -> Result<Vec<Diagnostic>, MarsError> {
-    let settings = &lens.effective.settings;
+    let settings = &lens.effective.project.settings;
     let native_skill_keys = native_skill_harness_keys(settings);
     let configured_harnesses = configured_emit_harnesses(settings);
     if native_skill_keys.is_empty() && configured_harnesses.is_empty() {
@@ -75,11 +75,10 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     let mut model_router = NativeModelRoutingRuntime::collect(
         model_aliases,
         &models_cache,
-        crate::config::EffectiveProjectConfig::for_native(
-            settings.clone(),
-            indexmap::IndexMap::new(),
-            indexmap::IndexMap::new(),
-        ),
+        crate::config::EffectiveProjectConfig {
+            settings: settings.clone(),
+            ..Default::default()
+        },
     );
 
     for definition in &prepared.definitions {

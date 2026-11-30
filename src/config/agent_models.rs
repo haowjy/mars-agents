@@ -30,15 +30,17 @@ impl Placement {
 
 /// Puts `model` in the overlay's list. An overlay with no `models` line gets
 /// `["...", model]` (`[model, "..."]` for the default), so the agent keeps the package's list; a
-/// line the user owns (no `...`) is edited in place. A `model = "x"` line becomes `["x", "..."]`
-/// first, since the two keys cannot sit in one table. A model already in the line moves, and
-/// keeps its `when` and settings.
+/// line the user owns (no `...`) is edited in place. `model` is left as it is: it applies before
+/// `models`. A model already in the line moves, and keeps its `when` and settings. One that is
+/// already the overlay's default stays the default.
 pub fn place_model(overlay: &mut AgentOverlay, model: &str, placement: Placement) {
-    let mut items = match (overlay.model.take(), overlay.models.take()) {
-        (_, Some(items)) => items,
-        (Some(default), None) => vec![entry_item(&default), ModelsItem::Rest],
-        (None, None) => vec![ModelsItem::Rest],
-    };
+    let first = overlay.models.iter().flatten().next();
+    if overlay.model.as_deref() == Some(model)
+        || matches!(first, Some(ModelsItem::Entry(entry)) if entry.model == model)
+    {
+        return;
+    }
+    let mut items = overlay.models.take().unwrap_or(vec![ModelsItem::Rest]);
     let mut entry = match items
         .iter()
         .position(|item| matches!(item, ModelsItem::Entry(entry) if entry.model == model))
@@ -60,8 +62,7 @@ pub fn place_model(overlay: &mut AgentOverlay, model: &str, placement: Placement
     overlay.models = Some(items);
 }
 
-/// Sets the overlay's `models` line to `tokens` (a token `...` is the list below). `model` goes,
-/// because the line sets the default itself.
+/// Sets the overlay's `models` line to `tokens` (a token `...` is the list below).
 pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Result<(), MarsError> {
     let invalid = |message: &str| {
         MarsError::Config(ConfigError::Invalid {
@@ -92,7 +93,6 @@ pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Result<(), M
     {
         return Err(invalid("`...` may appear once in `--models`"));
     }
-    overlay.model = None;
     overlay.models = Some(items);
     Ok(())
 }
@@ -152,28 +152,42 @@ mod tests {
     }
 
     #[test]
-    fn a_model_line_becomes_the_list_default() {
+    fn a_model_line_stays_beside_the_edited_list() {
         let mut overlay = AgentOverlay {
             model: Some("fast".into()),
             ..AgentOverlay::default()
         };
         place_model(&mut overlay, "qwen", Placement::OnRequest);
-        assert_eq!(overlay.model, None);
-        assert_eq!(names(&overlay), ["fast", "...", "qwen!"]);
+        assert_eq!(overlay.model.as_deref(), Some("fast"));
+        assert_eq!(names(&overlay), ["...", "qwen!"]);
+        // The overlay's default is not demoted.
+        place_model(&mut overlay, "fast", Placement::OnRequest);
+        assert_eq!(names(&overlay), ["...", "qwen!"]);
+    }
+
+    #[test]
+    fn a_default_entry_is_not_demoted() {
+        let mut overlay = AgentOverlay::default();
+        set_models(&mut overlay, &["x".into()]).unwrap();
+        place_model(&mut overlay, "x", Placement::OnRequest);
+        assert_eq!(names(&overlay), ["x"]);
     }
 
     #[test]
     fn a_placed_model_keeps_its_when() {
         let mut overlay = AgentOverlay {
-            models: Some(vec![ModelsItem::Entry(ModelEntry {
-                model: "qwen".into(),
-                when: Some("cheap bulk reads".into()),
-                ..ModelEntry::default()
-            })]),
+            models: Some(vec![
+                ModelsItem::Rest,
+                ModelsItem::Entry(ModelEntry {
+                    model: "qwen".into(),
+                    when: Some("cheap bulk reads".into()),
+                    ..ModelEntry::default()
+                }),
+            ]),
             ..AgentOverlay::default()
         };
         place_model(&mut overlay, "qwen", Placement::OnRequest);
-        let Some(ModelsItem::Entry(entry)) = overlay.models.as_ref().and_then(|m| m.first()) else {
+        let Some(ModelsItem::Entry(entry)) = overlay.models.as_ref().and_then(|m| m.get(1)) else {
             panic!("an entry")
         };
         assert_eq!(entry.when.as_deref(), Some("cheap bulk reads"));

@@ -100,11 +100,32 @@ fn compose_rules(
 
 /// `(model, models)` of two layers applied lowest first. The pair is one overlay: `model`
 /// replaces the default, then `models` replaces the list or splices around it at `...`.
-/// `higher` is one layer's own fields, so it sets at most one of the two.
+/// A layer that sets both is applied as two steps in that order.
 fn compose_models(
     lower: &AgentOverlay,
     higher: &AgentOverlay,
 ) -> (Option<String>, Option<Vec<ModelsItem>>) {
+    if higher.model.is_some() && higher.models.is_some() {
+        let (model, models) = compose_models(
+            lower,
+            &AgentOverlay {
+                models: None,
+                ..higher.clone()
+            },
+        );
+        let middle = AgentOverlay {
+            model,
+            models,
+            ..AgentOverlay::default()
+        };
+        return compose_models(
+            &middle,
+            &AgentOverlay {
+                model: None,
+                ..higher.clone()
+            },
+        );
+    }
     let lower_entry = |model: &str| {
         lower.models.iter().flatten().find_map(|item| match item {
             ModelsItem::Entry(entry) if entry.model == model => Some(entry),

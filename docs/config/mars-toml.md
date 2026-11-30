@@ -631,7 +631,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Setting both `model` and `models` in one table fails the load |
+| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
@@ -691,12 +691,13 @@ models = [
 - A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
   wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
 - Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
-  the layers below produced. Setting both `model` and `models` in one file's table is a load
-  error, and `"..."` in a profile is an error: there is no layer below it.
+  the layers below produced. One table may set both: `model` applies first, then `models`
+  edits the list. `"..."` in a profile is an error: there is no layer below it.
 - `-m X` on a spawn is unchanged: it runs `X` and nothing else.
 - `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
   ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
-  agent keeps the package's list.
+  agent keeps the package's list. Both leave an agent's `model` line alone. `--user-config` writes your user
+  config, so the change reaches every project.
 
 ### `[skills.<name>]` (overlay)
 

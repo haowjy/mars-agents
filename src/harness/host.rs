@@ -226,8 +226,8 @@ pub enum ExecutableState {
 /// per command, while listing evidence is as old as the probe cache entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthState {
-    /// No auth observation was made: an ungated listing (OpenCode), a gated harness
-    /// without a successful listing, or native materialization's deliberate skip.
+    /// No auth observation was made: an ungated listing (OpenCode) or a gated harness
+    /// without a successful listing.
     Unchecked,
     /// A native status command succeeded.
     Authenticated,

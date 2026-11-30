@@ -304,13 +304,13 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     };
     let list = router.model_list(agent.name, agent.profile);
     // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
-    for emit_all in [true, false] {
-        assert!(
-            matches!(
-                router.decision_for_profile(agent, &list, &HarnessId::Claude, emit_all),
-                NativeModelDecision::Clear
-            ),
-            "emit_all = {emit_all}"
-        );
-    }
+    assert_eq!(
+        router.emit_all_decision(&list, &HarnessId::Claude),
+        NativeModelDecision::Clear
+    );
+    let launch = router.launch_policy(agent, &list).unwrap();
+    assert!(matches!(
+        copy_model(HarnessId::Claude, &launch.routing),
+        Some(crate::compiler::agents::lower::NativeModel::Clear)
+    ));
 }

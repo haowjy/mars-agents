@@ -48,8 +48,9 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
   for (`-m`) fails the launch.
 - **Exhaustion is an error.** Nothing is substituted unassessed.
 - Nothing persists. The outcome goes into the launch bundle as `routing` and `provenance`.
-- `PolicySource` (`mod.rs`) and the routing layer's `RouteSource` have the same variants with a
-  `From` impl in both directions; add a variant to both.
+- `PolicySource` (`mod.rs`) has a `From` impl for the routing layer's `RouteSource`; a new
+  `RouteSource` variant needs its arm there. The harness preference keeps its `RouteSource` from
+  `harness_preference` to the router, so nothing converts back.
 
 ## Effort resolution
 
@@ -57,7 +58,7 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
 the catalog row of the provider the harness calls (`models::reasoning::catalog_identity` and
 `catalog_row`; one join per harness), then `mars_schema::effort::resolve_effort` over the model's levels and the harness's. A
 move is a `launch.warning`. The same row goes into the bundle as `routing.catalog_row`, so
-consumers price from it and never re-join. Sync does the same in `profile_for_model`, per harness.
+consumers price from it and never re-join. A selective native copy takes that effort from the launch's own result; `emit_all` copies and plugin builds do the same in `profile_for_model`, per harness.
 
 A harness with `SlugShape::Bare` (`agy`) takes model and effort as one slug, so `resolve_routing`
 takes what `models::slug_tiers::find` found in the listing, which is also the rule routing uses to

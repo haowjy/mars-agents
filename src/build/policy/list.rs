@@ -115,6 +115,10 @@ impl Rule {
 struct Draft {
     entry: ListEntry,
     no_fallback: bool,
+    /// Stands for the harness's own choice of model, in the place a default would hold: a list
+    /// the profile gives no default starts with it, and only an entry written in front of it
+    /// becomes the default. It never reaches the list's entries.
+    harness_picks: bool,
 }
 
 /// The agent's list of models and the rules that set what runs with each.
@@ -161,7 +165,7 @@ impl ModelList {
         layers: &[ListLayer],
         config_default: Option<&str>,
     ) -> Self {
-        let (mut drafts, mut has_default) = profile_drafts(profile);
+        let mut drafts = profile_drafts(profile);
         let mut profile_rules: Vec<Rule> = Vec::new();
         if let Some(models) = &profile.models {
             profile_rules.extend(models.iter().map(Rule::of_entry));
@@ -170,10 +174,10 @@ impl ModelList {
 
         for layer in layers {
             if let Some(model) = &layer.model {
-                (drafts, has_default) = put_first(model, layer, drafts, has_default);
+                drafts = put_first(model, layer, drafts);
             }
             if let Some(items) = &layer.models {
-                (drafts, has_default) = splice(items, layer, drafts, has_default);
+                drafts = splice(items, layer, drafts);
             }
         }
         // A higher file's rule for a model decides what it sets; a lower file's sets the rest.
@@ -189,20 +193,20 @@ impl ModelList {
             })
             .collect();
 
-        if default_of(&drafts, has_default).is_none()
+        if default_of(&drafts).is_none()
             && let Some(model) = config_default
                 .map(str::trim)
                 .filter(|model| !model.is_empty())
         {
             drafts.retain(|draft| draft.entry.token != model);
             drafts.insert(0, bare_draft(model, PolicyLayer::Settings, None));
-            has_default = true;
         }
-        let default = default_of(&drafts, has_default);
-        let lost_default = has_default && default.is_none();
+        let default = default_of(&drafts);
+        let lost_default = drafts.iter().all(|draft| draft.no_fallback);
         let entries = drafts
             .into_iter()
             .enumerate()
+            .filter(|(_, draft)| !draft.harness_picks)
             .map(|(index, draft)| ListEntry {
                 role: if Some(index) == default {
                     Role::Default
@@ -324,6 +328,7 @@ fn draft(
         no_fallback: entry
             .no_fallback
             .unwrap_or_else(|| below.is_some_and(|below| below.no_fallback)),
+        harness_picks: false,
     }
 }
 
@@ -339,20 +344,22 @@ fn bare_draft(model: &str, layer: PolicyLayer, file: Option<PathBuf>) -> Draft {
             file,
         },
         no_fallback: false,
+        harness_picks: false,
     }
 }
 
-/// Where the default is: the first entry not on request, in a list that has one. An on-request
-/// entry never holds the default, wherever a layer puts it; a list of only on-request entries has
-/// none. Every role and every replacement of the default is decided here.
-fn default_of(drafts: &[Draft], has_default: bool) -> Option<usize> {
-    has_default
-        .then(|| drafts.iter().position(|draft| !draft.no_fallback))
-        .flatten()
+/// Where the default is: the first entry not on request, unless that is the harness's own
+/// choice. An on-request entry never holds the default, wherever a layer puts it; a list of only
+/// on-request entries has none. Every role and every replacement of the default is decided here.
+fn default_of(drafts: &[Draft]) -> Option<usize> {
+    drafts
+        .iter()
+        .position(|draft| !draft.no_fallback)
+        .filter(|&index| !drafts[index].harness_picks)
 }
 
-/// The profile's entries, and whether the list has a default.
-fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
+/// The profile's entries; with no default of its own, they follow the harness's choice.
+fn profile_drafts(profile: &AgentProfile) -> Vec<Draft> {
     let mut drafts: Vec<Draft> = Vec::new();
     if let Some(models) = &profile.models {
         for entry in models {
@@ -361,7 +368,7 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
             }
         }
         // `no-fallback` on the first entry is a check error; the default is then the next one.
-        return (drafts, true);
+        return drafts;
     }
 
     let default = profile
@@ -369,10 +376,13 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty());
-    let has_default = default.is_some();
-    if let Some(model) = default {
-        drafts.push(bare_draft(model, PolicyLayer::Profile, None));
-    }
+    drafts.push(default.map_or_else(
+        || Draft {
+            harness_picks: true,
+            ..bare_draft("", PolicyLayer::Profile, None)
+        },
+        |model| bare_draft(model, PolicyLayer::Profile, None),
+    ));
     for rule in &profile.model_policies {
         let token = rule.match_value.trim();
         if rule.match_type == ModelPolicyMatchType::ModelGlob || token.is_empty() {
@@ -410,18 +420,14 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
                 file: None,
             },
             no_fallback: rule.no_fallback,
+            harness_picks: false,
         });
     }
-    (drafts, has_default)
+    drafts
 }
 
 /// A config file's `models` applied to the list below it.
-fn splice(
-    items: &[ModelsItem],
-    layer: &ListLayer,
-    below: Vec<Draft>,
-    below_has_default: bool,
-) -> (Vec<Draft>, bool) {
+fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
     let named = |token: &str| {
         items
             .iter()
@@ -450,37 +456,25 @@ fn splice(
             ),
         }
     }
-    // A list that had a default keeps one, whatever the line leaves in front. Only a profile
-    // with rules and no model has none, unless the line's own model comes before the rest.
-    let has_default = below_has_default
-        || out
-            .iter()
-            .find(|draft| !draft.no_fallback)
-            .is_some_and(|first| first.entry.layer == PolicyLayer::Overlay);
-    (out, has_default)
+    out
 }
 
 /// A config file's `model`: it replaces the default and the rest of the list stays. With no
 /// default below, it goes in front.
-fn put_first(
-    model: &str,
-    layer: &ListLayer,
-    mut below: Vec<Draft>,
-    below_has_default: bool,
-) -> (Vec<Draft>, bool) {
+fn put_first(model: &str, layer: &ListLayer, mut below: Vec<Draft>) -> Vec<Draft> {
     let model = model.trim();
     let when = below
         .iter()
         .find(|below| below.entry.token == model)
         .and_then(|below| below.entry.when.clone());
-    if let Some(default) = default_of(&below, below_has_default) {
+    if let Some(default) = default_of(&below) {
         below.remove(default);
     }
     below.retain(|below| below.entry.token != model);
     let mut first = bare_draft(model, PolicyLayer::Overlay, layer.file.clone());
     first.entry.when = when;
     below.insert(0, first);
-    (below, true)
+    below
 }
 
 #[cfg(test)]
@@ -538,6 +532,16 @@ mod tests {
         );
         assert_eq!(shape(&list), ["sonnet:backup"]);
         assert!(list.default_entry().is_none());
+    }
+
+    #[test]
+    fn a_later_file_does_not_make_an_earlier_files_entry_the_default() {
+        let own = profile("model-policies:\n  - {match: {alias: a}}");
+        let user = overlay(r#"models = ["...", "x"]"#);
+        let project = overlay(r#"models = ["...", { model = "a", no-fallback = true }]"#);
+        let list = ModelList::build(&own, &[user, project].concat(), None);
+        assert_eq!(shape(&list), ["x:backup", "a:on-request"]);
+        assert!(list.default_entry().is_none() && !list.lost_default());
     }
 
     #[test]

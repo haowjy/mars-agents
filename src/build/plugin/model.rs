@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 
 use crate::build::policy::ModelList;
-use crate::build::policy::walk::{Evaluation, walk};
+use crate::build::policy::walk::{Evaluation, Reason, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::models::{ModelAlias, ModelSpec};
 use mars_schema::HarnessId;
@@ -35,25 +35,36 @@ pub(super) fn resolve_model(
     let walked = walk(list, None, false, |candidate| {
         let token = candidate.token();
         let resolved = resolve_token(token, harness, native_aliases, aliases);
-        Ok::<Evaluation<_>, std::convert::Infallible>(match (token, resolved.token.is_some()) {
-            (Some(token), false) => {
-                Evaluation::unroutable(format!("`{token}` has no model Mars can name on {harness}"))
-            }
+        Ok::<_, std::convert::Infallible>(match (token, resolved.token.is_some()) {
+            (Some(token), false) => Evaluation::Unroutable {
+                reason: Reason::new(
+                    "no_route",
+                    format!("`{token}` has no model Mars can name on {harness}"),
+                ),
+                detail: resolved.fallback,
+            },
             _ => Evaluation::eligible(resolved),
         })
     })
     .unwrap_or_else(|never| match never {});
+    // The default is the first candidate walked, so when none runs its reason is the first.
+    let default_fallback = walked
+        .evaluations()
+        .find_map(|evaluation| match evaluation {
+            Evaluation::Unroutable { detail, .. } => *detail,
+            Evaluation::Routable { .. } => None,
+        });
     match walked.into_selected() {
         Some(selected) => ResolvedModel {
             from_policy: selected.position > 0,
             ..selected.value
         },
-        None => resolve_token(
-            list.default_entry().map(|entry| entry.token.as_str()),
-            harness,
-            native_aliases,
-            aliases,
-        ),
+        None => ResolvedModel {
+            native: NativeModel::Clear,
+            fallback: default_fallback,
+            token: None,
+            from_policy: false,
+        },
     }
 }
 

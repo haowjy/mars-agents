@@ -122,33 +122,23 @@ fn resolve_policy_field<T>(
     .unwrap_or_else(|| resolved_field(None, Unset))
 }
 
-fn resolved_policy_field<T>(decision: ResolvedField<T>) -> ResolvedField<Option<T>> {
-    ResolvedField {
-        value: Some(decision.value),
-        source: decision.source,
-        matched_rule: decision.matched_rule,
+/// The setting `key` as the first matching rule of a layer gives it. A value that does not parse
+/// is no setting, so the next layer decides.
+fn setting<T>(
+    parse: fn(&str) -> Option<T>,
+) -> impl Fn(&MatchedPolicies, &str, PolicyLayer) -> Option<ResolvedField<Option<T>>> {
+    move |matched_policy, key, layer| {
+        let field = matched_policy_string_override(matched_policy, key, layer)?;
+        Some(ResolvedField {
+            value: Some(parse(&field.value)?),
+            source: field.source,
+            matched_rule: field.matched_rule,
+        })
     }
 }
 
-fn policy_string_override_by_source(
-    matched_policy: &MatchedPolicies,
-    key: &str,
-    layer: PolicyLayer,
-) -> Option<ResolvedField<Option<String>>> {
-    matched_policy_string_override(matched_policy, key, layer).map(resolved_policy_field)
-}
-
-fn policy_network_override_by_source(
-    matched_policy: &MatchedPolicies,
-    key: &str,
-    layer: PolicyLayer,
-) -> Option<ResolvedField<Option<NetworkPolicy>>> {
-    let field = policy_string_override_by_source(matched_policy, key, layer)?;
-    Some(ResolvedField {
-        value: Some(NetworkPolicy::parse(field.value.as_deref()?)?),
-        source: field.source,
-        matched_rule: field.matched_rule,
-    })
+fn parse_string(value: &str) -> Option<String> {
+    Some(value.to_string())
 }
 
 fn alias_field<T>(value: Option<T>) -> ResolvedField<Option<T>> {
@@ -169,15 +159,7 @@ pub(super) fn effort_layer(
     resolve_policy_field(
         "effort",
         matched_policy,
-        |matched_policy, key, layer| {
-            policy_string_override_by_source(matched_policy, key, layer).map(|field| {
-                ResolvedField {
-                    value: field.value.as_deref().and_then(EffortRequest::parse),
-                    source: field.source,
-                    matched_rule: field.matched_rule,
-                }
-            })
-        },
+        setting(EffortRequest::parse),
         PolicyFieldLayers {
             cli,
             overlay: overlay.and_then(|entry| entry.effort),
@@ -197,7 +179,7 @@ pub(super) fn resolve_approval(
     resolve_policy_field(
         "approval",
         matched_policy,
-        policy_string_override_by_source,
+        setting(parse_string),
         PolicyFieldLayers {
             cli: cli.map(str::to_string),
             overlay: overlay
@@ -223,7 +205,7 @@ pub(super) fn resolve_sandbox(
     resolve_policy_field(
         "sandbox",
         matched_policy,
-        policy_string_override_by_source,
+        setting(parse_string),
         PolicyFieldLayers {
             cli: cli.map(str::to_string),
             overlay: overlay
@@ -266,7 +248,7 @@ pub(super) fn resolve_network(
     let mut mode = resolve_policy_field(
         "network",
         matched_policy,
-        policy_network_override_by_source,
+        setting(NetworkPolicy::parse),
         PolicyFieldLayers {
             cli: cli.mode.cloned(),
             overlay: overlay.and_then(|entry| entry.network.clone()),

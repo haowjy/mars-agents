@@ -284,10 +284,14 @@ pub struct RouteEnv {
 }
 
 impl RouteEnv {
+    /// Without `probe_auth` no harness auth command runs: each native harness is `Assumed`, so
+    /// the walk ranks as a launch does when the harness is logged in, and a listing past its
+    /// freshness is used as it is, never read again.
     pub fn load(
         effective_config: &EffectiveProjectConfig,
         layout: &crate::layout::Layout,
         refresh: models::ModelsRefreshControl,
+        probe_auth: bool,
     ) -> Self {
         let mut warnings = Vec::new();
         let harness_scope =
@@ -325,9 +329,13 @@ impl RouteEnv {
             session: CapabilitySession::collect(&CapabilityCollectionOptions {
                 offline: crate::models::is_mars_offline(),
                 probe_refresh: refresh.probe_refresh,
-                reread_stale: true,
+                reread_stale: probe_auth,
             }),
-            native_auth: crate::harness::host::NativeAuthCache::default(),
+            native_auth: if probe_auth {
+                crate::harness::host::NativeAuthCache::default()
+            } else {
+                crate::harness::host::NativeAuthCache::assumed()
+            },
             sync: false,
             warnings,
         }
@@ -365,15 +373,6 @@ impl RouteEnv {
     /// The capability session and the catalog's model slugs, for a route of one model.
     pub(crate) fn session_and_slugs(&mut self) -> (&mut CapabilitySession, &[String]) {
         (&mut self.session, &self.catalog_slugs)
-    }
-
-    /// Skips every harness auth command: each native harness is `Assumed`, so the walk ranks
-    /// as a launch does when the harness is logged in. It reads no listing again either: a
-    /// listing past its freshness is used as it is.
-    pub(crate) fn without_auth_probe(mut self) -> Self {
-        self.session.forbid_reread();
-        self.native_auth = crate::harness::host::NativeAuthCache::assumed();
-        self
     }
 
     pub(crate) fn cache(&self) -> &models::ModelsCache {
@@ -448,22 +447,17 @@ impl<'a> Routes<'a, '_> {
     /// exclusions, or a harness Meridian never launches.
     fn denial(&self, harness: &str) -> Option<walk::Reason> {
         let launch = self.launch;
-        routing::unpinned_denial(launch.scope, launch.input.excluded_harnesses, harness).map(
-            |code| match code {
-                "excluded_by_caller" => walk::Reason::new(
-                    "harness_excluded",
-                    format!("`{harness}` is excluded (--exclude-harness)"),
-                ),
-                "disabled_target" => walk::Reason::new(
-                    "not_a_target",
-                    format!("`{harness}` is not a target of this project"),
-                ),
-                _ => walk::Reason::new(
-                    "not_launched",
-                    format!("`{harness}` is a harness Meridian never launches"),
-                ),
-            },
-        )
+        let code =
+            routing::unpinned_denial(launch.scope, launch.input.excluded_harnesses, harness)?;
+        let view_code = match code {
+            "excluded_by_caller" => "harness_excluded",
+            "disabled_target" => "not_a_target",
+            _ => "not_launched",
+        };
+        Some(walk::Reason::new(
+            view_code,
+            routing::reason_text(code, harness),
+        ))
     }
 
     /// Why no harness offered `model`: the denial of the harness its provider makes it for, when
@@ -769,7 +763,7 @@ pub fn resolve_policy(
     input: PolicyInput<'_>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<ResolvedPolicy, MarsError> {
-    let mut env = RouteEnv::load(effective_config, layout, refresh);
+    let mut env = RouteEnv::load(effective_config, layout, refresh, true);
     resolve_policy_in(&mut env, effective_config, input)
 }
 

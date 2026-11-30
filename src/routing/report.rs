@@ -46,12 +46,10 @@ pub struct ListReport {
 }
 
 /// Why pass 1 skipped an entry: `outside` (a harness or a provider) is not in the list `setting`
-/// names (`harness_order` or `catalog_providers`), which `file` supplied. `setting` is
-/// `catalog` for a pattern alias that matched no row of the catalog the lists leave in: no list
-/// excluded it, and `outside` is the alias's own `provider`, if it names one.
+/// names, which `file` supplied.
 #[derive(Debug, Clone, Serialize)]
 pub struct PassedOverReport {
-    pub setting: &'static str,
+    pub setting: ListSetting,
     pub outside: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -59,16 +57,32 @@ pub struct PassedOverReport {
     pub replaces: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListSetting {
+    HarnessOrder,
+    CatalogProviders,
+    /// A pattern alias matched no row of the catalog the lists leave in: no list excluded it,
+    /// and `outside` is the alias's own `provider`, if it names one.
+    Catalog,
+}
+
 impl std::fmt::Display for PassedOverReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let outside = self.outside.as_deref();
-        if self.setting == "catalog" {
-            return match outside {
-                Some(provider) => write!(f, "no model of `{provider}` in the catalog set matches"),
-                None => write!(f, "no provider in the catalog set has a match"),
-            };
-        }
-        write!(f, "{} is outside {}", outside.unwrap_or("it"), self.setting)?;
+        let setting = match self.setting {
+            ListSetting::HarnessOrder => "harness_order",
+            ListSetting::CatalogProviders => "catalog_providers",
+            ListSetting::Catalog => {
+                return match outside {
+                    Some(provider) => {
+                        write!(f, "no model of `{provider}` in the catalog set matches")
+                    }
+                    None => write!(f, "no provider in the catalog set has a match"),
+                };
+            }
+        };
+        write!(f, "{} is outside {setting}", outside.unwrap_or("it"))?;
         if let Some(file) = &self.file {
             write!(f, " ({file}")?;
             if let Some(replaces) = &self.replaces {

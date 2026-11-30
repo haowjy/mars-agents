@@ -20,7 +20,7 @@
 //! differ only in what they do with the chosen route.
 
 use super::list::{ListEntry, ModelList, Role};
-use crate::routing::report::PassedOverReport;
+use crate::routing::report::{ListSetting, PassedOverReport};
 
 /// What one step of the walk evaluates.
 #[derive(Debug, Clone, Copy)]
@@ -82,7 +82,7 @@ impl Reason {
     /// the entry up again.
     pub(crate) fn passed_over(outside: PassedOverReport) -> Self {
         Self {
-            code: if outside.setting == "catalog" {
+            code: if outside.setting == ListSetting::Catalog {
                 NO_CATALOG_MATCH
             } else {
                 PASSED_OVER
@@ -441,7 +441,7 @@ mod tests {
                 if pass == Pass::Listed && name.starts_with('x') {
                     return Ok(Evaluation::Unroutable {
                         reason: Reason::passed_over(PassedOverReport {
-                            setting: "harness_order",
+                            setting: ListSetting::HarnessOrder,
                             outside: Some(name.clone()),
                             file: None,
                             replaces: None,

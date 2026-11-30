@@ -183,9 +183,9 @@ pub fn reason_text(code: &str, harness: &str) -> String {
         "provider_constraint_unsatisfied" => {
             format!("{harness} can't serve the provider the model needs")
         }
-        "disabled_target" => format!("{harness} is not among the configured targets"),
-        "excluded_by_caller" => format!("{harness} is excluded for this run"),
-        NOT_LAUNCHED => format!("Meridian doesn't launch {harness}"),
+        "disabled_target" => format!("`{harness}` is not a target of this project"),
+        "excluded_by_caller" => format!("`{harness}` is excluded (--exclude-harness)"),
+        NOT_LAUNCHED => format!("`{harness}` is a harness Meridian never launches"),
         other => other.replace('_', " "),
     }
 }

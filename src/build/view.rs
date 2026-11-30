@@ -115,14 +115,7 @@ impl<'a> AgentViews<'a> {
         Ok(Self {
             config,
             aliases,
-            env: {
-                let env = RouteEnv::load(config, &ctx.layout, refresh);
-                if probe_auth {
-                    env
-                } else {
-                    env.without_auth_probe()
-                }
-            },
+            env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth),
             excluded,
         })
     }

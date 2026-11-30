@@ -165,11 +165,6 @@ impl CapabilitySession {
         ))
     }
 
-    /// Makes [`Self::refresh_stale`] do nothing for the rest of the session.
-    pub fn forbid_reread(&mut self) {
-        self.reread_stale = false;
-    }
-
     /// The outcome already loaded for routing or listing; never probes.
     pub fn loaded_outcome(&self, harness: HarnessId) -> Option<&CachedProbeOutcome<Listing>> {
         self.outcomes

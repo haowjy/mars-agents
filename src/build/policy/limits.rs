@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use super::ModelList;
 use crate::config::{ListSource, ListSources, Settings};
 use crate::models::{self, ModelAlias, ModelsCache};
-use crate::routing::report::{ListReport, PassedOverReport};
+use crate::routing::report::{ListReport, ListSetting, PassedOverReport};
 
 /// What pass 1 holds an entry to.
 #[derive(Debug, Clone, Default)]
@@ -86,8 +86,13 @@ impl Limits {
     pub(crate) fn harness_outside(&self, named: &str) -> Option<PassedOverReport> {
         let listed = self.harnesses.as_ref()?;
         let named = mars_schema::harness::normalize_name(named)?;
-        (!listed.contains(&named))
-            .then(|| passed_over("harness_order", named, self.sources.harness_order.as_ref()))
+        (!listed.contains(&named)).then(|| {
+            passed_over(
+                ListSetting::HarnessOrder,
+                named,
+                self.sources.harness_order.as_ref(),
+            )
+        })
     }
 
     /// Why a pattern alias that matched no row of the catalog the lists leave in is passed over:
@@ -96,7 +101,7 @@ impl Limits {
     pub(crate) fn pattern_unmatched(&self, found: Option<String>) -> PassedOverReport {
         self.provider_outside(found.as_deref())
             .unwrap_or(PassedOverReport {
-                setting: "catalog",
+                setting: ListSetting::Catalog,
                 outside: found,
                 file: None,
                 replaces: None,
@@ -170,7 +175,7 @@ impl Limits {
         let listed = self.providers.as_ref()?;
         (!mars_schema::models::provider_filter(listed)(provider)).then(|| {
             passed_over(
-                "catalog_providers",
+                ListSetting::CatalogProviders,
                 provider.to_string(),
                 self.sources.catalog_providers.as_ref(),
             )
@@ -179,7 +184,7 @@ impl Limits {
 }
 
 fn passed_over(
-    setting: &'static str,
+    setting: ListSetting,
     outside: String,
     source: Option<&ListSource>,
 ) -> PassedOverReport {

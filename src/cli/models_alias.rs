@@ -3,6 +3,7 @@
 
 use clap::Parser;
 
+use crate::config::OverlayFile;
 use crate::config::agent_models::{Placement, place_model};
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::error::{ConfigError, MarsError};
@@ -43,6 +44,10 @@ pub struct AddAliasArgs {
     /// With `--for`: place the alias as the agent's default instead of on-request.
     #[arg(long, requires = "for_agents")]
     pub first: bool,
+    /// Write to your user config (`config.toml`, which every project reads) instead of this
+    /// root's `mars.toml`.
+    #[arg(long)]
+    pub user_config: bool,
 }
 
 fn invalid(message: String) -> MarsError {
@@ -73,7 +78,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
         _ => Placement::OnRequest,
     };
 
-    let mut config = crate::config::load(&ctx.layout)?;
+    let mut file = OverlayFile::open(&ctx.layout, args.user_config)?;
     // The new routing goes over the entry the file already has, which keeps its other fields.
     let routing = ModelAlias {
         harness: pinned.clone(),
@@ -88,7 +93,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
             provider: None,
         },
     };
-    let entry = match config.models.get(&args.name) {
+    let entry = match file.models().get(&args.name) {
         Some(existing) => routing.over(existing),
         None => routing,
     };
@@ -122,7 +127,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     let mut session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
-        ..Default::default()
+        reread_stale: true,
     });
     let installed = session.installed_harnesses();
     let mut resolved =
@@ -166,24 +171,28 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     );
     if trace.selected_harness().is_empty() {
         let tried = trace.candidates_tried.join(", ");
-        return Err(invalid(format!(
-            "No permitted, runnable harness for model '{}' (tried: {}); nothing was written. \
-             Set the provider up in its harness, or pass `--harness` for a harness that can run it",
-            resolved.model_id,
-            if tried.is_empty() { "none" } else { &tried },
-        )));
+        return Err(MarsError::Selection {
+            code: "model_candidates_exhausted",
+            message: format!(
+                "No permitted, runnable harness for model '{}' (tried: {}); nothing was written. \
+                 Set the provider up in its harness, or pass `--harness` for a harness that can run it",
+                resolved.model_id,
+                if tried.is_empty() { "none" } else { &tried },
+            ),
+            report: Box::new(report),
+        });
     }
 
-    config.models.insert(args.name.clone(), entry);
-    let provider_added = add_missing_provider(&mut config, &settings, &resolved.provider);
+    file.models().insert(args.name.clone(), entry);
+    let provider_added = add_missing_provider(&mut file, &settings, &resolved.provider);
     for agent in &agents {
         place_model(
-            config.agents.entry(agent.clone()).or_default(),
+            file.agents().entry(agent.clone()).or_default(),
             &args.name,
             placement,
         );
     }
-    crate::config::save(&ctx.layout, &config)?;
+    file.save(&ctx.layout)?;
 
     let route = report.selected_attempt().map(|a| a.compact_summary());
     if json {
@@ -222,7 +231,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
 /// with) and lacks the alias's provider, the file being written gets it; returns the provider.
 /// The list written is this file's own when it has one, else the effective one.
 fn add_missing_provider(
-    config: &mut crate::config::Config,
+    file: &mut OverlayFile,
     effective: &crate::config::Settings,
     provider: &str,
 ) -> Option<String> {
@@ -230,9 +239,8 @@ fn add_missing_provider(
     if provider.is_empty() || provider.eq_ignore_ascii_case("unknown") {
         return None;
     }
-    let listed = config
-        .settings
-        .catalog_providers
+    let listed = file
+        .catalog_providers()
         .as_ref()
         .or(effective.catalog_providers.as_ref())?;
     if mars_schema::models::provider_filter(listed)(provider) {
@@ -240,6 +248,6 @@ fn add_missing_provider(
     }
     let mut next = listed.clone();
     next.push(provider.to_string());
-    config.settings.catalog_providers = Some(next);
+    *file.catalog_providers() = Some(next);
     Some(provider.to_string())
 }

@@ -170,3 +170,84 @@ fn alias_over_an_existing_entry_keeps_its_other_fields() {
         .success();
     assert!(!fs::read_to_string(&config).unwrap().contains("harness"));
 }
+
+#[test]
+fn for_beside_a_model_line_and_the_user_config_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let opencode = bin.join("opencode");
+    fs::write(
+        &opencode,
+        "#!/bin/sh\nif [ \"$1\" = models ]; then echo opencode-go/glm-5; fi\n",
+    )
+    .unwrap();
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    let home = temp.path().join("mars-home");
+    let source = temp.path().join("source");
+    fs::create_dir_all(source.join("agents")).unwrap();
+    fs::write(
+        source.join("mars.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nschema = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("agents/leaf.md"),
+        "---\nname: leaf\ndescription: d\nmodels: [claude-haiku-4-5]\n---\nbody\n",
+    )
+    .unwrap();
+    mars(temp.path(), &bin)
+        .arg("add")
+        .arg(&source)
+        .assert()
+        .success();
+    let manifest_before = fs::read_to_string(home.join("mars.toml")).unwrap();
+    let config = home.join("config.toml");
+    fs::write(
+        &config,
+        "# mine\n[settings]\ncatalog_providers = [\"anthropic\"]\n\n[agents.leaf]\nmodel = \"gpt-5.4\"  # my default\n",
+    )
+    .unwrap();
+
+    mars(temp.path(), &bin)
+        .args([
+            "models",
+            "alias",
+            "qwen",
+            "opencode-go/glm-5",
+            "--for",
+            "leaf",
+            "--user-config",
+        ])
+        .assert()
+        .success();
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(text.starts_with("# mine\n"), "{text}");
+    assert!(text.contains("model = \"gpt-5.4\"  # my default"), "{text}");
+    assert!(
+        text.contains(r#"models = ["...", { model = "qwen", no-fallback = true }]"#),
+        "{text}"
+    );
+    assert!(text.contains(r#""opencode-go""#), "{text}");
+    assert!(text.contains("[models.qwen]"), "{text}");
+    // The project-level manifest is not touched.
+    assert_eq!(
+        fs::read_to_string(home.join("mars.toml")).unwrap(),
+        manifest_before
+    );
+
+    mars(temp.path(), &bin)
+        .args([
+            "agents",
+            "set",
+            "leaf",
+            "--models",
+            "a,...",
+            "--user-config",
+        ])
+        .assert()
+        .success();
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(text.contains("model = \"gpt-5.4\"  # my default"), "{text}");
+    assert!(text.contains(r#"models = ["a", "..."]"#), "{text}");
+}

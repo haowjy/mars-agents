@@ -27,8 +27,10 @@ use mars_schema::permission_set::PermissionSet;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
 pub mod agent_models;
+pub use overlay_file::OverlayFile;
 pub mod layering;
 pub mod migrations;
+mod overlay_file;
 pub mod routing_settings;
 mod save;
 pub mod targets;

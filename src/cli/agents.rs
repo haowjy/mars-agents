@@ -124,6 +124,10 @@ pub enum AgentsCommand {
         /// layer below produces.
         #[arg(long, required = true, value_delimiter = ',', value_name = "MODELS")]
         models: Vec<String>,
+        /// Write to your user config (`config.toml`, which every project reads) instead of this
+        /// root's `mars.toml`.
+        #[arg(long)]
+        user_config: bool,
     },
 }
 
@@ -132,7 +136,11 @@ pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
-        Some(AgentsCommand::Set { name, models }) => run_set(name, models, ctx, json),
+        Some(AgentsCommand::Set {
+            name,
+            models,
+            user_config,
+        }) => run_set(name, models, *user_config, ctx, json),
         None => run_list(args, ctx, json),
     }
 }
@@ -461,18 +469,19 @@ pub(super) fn installed_agent_names(
 fn run_set(
     name: &str,
     models: &[String],
+    user_config: bool,
     ctx: &super::MarsContext,
     json: bool,
 ) -> Result<i32, MarsError> {
     let [agent] = installed_agent_names(ctx, &[name.to_string()])?
         .try_into()
         .expect("one name");
-    let mut config = crate::config::load(&ctx.layout)?;
+    let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
     crate::config::agent_models::set_models(
-        config.agents.entry(agent.clone()).or_default(),
+        file.agents().entry(agent.clone()).or_default(),
         models,
     )?;
-    crate::config::save(&ctx.layout, &config)?;
+    file.save(&ctx.layout)?;
     if json {
         output::print_json(&serde_json::json!({
             "status": "ok",

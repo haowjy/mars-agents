@@ -46,7 +46,8 @@ is an error.
   encloses the working directory.
 - Commands that write (`sync`, `add`, `remove`, `upgrade`, `models alias`, `agents set`, …) use the nearest project. With
   none they fail and name `--user`: a write to the user level is always asked for. Under
-  `--json` the error code is `project_not_found`.
+  `--json` the error code is `project_not_found`. `models alias` and `agents set` also take `--user-config`, which writes
+  `~/.mars/config.toml` (the file every project reads) and still needs a root to check agent names against.
 - `--user` works with `sync`, `add`, `remove`, `upgrade`, `outdated`, `list`, `why`,
   `rename`, `override`, `adopt`, `repair`, `doctor`, `validate`, `agents`, `skills`,
   `models`, `resolve`, `export` and `build launch-bundle`. It is refused, with the reason, by

@@ -916,15 +916,15 @@ Pass 1's choice is always an entry inside the lists when one can run; with no li
 changes. A project's `mars.toml` or `mars.local.toml` that sets either key replaces the user
 config's list, as any list does. `mars agents list` and `show` say so (a `list-replaced` warning on stderr), and the route report
 carries `limits` with each list's `replaces` whenever the user's list would have passed over the entry that runs.
-A launch also warns when an entry is passed over and runs anyway, and when `--harness X` names a harness
-`harness_order` leaves out.
+A launch also warns when an entry is passed over and runs anyway (`` `sol`: codex is outside harness_order (file); running it because it was asked for `` when it was asked for), when `--harness X` names a harness
+`harness_order` leaves out, and when an entry that names no harness runs on another because the harness the built-in order would have given it is outside `harness_order` (`` `gpt-6.1-sol`: codex is outside harness_order (file); running it on `pi` ``).
 
 `mars build launch-bundle` reports it in `routing.route_trace`: `limits` (present when a list
 changed the launch) holds `pass` (1 or 2) and each list as `values`, the `file` that supplied it and
 the user config file it `replaces` when a project layer set the key too; each entry pass 1 skipped
 has `passed_over` with `setting`, `outside` (the harness or provider), `file` and `replaces`. When pass 2
 chose, the route report holds the rows up to the chosen entry only.
-`mars models resolve` asks for its model, so it is not limited.
+`mars models resolve` asks for its model, so it is not limited; it says when a list leaves the route out.
 
 Dependency-sourced alias winners are persisted in committed `mars.lock` under `dependency_model_aliases` during finalize. Consumer aliases are **not** baked into lock state — `mars models aliases` overlays fresh consumer config at read time.
 

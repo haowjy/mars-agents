@@ -169,6 +169,27 @@ impl CandidateAssessment {
     }
 }
 
+/// What an eligibility code says about `harness`, in words for a person: the codes stay in JSON.
+pub fn reason_text(code: &str, harness: &str) -> String {
+    match code {
+        "support_unknown" => format!("it is not known whether {harness} offers the model"),
+        "auth_listing_failed" => format!("reading {harness}'s model listing failed"),
+        "auth_unknown" => format!("could not tell whether {harness} is signed in"),
+        "auth_unchecked" => format!("not checked whether {harness} is signed in"),
+        "not_installed" => format!("{harness} isn't installed"),
+        "native_auth_unavailable" => format!("{harness} is not signed in"),
+        "no_model_match" => format!("{harness} doesn't offer the model"),
+        "incompatible_harness" => format!("{harness} can't run this model"),
+        "provider_constraint_unsatisfied" => {
+            format!("{harness} can't serve the provider the model needs")
+        }
+        "disabled_target" => format!("{harness} is not among the configured targets"),
+        "excluded_by_caller" => format!("{harness} is excluded for this run"),
+        NOT_LAUNCHED => format!("Meridian doesn't launch {harness}"),
+        other => other.replace('_', " "),
+    }
+}
+
 /// Full routing trace for diagnostics/provenance.
 #[derive(Debug, Clone)]
 pub struct RoutingTrace {

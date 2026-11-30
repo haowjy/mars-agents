@@ -635,7 +635,13 @@ impl<'a> Routes<'a, '_> {
                             })
                         })
                     });
-                let note = elsewhere.or_else(|| {
+                let moved = resolution.moved_from.as_ref().map(|outside| {
+                    walk::Reason::new(
+                        "other_harness",
+                        format!("{outside}; running it on `{}`", resolution.harness.value),
+                    )
+                });
+                let note = elsewhere.or(moved).or_else(|| {
                     if verified {
                         return None;
                     }
@@ -646,7 +652,10 @@ impl<'a> Routes<'a, '_> {
                             resolution.harness.value,
                             selected
                                 .and_then(|assessment| assessment.eligibility_reason())
-                                .unwrap_or("not confirmed")
+                                .map_or("not confirmed".to_string(), |code| routing::reason_text(
+                                    code,
+                                    &resolution.harness.value
+                                ))
                         ),
                     ))
                 });
@@ -690,22 +699,28 @@ impl<'a> Routes<'a, '_> {
                         report: Box::new(self.report.clone()),
                     });
                 }
-                let reason = match preference {
-                    Some(preferred) => preferred.denial.unwrap_or_else(|| {
-                        walk::Reason::new(
-                            "not_installed",
-                            format!(
-                                "`{}` can't run it here: it isn't installed, or doesn't offer this model",
-                                preferred.harness
-                            ),
-                        )
-                    }),
+                let reason = match preference.and_then(|preferred| preferred.denial) {
+                    Some(denial) => denial,
                     None => walk::Reason::new(
                         "no_route",
                         if candidate.model_token.is_empty() {
                             "no harness can run the harness's default model".to_string()
+                        } else if !input.literal_model
+                            && models::names_no_model(
+                                &candidate.model_token,
+                                input.runtime_aliases,
+                                launch.cache,
+                            )
+                        {
+                            format!(
+                                "no alias or model named `{0}` exists. Define one with `mars models alias {0} <model-id>`",
+                                candidate.model_token
+                            )
                         } else {
-                            format!("no installed, permitted harness offers `{}`", candidate.model_token)
+                            format!(
+                                "no installed, permitted harness offers `{}`",
+                                candidate.model_token
+                            )
                         },
                     ),
                 };
@@ -940,13 +955,27 @@ pub fn resolve_policy_in(
         {
             warnings.push(format!("{outside}; running it because it was asked for"));
         }
+        if let Some(outside) = &attempt.resolution.moved_from {
+            let line = format!(
+                "`{}`: {outside}; running it on `{}`",
+                attempt.model.model_token, attempt.resolution.harness.value
+            );
+            provenance.insert("harness_moved".to_string(), line.clone());
+            warnings.push(line);
+        }
         if selected_index == 0
             && let Some(passed_over) = &report.model_attempts[0].passed_over
         {
-            warnings.push(format!(
-                "{primary_model} passed over ({passed_over}); running it on `{}` because nothing the lists leave in could run",
-                attempt.resolution.harness.value
-            ));
+            warnings.push(if input.model_override.is_some() {
+                format!(
+                    "`{primary_model_token}`: {passed_over}; running it because it was asked for"
+                )
+            } else {
+                format!(
+                    "{primary_model} passed over ({passed_over}); running it on `{}` because nothing the lists leave in could run",
+                    attempt.resolution.harness.value
+                )
+            });
         }
         let model_fallback = (selected_index != 0).then(|| {
             warnings.extend(attempt.model.warnings.iter().cloned());

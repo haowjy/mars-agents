@@ -12,6 +12,9 @@ pub(super) struct HarnessResolution {
     pub(super) candidates_tried: Vec<String>,
     pub(super) route_trace: routing::RoutingTrace,
     pub(super) warnings: Vec<String>,
+    /// The harness the built-in order would have chosen for the model, when `harness_order`
+    /// leaves it out and another harness runs the model instead.
+    pub(super) moved_from: Option<routing::report::PassedOverReport>,
 }
 
 pub(super) enum HarnessAttempt {
@@ -82,7 +85,7 @@ where
             &routing_input,
             &pin.value,
             probe_resolver,
-            auth_check,
+            &auth_check,
         );
         let rejection = routing::acceptance::accept_assessment(&assessment).err();
         let mut trace = routing::trace_for_fixed_harness(
@@ -111,11 +114,31 @@ where
                 route_source_for_policy_source(field.source),
             )
         });
-        routing::evaluate_candidates(&routing_input, probe_resolver, auth_check)
+        routing::evaluate_candidates(&routing_input, probe_resolver, &auth_check)
     };
     if trace.harness.is_empty() {
         return Ok(HarnessAttempt::Exhausted(trace));
     }
+    // A model no harness is named for takes the next listed harness with nothing said otherwise:
+    // the harness the built-in order would have given it is the one the list left out.
+    let moved_from = evidence
+        .limits
+        .filter(|limits| {
+            limits.limits_harnesses()
+                && routing_input.limit_to_order
+                && preference
+                    .as_ref()
+                    .is_none_or(|field| field.source != PolicySource::Cli)
+        })
+        .and_then(|limits| {
+            routing_input.limit_to_order = false;
+            routing_input.settings_harness_order = None;
+            let unlimited =
+                routing::evaluate_candidates(&routing_input, probe_resolver, &auth_check);
+            (unlimited.harness != trace.harness)
+                .then(|| limits.harness_outside(&unlimited.harness))
+                .flatten()
+        });
     warnings.extend(trace.selected_diagnostics().iter().cloned());
     let harness = preference
         .filter(|field| field.value == trace.harness)
@@ -130,6 +153,7 @@ where
         candidates_tried: trace.candidates_tried.clone(),
         route_trace: trace,
         warnings,
+        moved_from,
     }))
 }
 

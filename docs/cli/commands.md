@@ -273,6 +273,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
 - `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
 - `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
+- `harness_moved`: only when the built-in harness order would have run the model on a harness `harness_order` leaves out and another harness runs it: the line a launch prints (`` `gpt-6.1-sol`: codex is outside harness_order (file); running it on `pi` ``). The row for that entry has the same text as its `other_harness` reason.
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
@@ -285,7 +286,7 @@ Each entry of `show`'s `models` carries the existing `model`, `role` (`default`,
 
 Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
 
-The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the alias description) and the reason in brackets.
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it, with the `harness_moved` line under it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
 
 A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
 
@@ -613,6 +614,8 @@ mars models resolve <alias>
 ```bash
 mars models resolve opus
 ```
+
+When `harness_order` or `catalog_providers` leaves the route out, the output adds a `Lists:` line (`outside_lists` in `--json`): it is outside the list, so a launch chooses it for no agent and runs it only when asked for.
 
 ### `mars models alias`
 

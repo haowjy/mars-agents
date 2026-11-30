@@ -297,3 +297,57 @@ fn sync_and_the_model_views_say_what_catalog_providers_leaves_out() {
         "{stdout}"
     );
 }
+
+#[test]
+fn a_model_that_changes_harness_under_a_pause_says_so() {
+    let agent = "---\nname: reviewer\nmodel: gpt-5\n---\nReview changes.";
+    let project = Project::new("harness_order = [\"claude\", \"pi\"]", agent, "", "");
+    let bundle = project.mars(&["build", "launch-bundle", "--agent", "reviewer"]);
+    assert_eq!(bundle["routing"]["harness"], "pi");
+    let warnings = bundle["warnings"].to_string();
+    assert!(
+        warnings.contains("`gpt-5`: codex is outside harness_order")
+            && warnings.contains("running it on `pi`"),
+        "{warnings}"
+    );
+
+    let show = project.mars(&["agents", "show", "reviewer", "--json"]);
+    assert_eq!(show["selected"]["harness"], "pi");
+    assert!(
+        show["selected"]["harness_moved"]
+            .as_str()
+            .unwrap()
+            .contains("codex is outside harness_order"),
+        "{show}"
+    );
+}
+
+#[test]
+fn a_model_asked_for_outside_the_lists_says_it_runs_because_it_was_asked_for() {
+    let project = Project::new("harness_order = [\"claude\"]", AGENT, "", "");
+    let bundle = project.mars(&[
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--model",
+        "codexish",
+    ]);
+    let warnings = bundle["warnings"].to_string();
+    assert!(
+        warnings.contains("`codexish`: codex is outside harness_order")
+            && warnings.contains("running it because it was asked for"),
+        "{warnings}"
+    );
+}
+
+#[test]
+fn models_resolve_says_when_the_lists_leave_the_route_out() {
+    let project = Project::new("harness_order = [\"claude\", \"pi\"]", AGENT, "", "");
+    let resolved = project.mars(&["models", "resolve", "codexish", "--json"]);
+    let outside = resolved["outside_lists"].as_str().unwrap();
+    assert!(
+        outside.contains("codex is outside harness_order") && outside.contains("asked for"),
+        "{outside}"
+    );
+}

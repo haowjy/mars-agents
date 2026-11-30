@@ -360,7 +360,11 @@ impl std::fmt::Display for RouteDecisionReport {
                     } else {
                         "Unverified"
                     };
-                    write!(f, "\n{label}: {} ({reason})", assessment.harness)?;
+                    write!(
+                        f,
+                        "\n{label}: {}",
+                        super::reason_text(reason, &assessment.harness)
+                    )?;
                 }
             }
             for diagnostic in &attempt.diagnostics {

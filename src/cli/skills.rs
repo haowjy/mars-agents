@@ -181,6 +181,7 @@ fn run_list(args: &SkillsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
                 kind: &e.skill_type,
                 model_invocable: e.model_invocable,
                 scope: &e.scope,
+                runs_on: None,
                 description: &e.description,
             })
             .collect();

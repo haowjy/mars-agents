@@ -231,6 +231,9 @@ pub struct EffectiveProjectConfig {
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
     pub agents: IndexMap<String, AgentOverlay>,
+    /// Per agent, the config file whose `model` or `models` decides its overlay's list: the
+    /// highest layer (`mars.local.toml`, `mars.toml`, the user's `config.toml`) that sets one.
+    pub agent_model_files: IndexMap<String, PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -482,11 +485,34 @@ fn effective_project_config(
         targets::TargetOrigin::Local => Some(layout.local_config()),
         targets::TargetOrigin::Unset => None,
     });
+    let layers: [(Option<PathBuf>, &IndexMap<String, AgentOverlay>); 3] = [
+        (layout.map(Layout::local_config), &local.agents),
+        (layout.map(Layout::manifest), &config.agents),
+        (
+            Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty()),
+            &user.local.agents,
+        ),
+    ];
+    let agent_model_files = agents
+        .keys()
+        .filter_map(|name| {
+            layers.iter().find_map(|(path, agents)| {
+                let sets_list = agents
+                    .get(name)
+                    .is_some_and(|overlay| overlay.model.is_some() || overlay.models.is_some());
+                sets_list
+                    .then(|| path.clone())
+                    .flatten()
+                    .map(|path| (name.clone(), path))
+            })
+        })
+        .collect();
     EffectiveProjectConfig {
         settings,
         target_source,
         models,
         agents,
+        agent_model_files,
         diagnostics: project_config_diagnostics(config, local, user),
     }
 }

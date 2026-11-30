@@ -1,0 +1,280 @@
+//! What an agent runs on, for `mars agents list` and `mars agents show`.
+//!
+//! Both views call the launch's own evaluation (`resolve_policy`) and read its answer: the
+//! list with cached data only, `show` with the probes a launch runs. Neither builds a list or
+//! picks a route of its own.
+
+use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
+use serde::Serialize;
+
+use super::policy::walk::Reason;
+use super::policy::{
+    ModelList, PolicyInput, ResolvedPolicy, RouteEnv, assess_entries, model_id_of_token,
+    resolve_policy_in,
+};
+use crate::cli::MarsContext;
+use crate::config::EffectiveProjectConfig;
+use crate::error::MarsError;
+use crate::models::{self, ModelAlias, ModelsRefreshControl};
+use crate::routing::report::RouteDecisionReport;
+use mars_schema::HarnessId;
+use mars_schema::agent::AgentProfile;
+
+/// The model an agent runs unless told otherwise, as the launch would route it.
+#[derive(Debug, Serialize)]
+pub(crate) struct Selected {
+    /// The alias or model ID as written in the list. `null` when the agent has no default.
+    pub model: Option<String>,
+    /// What `model` names: `null` for an alias the cached catalog cannot resolve.
+    pub model_id: Option<String>,
+    /// Where it runs. `null` when no harness can run it.
+    pub harness: Option<String>,
+    pub effort: Option<String>,
+    /// The file that wrote the list's default.
+    pub decided_by: Option<DecidedBy>,
+    /// The list's default, when it could not run and `model` is the backup that replaces it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fell_back_from: Option<String>,
+    /// Why no route was found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The launch bundle's `routing.route_trace`: every harness tried, and why each lost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_trace: Option<RouteDecisionReport>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct DecidedBy {
+    /// `overlay` (a `[agents.NAME]` table in a config file), `profile` (the agent's file) or
+    /// `settings` (`default_model`, for an agent whose list has none).
+    pub layer: &'static str,
+    /// The file. `null` for `settings`, which merges several files.
+    pub path: Option<PathBuf>,
+}
+
+/// One entry of an agent's list, assessed by the walk a launch makes.
+#[derive(Debug, Serialize)]
+pub(crate) struct Row {
+    /// The alias or model ID as written.
+    pub model: String,
+    pub model_id: Option<String>,
+    /// `default`, `backup` or `on-request`.
+    pub role: &'static str,
+    /// The entry's `when`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// The alias's `description`.
+    pub description: Option<String>,
+    /// The alias's `note`.
+    pub note: Option<String>,
+    /// The harness this row would run on. `null` when it can't run.
+    pub harness: Option<String>,
+    pub effort: Option<String>,
+    /// `false` when no route exists for the row. A row with a `reason` that still runs, on
+    /// another harness, is `true`. `reason.code` is one of `harness_excluded`, `not_a_target`,
+    /// `not_launched`, `not_installed`, `no_model`, `no_route` (it can't run), or
+    /// `other_harness`, `unverified` (it runs); M5 adds `passed_over`.
+    pub runs: bool,
+    pub reason: Option<Reason>,
+}
+
+pub(crate) struct AgentViews<'a> {
+    ctx: &'a MarsContext,
+    config: &'a EffectiveProjectConfig,
+    aliases: IndexMap<String, ModelAlias>,
+    env: RouteEnv,
+    excluded: &'a [HarnessId],
+}
+
+impl<'a> AgentViews<'a> {
+    pub(crate) fn new(
+        ctx: &'a MarsContext,
+        config: &'a EffectiveProjectConfig,
+        excluded: &'a [HarnessId],
+        refresh: ModelsRefreshControl,
+    ) -> Result<Self, MarsError> {
+        let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+        let aliases =
+            models::merged_runtime_aliases(&lock.dependency_model_aliases, Some(&config.models));
+        Ok(Self {
+            ctx,
+            config,
+            aliases,
+            env: RouteEnv::load(config, &ctx.layout, refresh),
+            excluded,
+        })
+    }
+
+    /// The launch of `name` with no `-m`.
+    fn input<'b>(
+        ctx: &'b MarsContext,
+        aliases: &'b IndexMap<String, ModelAlias>,
+        excluded: &'b [HarnessId],
+        name: &'b str,
+        profile: &'b AgentProfile,
+    ) -> PolicyInput<'b> {
+        PolicyInput {
+            layout: &ctx.layout,
+            runtime_aliases: aliases,
+            agent: Some(name),
+            profile,
+            model_override: None,
+            literal_model: false,
+            harness_override: None,
+            excluded_harnesses: excluded,
+            effort_override: None,
+            config_effort: None,
+            approval_override: None,
+            sandbox_override: None,
+            network_override: None,
+            network_allow: &[],
+            network_deny: &[],
+        }
+    }
+
+    fn evaluate(
+        &mut self,
+        name: &str,
+        profile: &AgentProfile,
+    ) -> Result<ResolvedPolicy, MarsError> {
+        let input = Self::input(self.ctx, &self.aliases, self.excluded, name, profile);
+        resolve_policy_in(&mut self.env, self.config, input)
+    }
+
+    /// What a launch with no `-m` runs on, under `refresh`. `source_path` is the agent's file.
+    pub(crate) fn selected(
+        &mut self,
+        name: &str,
+        profile: &AgentProfile,
+        list: &ModelList,
+        source_path: &Path,
+        with_route: bool,
+    ) -> Result<Selected, MarsError> {
+        if list.default_entry().is_none() {
+            return Ok(Selected {
+                model: None,
+                model_id: None,
+                harness: None,
+                effort: None,
+                decided_by: None,
+                fell_back_from: None,
+                error: None,
+                route_trace: None,
+            });
+        }
+        match self.evaluate(name, profile) {
+            Ok(policy) => {
+                let routing = policy.routing;
+                Ok(Selected {
+                    model_id: model_id_of_token(
+                        &routing.model_token,
+                        &self.aliases,
+                        self.env.cache(),
+                    ),
+                    harness: Some(routing.harness),
+                    effort: policy.execution_policy.effort,
+                    decided_by: self.decided_by(
+                        name,
+                        policy.provenance.get("model_source").map(String::as_str),
+                        source_path,
+                    ),
+                    fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
+                    error: None,
+                    route_trace: with_route.then_some(routing.route_trace),
+                    model: Some(routing.model_token),
+                })
+            }
+            Err(MarsError::Selection {
+                message, report, ..
+            }) => {
+                let token = report
+                    .model_attempts
+                    .first()
+                    .map(|attempt| attempt.model_token.clone());
+                Ok(Selected {
+                    model_id: token.as_deref().and_then(|token| {
+                        model_id_of_token(token, &self.aliases, self.env.cache())
+                    }),
+                    model: token,
+                    harness: None,
+                    effort: None,
+                    decided_by: self.decided_by(
+                        name,
+                        report
+                            .model_attempts
+                            .first()
+                            .map(|attempt| attempt.model_source.as_str()),
+                        source_path,
+                    ),
+                    fell_back_from: None,
+                    error: Some(message),
+                    route_trace: with_route.then_some(*report),
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn decided_by(
+        &self,
+        name: &str,
+        model_source: Option<&str>,
+        source_path: &Path,
+    ) -> Option<DecidedBy> {
+        match model_source? {
+            "overlay" | "overlay-model-policy" => Some(DecidedBy {
+                layer: "overlay",
+                path: self.config.agent_model_files.get(name).cloned(),
+            }),
+            "profile" | "profile-model-policy" => Some(DecidedBy {
+                layer: "profile",
+                path: Some(source_path.to_path_buf()),
+            }),
+            "project" => Some(DecidedBy {
+                layer: "settings",
+                path: None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Every entry of `list`, as the walk a launch makes assesses it.
+    pub(crate) fn rows(
+        &mut self,
+        name: &str,
+        profile: &AgentProfile,
+        list: &ModelList,
+    ) -> Result<Vec<Row>, MarsError> {
+        let routes = assess_entries(
+            &mut self.env,
+            self.config,
+            Self::input(self.ctx, &self.aliases, self.excluded, name, profile),
+        )?;
+        Ok(list
+            .entries()
+            .iter()
+            .zip(routes)
+            .map(|(entry, route)| {
+                let alias = self.aliases.get(&entry.token);
+                let (runs, harness, effort, reason) = match route {
+                    Ok(route) => (true, Some(route.harness), route.effort, route.note),
+                    Err(reason) => (false, None, None, Some(reason)),
+                };
+                Row {
+                    model: entry.token.clone(),
+                    model_id: model_id_of_token(&entry.token, &self.aliases, self.env.cache()),
+                    role: entry.role.label(),
+                    when: entry.when.clone(),
+                    description: alias.and_then(|alias| alias.description.clone()),
+                    note: alias.and_then(|alias| alias.note.clone()),
+                    harness,
+                    effort,
+                    runs,
+                    reason,
+                }
+            })
+            .collect())
+    }
+}

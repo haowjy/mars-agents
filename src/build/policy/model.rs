@@ -49,6 +49,19 @@ pub(super) fn resolve_candidate<'a>(
     }
 }
 
+/// The model ID a token names: an alias's, or the token itself when it is no alias. `None` for
+/// an alias the cached catalog cannot resolve.
+pub(crate) fn model_id_of_token(
+    token: &str,
+    aliases: &IndexMap<String, ModelAlias>,
+    cache: &ModelsCache,
+) -> Option<String> {
+    match aliases.get(token) {
+        Some(alias) => models::resolve_model_id_for_alias(alias, cache),
+        None => Some(models::split_provider_constrained_model_token(token).0),
+    }
+}
+
 pub(super) fn resolve_model_token<'a>(
     model_token: String,
     model_source: PolicySource,
@@ -66,19 +79,12 @@ pub(super) fn resolve_model_token<'a>(
             message: models::alias_has_no_model(&model_token),
         }));
     }
-    let model = if let Some(alias) = alias {
-        match models::resolve_model_id_for_alias(alias, cache) {
-            Some(model_id) => model_id,
-            None => {
-                warnings.push(format!(
-                    "model alias `{model_token}` did not resolve from cached catalog; using token as model id"
-                ));
-                raw_model_token.clone()
-            }
-        }
-    } else {
+    let model = model_id_of_token(&model_token, aliases, cache).unwrap_or_else(|| {
+        warnings.push(format!(
+            "model alias `{model_token}` did not resolve from cached catalog; using token as model id"
+        ));
         raw_model_token.clone()
-    };
+    });
 
     let provider_constraint = alias
         .and_then(models::provider_constraint_for_alias)

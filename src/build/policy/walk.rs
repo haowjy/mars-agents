@@ -49,6 +49,23 @@ impl Rank {
     const BEST: Self = Self::Eligible;
 }
 
+/// Why an entry cannot run, or what a route that runs still has to say. `code` is stable for
+/// scripts; `message` is for people.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct Reason {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Reason {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
 /// What the evaluator found for one candidate.
 #[derive(Debug, Clone)]
 pub(crate) enum Evaluation<T> {
@@ -58,7 +75,7 @@ pub(crate) enum Evaluation<T> {
     },
     /// Cannot run, and why.
     Unroutable {
-        reason: String,
+        reason: Reason,
     },
 }
 
@@ -77,9 +94,10 @@ impl<T> Evaluation<T> {
         }
     }
 
-    pub(crate) fn unroutable(reason: impl Into<String>) -> Self {
+    /// Cannot run, for no reason a view tells apart.
+    pub(crate) fn unroutable(message: impl Into<String>) -> Self {
         Self::Unroutable {
-            reason: reason.into(),
+            reason: Reason::new("no_route", message),
         }
     }
 }
@@ -115,12 +133,12 @@ pub(crate) struct Walk<'a, T> {
 
 impl<'a, T> Walk<'a, T> {
     /// Why each candidate that could not run could not, in order.
-    pub(crate) fn unroutable_reasons(&self) -> impl Iterator<Item = (Candidate<'a>, &str)> {
+    pub(crate) fn unroutable_reasons(&self) -> impl Iterator<Item = (Candidate<'a>, &Reason)> {
         self.assessments
             .iter()
             .filter_map(|assessment| match &assessment.outcome {
                 Outcome::Evaluated(Evaluation::Unroutable { reason }) => {
-                    Some((assessment.candidate, reason.as_str()))
+                    Some((assessment.candidate, reason))
                 }
                 _ => None,
             })
@@ -304,7 +322,7 @@ mod tests {
         assert_eq!(seen, ["a", "b"]);
         let reasons: Vec<_> = walked
             .unroutable_reasons()
-            .map(|(candidate, reason)| (token(candidate).to_string(), reason.to_string()))
+            .map(|(candidate, reason)| (token(candidate).to_string(), reason.message.clone()))
             .collect();
         assert_eq!(reasons, [("a".to_string(), "a does not run".to_string())]);
         assert_eq!(walked.into_selected().unwrap().position, 1);

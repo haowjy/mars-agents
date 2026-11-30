@@ -186,3 +186,33 @@ model = "gpt-5.4-mini"
         assert_eq!(bundle["execution_policy"]["effort"], expected_effort);
     }
 }
+
+/// `agents list` names what a launch runs: the same walk gives both, backup and effort included.
+#[test]
+fn agents_list_default_is_the_launch_bundles_routing() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(&temp, &["claude"]);
+    let profile = "---\nname: reviewer\nmodel: gpt55\nmodel-policies:\n  - match: {alias: sonnet}\n    override: {effort: high}\n---\nReview changes.";
+    let config = "[settings]\ntargets = [\".claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n";
+    let (server, project_root) = setup_bundle_project(&temp, "bundle-source", profile, &[], config);
+    let run = |args: &[&str]| -> Value {
+        let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+        cmd.args(args).env("PATH", replace_path_with(&bin_dir));
+        let output = cmd.assert().success().get_output().clone();
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let bundle = run(&["build", "launch-bundle", "--agent", "reviewer"]);
+    let listed = run(&["agents", "list", "--json"]);
+    let default = &listed["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "reviewer")
+        .unwrap()["default"];
+    assert_eq!(default["model"], bundle["routing"]["model_token"]);
+    assert_eq!(default["model_id"], bundle["routing"]["model"]);
+    assert_eq!(default["harness"], bundle["routing"]["harness"]);
+    assert_eq!(default["effort"], bundle["execution_policy"]["effort"]);
+    assert_eq!(default["model"], "sonnet");
+}

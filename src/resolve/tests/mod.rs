@@ -6,7 +6,7 @@ mod version_tests;
 
 use super::*;
 use crate::config::{
-    EffectiveConfig, EffectiveDependency, GitSpec, Manifest, PackageInfo, Settings, SourceSpec,
+    EffectiveConfig, EffectiveDependency, GitSpec, Manifest, PackageInfo, SourceSpec,
 };
 use crate::source::AvailableVersion;
 use crate::types::{SourceId, SourceName, SourceUrl};
@@ -218,11 +218,7 @@ fn make_config(sources: Vec<(&str, SourceSpec)>) -> EffectiveConfig {
     }
     EffectiveConfig {
         dependencies: map,
-        settings: Settings::default(),
-        models: indexmap::IndexMap::new(),
-        agents: indexmap::IndexMap::new(),
-        agent_list_layers: Default::default(),
-        skills: indexmap::IndexMap::new(),
+        project: Default::default(),
     }
 }
 

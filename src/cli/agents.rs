@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
+use crate::config::EffectiveProjectConfig;
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
@@ -162,13 +163,12 @@ struct VisibleAgent {
 /// to the harness's own tool.
 fn visible_agents(
     roots: &ContentRoots,
-    ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
     source: Option<&str>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Vec<VisibleAgent>, MarsError> {
     let visible = roots.visible_items(ItemKind::Agent)?;
     warnings.extend(visible.warnings);
-    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     let fanout = config.settings.meridian_fanout_agents();
     let native = read_native_agent_manifest(roots.primary_mars_dir());
 
@@ -240,8 +240,9 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         args.provided_root.as_deref(),
     )?;
     let mut warnings = Vec::new();
+    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     let mut agents: Vec<VisibleAgent> =
-        visible_agents(&roots, ctx, args.source.as_deref(), &mut warnings)?
+        visible_agents(&roots, &config, args.source.as_deref(), &mut warnings)?
             .into_iter()
             .filter(|agent| {
                 args.mode
@@ -252,7 +253,6 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             .collect();
     agents.sort_by(|a, b| a.entry.name.cmp(&b.entry.name));
 
-    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
     let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
@@ -310,7 +310,8 @@ fn run_show(
         args.provided_root.as_deref(),
     )?;
     let mut warnings = Vec::new();
-    let found = visible_agents(&roots, ctx, None, &mut warnings)?
+    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+    let found = visible_agents(&roots, &config, None, &mut warnings)?
         .into_iter()
         .find(|agent| {
             agent.stem.eq_ignore_ascii_case(name) || agent.entry.name.eq_ignore_ascii_case(name)
@@ -319,7 +320,6 @@ fn run_show(
         return Err(not_found(&roots, name));
     };
 
-    let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     let mut views = AgentViews::new(
         ctx,
         &config,
@@ -334,29 +334,44 @@ fn run_show(
     let selected = views.selected(&entry.name, &profile, &list, &entry.source_path, true)?;
     let models = views.rows(&entry.name, &profile, &list)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
-    // route there is no launch to read, and the profile's own values stand.
-    let overlay_harness = config
-        .agents
-        .get(&entry.name)
-        .and_then(|overlay| overlay.harness.as_deref())
-        .map(str::trim)
-        .filter(|harness| !harness.is_empty());
-    let harness = overlay_harness
-        .or(profile.harness.as_ref().map(|h| h.as_str()))
-        .unwrap_or("");
+    // route there is no launch to read, so each field falls back to the overlay, then the profile.
+    let overlay = config.agents.get(&entry.name);
     let execution = selected.execution.as_ref();
-    let approval = execution.map_or(profile.approval.as_ref().map(|a| a.as_str()), |e| {
-        e.approval.as_deref()
-    });
-    let sandbox = execution.map_or(profile.sandbox.as_ref().map(|s| s.as_str()), |e| {
-        e.sandbox.as_deref()
-    });
-    let network = execution.map_or(profile.network.as_ref().map(|n| n.as_str()), |e| {
-        e.network.mode.as_ref().map(|mode| mode.as_str())
-    });
-    let effort = execution.map_or(profile.effort.as_ref().map(|e| e.as_str()), |e| {
-        e.effort.as_deref()
-    });
+    let harness = crate::build::policy::preferred_harness(
+        overlay
+            .and_then(|overlay| overlay.harness.as_deref())
+            .map(str::trim)
+            .filter(|harness| !harness.is_empty()),
+        profile.harness.as_ref().map(|h| h.as_str()),
+        None,
+    )
+    .map_or("", |(harness, _)| harness);
+    let approval = execution.map_or(
+        overlay
+            .and_then(|o| o.approval.as_deref())
+            .or(profile.approval.as_ref().map(|a| a.as_str())),
+        |e| e.approval.as_deref(),
+    );
+    let sandbox = execution.map_or(
+        overlay
+            .and_then(|o| o.sandbox.as_deref())
+            .or(profile.sandbox.as_ref().map(|s| s.as_str())),
+        |e| e.sandbox.as_deref(),
+    );
+    let network = execution.map_or(
+        overlay
+            .and_then(|o| o.network.as_ref())
+            .map(|n| n.as_str())
+            .or(profile.network.as_ref().map(|n| n.as_str())),
+        |e| e.network.mode.as_ref().map(|mode| mode.as_str()),
+    );
+    let effort = execution.map_or(
+        overlay
+            .and_then(|o| o.effort)
+            .map(|e| e.as_str())
+            .or(profile.effort.as_ref().map(|e| e.as_str())),
+        |e| e.effort.as_deref(),
+    );
     let (approval, sandbox, network, effort) = (
         approval.unwrap_or("").to_owned(),
         sandbox.unwrap_or("").to_owned(),
@@ -482,12 +497,10 @@ fn print_rows(rows: &[Row]) {
             row.effort.as_deref().unwrap_or("")
         );
         let description = row.when.as_deref().or(row.description.as_deref());
-        let text = match (description.map(first_sentence), row.note.as_deref()) {
-            (Some(description), Some(note)) => format!("{description} [{note}]"),
-            (Some(text), None) => text,
-            (None, Some(note)) => format!("[{note}]"),
-            (None, None) => String::new(),
-        };
+        let text = output::with_note(
+            &description.map(first_sentence).unwrap_or_default(),
+            row.note.as_deref(),
+        );
         line.push_str(&format!(" {text}"));
         if let Some(reason) = &row.reason {
             line.push_str(&format!("  [{}]", reason.message));
@@ -501,11 +514,12 @@ fn print_rows(rows: &[Row]) {
 /// name no agent has fails.
 pub(super) fn installed_agents(
     ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
     let roots = ContentRoots::new(&ctx.layout, None, None)?;
     let mut warnings = Vec::new();
-    let visible = visible_agents(&roots, ctx, None, &mut warnings)?;
+    let visible = visible_agents(&roots, config, None, &mut warnings)?;
     output::print_diagnostics(&warnings, false);
     names
         .iter()
@@ -530,11 +544,12 @@ fn run_set(
     ctx: &super::MarsContext,
     json: bool,
 ) -> Result<i32, MarsError> {
-    let [(agent, _)] = installed_agents(ctx, &[name.to_string()])?
+    let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
+    let config = file.composed();
+    let [(agent, _)] = installed_agents(ctx, &config, &[name.to_string()])?
         .try_into()
         .expect("one name");
-    refuse_unknown_models(ctx, models)?;
-    let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
+    refuse_unknown_models(ctx, &config, models)?;
     let overlay = file.agents().entry(agent.clone()).or_default();
     super::agent_models::set_models(overlay, models);
     // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
@@ -565,14 +580,15 @@ fn run_set(
 
 /// The first name in `models` that is neither an alias nor a model the cached catalog lists.
 /// A catalog that lists nothing cannot say, so it refuses nothing.
-fn refuse_unknown_models(ctx: &super::MarsContext, models: &[String]) -> Result<(), MarsError> {
-    let project = super::models_common::load_project_config_layers_optional(&ctx.layout)?;
-    let aliases = super::models_common::load_merged_aliases(&ctx.layout, project.as_ref())?;
-    let cache = crate::models::read_cache(
-        ctx.layout.store(),
-        &super::models_common::catalog_providers(project.as_ref()),
-    )
-    .unwrap_or_default();
+fn refuse_unknown_models(
+    ctx: &super::MarsContext,
+    config: &EffectiveProjectConfig,
+    models: &[String],
+) -> Result<(), MarsError> {
+    let aliases = super::models_common::load_merged_aliases(&ctx.layout, Some(&config.models))?;
+    let providers = (config.settings.catalog_providers.clone())
+        .unwrap_or_else(crate::models::default_catalog_providers);
+    let cache = crate::models::read_cache(ctx.layout.store(), &providers).unwrap_or_default();
     match models.iter().map(|token| token.trim()).find(|token| {
         *token != mars_schema::model_policy::MODELS_SPLICE
             && crate::models::names_no_model(token, &aliases, &cache)

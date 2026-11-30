@@ -94,7 +94,7 @@ Under the sync lock, applies the command's mutation atomically:
 
 For `UpsertDependency`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 
-Then folds the layers into `EffectiveConfig`, lowest first: user `config.toml`, `mars.toml`, then `mars.local.toml` (`config::layering::compose_layers`). For each dependency:
+Then folds the layers into `EffectiveConfig`, lowest first: user `config.toml`, `mars.toml`, then `mars.local.toml` (`config::layering::fold`). For each dependency:
 
 - Validates `url` XOR `path` (exactly one required)
 - Validates filter combinations (see [configuration.md](../config/mars-toml.md#filter-mode-rules))

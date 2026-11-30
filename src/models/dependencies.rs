@@ -119,5 +119,5 @@ pub(crate) fn merged_model_aliases(
     diag: &mut DiagnosticCollector,
 ) -> IndexMap<String, ModelAlias> {
     let dep_models = declaration_ordered_dep_models(graph, effective);
-    super::merge_model_config(&effective.models, &dep_models, diag, None)
+    super::merge_model_config(&effective.project.models, &dep_models, diag, None)
 }

@@ -27,15 +27,6 @@ pub(crate) struct RoutedModel {
 }
 
 impl RoutedModel {
-    pub(super) fn of(model: ResolvedModel<'_>) -> Self {
-        Self {
-            token: model.model_token,
-            model_id: model.model,
-            provider_for_order: model.provider_for_order,
-            provider_constraint: model.provider_constraint,
-        }
-    }
-
     /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
     pub(crate) fn resolve(
         token: &str,
@@ -45,7 +36,12 @@ impl RoutedModel {
         resolve_candidate(Candidate::Asked(token), false, aliases, cache)
             .ok()
             .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
-            .map(Self::of)
+            .map(|model| Self {
+                token: model.model_token,
+                model_id: model.model,
+                provider_for_order: model.provider_for_order,
+                provider_constraint: model.provider_constraint,
+            })
     }
 }
 

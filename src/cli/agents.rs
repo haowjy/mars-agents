@@ -265,7 +265,6 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
                 &agent.profile,
                 &list,
                 &agent.entry.source_path,
-                false,
             )?;
             Ok(ListedAgent {
                 entry: &agent.entry,
@@ -331,21 +330,17 @@ fn run_show(
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());
-    let selected = views.selected(&entry.name, &profile, &list, &entry.source_path, true)?;
-    let models = views.rows(&entry.name, &profile, &list)?;
+    let (selected, models) = views.show(&entry.name, &profile, &list, &entry.source_path)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);
     let execution = selected.execution.as_ref();
-    let harness = crate::build::policy::preferred_harness(
-        overlay
-            .and_then(|overlay| overlay.harness.as_deref())
-            .map(str::trim)
-            .filter(|harness| !harness.is_empty()),
-        profile.harness.as_ref().map(|h| h.as_str()),
-        None,
-    )
-    .map_or("", |(harness, _)| harness);
+    let harness = overlay
+        .and_then(|overlay| overlay.harness.as_deref())
+        .map(str::trim)
+        .filter(|harness| !harness.is_empty())
+        .or(profile.harness.as_ref().map(|h| h.as_str()))
+        .unwrap_or("");
     let approval = execution.map_or(
         overlay
             .and_then(|o| o.approval.as_deref())

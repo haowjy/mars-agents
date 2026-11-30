@@ -1,8 +1,9 @@
 //! What an agent runs on, for `mars agents list` and `mars agents show`.
 //!
-//! Both views call the launch's own evaluation (`resolve_policy`) and read its answer: the
-//! list with cached data and no harness probe, `show` with the probes a launch runs. Neither builds a list or
-//! picks a route of its own.
+//! Both views read the launch's own evaluation: `list` calls `resolve_policy_in` with cached data
+//! and no harness probe; `show` walks the list once with every entry assessed and reads the
+//! launch's policy and the rows from that one walk, with the probes a launch runs. Neither
+//! builds a list or picks a route of its own.
 
 use std::path::{Path, PathBuf};
 
@@ -11,8 +12,8 @@ use serde::Serialize;
 
 use super::policy::walk::Reason;
 use super::policy::{
-    ModelList, PolicyInput, PolicyLayer, RouteEnv, assess_entries, model_id_of_token,
-    resolve_policy_in,
+    EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
+    assess_entries, model_id_of_token, resolve_policy_in,
 };
 use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
@@ -121,18 +122,52 @@ impl<'a> AgentViews<'a> {
         ModelList::for_agent(self.config, Some(name), profile)
     }
 
-    /// What a launch with no `-m` runs on, under `refresh`. `source_path` is the agent's file.
-    /// An agent with no default has no `model`, and still the harness its own default runs on.
+    /// What a launch with no `-m` runs on. `source_path` is the agent's file. An agent with no
+    /// default has no `model`, and still the harness its own default runs on.
     pub(crate) fn selected(
         &mut self,
         name: &str,
         profile: &AgentProfile,
         list: &ModelList,
         source_path: &Path,
-        with_route: bool,
     ) -> Result<Selected, MarsError> {
         let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
-        match resolve_policy_in(&mut self.env, self.config, input, list) {
+        let launch = resolve_policy_in(&mut self.env, self.config, input, list);
+        self.selected_of(launch, list, source_path, false)
+    }
+
+    /// What a launch runs on and every entry of the list, from one walk over the list, with the
+    /// route report of every entry.
+    pub(crate) fn show(
+        &mut self,
+        name: &str,
+        profile: &AgentProfile,
+        list: &ModelList,
+        source_path: &Path,
+    ) -> Result<(Selected, Vec<Row>), MarsError> {
+        let assessed = assess_entries(
+            &mut self.env,
+            self.config,
+            PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
+            list,
+        )?;
+        let selected = self.selected_of(assessed.launch, list, source_path, true)?;
+        let rows = assessed
+            .entries
+            .into_iter()
+            .map(|(entry, route)| self.row(entry, route))
+            .collect();
+        Ok((selected, rows))
+    }
+
+    fn selected_of(
+        &self,
+        launch: Result<ResolvedPolicy, MarsError>,
+        list: &ModelList,
+        source_path: &Path,
+        with_route: bool,
+    ) -> Result<Selected, MarsError> {
+        match launch {
             Ok(policy) => {
                 let routing = policy.routing;
                 let alias = self.aliases.get(&routing.model_token);
@@ -199,41 +234,24 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    /// Every entry of the agent's list, as the walk a launch makes assesses it.
-    pub(crate) fn rows(
-        &mut self,
-        name: &str,
-        profile: &AgentProfile,
-        list: &ModelList,
-    ) -> Result<Vec<Row>, MarsError> {
-        let routes = assess_entries(
-            &mut self.env,
-            self.config,
-            PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
-            list,
-        )?;
-        Ok(routes
-            .into_iter()
-            .map(|(entry, route)| {
-                let alias = self.aliases.get(&entry.token);
-                let (runs, harness, effort, reason) = match route {
-                    Ok(route) => (true, Some(route.harness), route.effort, route.note),
-                    Err(reason) => (false, None, None, Some(reason)),
-                };
-                Row {
-                    model_id: self.model_id(&entry.token),
-                    role: entry.role.label(),
-                    when: entry.when,
-                    model: entry.token,
-                    description: alias.and_then(|alias| alias.description.clone()),
-                    note: alias.and_then(|alias| alias.note().map(str::to_owned)),
-                    prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
-                    harness,
-                    effort,
-                    runs,
-                    reason,
-                }
-            })
-            .collect())
+    fn row(&self, entry: ListEntry, route: EntryOutcome) -> Row {
+        let alias = self.aliases.get(&entry.token);
+        let (runs, harness, effort, reason) = match route {
+            Ok(route) => (true, Some(route.harness), route.effort, route.note),
+            Err(reason) => (false, None, None, Some(reason)),
+        };
+        Row {
+            model_id: self.model_id(&entry.token),
+            role: entry.role.label(),
+            when: entry.when,
+            model: entry.token,
+            description: alias.and_then(|alias| alias.description.clone()),
+            note: alias.and_then(|alias| alias.note().map(str::to_owned)),
+            prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
+            harness,
+            effort,
+            runs,
+            reason,
+        }
     }
 }

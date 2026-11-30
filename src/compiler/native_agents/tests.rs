@@ -31,6 +31,7 @@ fn test_router<'a>(
         &CapabilityCollectionOptions {
             offline: true,
             probe_refresh: crate::models::probes::ProbeRefreshMode::Skip,
+            ..Default::default()
         },
         &MissingResolver,
     );

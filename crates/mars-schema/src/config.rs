@@ -120,8 +120,7 @@ pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Replaces the list's default (its first entry) and keeps the rest; applies before `models`.
-    /// Setting it beside `models` in one table is refused
-    /// ([`agent_overlay_refusals`]).
+    /// Beside `models` in one table it applies first, then `models` edits the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The agent's ordered list of models for this layer: entries, and [`ModelsItem::Rest`] for
@@ -651,20 +650,28 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
 /// into an allowlist or sit ahead of every profile's `approval`, which already is the default for
 /// calls no rule matches. A `min_mars_version` that is not a requirement is refused because the
 /// key's job is to stop an older Mars (see [`parse_min_mars_version`]).
-/// An agent's `model` and `models` in one table say the same thing twice.
+/// What an overlay's `models` line refuses: `no-fallback` on the first entry, which is the
+/// default, as for a profile.
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
     agents
         .iter()
-        .filter(|(_, overlay)| overlay.model.is_some() && overlay.models.is_some())
-        .map(|(name, _)| ConfigIssue {
-            path: key_path(&["agents", name]),
-            message: format!(
-                "[agents.{name}] sets both `model` and `models`; `model = \"x\"` is short for `models = [\"x\", \"...\"]`, so use one"
-            ),
+        .filter_map(|(name, overlay)| match overlay.models.as_ref()?.first()? {
+            ModelsItem::Entry(entry) if entry.no_fallback == Some(true) => Some(ConfigIssue {
+                path: key_path(&["agents", name, "models"]),
+                message: format!(
+                    "[agents.{name}] `models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
+                    entry.model
+                ),
+            }),
+            _ => None,
         })
         .collect()
 }
 
+/// What a file's `[settings]` refuses. `[settings.tools]` takes no `*`: it would turn every agent
+/// into an allowlist or sit ahead of every profile's `approval`, which already is the default for
+/// calls no rule matches. A `min_mars_version` that is not a requirement is refused because the
+/// key's job is to stop an older Mars (see [`parse_min_mars_version`]).
 pub fn settings_refusals(
     tools: Option<&ToolRuleMap>,
     min_mars_version: Option<&str>,

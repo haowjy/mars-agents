@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::config::routing_settings::ResolvedRoutingSettings;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel};
-use crate::error::{ConfigError, MarsError};
+use crate::error::MarsError;
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession, NativeAuthCache};
 use crate::models::availability::{AvailabilityStatus, ModelAvailability};
 use crate::models::probes::Listing;
@@ -19,6 +19,7 @@ use crate::types::MarsContext;
 
 use super::output;
 
+pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
     catalog_providers, load_merged_aliases, load_project_config_layers_optional,
     models_cache_ttl_hours,
@@ -115,20 +116,6 @@ pub struct RefreshCatalogArgs {
     claim_token: String,
 }
 
-#[derive(Debug, Parser)]
-pub struct AddAliasArgs {
-    /// Alias name.
-    pub name: String,
-    /// Model ID to pin.
-    pub model_id: String,
-    /// Harness for this alias (default: claude).
-    #[arg(long, default_value = "claude")]
-    pub harness: String,
-    /// Optional description.
-    #[arg(long)]
-    pub description: Option<String>,
-}
-
 /// The detached catalog worker: it needs no project, since the snapshot is per user.
 pub fn run_refresh_catalog(args: &RefreshCatalogArgs) -> Result<i32, MarsError> {
     models::run_background_refresh(
@@ -147,7 +134,7 @@ pub fn run(args: &ModelsArgs, ctx: &MarsContext, json: bool) -> Result<i32, Mars
         ModelsCommand::Catalog(args) => super::models_inventory::run_catalog(args, ctx, json),
         ModelsCommand::Resolve(a) => run_resolve(a, ctx, json),
         ModelsCommand::Prompting(a) => super::models_prompting::run(a, ctx, json),
-        ModelsCommand::Alias(a) => run_alias(a, ctx, json),
+        ModelsCommand::Alias(a) => super::models_alias::run(a, ctx, json),
         ModelsCommand::RefreshProbe(a) => run_refresh_probe(a),
         ModelsCommand::RefreshCatalog(_) => {
             unreachable!("the catalog worker runs before a project is looked up")
@@ -214,9 +201,9 @@ fn run_refresh(ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
 }
 
 #[derive(Clone, Copy)]
-struct AvailabilityContext<'a> {
-    installed: &'a HashSet<String>,
-    routing_settings: &'a ResolvedRoutingSettings,
+pub(super) struct AvailabilityContext<'a> {
+    pub(super) installed: &'a HashSet<String>,
+    pub(super) routing_settings: &'a ResolvedRoutingSettings,
 }
 
 struct ResolveRuntime<'a> {
@@ -229,15 +216,15 @@ struct ResolveRuntime<'a> {
     probe_refresh: ProbeRefreshMode,
 }
 
-struct RouteTraceInput<'a> {
-    preferred_harness: Option<&'a str>,
-    auth: &'a NativeAuthCache,
-    model_id: &'a str,
-    provider_for_order: &'a str,
-    provider_constraint: Option<&'a str>,
-    installed: &'a HashSet<String>,
-    catalog_model_slugs: Option<&'a [String]>,
-    routing_settings: &'a ResolvedRoutingSettings,
+pub(super) struct RouteTraceInput<'a> {
+    pub(super) preferred_harness: Option<&'a str>,
+    pub(super) auth: &'a NativeAuthCache,
+    pub(super) model_id: &'a str,
+    pub(super) provider_for_order: &'a str,
+    pub(super) provider_constraint: Option<&'a str>,
+    pub(super) installed: &'a HashSet<String>,
+    pub(super) catalog_model_slugs: Option<&'a [String]>,
+    pub(super) routing_settings: &'a ResolvedRoutingSettings,
 }
 
 struct OutputResolvedInput<'a> {
@@ -279,7 +266,7 @@ fn routing_settings_evidence<'a>(
     )
 }
 
-fn route_trace_for_resolved_model_with_probes(
+pub(super) fn route_trace_for_resolved_model_with_probes(
     input: &RouteTraceInput<'_>,
     probe_resolver: &mut dyn crate::routing::ProbeResolver,
 ) -> crate::routing::RoutingTrace {
@@ -313,7 +300,7 @@ fn availability_status_label(availability: Option<&ModelAvailability>) -> &'stat
     }
 }
 
-fn apply_route_to_resolved_alias(
+pub(super) fn apply_route_to_resolved_alias(
     resolved: &mut models::ResolvedAlias,
     trace: &crate::routing::RoutingTrace,
     context: AvailabilityContext<'_>,
@@ -358,7 +345,7 @@ fn print_availability_text(availability: Option<&ModelAvailability>) {
     }
 }
 
-fn model_report(
+pub(super) fn model_report(
     name: &str,
     model: &str,
     source: &str,
@@ -390,7 +377,7 @@ fn add_route_json_fields(out: &mut serde_json::Value, report: &RouteDecisionRepo
     }
 }
 
-fn print_route_text(report: &RouteDecisionReport) {
+pub(super) fn print_route_text(report: &RouteDecisionReport) {
     if let Some(attempt) = report.selected_attempt() {
         println!(
             "Route:    {} ({}, {}, {})",
@@ -437,6 +424,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        reread_stale: true,
     });
     let installed = capability_session.installed_harnesses();
 
@@ -563,56 +551,6 @@ fn run_refresh_probe(args: &RefreshProbeArgs) -> Result<i32, MarsError> {
         Some(spec) => spec.probe.refresh(),
         None => Ok(1),
     }
-}
-
-fn run_alias(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
-    let normalized_harness =
-        models::harness::normalize_harness_name(&args.harness).ok_or_else(|| {
-            MarsError::Config(ConfigError::Invalid {
-                message: format!(
-                    "invalid harness '{}'; valid harnesses: {}",
-                    args.harness,
-                    mars_schema::harness::names()
-                ),
-            })
-        })?;
-    let mut config = crate::config::load(&ctx.layout)?;
-    // The new routing goes over the entry the file already has, which keeps its other fields.
-    let routing = ModelAlias {
-        harness: Some(normalized_harness.clone()),
-        description: args.description.clone(),
-        prompting: None,
-        note: None,
-        default_effort: None,
-        autocompact: None,
-        autocompact_pct: None,
-        spec: ModelSpec::Pinned {
-            model: args.model_id.clone(),
-            provider: None,
-        },
-    };
-    let entry = match config.models.get(&args.name) {
-        Some(existing) => routing.over(existing),
-        None => routing,
-    };
-    config.models.insert(args.name.clone(), entry);
-    crate::config::save(&ctx.layout, &config)?;
-
-    if json {
-        super::output::print_json_pretty(&serde_json::json!({
-            "status": "ok",
-            "alias": args.name,
-            "model": args.model_id,
-            "harness": normalized_harness,
-        }));
-    } else {
-        println!(
-            "Added alias `{}` → {} (harness: {})",
-            args.name, args.model_id, normalized_harness
-        );
-    }
-
-    Ok(0)
 }
 
 enum FreshOrJsonError {
@@ -1442,82 +1380,20 @@ mod tests {
     }
 
     #[test]
-    fn alias_updates_existing_model_entry() {
-        let temp = TempDir::new().unwrap();
-        write_mars_toml(
-            &temp,
-            r#"[settings]
-
-[models.fast]
-harness = "claude"
-model = "claude-3-5-sonnet"
-description = "Old alias"
-"#,
-        );
-        let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
-
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "codex".to_string(),
-            description: Some("Updated alias".to_string()),
-        };
-
-        let exit = run_alias(&args, &ctx, false).unwrap();
-        assert_eq!(exit, 0);
-
-        let config = crate::config::load(&crate::layout::Layout::project(temp.path())).unwrap();
-        assert_eq!(config.models.len(), 1);
-
-        let alias = config.models.get("fast").unwrap();
-        assert_eq!(alias.harness.as_deref(), Some("codex"));
-        assert_eq!(alias.description.as_deref(), Some("Updated alias"));
-        match &alias.spec {
-            ModelSpec::Pinned { model, provider } => {
-                assert_eq!(model, "gpt-5.3-codex");
-                assert_eq!(provider, &None);
-            }
-            _ => panic!("expected pinned alias"),
-        }
-    }
-
-    #[test]
     fn alias_rejects_invalid_harness_at_write_boundary() {
         let temp = TempDir::new().unwrap();
         write_mars_toml(&temp, "[settings]\n");
         let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
 
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "gemini".to_string(),
-            description: None,
-        };
+        let args =
+            AddAliasArgs::try_parse_from(["alias", "fast", "gpt-5.3-codex", "--harness", "gemini"])
+                .unwrap();
 
-        let err = run_alias(&args, &ctx, false).unwrap_err().to_string();
+        let err = super::super::models_alias::run(&args, &ctx, false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("invalid harness 'gemini'"));
         assert!(err.contains("valid harnesses: claude, codex, pi, opencode, agy"));
-    }
-
-    #[test]
-    fn alias_normalizes_mixed_case_harness_before_write() {
-        let temp = TempDir::new().unwrap();
-        write_mars_toml(&temp, "[settings]\n");
-        let ctx = MarsContext::new(temp.path().to_path_buf()).unwrap();
-
-        let args = AddAliasArgs {
-            name: "fast".to_string(),
-            model_id: "gpt-5.3-codex".to_string(),
-            harness: "OpenCode".to_string(),
-            description: None,
-        };
-
-        let exit = run_alias(&args, &ctx, false).unwrap();
-        assert_eq!(exit, 0);
-
-        let config = crate::config::load(&crate::layout::Layout::project(temp.path())).unwrap();
-        let alias = config.models.get("fast").unwrap();
-        assert_eq!(alias.harness.as_deref(), Some("opencode"));
     }
 
     fn passthrough_trace(

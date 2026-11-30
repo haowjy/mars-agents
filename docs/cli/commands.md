@@ -10,7 +10,7 @@ All commands support three global flags:
 
 The project root is the nearest directory, walking up from the start, that holds `mars.toml`.
 Your home directory is never one. With no project, commands that only read (`build
-launch-bundle`, `agents`, `skills`, `models` other than `models alias`, `list`, `why`) use the user level, and commands
+launch-bundle`, `agents` other than `agents set`, `skills`, `models` other than `models alias`, `list`, `why`) use the user level, and commands
 that write fail and name `--user`. See [The user level](user-level.md).
 
 ## Exit Codes
@@ -222,6 +222,7 @@ Inspect the installed agents or skills, after variants and overrides are applied
 ```bash
 mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
 mars agents show NAME [--exclude-harness HARNESS]...
+mars agents set NAME --models A,B,C [--user-config]
 mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
 mars skills show NAME
 ```
@@ -287,6 +288,8 @@ Each entry is assessed by the same walk a launch makes, so a row's harness and e
 The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the alias description) and the reason in brackets.
 
 A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+
+`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and leaves a `model` line in the same table as it is; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. A name no installed agent has fails with exit 3. The file's comments and formatting are kept.
 
 ### Provided content
 
@@ -613,25 +616,15 @@ mars models resolve opus
 
 ### `mars models alias`
 
-Quick-add a pinned alias to `mars.toml [models]`.
+Add a pinned alias to the `[models]` table of the config file this level writes (`mars.toml`, or the user level's with `--user`), or with `--user-config` to your user config (`config.toml`). It is the one step for a new model: it names the model, checks that something can run it, and can put it in agents' lists.
 
 ```bash
-mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT]
+mars models alias <name> <model-id> [--harness HARNESS] [--description TEXT] [--note TEXT]
+                  [--for AGENT[,AGENT...] [--backup | --first]] [--user-config]
 ```
 
 | Argument/Flag | Description |
-|---|---|
-| `name` | Alias name to create |
-| `model-id` | Concrete model ID to pin |
-| `--harness` | Harness name (default: `claude`) |
-| `--description` | Optional human-readable description |
-
-```bash
-mars models alias opus claude-opus-4-6
-mars models alias fast gpt-5.3-codex --harness codex --description "Fast coding model"
-```
-
----
+|---
 
 ## `mars check`
 

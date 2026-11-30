@@ -230,6 +230,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let mut session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: models::is_mars_offline(),
         probe_refresh: refresh.probe_refresh,
+        ..Default::default()
     });
     let installed = session.installed_harnesses();
     let (possible, listing_diagnostics) = {

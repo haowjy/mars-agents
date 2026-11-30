@@ -35,7 +35,7 @@ stateDiagram-v2
   Searching --> Searching: dir is home: warn, skip (unless it is exactly --root)
   Searching --> Found: mars.toml exists, a MarsContext is built
   Searching --> NoProject: reached the filesystem root
-  NoProject --> UserLevel: lookup (build launch-bundle, agents, skills, models but alias, list, why)
+  NoProject --> UserLevel: lookup (build launch-bundle, agents but set, skills, models but alias, list, why)
   NoProject --> Rootless: lookup when the user level cannot be located
   NoProject --> AutoInitialized: add or link, init then continue (refused at home)
   NoProject --> Rootless: build plugin with --path

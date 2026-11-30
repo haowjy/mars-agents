@@ -384,7 +384,7 @@ harnesses = ["claude"]
 | `agent_copy` | table | unset | Selective native agent copy override under managed mode / `agent_emission = "never"` |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
-| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. **Where set, it also limits what is chosen for you**: an agent's default or backup on a provider outside the list is passed over, and `mars models aliases` and `models list` leave it out and say how many with one line. What a launch asks for (`--model`) always runs, and a pattern alias outside the list resolves over every provider's rows then. Unset passes nothing over, so setting the built-in list is not the same as leaving the key unset: it must name every provider you want chosen, `opencode-go` included. `mars sync` and `mars validate` warn once per alias outside the list that an agent's list names. See [Pausing a harness or a provider](#pausing-a-harness-or-a-provider). |
+| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. **Where set, it also limits what is chosen for you**: an agent's default or backup on a provider outside the list is passed over, and `mars models aliases` and `models list` leave it out and say how many with one line. What a launch asks for (`--model`) always runs, and a pattern alias outside the list resolves over every provider's rows then. Unset passes nothing over, so setting the built-in list is not the same as leaving the key unset: it must name every provider you want chosen, `opencode-go` included. `mars sync` and `mars validate` warn once per alias outside the list that an agent's list names. `mars models alias` adds a new model's provider to a list that is set and lacks it. See [Pausing a harness or a provider](#pausing-a-harness-or-a-provider). |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. Routing skips a harness Meridian does not launch (`agy`: only `--harness agy` reaches it) and says so in the route trace; the setting still loads |
 | `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile or an `[agents.<name>]` layer sets one. It is the agent's default entry, so native copies and `meridian spawn` agree on it. |
 | `default-network` | string | unset | Project-wide network mode (`allow`, `deny`, `allowlist`) when no higher policy layer sets one. |
@@ -631,7 +631,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Setting both `model` and `models` in one table fails the load |
+| `model` | string | Model token or alias for this agent: it replaces the first entry of the list (the default) and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
@@ -691,9 +691,13 @@ models = [
 - A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
   wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
 - Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list
-  the layers below produced. Setting both `model` and `models` in one file's table is a load
-  error, and `"..."` in a profile is an error: there is no layer below it.
+  the layers below produced. One table may set both: `model` applies first, then `models`
+  edits the list. `"..."` in a profile is an error: there is no layer below it.
 - `-m X` on a spawn is unchanged: it runs `X` and nothing else.
+- `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
+  ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
+  agent keeps the package's list. Both leave an agent's `model` line alone. `--user-config` writes your user
+  config, so the change reaches every project.
 
 ### `[skills.<name>]` (overlay)
 

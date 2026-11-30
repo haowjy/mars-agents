@@ -269,11 +269,17 @@ pub const NOT_LAUNCHED: &str = "not_launched_by_meridian";
 
 /// The probe-backed harnesses' listings, read lazily.
 pub trait ProbeResolver {
+    /// Re-reads those of `harnesses` whose listing was served past its freshness; whether any was.
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool;
     fn listing(&mut self, harness: HarnessId) -> Option<Listing>;
     fn listing_evidence(&mut self, harness: HarnessId) -> ListingEvidence;
 }
 
 impl ProbeResolver for CapabilitySession {
+    fn refresh_stale(&mut self, harnesses: &[HarnessId]) -> bool {
+        CapabilitySession::refresh_stale(self, harnesses)
+    }
+
     fn listing(&mut self, harness: HarnessId) -> Option<Listing> {
         CapabilitySession::listing(self, harness)
     }
@@ -340,10 +346,42 @@ pub fn provider_for_order_for_fixed_harness<'a>(
     native_provider_for_harness(harness).or(provider_for_order)
 }
 
+/// The route for a model. A model added to a harness a moment ago is missing from a listing
+/// that is past its freshness, so a route that finds no listing confirming the model is decided
+/// again on freshly read listings, once.
 pub fn evaluate_candidates<F, P>(
     input: &RoutingInput<'_>,
     probe_resolver: &mut P,
     auth_check: F,
+) -> RoutingTrace
+where
+    F: Fn(&str) -> crate::harness::host::AuthState,
+    P: ProbeResolver + ?Sized,
+{
+    let trace = evaluate_once(input, probe_resolver, &auth_check);
+    let confirmed = !trace.harness.is_empty()
+        && matches!(
+            trace.match_evidence,
+            MatchEvidence::Confirmed | MatchEvidence::Constrained
+        );
+    if confirmed {
+        return trace;
+    }
+    let considered: Vec<HarnessId> = trace
+        .assessments
+        .iter()
+        .filter_map(|assessment| mars_schema::harness::parse(&assessment.harness))
+        .collect();
+    if !probe_resolver.refresh_stale(&considered) {
+        return trace;
+    }
+    evaluate_once(input, probe_resolver, &auth_check)
+}
+
+fn evaluate_once<F, P>(
+    input: &RoutingInput<'_>,
+    probe_resolver: &mut P,
+    auth_check: &F,
 ) -> RoutingTrace
 where
     F: Fn(&str) -> crate::harness::host::AuthState,
@@ -446,7 +484,7 @@ where
             &harness,
             Some(&provider_order),
             probe_resolver,
-            &auth_check,
+            auth_check,
         );
         let evidence = assessment.match_evidence.unwrap_or(MatchEvidence::None);
         let eligibility = assessment.eligibility();
@@ -969,6 +1007,10 @@ mod tests {
     struct NoProbes;
 
     impl ProbeResolver for NoProbes {
+        fn refresh_stale(&mut self, _: &[HarnessId]) -> bool {
+            false
+        }
+
         fn listing(&mut self, _: HarnessId) -> Option<Listing> {
             None
         }

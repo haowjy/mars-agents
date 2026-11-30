@@ -101,6 +101,35 @@ impl CapabilitySession {
         &self.observed(harness).outcome
     }
 
+    /// Reads again, once, each loaded listing that is past its freshness (served stale), so a
+    /// route can be decided on the current listing. Returns whether any was re-read. Does nothing
+    /// offline or when the command said not to probe (`--no-refresh-models`).
+    pub fn refresh_stale(&mut self) -> bool {
+        if self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
+            return false;
+        }
+        let stale: Vec<HarnessId> = self
+            .outcomes
+            .iter()
+            .filter(|(_, observed)| {
+                matches!(
+                    observed.outcome,
+                    CachedProbeOutcome::Stale(_) | CachedProbeOutcome::StaleFailed(_)
+                )
+            })
+            .map(|(&harness, _)| harness)
+            .collect();
+        for &harness in &stale {
+            if let Some(spec) = registry::probe_spec(harness) {
+                let reread =
+                    spec.probe
+                        .load(&self.installed, self.offline, ProbeRefreshMode::Synchronous);
+                self.outcomes.insert(harness, reread);
+            }
+        }
+        !stale.is_empty()
+    }
+
     /// The outcome already loaded for routing or listing; never probes.
     pub fn loaded_outcome(&self, harness: HarnessId) -> Option<&CachedProbeOutcome<Listing>> {
         self.outcomes

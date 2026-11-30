@@ -116,6 +116,15 @@ pub enum AgentsCommand {
         /// Agent name.
         name: String,
     },
+    /// Write an agent's `models` line in the config file for this level.
+    Set {
+        /// Agent name.
+        name: String,
+        /// The agent's models, default first (comma-separated). `...` stands for the list the
+        /// layer below produces.
+        #[arg(long, required = true, value_delimiter = ',', value_name = "MODELS")]
+        models: Vec<String>,
+    },
 }
 
 /// Run `mars agents`.
@@ -123,6 +132,7 @@ pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
+        Some(AgentsCommand::Set { name, models }) => run_set(name, models, ctx, json),
         None => run_list(args, ctx, json),
     }
 }
@@ -422,6 +432,57 @@ fn print_rows(rows: &[Row]) {
         }
         println!("{}", line.trim_end());
     }
+}
+
+/// The installed agents the names match (by name or file stem), spelled as the agent names
+/// itself: the key its `[agents.<name>]` overlay is read under. A name no agent has fails.
+pub(super) fn installed_agent_names(
+    ctx: &super::MarsContext,
+    names: &[String],
+) -> Result<Vec<String>, MarsError> {
+    let roots = ContentRoots::new(&ctx.layout, None, None)?;
+    let visible = visible_agents(&roots, ctx, None)?;
+    names
+        .iter()
+        .map(|name| {
+            let name = name.trim();
+            visible
+                .iter()
+                .find(|agent| {
+                    agent.stem.eq_ignore_ascii_case(name)
+                        || agent.entry.name.eq_ignore_ascii_case(name)
+                })
+                .map(|agent| agent.entry.name.clone())
+                .ok_or_else(|| not_found(&roots, name))
+        })
+        .collect()
+}
+
+fn run_set(
+    name: &str,
+    models: &[String],
+    ctx: &super::MarsContext,
+    json: bool,
+) -> Result<i32, MarsError> {
+    let [agent] = installed_agent_names(ctx, &[name.to_string()])?
+        .try_into()
+        .expect("one name");
+    let mut config = crate::config::load(&ctx.layout)?;
+    crate::config::agent_models::set_models(
+        config.agents.entry(agent.clone()).or_default(),
+        models,
+    )?;
+    crate::config::save(&ctx.layout, &config)?;
+    if json {
+        output::print_json(&serde_json::json!({
+            "status": "ok",
+            "agent": agent,
+            "models": models,
+        }));
+    } else {
+        println!("Set the models of `{agent}` to {}", models.join(", "));
+    }
+    Ok(0)
 }
 
 fn print_str_list(label: &str, items: &[String]) {

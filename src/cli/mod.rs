@@ -20,6 +20,7 @@ pub mod init;
 pub mod link;
 pub mod list;
 pub mod models;
+mod models_alias;
 mod models_common;
 mod models_inventory;
 mod models_prompting;
@@ -442,6 +443,11 @@ impl Shape {
             | Command::Validate(_)
             | Command::Export(_)
             | Command::Doctor(_) => (opens(Reads, Fails), None),
+            // It writes `mars.toml`.
+            Command::Agents(agents::AgentsArgs {
+                command: Some(agents::AgentsCommand::Set { .. }),
+                ..
+            }) => (opens(Writes, Fails), None),
             Command::List(_) | Command::Why(_) | Command::Agents(_) | Command::Skills(_) => {
                 (opens(Reads, UserLevel), None)
             }

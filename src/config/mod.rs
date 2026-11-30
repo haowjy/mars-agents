@@ -26,6 +26,7 @@ pub use mars_schema::package::PackageMetadata as PackageInfo;
 use mars_schema::permission_set::PermissionSet;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
+pub mod agent_models;
 pub mod layering;
 pub mod migrations;
 pub mod routing_settings;

@@ -41,10 +41,10 @@ is an error.
 - `--user` uses the user level. It cannot be combined with `--root`.
 - Inside `~/.mars` (or below it), every command uses the user level, as if `--user` were given;
   a command `--user` refuses is refused there too.
-- Commands that only read installed items (`build launch-bundle`, `agents`, `skills`,
+- Commands that only read installed items (`build launch-bundle`, `agents` other than `agents set`, `skills`,
   `models` other than `models alias`, `list`, `why`) use the nearest project, and the user level when no project
   encloses the working directory.
-- Commands that write (`sync`, `add`, `remove`, `upgrade`, `models alias`, …) use the nearest project. With
+- Commands that write (`sync`, `add`, `remove`, `upgrade`, `models alias`, `agents set`, …) use the nearest project. With
   none they fail and name `--user`: a write to the user level is always asked for. Under
   `--json` the error code is `project_not_found`.
 - `--user` works with `sync`, `add`, `remove`, `upgrade`, `outdated`, `list`, `why`,

@@ -463,15 +463,7 @@ impl<'a> Routes<'a, '_> {
         let launch = self.launch;
         let code =
             routing::unpinned_denial(launch.scope, launch.input.excluded_harnesses, harness)?;
-        let view_code = match code {
-            "excluded_by_caller" => "harness_excluded",
-            "disabled_target" => "not_a_target",
-            _ => "not_launched",
-        };
-        Some(walk::Reason::new(
-            view_code,
-            routing::reason_text(code, harness),
-        ))
+        Some(walk::Reason::new(code, routing::reason_text(code, harness)))
     }
 
     /// Why no harness offered `model`: the denial of the harness its provider makes it for, when

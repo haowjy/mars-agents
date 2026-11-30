@@ -21,12 +21,16 @@ stateDiagram-v2
   Unverified --> CandidateQueued: next candidate
   Eligible --> Selected: first eligible wins, the scan stops
   CandidateQueued --> Exhausted: no candidate left and none unverified
-  Selected --> [*]
-  Exhausted --> [*]
+  Selected --> [*]: confirmed route
+  Selected --> Rescanned: not confirmed, and a stale listing was read again
+  Exhausted --> Rescanned: a stale listing was read again
+  Exhausted --> [*]: nothing stale to read
+  Rescanned --> [*]: the second scan's result stands
 ```
 
 An instance of [an ordered fallback walk](../../../.context/state-machines/fallback-walk.md).
 
+- **A route no listing confirms is scanned once more.** `evaluate_candidates` runs the scan, and if the result is not `Confirmed` or `Constrained`, asks the session to `refresh_stale` the considered harnesses (each at most once per command; off offline, under `--no-refresh-models`, or when the session doesn't allow it). If any listing was read, it scans again and that result stands.
 - **Order is preference, never permission.** The candidate list is built from four sources and
   deduped by name, first mention winning, so a harness named both on the command line and in
   `harness_order` keeps the CLI's `RouteSource`.

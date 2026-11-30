@@ -377,16 +377,19 @@ impl<'a> Routes<'a, '_> {
     {
         let launch = self.launch;
         let input = launch.input;
-        let (cache, catalog_slugs) = match pass {
-            Pass::Listed => (launch.cache, launch.catalog_slugs),
-            Pass::Any => {
-                let every = self.every_provider.get_or_init(|| {
-                    let every = launch.cache.with_every_provider();
-                    let slugs = models::catalog_model_slugs(&every);
-                    (every, slugs)
-                });
-                (&every.0, every.1.as_slice())
-            }
+        // Pass 2 resolves a pattern alias that matched nothing over every provider's rows.
+        let widened = pass == Pass::Any
+            && model::pattern_miss(named, input.literal_model, input.runtime_aliases, launch.cache)
+                .is_some();
+        let (cache, catalog_slugs) = if widened {
+            let every = self.every_provider.get_or_init(|| {
+                let every = launch.cache.with_every_provider();
+                let slugs = models::catalog_model_slugs(&every);
+                (every, slugs)
+            });
+            (&every.0, every.1.as_slice())
+        } else {
+            (launch.cache, launch.catalog_slugs)
         };
         let limits = (pass == Pass::Listed).then_some(&launch.limits);
         if let Some(limits) = limits
@@ -724,7 +727,15 @@ pub fn resolve_policy_in(
             launch.limits.limits_harnesses(),
             |position, candidate, pass| routes.evaluate(position, candidate, pass),
         )?;
-        if launch.limits.is_set() || walked.pass == Pass::Any {
+        // Only a launch a list changed carries the lists, so a list that left everything in
+        // adds nothing.
+        if walked.pass == Pass::Any
+            || routes
+                .report
+                .model_attempts
+                .iter()
+                .any(|attempt| attempt.passed_over.is_some())
+        {
             let (harness_order, catalog_providers) = launch.limits.report();
             routes.report.limits = Some(routing::report::LimitsReport {
                 pass: if walked.pass == Pass::Any { 2 } else { 1 },

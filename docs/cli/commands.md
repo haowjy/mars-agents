@@ -550,7 +550,9 @@ It never applies curation or probes harnesses. `--json` returns `aliases`
 with `name`, `model_id`, `provider`, `harness`, `harness_candidates`, `mode`,
 and alias metadata. `harness` is nullable static authored preference;
 `harness_source` is not emitted because no route has been assessed. Meridian's
-alias inventory should use this command.
+alias inventory should use this command. With `catalog_providers` set, both
+`models aliases` and `models list` leave out what is on a provider outside it and end with one
+line counting what was left out (`left_out` in `--json`, present only then).
 
 ### `mars models catalog`
 

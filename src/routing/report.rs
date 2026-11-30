@@ -15,8 +15,8 @@ pub struct RouteDecisionReport {
     pub model_attempts: Vec<ModelAttemptReport>,
     pub selected: Option<SelectedAssessment>,
     pub outcome: SelectionOutcome,
-    /// The lists that limited automatic choice, and the pass that chose. Absent when no list
-    /// is set and pass 1 chose.
+    /// The lists that limited automatic choice, and the pass that chose. Present only when a
+    /// list changed the launch: an entry was passed over, or pass 2 chose.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsReport>,
 }

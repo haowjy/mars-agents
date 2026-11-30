@@ -323,16 +323,19 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             false,
             limits.limits_harnesses(),
             |_, candidate, pass| {
-                let (cache, slugs) = match pass {
-                    Pass::Listed => (base_cache, None),
-                    Pass::Any => {
-                        let (every, slugs) = every_provider.get_or_init(|| {
-                            let every = base_cache.with_every_provider();
-                            let slugs = crate::models::catalog_model_slugs(&every);
-                            (every, slugs)
-                        });
-                        (every, Some(slugs.as_slice()))
-                    }
+                // Pass 2 resolves a pattern alias that matched nothing over every provider's rows.
+                let widened = pass == Pass::Any
+                    && crate::build::policy::pattern_miss(candidate, false, aliases, base_cache)
+                        .is_some();
+                let (cache, slugs) = if widened {
+                    let (every, slugs) = every_provider.get_or_init(|| {
+                        let every = base_cache.with_every_provider();
+                        let slugs = crate::models::catalog_model_slugs(&every);
+                        (every, slugs)
+                    });
+                    (every, Some(slugs.as_slice()))
+                } else {
+                    (base_cache, None)
                 };
                 let limits = (pass == Pass::Listed).then_some(&limits);
                 let resolved = match candidate.token() {

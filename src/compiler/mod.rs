@@ -484,7 +484,12 @@ fn warn_aliases_outside_catalog_providers(
         diag.warn(
             "alias-outside-catalog-providers",
             format!(
-                "model alias `{alias}` is outside catalog_providers ({outside}) and agent `{agent}` lists it: it is passed over when chosen for you, and runs only when asked for"
+                "model alias `{alias}` is on {}, which {} leaves out; agent `{agent}` lists it, so it is passed over when chosen for you and runs only when asked for",
+                outside.outside,
+                match &outside.file {
+                    Some(file) => format!("catalog_providers ({file})"),
+                    None => "catalog_providers".to_string(),
+                }
             ),
         );
     }

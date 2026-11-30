@@ -36,10 +36,6 @@ impl Limits {
         self.harnesses.is_some()
     }
 
-    pub(crate) fn is_set(&self) -> bool {
-        self.harnesses.is_some() || self.providers.is_some()
-    }
-
     /// The report of what limits a launch: the lists and their files.
     pub(crate) fn report(&self) -> (Option<ListReport>, Option<ListReport>) {
         let list = |values: &Option<Vec<String>>, source: &Option<ListSource>| {

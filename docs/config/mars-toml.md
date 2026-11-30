@@ -384,14 +384,14 @@ harnesses = ["claude"]
 | `agent_copy` | table | unset | Selective native agent copy override under managed mode / `agent_emission = "never"` |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
-| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider. |
+| `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. **Where set, it also limits what is chosen for you**: an agent's default or backup on a provider outside the list is passed over, and `mars models aliases` and `models list` leave it out and say how many with one line. What a launch asks for (`--model`) always runs, and a pattern alias outside the list resolves over every provider's rows then. Unset passes nothing over, so setting the built-in list is not the same as leaving the key unset: it must name every provider you want chosen, `opencode-go` included. `mars sync` and `mars validate` warn once per alias outside the list that an agent's list names. See [Pausing a harness or a provider](#pausing-a-harness-or-a-provider). |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. Routing skips a harness Meridian does not launch (`agy`: only `--harness agy` reaches it) and says so in the route trace; the setting still loads |
 | `default_model` | string | unset | Project-wide default model token when neither `--model` nor the agent profile or an `[agents.<name>]` layer sets one. It is the agent's default entry, so native copies and `meridian spawn` agree on it. |
 | `default-network` | string | unset | Project-wide network mode (`allow`, `deny`, `allowlist`) when no higher policy layer sets one. |
 | `network-allow` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Allowed host permission set. Plain lists add across user/project/local/profile/overlay/CLI; `{ replace = [...] }` clears lower entries. |
 | `network-deny` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Denied host permission set, with the same merge rule. Denies win at enforcement. |
 | `tools` | table | `{}` | Project-wide tool denies, written `[settings.tools]`. See [Project-wide tool rules](#project-wide-tool-rules) |
-| `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection; the first installed candidate wins. `agy` may be listed but is skipped: only `--harness agy` routes to it |
+| `harness_order` | string[] | unset | The harnesses automatic routing chooses among, in order. **Where set, it is a limit**: a harness it leaves out is never chosen for you, and an agent entry that names one (through the overlay's, the profile's or the alias's `harness`) is passed over. `default_harness` outside it is skipped the same way. `--harness`, and a `--model` whose alias names a harness it leaves out, still run. Unset, or naming no harness Mars knows, every installed harness is tried in the default order. `agy` may be listed but is skipped: only `--harness agy` routes to it. See [Pausing a harness or a provider](#pausing-a-harness-or-a-provider) |
 | `provider_order` | string[] | unset | Provider preference for model-first routing tie-breaks, used after model-name matching. Entries are kept as written. `mars models list` warns once for an entry Mars has not seen in its model catalog, a harness probe listing, or a harness's native provider; it only reads probes the listing already loaded. `models resolve`, sync and launch bundles do not check |
 | `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. See [Model policies](schema-v1.md#model-policies) |
 
@@ -881,6 +881,40 @@ An entry that sets none of the routing fields (for example `[models.opus]` with 
 
 ### Persistence
 
+### Pausing a harness or a provider
+
+A list limits what is chosen for you; what you ask for at launch always runs. To wait out a quota,
+leave the harness or the provider out of the list, in `~/.mars/config.toml` where it covers every
+project:
+
+```toml
+[settings]
+harness_order = ["claude", "agy", "pi", "opencode"]                     # codex: weekly limit, back Friday
+catalog_providers = ["anthropic", "openai", "google", "opencode-go"]    # xai: subscription ended
+```
+
+A launch picks an agent's model in two passes over the agent's list of models:
+
+1. **Pass 1** passes over every entry that is outside: it names a harness `harness_order` leaves
+   out, or its provider is outside a set `catalog_providers`. The other entries route as before,
+   falling through among the listed harnesses only, and pass 1 takes the first verified route, else
+   the first unverified one. An entry's provider is the alias's `provider`, else the `provider/`
+   prefix of its token, else its catalog row's; an entry with no known provider is not filtered. A
+   pinned alias or a model ID is passed over only when `catalog_providers` is set.
+2. **Pass 2** runs only when pass 1 finds nothing. It tries every entry again with no limit (a
+   pattern alias then resolves over every provider's rows) and takes the first that runs.
+
+`--model X` is a list of one entry that goes through both passes, so it runs when X is outside.
+Pass 1's choice is always an entry inside the lists when one can run; with no list set nothing
+changes. A project's `mars.toml` or `mars.local.toml` that sets either key replaces the user
+config's list, as any list does, and `mars agents show NAME` and the route report say so.
+
+`mars build launch-bundle` reports it in `routing.route_trace`: `limits` (present when a list
+changed the launch) holds `pass` (1 or 2) and each list as `values`, the `file` that supplied it and
+the user config file it `replaces` when a project layer set the key too; each entry pass 1 skipped
+has `passed_over` with `setting`, `outside` (the harness or provider), `file` and `replaces`.
+`mars models resolve` asks for its model, so it is not limited.
+
 Dependency-sourced alias winners are persisted in committed `mars.lock` under `dependency_model_aliases` during finalize. Consumer aliases are **not** baked into lock state — `mars models aliases` overlays fresh consumer config at read time.
 
 ## `mars.local.toml`
@@ -892,7 +926,7 @@ Developer-local overlays. Gitignored by `mars init`.
 path = "../meridian-base"
 
 [settings]
-harness_order = ["codex", "pi"]
+harness_order = ["claude", "pi"]   # codex paused: not chosen for you; `--harness codex` still runs
 default_model = "gpt-5"
 
 [models.fast]

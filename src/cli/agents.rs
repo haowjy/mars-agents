@@ -337,15 +337,12 @@ fn run_show(
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);
     let execution = selected.execution.as_ref();
-    let harness = crate::build::policy::preferred_harness(
-        overlay
-            .and_then(|overlay| overlay.harness.as_deref())
-            .map(str::trim)
-            .filter(|harness| !harness.is_empty()),
-        profile.harness.as_ref().map(|h| h.as_str()),
-        None,
-    )
-    .map_or("", |(harness, _)| harness);
+    let harness = overlay
+        .and_then(|overlay| overlay.harness.as_deref())
+        .map(str::trim)
+        .filter(|harness| !harness.is_empty())
+        .or(profile.harness.as_ref().map(|h| h.as_str()))
+        .unwrap_or("");
     let approval = execution.map_or(
         overlay
             .and_then(|o| o.approval.as_deref())

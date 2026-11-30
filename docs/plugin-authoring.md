@@ -111,19 +111,22 @@ Codex plugins don't load agents (the build says so), so nothing here reaches Cod
 
 ### Fallback models
 
-When an agent's own `model:` doesn't run on the tree's harness, the build takes the first
-`model-policies` rule, in the order written, whose model does, using the same test as above.
-It writes that model and applies that rule's `override` (`effort`, `sandbox`, `approval`,
-`network`) with the precedence of [model policies](config/schema-v1.md#model-policies). An
-agent with `model: terra` (a GPT alias) and the rules `terra`, `luna`, `sonnet` with
-`override: {effort: medium}` therefore comes out as `model: sonnet` and `effort: medium` in
-the Claude tree, and with no model in the OpenCode tree.
+When the default of an agent's [list of models](config/agent-profiles.md#models) doesn't run on
+the tree's harness, the build takes the first backup, in list order, whose model does, using the
+same test as above. It writes that model and applies that entry's settings (`effort`, `sandbox`,
+`approval`, `network`) with the precedence of
+[model policies](config/schema-v1.md#model-policies). An agent with `models: [terra, luna,
+sonnet]` (`terra` a GPT alias), where `sonnet` has `effort: medium`, therefore comes out as
+`model: sonnet` and `effort: medium` in the Claude tree, and with no model in the OpenCode tree.
+The older `model: terra` with the rules `terra`, `luna`, `sonnet` is the same list.
 
-- Only `match: {alias}` rules are tried. A rule with `no-fallback: true` is skipped, and so
-  are `model-glob` and `match: {model}` rules. `when` is guidance for the caller, so it neither
-  selects nor excludes a rule.
-- An agent with no `model:` gets none: fallbacks replace a model that can't run, they don't
+- Entries are tried in the order of the one list that launch uses, model IDs as well as
+  aliases, although only an alias that the package defines can run in a tree. An entry with
+  `no-fallback: true` is skipped, and so is a `model-glob` rule, which is never an entry. `when`
+  is guidance for the caller, so it neither selects nor excludes an entry.
+- An agent with no default gets none: fallbacks replace a model that can't run, they don't
   add one.
+- The package author's own `[agents.<name>]` overlay applies, `models` included.
 - When no rule fits, the agent gets the harness default and the `plugin-model-default`
   info above. When a rule does, the build reports one `plugin-model-fallback` info per tree
   naming each agent and the alias it took; `--verbose` or `--json` shows it.

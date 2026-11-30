@@ -119,8 +119,8 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
 pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The short form of `models = ["<model>", "..."]`, except that with no `models` below it
-    /// replaces the profile's own `model`. Setting it beside `models` is refused
+    /// Replaces the list's default (its first entry) and keeps the rest; applies before `models`.
+    /// Setting it beside `models` in one table is refused
     /// ([`agent_overlay_refusals`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

@@ -1330,14 +1330,29 @@ override = { effort = "high" }
             Some("gpt-5.4-mini")
         );
 
-        local.agents.get_mut("tech-lead").unwrap().model_policies = Some(Vec::new());
-        assert!(
-            overlay_agent_overlays(&base_agents, &local.agents)["tech-lead"]
-                .model_policies
-                .as_ref()
-                .unwrap()
-                .is_empty(),
-            "an authored empty local list should replace the project list"
+        let rule = |value: &str, effort: Option<&str>| ModelPolicyRule {
+            match_type: ModelPolicyMatchType::Alias,
+            match_value: value.to_string(),
+            no_fallback: false,
+            overrides: mars_schema::model_policy::ModelPolicyOverride {
+                effort: effort.map(str::to_string),
+                ..Default::default()
+            },
+            when: None,
+        };
+        local.agents.get_mut("tech-lead").unwrap().model_policies = Some(vec![
+            rule("other", None),
+            rule("project-policy", Some("high")),
+        ]);
+        let merged = overlay_agent_overlays(&base_agents, &local.agents);
+        let rules = merged["tech-lead"].model_policies.as_ref().unwrap();
+        assert_eq!(
+            rules
+                .iter()
+                .map(|rule| (rule.match_value.as_str(), rule.overrides.effort.as_deref()))
+                .collect::<Vec<_>>(),
+            [("other", None), ("project-policy", Some("high"))],
+            "rules merge by what they match; the higher layer's come first"
         );
     }
 

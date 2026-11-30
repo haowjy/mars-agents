@@ -819,3 +819,42 @@ path = "{}"
         "link should record codex native output against canonical .mars owner"
     );
 }
+
+#[test]
+fn agent_copy_warns_once_when_the_launch_route_does_not_resolve() {
+    let dir = TempDir::new().unwrap();
+    let project = setup_with_settings(
+        &dir,
+        r#"
+[settings]
+targets = [".claude"]
+
+[settings.meridian.agent_copy]
+harnesses = ["claude"]
+"#,
+        "---\nname: coder\ndescription: Writes code\n---\n# Coder\n",
+        Some("1"),
+    );
+    let toml = project.child("mars.toml");
+    let broken = format!(
+        "{}\n[agents.coder]\nharness = \"bogus\"\n",
+        fs::read_to_string(toml.path()).unwrap()
+    );
+    toml.write_str(&broken).unwrap();
+
+    let output = mars()
+        .args(["sync", "--root", project.path().to_str().unwrap()])
+        .env("MERIDIAN_MANAGED", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr.matches("gets no native copy").count(),
+        1,
+        "one warning per agent: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Tried:"),
+        "the warning carries the reason only: {stderr}"
+    );
+}

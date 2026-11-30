@@ -81,7 +81,7 @@ token kept as written (`Unchecked`), or no model (`Clear`). `NativeModelDecision
 the launch's own `build::policy::resolve_policy_in` result (every harness installed and each native one assumed signed in, so the
 same ranking as `agents list`, and an alias the catalog resolves to no model is skipped: a copy names a model ID, a launch would run the token; an error of the walk is a `native-route-failed` warning naming the agent): `copy_model` takes `Routing.harness_model` when the launch runs on a delivered harness and `Routing` shows the file can name it, and no file is written otherwise. `emit_all` walks the candidates itself with
 `emit_all_decision`; `route_candidate` (memoised per run) calls `accepted_model_id`,
-acceptance and `native_model_id`. The routing evaluator is `crate::routing`
+acceptance and `native_model_id` (the model ID the launch passes to that harness: Pi gets `provider/model`, and OpenCode needs it). The routing evaluator is `crate::routing`
 (see [harness routing](../../routing/.context/state-machines.md)).
 
 ```mermaid

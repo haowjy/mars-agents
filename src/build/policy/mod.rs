@@ -705,106 +705,64 @@ pub(crate) fn resolve_policy_in(
         }));
     }
     let mut routes = Routes::new(env, effective_config, &input, list);
-    // The model a launch tries first: what the caller asked for, else the list's default.
-    let primary_model_token = input
-        .model_override
-        .or_else(|| list.default_entry().map(|entry| entry.token.as_str()))
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let (primary, primary_model) = if primary_model_token.is_empty() {
-        let unset = "the harness's default model (the agent sets none)";
-        (unset.to_string(), unset.to_string())
-    } else {
-        (
-            format!("`{primary_model_token}`"),
-            format!("model `{primary_model_token}`"),
-        )
-    };
-    let linked_exhaustion = !matches!(
-        routes.env.harness_scope,
-        crate::config::targets::HarnessScope::Unrestricted
-    );
-
     // A model named on the command line runs alone; otherwise the default and then the backups.
     let walked = walk::walk(list, input.model_override, false, |candidate| {
         routes.evaluate(candidate)
     })?;
-    let mut report = routes.report(&walked);
-    let reasons: String = walked
-        .unroutable_reasons()
-        .map(|(_, reason)| format!("; {}", reason.message))
-        .collect();
-    let mut warnings = routes.env.warnings.to_vec();
-    if let Some(first) = walked.evaluations().next() {
-        warnings.extend_from_slice(first.warnings());
-    }
+    let report = routes.report(&walked);
+    let first_warnings = first_warnings(&walked);
+    let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
-        position: selected_index,
+        position,
         value: attempt,
         ..
     }) = walked.into_selected()
     else {
-        return Err(MarsError::Selection {
-            code: "model_candidates_exhausted",
-            message: format!(
-                "model fallback candidates exhausted for {primary}{}",
-                if linked_exhaustion {
-                    " on linked harnesses"
-                } else {
-                    ""
-                }
-            ) + &reasons,
-            report: Box::new(report),
-        });
+        return Err(routes.exhausted(report, &reasons));
     };
-    report.select(selected_index);
-    let mut provenance = BTreeMap::new();
-    let model_fallback = (selected_index != 0).then(|| {
-        warnings.extend(attempt.model.warnings.iter().cloned());
-        warnings.push(format!(
-            "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
-            if linked_exhaustion {
-                " on linked harnesses"
-            } else {
-                ""
-            },
-            attempt.model.model_token,
-            attempt.resolution.harness.value
-        ));
-        (
-            primary_model_token.clone(),
-            attempt.model.model_token.clone(),
-        )
-    });
-    provenance.insert(
-        "model_fallback_applied".to_string(),
-        model_fallback.is_some().to_string(),
-    );
-    if let Some((from, to)) = &model_fallback {
-        provenance.insert("model_fallback_from".to_string(), from.clone());
-        provenance.insert("model_fallback_to".to_string(), to.clone());
-    }
-    Ok(routes.finish(attempt, report, warnings, provenance))
+    Ok(routes.chosen(attempt, report, position, first_warnings))
+}
+
+fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
+    walked
+        .evaluations()
+        .next()
+        .map(|first| first.warnings().to_vec())
+        .unwrap_or_default()
+}
+
+fn exhaustion_reasons(walked: &Walked<'_, '_>) -> String {
+    walked
+        .unroutable_reasons()
+        .map(|(_, reason)| format!("; {}", reason.message))
+        .collect()
+}
+
+/// A launch's policy, and every entry of the agent's list as the same walk assesses it.
+pub(crate) struct Assessed {
+    /// What a launch with no `-m` runs, or why nothing does: the walk's chosen candidate.
+    pub launch: Result<ResolvedPolicy, MarsError>,
+    pub entries: Vec<(ListEntry, EntryOutcome)>,
 }
 
 /// How each entry of an agent's list would route, in list order: the harness and effort it runs
-/// with and what to note about the route, or why it cannot run. The same walk and evaluator as a
-/// launch, assessing every entry.
+/// with and what to note about the route, or why it cannot run. One walk assessing every entry,
+/// with the evaluator of a launch, which also gives the launch's own policy.
 pub(crate) fn assess_entries(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
     list: &ModelList,
-) -> Result<Vec<(ListEntry, EntryOutcome)>, MarsError> {
+) -> Result<Assessed, MarsError> {
     let mut routes = Routes::new(env, effective_config, &input, list);
     let walked = walk::walk(list, None, true, |candidate| routes.evaluate(candidate))?;
     let report = routes.report(&walked);
-    let mut rows = Vec::new();
+    let first_warnings = first_warnings(&walked);
+    let reasons = exhaustion_reasons(&walked);
+    let chosen = walked.chosen_index();
+    let mut launch = None;
+    let mut entries = Vec::new();
     for (position, assessment) in walked.assessments.into_iter().enumerate() {
-        let walk::Candidate::Entry(entry) = assessment.candidate else {
-            continue;
-        };
         let walk::Outcome::Evaluated(evaluation) = assessment.outcome else {
             unreachable!("assessing every entry evaluates each")
         };
@@ -812,19 +770,32 @@ pub(crate) fn assess_entries(
             Evaluation::Unroutable { reason, .. } => Err(reason),
             Evaluation::Routable { value: attempt, .. } => {
                 let note = attempt.note.clone();
-                let mut report = report.clone();
-                report.select(position);
-                let policy = routes.finish(attempt, report, Vec::new(), BTreeMap::new());
-                Ok(EntryRoute {
-                    harness: policy.routing.harness,
-                    effort: policy.execution_policy.effort,
+                let policy = if chosen == Some(position) {
+                    routes.chosen(attempt, report.clone(), position, first_warnings.clone())
+                } else {
+                    let mut report = report.clone();
+                    report.select(position);
+                    routes.finish(attempt, report, Vec::new(), BTreeMap::new())
+                };
+                let route = EntryRoute {
+                    harness: policy.routing.harness.clone(),
+                    effort: policy.execution_policy.effort.clone(),
                     note,
-                })
+                };
+                if chosen == Some(position) {
+                    launch = Some(policy);
+                }
+                Ok(route)
             }
         };
-        rows.push((entry.clone(), route));
+        if let walk::Candidate::Entry(entry) = assessment.candidate {
+            entries.push((entry.clone(), route));
+        }
     }
-    Ok(rows)
+    Ok(Assessed {
+        launch: launch.ok_or_else(|| routes.exhausted(report, &reasons)),
+        entries,
+    })
 }
 
 /// Where an entry runs, or why it cannot.
@@ -838,6 +809,88 @@ pub(crate) struct EntryRoute {
 }
 
 impl Routes<'_> {
+    /// The model a launch tries first: what the caller asked for, else the list's default; empty
+    /// when the harness picks.
+    fn primary_token(&self) -> String {
+        self.input
+            .model_override
+            .or_else(|| self.list.default_entry().map(|entry| entry.token.as_str()))
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    fn linked_exhaustion(&self) -> bool {
+        !matches!(
+            self.env.harness_scope,
+            crate::config::targets::HarnessScope::Unrestricted
+        )
+    }
+
+    /// The launch that ran out of candidates; `reasons` is why each could not run.
+    fn exhausted(&self, report: routing::report::RouteDecisionReport, reasons: &str) -> MarsError {
+        let token = self.primary_token();
+        let primary = if token.is_empty() {
+            "the harness's default model (the agent sets none)".to_string()
+        } else {
+            format!("`{token}`")
+        };
+        MarsError::Selection {
+            code: "model_candidates_exhausted",
+            message: format!(
+                "model fallback candidates exhausted for {primary}{}{reasons}",
+                if self.linked_exhaustion() {
+                    " on linked harnesses"
+                } else {
+                    ""
+                }
+            ),
+            report: Box::new(report),
+        }
+    }
+
+    /// The policy of the candidate the walk chose, at `position` in its route report, with what
+    /// the launch says when that is not the first one tried.
+    fn chosen(
+        &self,
+        attempt: Attempt<'_>,
+        mut report: routing::report::RouteDecisionReport,
+        position: usize,
+        first_warnings: Vec<String>,
+    ) -> ResolvedPolicy {
+        let mut warnings = self.env.warnings.to_vec();
+        warnings.extend(first_warnings);
+        report.select(position);
+        let mut provenance = BTreeMap::new();
+        let fallback = position != 0;
+        if fallback {
+            let from = self.primary_token();
+            let primary_model = if from.is_empty() {
+                "the harness's default model (the agent sets none)".to_string()
+            } else {
+                format!("model `{from}`")
+            };
+            warnings.extend(attempt.model.warnings.iter().cloned());
+            warnings.push(format!(
+                "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
+                if self.linked_exhaustion() {
+                    " on linked harnesses"
+                } else {
+                    ""
+                },
+                attempt.model.model_token,
+                attempt.resolution.harness.value
+            ));
+            provenance.insert("model_fallback_from".to_string(), from);
+            provenance.insert(
+                "model_fallback_to".to_string(),
+                attempt.model.model_token.clone(),
+            );
+        }
+        provenance.insert("model_fallback_applied".to_string(), fallback.to_string());
+        self.finish(attempt, report, warnings, provenance)
+    }
+
     fn empty_report(&self) -> routing::report::RouteDecisionReport {
         routing::report::RouteDecisionReport::new(
             &self.env.harness_scope,

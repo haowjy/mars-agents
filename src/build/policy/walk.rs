@@ -160,6 +160,11 @@ impl<'a, T, D> Walk<'a, T, D> {
             })
     }
 
+    /// Index into `assessments` of the candidate chosen.
+    pub(crate) fn chosen_index(&self) -> Option<usize> {
+        self.chosen
+    }
+
     pub(crate) fn into_selected(mut self) -> Option<Selected<'a, T>> {
         let index = self.chosen?;
         let position = self.assessments[..index]

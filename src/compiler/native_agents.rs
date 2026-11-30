@@ -206,7 +206,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         }
     }
 
-    /// Warns once per agent whose route failed to resolve: it has no native copy.
+    /// Warns for each agent whose route failed to resolve: it has no native copy.
     pub(crate) fn report_route_errors(&mut self, diag: &mut DiagnosticCollector) {
         for (agent, error) in self.route_errors.drain(..) {
             diag.warn(
@@ -286,8 +286,12 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                 ..
             }) => None,
             Err(err) => {
-                self.route_errors
-                    .push((agent.name.to_string(), err.to_string()));
+                // A selection error's `Display` ends in the empty route report.
+                let reason = match err {
+                    MarsError::Selection { message, .. } => message,
+                    other => other.to_string(),
+                };
+                self.route_errors.push((agent.name.to_string(), reason));
                 None
             }
         }
@@ -558,31 +562,15 @@ pub(crate) fn reconcile_native_agent_surfaces(
 }
 
 fn desired_native_agent_outputs(
-    policy: &AgentSurfacePolicy,
-    mars_agents: &[MarsCanonicalAgent],
+    emitting: &[AgentEmissions<'_>],
     failed_canonical_paths: &HashSet<String>,
     previous_lock: &crate::lock::LockFile,
     ctx: &NativeAgentCompileCtx<'_>,
-    model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> HashSet<(String, String)> {
     let mut desired = HashSet::new();
-    for agent in mars_agents.iter().filter(|agent| {
-        ctx.old_lock.contains_output(
-            crate::lock::CANONICAL_TARGET_ROOT,
-            &agent.canonical_dest_path,
-        )
-    }) {
-        for NativeEmission { harness, .. } in qualifying_agent_emissions(
-            AgentRef {
-                name: &agent.agent_name,
-                profile: &agent.profile,
-                overlay: agent.overlay.as_ref(),
-            },
-            policy,
-            ctx.configured_emit_harnesses,
-            model_router,
-        ) {
-            let extension = crate::compiler::lowering::lowering(harness)
+    for AgentEmissions { agent, emissions } in emitting {
+        for NativeEmission { harness, .. } in emissions {
+            let extension = crate::compiler::lowering::lowering(*harness)
                 .agent
                 .extension();
             desired.insert((
@@ -624,10 +612,10 @@ fn desired_native_agent_outputs(
 }
 
 /// Compile native harness agents from a pre-scanned canonical store.
-pub(crate) fn compile_native_agents<'a>(
+pub(crate) fn compile_native_agents(
     ctx: &NativeAgentCompileCtx<'_>,
     policy: &AgentSurfacePolicy,
-    mars_agents: impl IntoIterator<Item = &'a MarsCanonicalAgent>,
+    emitting: &[AgentEmissions<'_>],
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Vec<CompiledNativeOutput> {
@@ -643,21 +631,9 @@ pub(crate) fn compile_native_agents<'a>(
     let mut codex_concerns = Vec::new();
     let mut overriding_never: BTreeMap<mars_schema::HarnessId, Vec<RecordRef>> = BTreeMap::new();
 
-    // `mars_agents` carry already overlay-resolved profiles (resolved once in
-    // run_native_agent_post_sync_lifecycle for both reconcile and compile).
-    for agent in mars_agents {
-        let effective_profile = &agent.profile;
+    for AgentEmissions { agent, emissions } in emitting {
         let mut unchecked = UncheckedModel::default();
-        for emission in qualifying_agent_emissions(
-            AgentRef {
-                name: &agent.agent_name,
-                profile: effective_profile,
-                overlay: agent.overlay.as_ref(),
-            },
-            policy,
-            ctx.configured_emit_harnesses,
-            model_router,
-        ) {
+        for emission in emissions {
             let concerns = emit_lowered_native_agent(
                 &NativeAgentEmit {
                     harness: &emission.harness,
@@ -856,6 +832,37 @@ impl NativeEmission {
             effort_moved: resolved.effort_moved,
         }
     }
+}
+
+/// An agent and the files it gets, worked out once per sync for both reconcile and compile: a
+/// second routing pass would warn a second time and could drift.
+pub(crate) struct AgentEmissions<'a> {
+    pub agent: &'a MarsCanonicalAgent,
+    pub emissions: Vec<NativeEmission>,
+}
+
+pub(crate) fn agent_emissions<'a>(
+    agents: impl IntoIterator<Item = &'a MarsCanonicalAgent>,
+    policy: &AgentSurfacePolicy,
+    configured_emit_harnesses: &[mars_schema::HarnessId],
+    model_router: &mut NativeModelRoutingRuntime<'_>,
+) -> Vec<AgentEmissions<'a>> {
+    agents
+        .into_iter()
+        .map(|agent| AgentEmissions {
+            agent,
+            emissions: qualifying_agent_emissions(
+                AgentRef {
+                    name: &agent.agent_name,
+                    profile: &agent.profile,
+                    overlay: agent.overlay.as_ref(),
+                },
+                policy,
+                configured_emit_harnesses,
+                model_router,
+            ),
+        })
+        .collect()
 }
 
 /// Harnesses and native model fields that would receive lowered agent artifacts.
@@ -1099,9 +1106,6 @@ fn native_model_id(
     resolved: &RoutedModel,
     trace: &crate::routing::RoutingTrace,
 ) -> Option<String> {
-    if *target_harness != mars_schema::HarnessId::OpenCode {
-        return Some(resolved.model_id.clone());
-    }
     let selected = trace
         .assessments
         .iter()
@@ -1114,10 +1118,10 @@ fn native_model_id(
         resolved.provider_constraint.as_deref(),
         resolved.provider_for_order.as_deref(),
     );
-    // Routing acceptance can succeed without a usable OpenCode probe.
-    // Never emit a bare model id in that case: OpenCode requires a
-    // provider/model slug, so skip this native projection instead.
-    (!launch.harness_model_id.is_empty() && launch.harness_model_id.contains('/'))
+    // The ID the launch passes, so a copy names what the launch would run. Routing acceptance can
+    // succeed without a usable OpenCode probe, and OpenCode skips a file whose model is a bare
+    // ID: skip the projection instead.
+    (*target_harness != mars_schema::HarnessId::OpenCode || launch.harness_model_id.contains('/'))
         .then_some(launch.harness_model_id)
 }
 
@@ -1169,27 +1173,26 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     // compile qualify against identical state without each re-deriving it (and without
     // threading the overlay map through their contexts).
     let resolved = resolve_native_agent_profiles(&scan.agents, tool_config);
-    let desired = desired_native_agent_outputs(
-        policy,
-        &resolved,
-        &scan.failed_canonical_paths,
-        reconcile_ctx.old_lock,
-        compile_ctx,
-        model_router,
-    );
-    let removed_native_outputs = reconcile_native_agent_surfaces(reconcile_ctx, &desired, diag);
-    let compiled_native_outputs = compile_native_agents(
-        compile_ctx,
-        policy,
+    let emitting = agent_emissions(
         resolved.iter().filter(|agent| {
             compile_ctx.old_lock.contains_output(
                 crate::lock::CANONICAL_TARGET_ROOT,
                 &agent.canonical_dest_path,
             )
         }),
+        policy,
+        compile_ctx.configured_emit_harnesses,
         model_router,
-        diag,
     );
+    let desired = desired_native_agent_outputs(
+        &emitting,
+        &scan.failed_canonical_paths,
+        reconcile_ctx.old_lock,
+        compile_ctx,
+    );
+    let removed_native_outputs = reconcile_native_agent_surfaces(reconcile_ctx, &desired, diag);
+    let compiled_native_outputs =
+        compile_native_agents(compile_ctx, policy, &emitting, model_router, diag);
     (compiled_native_outputs, removed_native_outputs)
 }
 

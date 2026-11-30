@@ -103,6 +103,9 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     let aliases = IndexMap::new();
     let mut router = test_router(&aliases, &models_cache);
     let mut diag = DiagnosticCollector::new();
+    let policy = crate::compiler::agent_surface_policy(None, None, None);
+    let agents = [agent];
+    let emitting = agent_emissions(&agents, &policy, &[HarnessId::Claude], &mut router);
     let records = compile_native_agents(
         &NativeAgentCompileCtx {
             layout: &crate::layout::Layout::project(dir.path()),
@@ -114,8 +117,8 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 preview_warnings: false,
             },
         },
-        &crate::compiler::agent_surface_policy(None, None, None),
-        &[agent],
+        &policy,
+        &emitting,
         &mut router,
         &mut diag,
     );
@@ -206,7 +209,13 @@ fn compile_with_policy(
         },
     );
     let mut router = test_router(aliases, &models_cache);
-    compile_native_agents(&ctx, policy, &resolved, &mut router, &mut diag)
+    let emitting = agent_emissions(
+        &resolved,
+        policy,
+        ctx.configured_emit_harnesses,
+        &mut router,
+    );
+    compile_native_agents(&ctx, policy, &emitting, &mut router, &mut diag)
 }
 
 /// Under Meridian a launched harness reads its agents from Meridian, so only a harness it does

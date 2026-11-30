@@ -7,6 +7,66 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-11-30
+
+### Upgrade notes
+- An override of a `[models.<alias>]` entry now inherits the lower entry's `default_effort` when it sets none, so an agent using that alias can launch at a different effort than under 0.41. Set `default_effort` on the override to keep the old value.
+- `~/.mars/config.toml` is read by every Mars on the machine. Mars 0.41 ignores `models` and `note` with an `info` line, and fails to load a `[models.<alias>]` entry that sets only `note`. Upgrade the Mars every project uses (including the one pinned by Meridian) before writing these keys there; `mars models alias --user-config` writes them.
+- When your config sets `model = "x"` for an agent, the profile's own default is no longer kept as a backup, even with packages that still use `model:` and `model-policies:`. With the 0.41 packages and a typical user config this shortens the backup list of agents such as `coder`, `reviewer` and `design-lead`. A launch whose `x` can't run now fails (`model fallback candidates exhausted`) where 0.41 fell back to the old default. To keep the old default as a backup, write `models = ["x", "..."]` instead of `model = "x"`.
+- A project's `[agents.<name>]` block no longer drops what the user's block set for that agent: blocks merge field by field, so a project that sets only `sandbox` keeps the user's `model` and `effort`. Fields a higher block used to wipe now apply. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#agentsname-overlay).
+- In an overlay, an entry or `model-policies` rule for the chosen model now beats the overlay's own top-level `effort`, `sandbox`, `approval` and `network`. A config that set both used to get the top-level value and now gets the rule's. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/schema-v1.md#model-policies).
+- A native copy under `[settings.meridian.agent_copy]` exists for a harness only when the model `meridian spawn` would run for the agent runs on that harness, and it names that model. `include_fanout` no longer widens the candidates. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-compilation.md).
+- `models` is no longer a retired agent key: it is the agent's list of models. A profile that used the old retired `models:` spelling now reads it as the new list. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#models).
+- `[settings] default_model` is now the agent's default entry when no profile or layer sets one, so a native copy names the model `meridian spawn` tries first. An overlay's `model-policies` rules now merge across layers by what they match, instead of a higher block's list replacing the lower one. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#agentsname-overlay).
+- A project with `[settings.meridian.agent_copy]` loses the native copies of its `mode: primary` agents and of the agents in `[settings.meridian.fanout]` on the next `mars sync`; start a lead with `meridian -a <name>`, not `claude --agent`, when `agent_emission = "never"`. Delete `include_fanout` from `agent_copy`. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md).
+- `mars models alias NAME ID` without `--harness` no longer writes `harness = "claude"`: the alias has no harness and routes by what the harnesses list, as `-m ID` does. An alias that needs one harness gets `--harness`. The command now prints the route a launch would take (naming a higher config file that defines the same alias and wins) and fails, writing nothing, when no harness can run the model. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-models-alias).
+
+### Added
+- `[models.<alias>] note`: one line of plain text, printed next to the description in `mars models aliases`, `resolve` and `prompting` and in their JSON.
+- In `~/.mars/config.toml`, `mars.toml` or `mars.local.toml`, a `[models.<alias>]` entry may set no routing field (only `note`, `description`, ...) to add to the alias below it, built-in aliases included. A package may not ship one; `mars check` refuses it, and sync warns `model-alias-unrouted` when nothing below defines the alias. `note` and such entries need Mars 0.42.0.
+- `models` in an agent profile: an ordered list of models. The first entry is the default; later entries are backups, or on-request choices with `no-fallback`. An entry is a model name or a table with `model`, `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The older `model` plus concrete `model-policies` rules read as the same list.
+- `models` in an `[agents.<name>]` config block, with `"..."` for the list from the layer below (minus any model the same line names). `model = "x"` replaces the default entry and keeps the rest, applied before any `models` line; the two may share one table. A `models` line that replaces the list still takes the lower layer's `when` and settings for a model it names again.
+- `mars check` reports `model` or a concrete rule beside `models`, a repeated model, `no-fallback` on the first entry and `...` in a profile as errors, and warns about a `when` on a glob rule and about an agent that pins `harness:` and lists an alias that pins another one. A package that uses `models` needs `requires-mars >= 0.42.0`.
+- `mars agents show NAME --json` reports `models`: each entry with its role (`default`, `backup`, `on-request`) and `when`. `model` there is now the default of the list with your config applied.
+- `mars agents list --json` gives each agent a `default`: the alias, model ID, harness, effort and the config or profile file that decided it, from cached data with no harness probe or network. `mars agents show NAME` adds `selected` (what a spawn started now would get), the alias `note` and `prompting` of the model it names, and, for every entry of the agent's list, its harness, effort, alias `description`, `note`, `prompting` and the reason it can't run. An agent with no default model still reports the harness a launch runs its own default on, and `decided_by` names the file that wrote the entry the view names. Both take `--exclude-harness`.
+- `mars models alias --note TEXT` sets the alias's `note`.
+- `mars models alias --for coder,explorer` adds the alias to those agents' `models` in the same config file, as an on-request entry after `"..."` (the agent keeps the package's list); `--backup` places it as a backup, `--first` as the default. A model the agent already runs, from this file or a layer below, keeps its role unless `--first` or `--backup` asks for another.
+- `mars agents set NAME --models a,b,c` writes an agent's `models` line.
+- `--user-config` on `mars models alias` and `mars agents set` writes your user config (`~/.mars/config.toml`), which every project reads; `--user` is the user level's `mars.toml`, which projects do not read aliases or agent overlays from.
+- An agent's `model` and `models` may share one `[agents.<name>]` table: `model` replaces the default, then `models` edits the list. This was a load error in the 0.42.0 pre-release only.
+- `mars agents list` text shows what each agent runs on (`RUNS ON`, `model · harness`).
+- `mars validate`, `mars sync` and `mars check` warn for a name in a `models` list that is neither an alias nor a known model (`unknown-model`); `mars validate` and `mars sync` warn for a config list that leaves every entry on-request (`models.no-default`). `models = []` in a config file is an error.
+- `mars agents set` refuses a duplicate or unknown model and removes a `model` line in the same table that its new list makes inert. It and `models alias --for` write `[settings] min_mars_version = "0.42.0"` to the file they change.
+
+### Changed
+- A higher layer's `[models.<alias>]` entry now overrides the lower one field by field instead of replacing it whole, between `~/.mars/config.toml`, `mars.toml` and `mars.local.toml` and between a package's alias and yours. `model`, `match`, `exclude`, `provider` and `harness` move together; `description`, `prompting` and `default_effort` inherit when unset, and `description = ""` clears. A pinned alias routes exactly as before. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#merge-precedence).
+- One walk over the list picks the model for the launch bundle, native copies and plugin builds, and one function builds it (with `default_model` in it) for those and for `mars agents show` and `mars models prompting @agent`. A native copy now follows the alias's `harness` as the launch does, and no longer picks an on-request entry. A plugin build now tries every entry of the list, not only alias rules.
+- A model's `effort`, `sandbox`, `approval` and `network` each come from the highest source that sets them: the overlay's entry for the model, then its matching rules in order, then the profile's entry and rules the same way, then `[[settings.model-policies]]`. A bare `models` entry no longer hides a `model-policies` rule (glob rules included), in one file or across layers.
+- `no-fallback` on an entry inherits like `when`: a bare `"fable"` over a lower on-request `fable` stays on-request, except as a line's first entry, which is the default.
+- An agent with no default model (rules only, no `default_model`) gets a native copy that names no model, as `meridian spawn` leaves the choice to the harness; it used to take the first backup. A backup that names an alias with no `model` or `match` is skipped at launch, with its reason in the error if nothing else runs; only `-m` on it fails.
+- An exhausted launch says what happened: for an agent with no default it no longer prints an empty model name.
+- `agent_copy` writes a native copy only for an agent the harness's own agent tool may launch: none for a `mode: primary` agent, none for an agent in `[settings.meridian.fanout]`. The next sync removes copies that no longer qualify.
+- `mars agents --json` reports no `native-harnesses` for a primary, also under `agent_emission = "always"`, where its file is still written.
+- Native copies ask the launch's own evaluator, so a copy matches the model `meridian spawn` runs.
+- A model no listing confirms is decided again once on freshly read listings of the harnesses the route considered before it is rejected, so a model added to a harness within the last minute no longer fails once with "No permitted, runnable harness". A harness is read again at most once per command; sync and `mars agents list` never read again, and a listing whose read failed is read again only after the cache window.
+- `models alias` with no runnable harness fails as `model_candidates_exhausted` with the route report, not as `invalid_config`.
+- An agent's default is the first entry of its list that isn't on-request (`no-fallback`); a `models` line that splices the list below keeps a default, and `model = "x"` replaces that entry.
+- `mars agents show` prints the effort, sandbox, approval, network and harness a launch uses, not the profile's. Reasons read as sentences; a model that exists but can't run says why, never that no such model exists.
+- `mars agents list --json` and `mars agents show --json` carry their warnings in a `warnings` array of strings and no longer print them on stderr. Text output still prints them on stderr.
+- `mars models alias` checks a new alias's route the way a launch's `-m NAME` does, and a refusal prints the launch's error followed by "Nothing was written".
+- With `catalog_providers` set, `mars models aliases` hides an alias whose provider is outside it and ends with one line counting them (`left_out` in `--json`); `mars models list` hides such rows like a curated hide, and `--all` shows them. Routing never skips anything for it.
+
+### Deprecated
+- `[settings.meridian.agent_copy] include_fanout` is read as nothing and warns on sync (`agent-copy-include-fanout-deprecated`). It goes in the next minor release.
+
+### Fixed
+- `mars agents` no longer reports `native-harnesses` for a `fanout` agent under `agent_emission = "always"`: it is spawned through Meridian, as a `mode: primary` agent is launched as a session, so neither has a harness-native route. See [what an agent runs on](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#what-an-agent-runs-on).
+- A config write killed midway no longer leaves its temp file behind for good: the next write to that file removes the stale ones.
+- When no harness can run a model because its own harness is excluded or not a target, the launch error and the views name that harness, and say it once.
+- `mars build launch-bundle` no longer repeats a model's warning when routing falls back to a later harness: each warning appears once.
+- A native copy matches what `meridian spawn` runs: its effort is the launch's own (an OpenCode copy used to check effort against the harness's levels only), and a Pi copy, selective or not, names the `provider/model` slug a spawn sends instead of the bare model ID.
+- The warning for a native copy whose route fails names the reason without an empty route report.
+
 ## [0.41.3] - 2026-11-28
 
 ### Changed

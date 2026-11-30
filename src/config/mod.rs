@@ -231,9 +231,12 @@ pub struct EffectiveProjectConfig {
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
     pub agents: IndexMap<String, AgentOverlay>,
-    /// Per agent, the config file whose `model` or `models` decides its overlay's list: the
-    /// highest layer (`mars.local.toml`, `mars.toml`, the user's `config.toml`) that sets one.
-    pub agent_model_files: IndexMap<String, PathBuf>,
+    /// Per agent, the config file that wrote each model token of its overlay's list: the
+    /// highest layer (`mars.local.toml`, `mars.toml`, the user's `config.toml`) that names it
+    /// in `model` or `models`.
+    pub agent_model_files: IndexMap<String, IndexMap<String, PathBuf>>,
+    /// The config file that sets `[settings] default_model`: the highest layer that does.
+    pub default_model_file: Option<PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -485,34 +488,66 @@ fn effective_project_config(
         targets::TargetOrigin::Local => Some(layout.local_config()),
         targets::TargetOrigin::Unset => None,
     });
+    // Lowest layer first, so a higher layer's file wins a token both name.
+    let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
     let layers: [(Option<PathBuf>, &IndexMap<String, AgentOverlay>); 3] = [
-        (layout.map(Layout::local_config), &local.agents),
+        (user_path.clone(), &user.local.agents),
         (layout.map(Layout::manifest), &config.agents),
-        (
-            Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty()),
-            &user.local.agents,
-        ),
+        (layout.map(Layout::local_config), &local.agents),
     ];
-    let agent_model_files = agents
-        .keys()
-        .filter_map(|name| {
-            layers.iter().find_map(|(path, agents)| {
-                let sets_list = agents
-                    .get(name)
-                    .is_some_and(|overlay| overlay.model.is_some() || overlay.models.is_some());
-                sets_list
-                    .then(|| path.clone())
-                    .flatten()
-                    .map(|path| (name.clone(), path))
-            })
-        })
-        .collect();
+    let mut agent_model_files: IndexMap<String, IndexMap<String, PathBuf>> = IndexMap::new();
+    for (path, agents) in &layers {
+        let Some(path) = path else { continue };
+        for (name, overlay) in *agents {
+            let rules = overlay.model_policies.iter().flatten().filter(|rule| {
+                rule.match_type != mars_schema::model_policy::ModelPolicyMatchType::ModelGlob
+            });
+            let tokens = overlay
+                .model
+                .iter()
+                .map(|model| model.trim())
+                .chain(
+                    overlay
+                        .models
+                        .iter()
+                        .flatten()
+                        .filter_map(|item| match item {
+                            mars_schema::model_policy::ModelsItem::Entry(entry) => {
+                                Some(entry.model.as_str())
+                            }
+                            mars_schema::model_policy::ModelsItem::Rest => None,
+                        }),
+                )
+                .chain(rules.map(|rule| rule.match_value.as_str()));
+            for token in tokens {
+                agent_model_files
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(token.to_string(), path.clone());
+            }
+        }
+    }
+    let default_model_file = [
+        (user_path, user.local.settings.default_model.is_some()),
+        (
+            layout.map(Layout::manifest),
+            config.settings.default_model.is_some(),
+        ),
+        (
+            layout.map(Layout::local_config),
+            local.settings.default_model.is_some(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(path, sets)| path.filter(|_| sets))
+    .next_back();
     EffectiveProjectConfig {
         settings,
         target_source,
         models,
         agents,
         agent_model_files,
+        default_model_file,
         diagnostics: project_config_diagnostics(config, local, user),
     }
 }

@@ -238,7 +238,7 @@ mars skills show NAME
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
 
-- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent, which is launched as its own session even where `agent_emission = "always"` wrote its file.
+- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
 
@@ -248,7 +248,7 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `f
 
 Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
 
-- `list --json` reads cached data only: no harness probe, no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
+- `list --json` reads cached data only: no harness probe (every harness's authentication counts as unchecked, as in native emission), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
 - `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
 
 ```json
@@ -266,10 +266,11 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 
 `default` (in `list`) and `selected` (in `show`) share one shape:
 
-- `model`: the alias or model ID as written in the list; `null` when the agent has no default.
+- `model`: the alias or model ID as written in the list; `null` when the agent has no default. `harness` is still the one a launch runs the harness's own default model on, or the backup it falls back to.
 - `model_id`: the model it names; `null` for an alias the cached catalog cannot resolve.
 - `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
-- `decided_by`: the file that wrote the list's default. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that sets `model` or `models` for it: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is `null`). When the route fell back, it names the backup's layer.
+- `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
+- `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
 - `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
@@ -277,7 +278,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 Each entry of `show`'s `models` carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
 
 - `model_id`, `harness`, `effort`: as above, for that entry alone.
-- `description` and `note`: the alias's. `note` is `null` when the alias has none.
+- `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
 - `runs`: `false` when no route exists for the entry.
 - `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `harness_excluded` (`--exclude-harness`), `not_a_target` (the project's targets leave the harness out), `not_launched` (a harness Meridian never launches, `agy`), `not_installed`, `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the listing is unconfirmed, so a launch prefers a verified backup), `no_model` (the alias names no model) or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; an entry with no preferred harness and no route is `no_route`. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
 

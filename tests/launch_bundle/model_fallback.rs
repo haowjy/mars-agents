@@ -216,3 +216,57 @@ fn agents_list_default_is_the_launch_bundles_routing() {
     assert_eq!(default["effort"], bundle["execution_policy"]["effort"]);
     assert_eq!(default["model"], "sonnet");
 }
+
+/// `agents show` reports what a launch does: a row that can't run says why, an agent with no
+/// default still has the harness its own default runs on, and `decided_by` names the file that
+/// wrote the entry the view names even after a `...` splice across config files.
+#[test]
+fn agents_show_reports_the_launch_per_row_and_per_file() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(&temp, &["claude"]);
+    let agents = [
+        (
+            "reviewer",
+            "---\nname: reviewer\nmodels:\n  - gpt55\n---\nReview.",
+        ),
+        ("nodef", "---\nname: nodef\n---\nNo model."),
+    ];
+    let config = "[settings]\ntargets = [\".claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\nprompting = \"Be terse.\"\nnote = \"Careful.\"\n\n[agents.reviewer]\nmodels = [\"sonnet\", \"...\"]\n";
+    let (server, project_root) = super::common::setup_bundle_project_with_agents(
+        &temp,
+        "bundle-source",
+        &agents,
+        &[],
+        config,
+    );
+    std::fs::write(
+        project_root.join("mars.local.toml"),
+        "[agents.reviewer]\nmodels = [\"...\", \"gpt-5.4-mini\"]\n",
+    )
+    .unwrap();
+    let show = |name: &str| -> Value {
+        let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+        cmd.args(["agents", "show", name, "--json"])
+            .env("PATH", replace_path_with(&bin_dir));
+        serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap()
+    };
+
+    let reviewer = show("reviewer");
+    let selected = &reviewer["selected"];
+    assert_eq!(selected["model"], "sonnet");
+    assert_eq!(selected["prompting"], "Be terse.");
+    assert_eq!(selected["note"], "Careful.");
+    assert_eq!(selected["decided_by"]["layer"], "overlay");
+    let file = selected["decided_by"]["path"].as_str().unwrap();
+    assert!(file.ends_with("mars.toml"), "{file}");
+    let rows = reviewer["models"].as_array().unwrap();
+    let gpt = rows.iter().find(|row| row["model"] == "gpt55").unwrap();
+    assert_eq!(gpt["runs"], false);
+    assert!(gpt["reason"]["code"].is_string(), "{gpt}");
+    assert_eq!(rows[0]["prompting"], "Be terse.");
+
+    let nodef = show("nodef");
+    assert!(nodef["selected"]["model"].is_null());
+    assert_eq!(nodef["selected"]["harness"], "claude");
+    assert!(nodef["selected"]["decided_by"].is_null());
+}

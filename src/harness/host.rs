@@ -221,10 +221,22 @@ impl ExecutableResolver for PathExecutableResolver {
 #[derive(Debug, Default)]
 pub struct NativeAuthCache {
     states: std::cell::RefCell<BTreeMap<HarnessId, AuthState>>,
+    /// A view that runs no harness command: every state is `Unchecked`, as in native emission.
+    unchecked: bool,
 }
 
 impl NativeAuthCache {
+    pub fn unchecked() -> Self {
+        Self {
+            unchecked: true,
+            ..Self::default()
+        }
+    }
+
     pub fn state(&self, harness: &str) -> AuthState {
+        if self.unchecked {
+            return AuthState::Unchecked;
+        }
         let Some(id) = mars_schema::harness::parse(harness) else {
             return AuthState::Unknown {
                 reason: "unknown harness".to_string(),

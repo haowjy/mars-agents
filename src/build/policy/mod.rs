@@ -258,6 +258,12 @@ impl RouteEnv {
         }
     }
 
+    /// Skips every harness auth command: each harness's auth is `Unchecked`.
+    pub(crate) fn without_auth_probe(mut self) -> Self {
+        self.native_auth = crate::harness::host::NativeAuthCache::unchecked();
+        self
+    }
+
     pub(crate) fn cache(&self) -> &models::ModelsCache {
         &self.cache
     }

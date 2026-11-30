@@ -1,7 +1,7 @@
 //! What an agent runs on, for `mars agents list` and `mars agents show`.
 //!
 //! Both views call the launch's own evaluation (`resolve_policy`) and read its answer: the
-//! list with cached data only, `show` with the probes a launch runs. Neither builds a list or
+//! list with cached data and no harness probe, `show` with the probes a launch runs. Neither builds a list or
 //! picks a route of its own.
 
 use std::path::{Path, PathBuf};
@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use super::policy::walk::Reason;
 use super::policy::{
-    ModelList, PolicyInput, ResolvedPolicy, RouteEnv, assess_entries, model_id_of_token,
-    resolve_policy_in,
+    ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv, assess_entries,
+    model_id_of_token, resolve_policy_in,
 };
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
@@ -32,7 +32,10 @@ pub(crate) struct Selected {
     /// Where it runs. `null` when no harness can run it.
     pub harness: Option<String>,
     pub effort: Option<String>,
-    /// The file that wrote the list's default.
+    /// The alias's `note` and `prompting`, for the briefing a caller gives a subagent on it.
+    pub note: Option<String>,
+    pub prompting: Option<String>,
+    /// The file that wrote the entry `model` names.
     pub decided_by: Option<DecidedBy>,
     /// The list's default, when it could not run and `model` is the backup that replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -50,7 +53,7 @@ pub(crate) struct DecidedBy {
     /// `overlay` (a `[agents.NAME]` table in a config file), `profile` (the agent's file) or
     /// `settings` (`default_model`, for an agent whose list has none).
     pub layer: &'static str,
-    /// The file. `null` for `settings`, which merges several files.
+    /// The file that wrote the entry: for `settings`, the one that sets `default_model`.
     pub path: Option<PathBuf>,
 }
 
@@ -69,6 +72,8 @@ pub(crate) struct Row {
     pub description: Option<String>,
     /// The alias's `note`.
     pub note: Option<String>,
+    /// The alias's `prompting`.
+    pub prompting: Option<String>,
     /// The harness this row would run on. `null` when it can't run.
     pub harness: Option<String>,
     pub effort: Option<String>,
@@ -94,6 +99,7 @@ impl<'a> AgentViews<'a> {
         config: &'a EffectiveProjectConfig,
         excluded: &'a [HarnessId],
         refresh: ModelsRefreshControl,
+        probe_auth: bool,
     ) -> Result<Self, MarsError> {
         let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
         let aliases =
@@ -102,7 +108,14 @@ impl<'a> AgentViews<'a> {
             ctx,
             config,
             aliases,
-            env: RouteEnv::load(config, &ctx.layout, refresh),
+            env: {
+                let env = RouteEnv::load(config, &ctx.layout, refresh);
+                if probe_auth {
+                    env
+                } else {
+                    env.without_auth_probe()
+                }
+            },
             excluded,
         })
     }
@@ -144,6 +157,7 @@ impl<'a> AgentViews<'a> {
     }
 
     /// What a launch with no `-m` runs on, under `refresh`. `source_path` is the agent's file.
+    /// An agent with no default has no `model`, and still the harness its own default runs on.
     pub(crate) fn selected(
         &mut self,
         name: &str,
@@ -152,38 +166,21 @@ impl<'a> AgentViews<'a> {
         source_path: &Path,
         with_route: bool,
     ) -> Result<Selected, MarsError> {
-        if list.default_entry().is_none() {
-            return Ok(Selected {
-                model: None,
-                model_id: None,
-                harness: None,
-                effort: None,
-                decided_by: None,
-                fell_back_from: None,
-                error: None,
-                route_trace: None,
-            });
-        }
         match self.evaluate(name, profile) {
             Ok(policy) => {
                 let routing = policy.routing;
+                let alias = self.aliases.get(&routing.model_token);
                 Ok(Selected {
-                    model_id: model_id_of_token(
-                        &routing.model_token,
-                        &self.aliases,
-                        self.env.cache(),
-                    ),
+                    model_id: self.model_id(&routing.model_token),
+                    note: alias.and_then(|alias| alias.note().map(str::to_owned)),
+                    prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
                     effort: policy.execution_policy.effort,
-                    decided_by: self.decided_by(
-                        name,
-                        policy.provenance.get("model_source").map(String::as_str),
-                        source_path,
-                    ),
+                    decided_by: self.decided_by(name, &routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
-                    model: Some(routing.model_token),
+                    model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })
             }
             Err(MarsError::Selection {
@@ -192,22 +189,18 @@ impl<'a> AgentViews<'a> {
                 let token = report
                     .model_attempts
                     .first()
-                    .map(|attempt| attempt.model_token.clone());
+                    .map(|attempt| attempt.model_token.clone())
+                    .filter(|token| !token.is_empty());
                 Ok(Selected {
-                    model_id: token.as_deref().and_then(|token| {
-                        model_id_of_token(token, &self.aliases, self.env.cache())
-                    }),
+                    model_id: token.as_deref().and_then(|token| self.model_id(token)),
+                    note: None,
+                    prompting: None,
+                    decided_by: token
+                        .as_deref()
+                        .and_then(|token| self.decided_by(name, token, list, source_path)),
                     model: token,
                     harness: None,
                     effort: None,
-                    decided_by: self.decided_by(
-                        name,
-                        report
-                            .model_attempts
-                            .first()
-                            .map(|attempt| attempt.model_source.as_str()),
-                        source_path,
-                    ),
                     fell_back_from: None,
                     error: Some(message),
                     route_trace: with_route.then_some(*report),
@@ -217,27 +210,38 @@ impl<'a> AgentViews<'a> {
         }
     }
 
+    fn model_id(&self, token: &str) -> Option<String> {
+        model_id_of_token(token, &self.aliases, self.env.cache())
+    }
+
+    /// The file that wrote the list entry `token`, the model the view names.
     fn decided_by(
         &self,
         name: &str,
-        model_source: Option<&str>,
+        token: &str,
+        list: &ModelList,
         source_path: &Path,
     ) -> Option<DecidedBy> {
-        match model_source? {
-            "overlay" | "overlay-model-policy" => Some(DecidedBy {
+        let entry = list.entries().iter().find(|entry| entry.token == token)?;
+        Some(match entry.layer {
+            PolicyLayer::Overlay => DecidedBy {
                 layer: "overlay",
-                path: self.config.agent_model_files.get(name).cloned(),
-            }),
-            "profile" | "profile-model-policy" => Some(DecidedBy {
+                path: self
+                    .config
+                    .agent_model_files
+                    .get(name)
+                    .and_then(|files| files.get(token))
+                    .cloned(),
+            },
+            PolicyLayer::Profile => DecidedBy {
                 layer: "profile",
                 path: Some(source_path.to_path_buf()),
-            }),
-            "project" => Some(DecidedBy {
+            },
+            PolicyLayer::Settings => DecidedBy {
                 layer: "settings",
-                path: None,
-            }),
-            _ => None,
-        }
+                path: self.config.default_model_file.clone(),
+            },
+        })
     }
 
     /// Every entry of `list`, as the walk a launch makes assesses it.
@@ -264,11 +268,12 @@ impl<'a> AgentViews<'a> {
                 };
                 Row {
                     model: entry.token.clone(),
-                    model_id: model_id_of_token(&entry.token, &self.aliases, self.env.cache()),
+                    model_id: self.model_id(&entry.token),
                     role: entry.role.label(),
                     when: entry.when.clone(),
                     description: alias.and_then(|alias| alias.description.clone()),
-                    note: alias.and_then(|alias| alias.note.clone()),
+                    note: alias.and_then(|alias| alias.note().map(str::to_owned)),
+                    prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness,
                     effort,
                     runs,

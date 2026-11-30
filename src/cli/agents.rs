@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::build::policy::ModelList;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
+use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::content::ContentRoots;
 use crate::error::MarsError;
@@ -182,12 +183,13 @@ fn visible_agents(
         let stem = path_stem(&disk_path);
         let name = profile.name.clone().unwrap_or_else(|| stem.clone());
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
-        // A primary is launched as its own session, never through a harness's agent tool, so
-        // it names no native route even where `agent_emission = "always"` wrote its file.
-        let native_harnesses = if *mode == AgentMode::Primary {
-            Vec::new()
-        } else {
+        // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
+        // never through a harness's agent tool: neither names a native route even where
+        // `agent_emission = "always"` wrote its file.
+        let native_harnesses = if is_native_route(&name, Some(mode), fanout) {
             native.get(&name).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
         };
         let entry = AgentEntry {
             native_harnesses,
@@ -230,7 +232,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
         // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
         let cached = crate::models::resolve_models_refresh_control(false, true)?;
-        let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached)?;
+        let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
         let listed = agents
             .iter()
             .map(|agent| {
@@ -304,6 +306,7 @@ fn run_show(
         &config,
         &args.excluded_harnesses,
         crate::models::ModelsRefreshControl::background(),
+        true,
     )?;
     let selected = views.selected(&entry.name, &profile, &list, &entry.source_path, true)?;
     let models = views.rows(&entry.name, &profile, &list)?;
@@ -357,11 +360,13 @@ fn run_show(
 }
 
 fn print_selected(selected: &Selected) {
-    let Some(model) = &selected.model else {
-        println!("runs on:     (no default model)");
-        return;
-    };
-    let mut line = format!("runs on:     {model}");
+    let mut line = format!(
+        "runs on:     {}",
+        selected
+            .model
+            .as_deref()
+            .unwrap_or("(the harness's default model)")
+    );
     if let Some(id) = &selected.model_id {
         line.push_str(&format!(" ({id})"));
     }

@@ -222,7 +222,7 @@ fn make_config(sources: Vec<(&str, SourceSpec)>) -> EffectiveConfig {
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
-        agent_lists: Default::default(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     }
 }

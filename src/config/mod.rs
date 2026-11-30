@@ -40,7 +40,7 @@ mod user;
 pub use user::UserConfig;
 
 use layering::{ComposedLayers, compose_layers};
-pub use layering::{overlay_agent_overlays, overlay_skill_overlays};
+pub use layering::{ComposedOverlay, compose_agent_overlays, overlay_skill_overlays};
 
 pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<(), ConfigError> {
     const SOURCE_DIRS: &[&str] = &["agents", "skills", "hooks", "bootstrap"];
@@ -221,9 +221,9 @@ pub struct EffectiveConfig {
     /// Model aliases from the user config, mars.toml and mars.local.toml, composed once.
     pub models: IndexMap<String, crate::models::ModelAlias>,
     /// Agent overlays from the user config, mars.toml and mars.local.toml, composed once: every
-    /// field but the model lines, which stay with their file in `agent_lists`.
-    pub agents: IndexMap<String, AgentOverlay>,
-    pub agent_lists: AgentLists,
+    /// field but the model lines, which stay with their file in `agent_list_layers`.
+    pub agents: IndexMap<String, ComposedOverlay>,
+    pub agent_list_layers: AgentListLayers,
     /// Skill overlays from the user config, mars.toml and mars.local.toml (carried for staging).
     pub skills: IndexMap<String, SkillOverlay>,
 }
@@ -237,9 +237,9 @@ pub struct EffectiveProjectConfig {
     pub target_source: targets::TargetSource,
     pub list_sources: ListSources,
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    /// Every field but the model lines, which stay with their file in `agent_lists`.
-    pub agents: IndexMap<String, AgentOverlay>,
-    pub agent_lists: AgentLists,
+    /// Every field but the model lines, which stay with their file in `agent_list_layers`.
+    pub agents: IndexMap<String, ComposedOverlay>,
+    pub agent_list_layers: AgentListLayers,
     /// The config file that sets `[settings] default_model`: the highest layer that does.
     pub default_model_file: Option<PathBuf>,
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
@@ -251,21 +251,21 @@ impl EffectiveProjectConfig {
     pub(crate) fn for_native(
         settings: Settings,
         list_sources: ListSources,
-        agents: IndexMap<String, AgentOverlay>,
-        agent_lists: AgentLists,
+        agents: IndexMap<String, ComposedOverlay>,
+        agent_list_layers: AgentListLayers,
     ) -> Self {
         Self {
             settings,
             list_sources,
             agents,
-            agent_lists,
+            agent_list_layers,
             ..Self::default()
         }
     }
 
     /// The model lines the config files hold for `agent`, lowest layer first.
     pub(crate) fn list_layers(&self, agent: &str) -> &[ListLayer] {
-        self.agent_lists.get(agent).map_or(&[], Vec::as_slice)
+        self.agent_list_layers.get(agent).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -294,17 +294,17 @@ impl ListLayer {
 }
 
 /// Each agent's [`ListLayer`]s, lowest first.
-pub type AgentLists = IndexMap<String, Vec<ListLayer>>;
+pub type AgentListLayers = IndexMap<String, Vec<ListLayer>>;
 
 /// The model lines of the user config, `mars.toml` and `mars.local.toml`, per agent.
-fn agent_lists(
+fn agent_list_layers(
     config: &Config,
     local: &LocalConfig,
     user: &UserConfig,
     root: Option<&Path>,
-) -> AgentLists {
+) -> AgentListLayers {
     let user_path = Some(user.path.clone()).filter(|path| !path.as_os_str().is_empty());
-    let mut lists = AgentLists::new();
+    let mut lists = AgentListLayers::new();
     for (file, agents) in [
         (user_path, &user.local.agents),
         (root.map(|root| root.join(CONFIG_FILE)), &config.agents),
@@ -662,7 +662,7 @@ fn effective_project_config(
         list_sources,
         models,
         agents,
-        agent_lists: agent_lists(config, local, user, layout.map(Layout::root)),
+        agent_list_layers: agent_list_layers(config, local, user, layout.map(Layout::root)),
         default_model_file,
         diagnostics: project_config_diagnostics(config, local, user),
     }
@@ -878,7 +878,7 @@ pub fn merge_with_root(
             list_sources: list_sources(&config, &local, user, Some(root)),
             models: layers.models,
             agents: layers.agents,
-            agent_lists: agent_lists(&config, &local, user, Some(root)),
+            agent_list_layers: agent_list_layers(&config, &local, user, Some(root)),
             skills: layers.skills,
         },
         diagnostics,
@@ -1446,7 +1446,7 @@ override = { effort = "high" }
             ..LocalConfig::default()
         };
 
-        let merged = overlay_agent_overlays(&base_agents, &local.agents);
+        let merged = compose_agent_overlays([&base_agents, &local.agents]);
         let replaced = merged.get("worker").expect("worker overlay");
         assert_eq!(replaced.description.as_deref(), Some("Local description"));
         assert_eq!(replaced.user_invocable, Some(false));
@@ -1500,17 +1500,12 @@ override = { effort = "high" }
             ..LocalConfig::default()
         };
 
-        let merged = overlay_agent_overlays(&base_agents, &local.agents);
+        let merged = compose_agent_overlays([&base_agents, &local.agents]);
         let replaced = merged.get("tech-lead").expect("tech-lead should exist");
         assert_eq!(
             replaced.description.as_deref(),
             Some("project description"),
             "a field the higher layer leaves unset stays what the lower layer set"
-        );
-        assert_eq!(
-            (&replaced.model, &replaced.models, &replaced.model_policies),
-            (&None, &None, &None),
-            "the model lines stay with their file"
         );
         assert_eq!(replaced.harness.as_deref(), Some("codex"));
         assert!(replaced.effort.is_some());

@@ -85,7 +85,7 @@ pub(crate) struct MarsCanonicalAgent {
     pub profile: mars_schema::agent::AgentProfile,
     /// The consumer's `[agents.<name>]` overlay, already merged into `profile` except for
     /// the scalar layers that outrank model policies.
-    pub overlay: Option<crate::config::AgentOverlay>,
+    pub overlay: Option<crate::config::ComposedOverlay>,
     pub body: String,
 }
 
@@ -93,7 +93,7 @@ pub(crate) struct MarsCanonicalAgent {
 /// overlay and the project-wide tool rules.
 #[derive(Clone, Copy)]
 pub(crate) struct ToolConfig<'a> {
-    pub agent_overlays: &'a indexmap::IndexMap<String, crate::config::AgentOverlay>,
+    pub agent_overlays: &'a indexmap::IndexMap<String, crate::config::ComposedOverlay>,
     pub project_tools: &'a ToolRuleMap,
 }
 
@@ -147,7 +147,7 @@ pub(crate) struct NativeModelRoutingRuntime<'a> {
     /// The catalog and capability session, with every harness counted as installed.
     env: RouteEnv,
     routing_settings: ResolvedRoutingSettings,
-    /// The project's settings and the agent overlays the callers' `AgentRef`s carry.
+    /// The project's settings and each agent's config-file model lines.
     config: EffectiveProjectConfig,
     installed_for_native_targets: HashSet<String>,
     memo: HashMap<(String, String), Route>,
@@ -173,12 +173,12 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
     /// The agent's model list, with the project's `default_model` as the default when no profile
     /// or layer sets one, as in the bundle.
-    pub(crate) fn model_list(&self, agent: AgentRef<'_>) -> ModelList {
-        ModelList::build(
-            agent.profile,
-            self.config.list_layers(agent.name),
-            self.config.settings.default_model.as_deref(),
-        )
+    pub(crate) fn model_list(
+        &self,
+        name: &str,
+        profile: &mars_schema::agent::AgentProfile,
+    ) -> ModelList {
+        ModelList::for_agent(&self.config, Some(name), profile)
     }
 
     fn with_session(
@@ -225,7 +225,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         emit_all: bool,
     ) -> NativeModelDecision {
         if !emit_all {
-            let Some(route) = self.spawn_route(agent) else {
+            let Some(route) = self.spawn_route(agent, list) else {
                 return NativeModelDecision::Skip;
             };
             if route.harness != *target_harness {
@@ -286,7 +286,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     /// What `meridian spawn` runs for the agent: the launch's own walk (`build::policy::spawn_route`)
     /// over the project's settings, with every harness installed, routed once per agent. Whether
     /// a native file can carry that model is a later question: spawn runs it either way.
-    fn spawn_route(&mut self, agent: AgentRef<'_>) -> Option<SpawnRoute> {
+    fn spawn_route(&mut self, agent: AgentRef<'_>, list: &ModelList) -> Option<SpawnRoute> {
         if let Some(route) = self.spawn_routes.get(agent.name) {
             return route.clone();
         }
@@ -294,6 +294,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             &mut self.env,
             &self.config,
             PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]),
+            list,
         )
         .unwrap_or_else(|err| {
             self.route_errors
@@ -318,7 +319,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         // pass 2 resolved over every provider, or a cold catalog): ask the launch's walk.
         let resolved = token.and_then(|token| {
             RoutedModel::resolve(token, self.aliases, self.env.cache()).or_else(|| {
-                self.spawn_route(agent)?
+                self.spawn_route(agent, list)?
                     .model
                     .filter(|model| model.token == token)
             })
@@ -806,13 +807,14 @@ impl UncheckedModel {
 
 /// Merge a per-agent overlay over the canonical profile for native emission.
 ///
-/// The model list is not merged here: [`ModelList::build`] reads the profile and the overlay.
+/// The model list is not merged here: [`ModelList::build`] reads the profile and each config
+/// file's model lines.
 ///
 /// Content/policy: optional overlay fields replace the corresponding profile values;
 /// absent/`None`/empty overlay slots leave the profile unchanged.
 pub(crate) fn effective_native_profile(
     profile: &mars_schema::agent::AgentProfile,
-    overlay: Option<&crate::config::AgentOverlay>,
+    overlay: Option<&crate::config::ComposedOverlay>,
     project_tools: &ToolRuleMap,
 ) -> mars_schema::agent::AgentProfile {
     let mut effective = profile.clone();
@@ -849,7 +851,7 @@ pub(crate) fn effective_native_profile(
 pub(crate) struct AgentRef<'a> {
     pub name: &'a str,
     pub profile: &'a mars_schema::agent::AgentProfile,
-    pub overlay: Option<&'a crate::config::AgentOverlay>,
+    pub overlay: Option<&'a crate::config::ComposedOverlay>,
 }
 
 /// One native artifact to lower: the harness, its model field, and the profile as it
@@ -886,7 +888,7 @@ pub(crate) fn qualifying_agent_emissions(
 ) -> Vec<NativeEmission> {
     use mars_schema::HarnessId;
 
-    let list = model_router.model_list(agent);
+    let list = model_router.model_list(agent.name, agent.profile);
     let mut emissions = Vec::new();
     // Every configured harness the policy emits for, in configured order.
     let emits_all = |harness: &HarnessId| match &policy.delivered {

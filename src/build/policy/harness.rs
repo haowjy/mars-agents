@@ -1,5 +1,5 @@
 use crate::build::policy::{PolicyInput, PolicySource, ResolvedField};
-use crate::config::AgentOverlay;
+use crate::config::ComposedOverlay;
 use crate::error::{ConfigError, MarsError};
 use crate::models::ModelAlias;
 use crate::routing;
@@ -33,7 +33,7 @@ pub(super) struct HarnessEvidence<'a> {
 pub(super) fn resolve_harness<F>(
     input: &PolicyInput<'_>,
     alias: Option<&ModelAlias>,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     evidence: HarnessEvidence<'_>,
     probe_resolver: &mut dyn routing::ProbeResolver,
     auth_check: F,

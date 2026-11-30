@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::build::policy::ModelList;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected, list_notices};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
@@ -256,9 +255,11 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     let listed = agents
         .iter()
         .map(|agent| {
+            let list = views.list(&agent.entry.name, &agent.profile);
             let default = views.selected(
                 &agent.entry.name,
                 &agent.profile,
+                &list,
                 &agent.entry.source_path,
                 false,
             )?;
@@ -313,14 +314,6 @@ fn run_show(
     for notice in list_notices(&config) {
         output::warn("list-replaced", notice);
     }
-    let list = ModelList::build(
-        &profile,
-        config.list_layers(&entry.name),
-        config.settings.default_model.as_deref(),
-    );
-    let model = list
-        .default_entry()
-        .map_or("", |entry| entry.token.as_str());
     let mut views = AgentViews::new(
         ctx,
         &config,
@@ -328,8 +321,12 @@ fn run_show(
         crate::models::ModelsRefreshControl::background(),
         true,
     )?;
-    let selected = views.selected(&entry.name, &profile, &entry.source_path, true)?;
-    let models = views.rows(&entry.name, &profile)?;
+    let list = views.list(&entry.name, &profile);
+    let model = list
+        .default_entry()
+        .map_or("", |entry| entry.token.as_str());
+    let selected = views.selected(&entry.name, &profile, &list, &entry.source_path, true)?;
+    let models = views.rows(&entry.name, &profile, &list)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, and the profile's own values stand.
     let overlay_harness = config

@@ -4,24 +4,70 @@ use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{AgentOverlay, Config, LocalConfig, LocalSettings, Settings, SkillOverlay};
 use mars_schema::alias::overlay_aliases;
+use mars_schema::network::{NetworkHost, NetworkPolicy};
+use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
-/// The overlays of two layers, every field but the model lines composed.
-pub fn overlay_agent_overlays(
-    base: &IndexMap<String, AgentOverlay>,
-    higher_overlays: &IndexMap<String, AgentOverlay>,
-) -> IndexMap<String, AgentOverlay> {
-    let none = AgentOverlay::default();
-    let mut merged: IndexMap<String, AgentOverlay> = base
-        .iter()
-        .map(|(name, lower)| (name.clone(), compose_agent_overlay(&none, lower)))
-        .collect();
-    for (name, higher) in higher_overlays {
-        let overlay = compose_agent_overlay(merged.get(name).unwrap_or(&none), higher);
-        merged.insert(name.clone(), overlay);
+/// An agent's overlay composed across the config files: every field but the model lines, which
+/// stay with their file ([`super::ListLayer`]) so nothing can read a merged copy of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ComposedOverlay {
+    pub description: Option<String>,
+    pub harness: Option<String>,
+    pub effort: Option<mars_schema::agent::EffortRequest>,
+    pub approval: Option<String>,
+    pub sandbox: Option<String>,
+    pub network: Option<NetworkPolicy>,
+    pub network_allow: PermissionSet<NetworkHost>,
+    pub network_deny: PermissionSet<NetworkHost>,
+    pub model_invocable: Option<bool>,
+    pub user_invocable: Option<bool>,
+    pub tools: ToolRuleMap,
+}
+
+impl ComposedOverlay {
+    /// This overlay with a higher layer's on top, field by field: a field the higher layer leaves
+    /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
+    fn under(&self, higher: &AgentOverlay) -> Self {
+        Self {
+            description: higher
+                .description
+                .clone()
+                .or_else(|| self.description.clone()),
+            harness: higher.harness.clone().or_else(|| self.harness.clone()),
+            effort: higher.effort.or(self.effort),
+            approval: higher.approval.clone().or_else(|| self.approval.clone()),
+            sandbox: higher.sandbox.clone().or_else(|| self.sandbox.clone()),
+            network: higher.network.clone().or_else(|| self.network.clone()),
+            network_allow: compose_permission_sets(&self.network_allow, &higher.network_allow),
+            network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
+            model_invocable: higher.model_invocable.or(self.model_invocable),
+            user_invocable: higher.user_invocable.or(self.user_invocable),
+            tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
+        }
     }
-    merged
+}
+
+impl From<&AgentOverlay> for ComposedOverlay {
+    /// One file's overlay alone.
+    fn from(overlay: &AgentOverlay) -> Self {
+        Self::default().under(overlay)
+    }
+}
+
+/// Each agent's overlay composed from its layers, lowest first.
+pub fn compose_agent_overlays<'a>(
+    layers: impl IntoIterator<Item = &'a IndexMap<String, AgentOverlay>>,
+) -> IndexMap<String, ComposedOverlay> {
+    let mut composed: IndexMap<String, ComposedOverlay> = IndexMap::new();
+    for layer in layers {
+        for (name, higher) in layer {
+            let entry = composed.entry(name.clone()).or_default();
+            *entry = entry.under(higher);
+        }
+    }
+    composed
 }
 
 pub fn overlay_skill_overlays(
@@ -39,31 +85,6 @@ pub fn overlay_skill_overlays(
     merged
 }
 
-/// The agent's overlay from two layers, field by field: a field the higher layer leaves unset
-/// stays what the lower one set. Host sets and tool rules compose by their own rules. The model
-/// lines are not composed: each stays with its file (`ListLayer`).
-fn compose_agent_overlay(lower: &AgentOverlay, higher: &AgentOverlay) -> AgentOverlay {
-    AgentOverlay {
-        description: higher
-            .description
-            .clone()
-            .or_else(|| lower.description.clone()),
-        model: None,
-        models: None,
-        harness: higher.harness.clone().or_else(|| lower.harness.clone()),
-        effort: higher.effort.or(lower.effort),
-        approval: higher.approval.clone().or_else(|| lower.approval.clone()),
-        sandbox: higher.sandbox.clone().or_else(|| lower.sandbox.clone()),
-        network: higher.network.clone().or_else(|| lower.network.clone()),
-        network_allow: compose_permission_sets(&lower.network_allow, &higher.network_allow),
-        network_deny: compose_permission_sets(&lower.network_deny, &higher.network_deny),
-        model_invocable: higher.model_invocable.or(lower.model_invocable),
-        user_invocable: higher.user_invocable.or(lower.user_invocable),
-        tools: ToolRuleMap::merge_by_key(&lower.tools, &higher.tools),
-        model_policies: None,
-    }
-}
-
 fn compose_skill_overlay(_lower: &SkillOverlay, higher: &SkillOverlay) -> SkillOverlay {
     higher.clone()
 }
@@ -74,7 +95,7 @@ pub(super) struct ComposedLayers {
     pub settings: Settings,
     pub target_source: TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    pub agents: IndexMap<String, AgentOverlay>,
+    pub agents: IndexMap<String, ComposedOverlay>,
     pub skills: IndexMap<String, SkillOverlay>,
 }
 
@@ -101,10 +122,7 @@ pub(super) fn compose_layers(
             &overlay_aliases(&user.models, &config.models),
             &local.models,
         ),
-        agents: overlay_agent_overlays(
-            &overlay_agent_overlays(&user.agents, &config.agents),
-            &local.agents,
-        ),
+        agents: compose_agent_overlays([&user.agents, &config.agents, &local.agents]),
         skills: overlay_skill_overlays(
             &overlay_skill_overlays(&user.skills, &config.skills),
             &local.skills,

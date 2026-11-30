@@ -471,9 +471,11 @@ fn lower_agent(
     let source = mars_schema::frontmatter::parse(&content)
         .map_err(|error| invalid_item("agent", item, error.to_string()))?;
 
-    let overlay = (item.source_name == *input.root_source)
+    let raw_overlay = (item.source_name == *input.root_source)
         .then(|| agent_overlay_name(item, input.collision_renames))
         .and_then(|name| input.agent_overlays.get(name));
+    let composed = raw_overlay.map(crate::config::ComposedOverlay::from);
+    let overlay = composed.as_ref();
     let body_refs = body_reference_map(item, input, installed_skills);
     // A plugin is the package author's, built from its `mars.toml` as published: the
     // author's own project-wide rules are not part of it.
@@ -494,7 +496,7 @@ fn lower_agent(
         );
     }
     qualify_agent_skills(&mut effective.skills, installed_skills);
-    let layer = overlay.and_then(|overlay| crate::config::ListLayer::of(None, overlay));
+    let layer = raw_overlay.and_then(|overlay| crate::config::ListLayer::of(None, overlay));
     let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
     let model = resolve_model(
         &list,

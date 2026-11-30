@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use super::policy::walk::Reason;
 use super::policy::{
-    ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv, assess_entries,
-    model_id_of_token, resolve_policy_in,
+    ModelList, PolicyInput, PolicyLayer, RouteEnv, assess_entries, model_id_of_token,
+    resolve_policy_in,
 };
 use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
@@ -120,13 +120,9 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    fn evaluate(
-        &mut self,
-        name: &str,
-        profile: &AgentProfile,
-    ) -> Result<ResolvedPolicy, MarsError> {
-        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
-        resolve_policy_in(&mut self.env, self.config, input)
+    /// The agent's list, as a launch builds it: what [`Self::selected`] and [`Self::rows`] read.
+    pub(crate) fn list(&self, name: &str, profile: &AgentProfile) -> ModelList {
+        ModelList::for_agent(self.config, Some(name), profile)
     }
 
     /// What a launch with no `-m` runs on, under `refresh`. `source_path` is the agent's file.
@@ -135,15 +131,12 @@ impl<'a> AgentViews<'a> {
         &mut self,
         name: &str,
         profile: &AgentProfile,
+        list: &ModelList,
         source_path: &Path,
         with_route: bool,
     ) -> Result<Selected, MarsError> {
-        let list = ModelList::build(
-            profile,
-            self.config.list_layers(name),
-            self.config.settings.default_model.as_deref(),
-        );
-        match self.evaluate(name, profile) {
+        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
+        match resolve_policy_in(&mut self.env, self.config, input, list) {
             Ok(policy) => {
                 let routing = policy.routing;
                 let alias = self.aliases.get(&routing.model_token);
@@ -159,7 +152,7 @@ impl<'a> AgentViews<'a> {
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
                     effort: policy.execution_policy.effort.clone(),
-                    decided_by: self.decided_by(&routing.model_token, &list, source_path),
+                    decided_by: self.decided_by(&routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
@@ -180,7 +173,7 @@ impl<'a> AgentViews<'a> {
                     model_id: token.as_deref().and_then(|token| self.model_id(token)),
                     decided_by: token
                         .as_deref()
-                        .and_then(|token| self.decided_by(token, &list, source_path)),
+                        .and_then(|token| self.decided_by(token, list, source_path)),
                     model: token,
                     error: Some(message),
                     route_trace: with_route.then_some(*report),
@@ -222,11 +215,13 @@ impl<'a> AgentViews<'a> {
         &mut self,
         name: &str,
         profile: &AgentProfile,
+        list: &ModelList,
     ) -> Result<Vec<Row>, MarsError> {
         let routes = assess_entries(
             &mut self.env,
             self.config,
             PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
+            list,
         )?;
         Ok(routes
             .into_iter()

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use indexmap::IndexMap;
 
 use crate::build::bundle::ExecutionPolicy;
-use crate::config::{AgentOverlay, EffectiveProjectConfig};
+use crate::config::{ComposedOverlay, EffectiveProjectConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
 use crate::models::{self, ModelAlias};
@@ -18,7 +18,7 @@ mod harness;
 mod limits;
 mod list;
 mod model;
-pub(crate) use model::model_id_of_token;
+pub(crate) use model::{RoutedModel, model_id_of_token};
 mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
@@ -423,7 +423,7 @@ struct Launch<'a> {
     /// What loading the catalog said, the first of every launch's warnings.
     warnings: &'a [String],
     config: &'a EffectiveProjectConfig,
-    overlay: Option<&'a AgentOverlay>,
+    overlay: Option<&'a ComposedOverlay>,
     list: &'a ModelList,
     scope: &'a crate::config::targets::HarnessScope,
     cache: &'a models::ModelsCache,
@@ -786,27 +786,23 @@ pub fn resolve_policy(
     refresh: models::ModelsRefreshControl,
 ) -> Result<ResolvedPolicy, MarsError> {
     let mut env = RouteEnv::load(effective_config, layout, refresh, true);
-    resolve_policy_in(&mut env, effective_config, input)
+    let list = ModelList::for_agent(effective_config, input.agent, input.profile);
+    resolve_policy_in(&mut env, effective_config, input, &list)
 }
 
-/// Opens the walk over an agent's list: `body` gets the list, the launch context and the
-/// evaluator, so a launch and a view each walk it their own way with the same evaluator.
+/// Opens the walk over an agent's list (`ModelList::for_agent`): `body` gets the launch context
+/// and the evaluator, so a launch and a view each walk the list their own way with the same
+/// evaluator.
 fn with_routes<R>(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: &PolicyInput<'_>,
-    body: impl FnOnce(&ModelList, &Launch<'_>, &mut Routes<'_, '_>) -> Result<R, MarsError>,
+    list: &ModelList,
+    body: impl FnOnce(&Launch<'_>, &mut Routes<'_, '_>) -> Result<R, MarsError>,
 ) -> Result<R, MarsError> {
     let overlay = input
         .agent
         .and_then(|name| effective_config.agents.get(name));
-    let list = ModelList::build(
-        input.profile,
-        input
-            .agent
-            .map_or(&[], |name| effective_config.list_layers(name)),
-        effective_config.settings.default_model.as_deref(),
-    );
     let RouteEnv {
         harness_scope,
         cache,
@@ -821,7 +817,7 @@ fn with_routes<R>(
         warnings,
         config: effective_config,
         overlay,
-        list: &list,
+        list,
         scope: harness_scope,
         cache,
         catalog_slugs,
@@ -835,20 +831,21 @@ fn with_routes<R>(
         sync: *sync,
         every_provider: std::cell::OnceCell::new(),
     };
-    body(&list, &launch, &mut routes)
+    body(&launch, &mut routes)
 }
 
-pub fn resolve_policy_in(
+pub(crate) fn resolve_policy_in(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
+    list: &ModelList,
 ) -> Result<ResolvedPolicy, MarsError> {
     if input.literal_model && input.model_override.is_none() {
         return Err(MarsError::Config(ConfigError::Invalid {
             message: "literal model selection requires a model override".into(),
         }));
     }
-    with_routes(env, effective_config, &input, |list, launch, routes| {
+    with_routes(env, effective_config, &input, list, |launch, routes| {
         // The model a launch tries first: what the caller asked for, else the list's default.
         let primary_model_token = input
             .model_override
@@ -1014,46 +1011,15 @@ pub(crate) struct SpawnRoute {
     pub model: Option<RoutedModel>,
 }
 
-/// A model token as a launch resolves it: the model ID and the providers routing reads.
-#[derive(Debug, Clone)]
-pub(crate) struct RoutedModel {
-    pub token: String,
-    pub model_id: String,
-    pub provider_for_order: Option<String>,
-    pub provider_constraint: Option<String>,
-}
-
-impl RoutedModel {
-    fn of(model: model::ResolvedModel<'_>) -> Self {
-        Self {
-            token: model.model_token,
-            model_id: model.model,
-            provider_for_order: model.provider_for_order,
-            provider_constraint: model.provider_constraint,
-        }
-    }
-
-    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
-    pub(crate) fn resolve(
-        token: &str,
-        aliases: &IndexMap<String, ModelAlias>,
-        cache: &models::ModelsCache,
-    ) -> Option<Self> {
-        model::resolve_candidate(walk::Candidate::Asked(token), false, aliases, cache)
-            .ok()
-            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
-            .map(Self::of)
-    }
-}
-
 /// The harness and model of a launch of the agent with no `-m`: the launch's own walk, so a copy
 /// written at sync names what a spawn runs. `None` when nothing routes; an error is a launch that would fail.
 pub(crate) fn spawn_route(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
+    list: &ModelList,
 ) -> Result<Option<SpawnRoute>, MarsError> {
-    with_routes(env, effective_config, &input, |list, launch, routes| {
+    with_routes(env, effective_config, &input, list, |launch, routes| {
         let walked = walk::walk(
             list,
             None,
@@ -1082,8 +1048,9 @@ pub(crate) fn assess_entries(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
+    list: &ModelList,
 ) -> Result<Vec<(ListEntry, EntryOutcome)>, MarsError> {
-    with_routes(env, effective_config, &input, |list, launch, routes| {
+    with_routes(env, effective_config, &input, list, |launch, routes| {
         let walked = walk::walk(
             list,
             None,
@@ -1404,7 +1371,7 @@ pub(crate) struct ModelProfile {
 /// `list` is the agent's [`ModelList`], whose rules are matched here ahead of the settings policies.
 pub(crate) fn profile_for_model(
     profile: &AgentProfile,
-    overlay: Option<&AgentOverlay>,
+    overlay: Option<&ComposedOverlay>,
     list: &ModelList,
     settings_policies: &[ModelPolicyRule],
     model: Option<ModelRef<'_>>,

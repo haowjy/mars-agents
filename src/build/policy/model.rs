@@ -17,6 +17,38 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) unresolved_alias: bool,
 }
 
+/// A model token as a launch resolves it: the model ID and the providers routing reads.
+#[derive(Debug, Clone)]
+pub(crate) struct RoutedModel {
+    pub token: String,
+    pub model_id: String,
+    pub provider_for_order: Option<String>,
+    pub provider_constraint: Option<String>,
+}
+
+impl RoutedModel {
+    pub(super) fn of(model: ResolvedModel<'_>) -> Self {
+        Self {
+            token: model.model_token,
+            model_id: model.model,
+            provider_for_order: model.provider_for_order,
+            provider_constraint: model.provider_constraint,
+        }
+    }
+
+    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
+    pub(crate) fn resolve(
+        token: &str,
+        aliases: &IndexMap<String, ModelAlias>,
+        cache: &ModelsCache,
+    ) -> Option<Self> {
+        resolve_candidate(Candidate::Asked(token), false, aliases, cache)
+            .ok()
+            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
+            .map(Self::of)
+    }
+}
+
 /// Where a step of the walk's model came from: the command line, the default's layer (the
 /// config's `default_model` is the project's), or a backup's.
 pub(super) fn candidate_source(candidate: Candidate<'_>) -> PolicySource {

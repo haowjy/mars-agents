@@ -131,7 +131,7 @@ fn duplicate_source_identity_detects_same_url_and_subpath() {
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
-        agent_lists: Default::default(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
 
@@ -229,7 +229,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
-        agent_lists: Default::default(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
 
@@ -388,7 +388,7 @@ fn resolver_reads_manifest_from_package_root_not_checkout_root() {
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
-        agent_lists: Default::default(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
 
@@ -458,7 +458,7 @@ fn ssh_and_https_direct_deps_same_repo_detected_as_duplicate() {
         settings: Settings::default(),
         models: indexmap::IndexMap::new(),
         agents: indexmap::IndexMap::new(),
-        agent_lists: Default::default(),
+        agent_list_layers: Default::default(),
         skills: indexmap::IndexMap::new(),
     };
 

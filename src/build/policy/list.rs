@@ -130,6 +130,20 @@ pub(crate) struct ModelList {
 }
 
 impl ModelList {
+    /// The list a launch of `agent` walks: its profile, each config file's model lines for it,
+    /// and the project's `default_model` when neither sets a default.
+    pub(crate) fn for_agent(
+        config: &crate::config::EffectiveProjectConfig,
+        agent: Option<&str>,
+        profile: &AgentProfile,
+    ) -> Self {
+        Self::build(
+            profile,
+            agent.map_or(&[], |name| config.list_layers(name)),
+            config.settings.default_model.as_deref(),
+        )
+    }
+
     /// The list of `profile` with each config file's `layers` applied, lowest first.
     ///
     /// A profile's own list is `models`, or its older spelling: `model` as the first entry
@@ -707,6 +721,37 @@ mod tests {
             list.default_entry().map(|entry| entry.token.as_str()),
             Some("sonnet")
         );
+    }
+
+    #[test]
+    fn a_higher_files_rules_decide_before_a_lower_files_entries() {
+        let own = profile("models: [opus, sonnet]");
+        let user = overlay(
+            r#"models = [{ model = "opus", effort = "low" }, { model = "sonnet", effort = "high", sandbox = "read-only" }, "...", { model = "luna", no-fallback = true }]"#,
+        );
+        let project = overlay(
+            "models = [\"...\", \"luna\"]\n[[model-policies]]\nmatch = { alias = \"sonnet\" }\noverride = { effort = \"low\" }\n[[model-policies]]\nmatch = { model-glob = \"claude-opus*\" }\noverride = { effort = \"high\" }",
+        );
+        let list = ModelList::build(&own, &[user, project].concat(), None);
+        // The project's bare `luna` stays on request, as the user's entry set it.
+        assert_eq!(
+            shape(&list),
+            ["opus:default", "sonnet:backup", "luna:on-request"]
+        );
+        let overlay_value = |model_id: &str, alias: &str, key: &str| {
+            list.match_policies(&[], model_id, Some(alias))
+                .layer(PolicyLayer::Overlay)
+                .and_then(|m| m.setting(key))
+                .map(|(_, v)| v.to_string())
+        };
+        // The project's glob and alias rules come before the user's entries...
+        let opus_effort = overlay_value("claude-opus-4-6", "opus", "effort");
+        assert_eq!(opus_effort.as_deref(), Some("high"));
+        let sonnet_effort = overlay_value("claude-sonnet-4-5", "sonnet", "effort");
+        assert_eq!(sonnet_effort.as_deref(), Some("low"));
+        // ...and the user's entry still sets what no project rule does.
+        let sonnet_sandbox = overlay_value("claude-sonnet-4-5", "sonnet", "sandbox");
+        assert_eq!(sonnet_sandbox.as_deref(), Some("read-only"));
     }
 
     #[test]

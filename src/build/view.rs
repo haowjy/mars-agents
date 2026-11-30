@@ -24,7 +24,7 @@ use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(crate) struct Selected {
     /// The alias or model ID as written in the list. `null` when the agent has no default.
     pub model: Option<String>,
@@ -135,10 +135,14 @@ impl<'a> AgentViews<'a> {
         &mut self,
         name: &str,
         profile: &AgentProfile,
-        list: &ModelList,
         source_path: &Path,
         with_route: bool,
     ) -> Result<Selected, MarsError> {
+        let list = ModelList::build(
+            profile,
+            self.config.agents.get(name),
+            self.config.settings.default_model.as_deref(),
+        );
         match self.evaluate(name, profile) {
             Ok(policy) => {
                 let routing = policy.routing;
@@ -155,7 +159,7 @@ impl<'a> AgentViews<'a> {
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),
                     harness: Some(routing.harness),
                     effort: policy.execution_policy.effort.clone(),
-                    decided_by: self.decided_by(name, &routing.model_token, list, source_path),
+                    decided_by: self.decided_by(name, &routing.model_token, &list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
@@ -174,19 +178,13 @@ impl<'a> AgentViews<'a> {
                     .filter(|token| !token.is_empty());
                 Ok(Selected {
                     model_id: token.as_deref().and_then(|token| self.model_id(token)),
-                    note: None,
-                    prompting: None,
                     decided_by: token
                         .as_deref()
-                        .and_then(|token| self.decided_by(name, token, list, source_path)),
+                        .and_then(|token| self.decided_by(name, token, &list, source_path)),
                     model: token,
-                    harness: None,
-                    effort: None,
-                    fell_back_from: None,
                     error: Some(message),
-                    execution: None,
-                    harness_moved: None,
                     route_trace: with_route.then_some(*report),
+                    ..Selected::default()
                 })
             }
             Err(error) => Err(error),
@@ -230,22 +228,19 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    /// Every entry of `list`, as the walk a launch makes assesses it.
+    /// Every entry of the agent's list, as the walk a launch makes assesses it.
     pub(crate) fn rows(
         &mut self,
         name: &str,
         profile: &AgentProfile,
-        list: &ModelList,
     ) -> Result<Vec<Row>, MarsError> {
         let routes = assess_entries(
             &mut self.env,
             self.config,
             PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
         )?;
-        Ok(list
-            .entries()
-            .iter()
-            .zip(routes)
+        Ok(routes
+            .into_iter()
             .map(|(entry, route)| {
                 let alias = self.aliases.get(&entry.token);
                 let (runs, harness, effort, reason, model_id) = match route {
@@ -259,10 +254,10 @@ impl<'a> AgentViews<'a> {
                     Err(reason) => (false, None, None, Some(reason), None),
                 };
                 Row {
-                    model: entry.token.clone(),
                     model_id: model_id.or_else(|| self.model_id(&entry.token)),
                     role: entry.role.label(),
-                    when: entry.when.clone(),
+                    when: entry.when,
+                    model: entry.token,
                     description: alias.and_then(|alias| alias.description.clone()),
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
                     prompting: alias.and_then(|alias| alias.prompting().map(str::to_owned)),

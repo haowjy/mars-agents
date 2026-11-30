@@ -25,7 +25,7 @@ use crate::models::reasoning;
 pub(crate) use harness::preferred_harness;
 pub(crate) use limits::Limits;
 use list::MatchedPolicies;
-pub(crate) use list::{Matcher, ModelList, Role};
+pub(crate) use list::{ListEntry, Matcher, ModelList, Role};
 use walk::{Evaluation, Pass};
 
 pub struct PolicyInput<'a> {
@@ -1042,7 +1042,7 @@ pub(crate) fn assess_entries(
     env: &mut RouteEnv,
     effective_config: &EffectiveProjectConfig,
     input: PolicyInput<'_>,
-) -> Result<Vec<Result<EntryRoute, walk::Reason>>, MarsError> {
+) -> Result<Vec<(ListEntry, Result<EntryRoute, walk::Reason>)>, MarsError> {
     with_routes(env, effective_config, &input, |list, launch, routes| {
         let walked = walk::walk(
             list,
@@ -1054,13 +1054,13 @@ pub(crate) fn assess_entries(
         let report = launch.report(&walked);
         let mut rows = Vec::new();
         for (position, assessment) in walked.assessments.into_iter().enumerate() {
-            if !matches!(assessment.candidate, walk::Candidate::Entry(_)) {
+            let walk::Candidate::Entry(entry) = assessment.candidate else {
                 continue;
-            }
+            };
             let walk::Outcome::Evaluated(evaluation) = assessment.outcome else {
                 unreachable!("assessing every entry evaluates each")
             };
-            rows.push(match evaluation {
+            let route = match evaluation {
                 Evaluation::Unroutable { reason, .. } => Err(reason),
                 Evaluation::Routable { value: attempt, .. } => {
                     // Pass 2 ran an entry pass 1 set aside: the row keeps why.
@@ -1076,7 +1076,8 @@ pub(crate) fn assess_entries(
                         note,
                     })
                 }
-            });
+            };
+            rows.push((entry.clone(), route));
         }
         Ok(rows)
     })

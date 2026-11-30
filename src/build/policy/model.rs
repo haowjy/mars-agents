@@ -1,7 +1,8 @@
 use indexmap::IndexMap;
 
-use crate::build::policy::{ModelList, PolicyInput, PolicyLayer, PolicySource};
-use crate::error::{ConfigError, MarsError};
+use crate::build::policy::walk::Candidate;
+use crate::build::policy::{Matcher, PolicyLayer, PolicySource, Role};
+use crate::error::MarsError;
 use crate::models::{self, ModelAlias, ModelsCache};
 
 pub(super) struct ResolvedModel<'a> {
@@ -14,43 +15,36 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) warnings: Vec<String>,
 }
 
-/// Resolve model selection precedence for launch-bundle.
-///
-/// Resolution order is `cli > the list's default (overlay or profile) > project > unset` where
-/// project maps to `settings.default_model` from `mars.toml`.
-pub(super) fn resolve_model<'a>(
-    input: &PolicyInput<'_>,
-    config_default_model: Option<&str>,
-    list: &ModelList,
+/// The model a step of the walk names. The source says where the choice came from: the command
+/// line, the default's layer (the config's `default_model` is the project's), or a backup's.
+pub(super) fn resolve_candidate<'a>(
+    candidate: Candidate<'_>,
+    literal_model: bool,
     aliases: &'a IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Result<ResolvedModel<'a>, MarsError> {
-    if input.literal_model {
-        let token = input.model_override.ok_or_else(|| {
-            MarsError::Config(ConfigError::Invalid {
-                message: "literal model selection requires a model override".into(),
-            })
-        })?;
-        return Ok(resolve_literal_model(token.to_string(), PolicySource::Cli));
+    match candidate {
+        Candidate::Unset => resolve_model_token(String::new(), PolicySource::Unset, aliases, cache),
+        Candidate::Asked(token) if literal_model => {
+            Ok(resolve_literal_model(token.to_string(), PolicySource::Cli))
+        }
+        Candidate::Asked(token) => {
+            resolve_model_token(token.to_string(), PolicySource::Cli, aliases, cache)
+        }
+        Candidate::Entry(entry) => {
+            let source = match (entry.role, entry.layer) {
+                (Role::Default, PolicyLayer::Overlay) => PolicySource::Overlay,
+                (Role::Default, PolicyLayer::Profile) => PolicySource::Profile,
+                (Role::Default, PolicyLayer::Settings) => PolicySource::Project,
+                (_, PolicyLayer::Overlay) => PolicySource::OverlayModelPolicy,
+                (_, _) => PolicySource::ProfileModelPolicy,
+            };
+            match entry.matcher {
+                Matcher::Model => Ok(resolve_literal_model(entry.token.clone(), source)),
+                _ => resolve_model_token(entry.token.clone(), source, aliases, cache),
+            }
+        }
     }
-    let (model_token, model_source) = match input.model_override {
-        Some(model) => (model.to_string(), PolicySource::Cli),
-        None => match list.default_entry() {
-            Some(entry) => (
-                entry.token.clone(),
-                match entry.layer {
-                    PolicyLayer::Overlay => PolicySource::Overlay,
-                    _ => PolicySource::Profile,
-                },
-            ),
-            None => match config_default_model {
-                Some(model) => (model.to_string(), PolicySource::Project),
-                None => (String::new(), PolicySource::Unset),
-            },
-        },
-    };
-
-    resolve_model_token(model_token, model_source, aliases, cache)
 }
 
 pub(super) fn resolve_model_token<'a>(

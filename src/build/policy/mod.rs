@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 
 use crate::build::bundle::ExecutionPolicy;
 use crate::config::{AgentOverlay, EffectiveProjectConfig};
-use crate::error::MarsError;
+use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
 use crate::models::{self, ModelAlias};
 use crate::routing;
@@ -18,9 +18,12 @@ mod harness;
 mod list;
 mod model;
 mod runnable;
+pub(crate) mod walk;
 use crate::models::reasoning;
+pub(crate) use harness::preferred_harness;
 use list::MatchedPolicies;
 pub(crate) use list::{Matcher, ModelList, Role};
+use walk::Evaluation;
 
 pub struct PolicyInput<'a> {
     pub layout: &'a crate::layout::Layout,
@@ -217,45 +220,32 @@ pub fn resolve_policy(
             .map(|diagnostic| diagnostic.message),
     );
     let catalog_slugs = models::catalog_model_slugs(&cache);
-    let list = ModelList::build(input.profile, overlay);
-    let primary_model = model::resolve_model(
-        &input,
+    let list = ModelList::build(
+        input.profile,
+        overlay,
         effective_config.settings.default_model.as_deref(),
-        &list,
-        aliases,
-        &cache,
-    )?;
-    warnings.extend(primary_model.warnings.iter().cloned());
-    let primary_model_token = primary_model.model_token.clone();
+    );
+    if input.literal_model && input.model_override.is_none() {
+        return Err(MarsError::Config(ConfigError::Invalid {
+            message: "literal model selection requires a model override".into(),
+        }));
+    }
+    // The model a launch tries first: what the caller asked for, else the list's default.
+    let primary_model_token = input
+        .model_override
+        .or_else(|| list.default_entry().map(|entry| entry.token.as_str()))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     let primary_names_no_model = !input.literal_model
-        && primary_model.alias.is_none()
+        && !aliases.contains_key(&primary_model_token)
         && models::names_no_model(&primary_model_token, aliases, &cache);
-    // A model named on the command line runs alone; otherwise the backups follow the default.
-    let backups = list
-        .attempts()
-        .filter(|entry| entry.role != Role::Default)
-        .filter(|entry| {
-            input.model_override.is_none() && entry.token != primary_model_token.trim()
-        });
-    let backup_models = backups.map(|entry| {
-        let source = match entry.layer {
-            PolicyLayer::Overlay => PolicySource::OverlayModelPolicy,
-            _ => PolicySource::ProfileModelPolicy,
-        };
-        match entry.matcher {
-            Matcher::Model => Ok(model::resolve_literal_model(entry.token.clone(), source)),
-            _ => model::resolve_model_token(entry.token.clone(), source, aliases, &cache),
-        }
-    });
-    let model_candidates = std::iter::once(Ok(primary_model)).chain(backup_models);
     let mut capability_session = CapabilitySession::collect(&CapabilityCollectionOptions {
         offline: crate::models::is_mars_offline(),
         probe_refresh: input.models_refresh.probe_refresh,
     });
     let installed_harnesses = capability_session.installed_harnesses();
     let native_auth = crate::harness::host::NativeAuthCache::default();
-    let mut first_unverified = None;
-    let mut selected = None;
     let mut report = routing::report::RouteDecisionReport::new(
         &harness_scope,
         &effective_config.target_source,
@@ -266,8 +256,12 @@ pub fn resolve_policy(
         crate::config::targets::HarnessScope::Unrestricted
     );
 
-    for (attempt_index, candidate) in model_candidates.enumerate() {
-        let candidate = candidate?;
+    // A model named on the command line runs alone; otherwise the default and then the backups.
+    let walked = walk::walk(&list, input.model_override, |position, candidate| {
+        let candidate = model::resolve_candidate(candidate, input.literal_model, aliases, &cache)?;
+        if position == 0 {
+            warnings.extend(candidate.warnings.iter().cloned());
+        }
         let matched_policy = list.match_policies(
             settings_model_policies,
             &candidate.model,
@@ -306,14 +300,15 @@ pub fn resolve_policy(
                     assessment.harness == resolution.route_trace.harness
                         && assessment.eligibility() == routing::Eligibility::Eligible
                 });
-                let attempt = (attempt_index, candidate, matched_policy, resolution);
-                if eligible || attempt.3.route_trace.selected_by_preference {
-                    selected = Some(attempt);
-                    break;
-                }
-                // Preserve the whole attempt: later candidates must not overwrite
-                // the deferred model's settings, provider constraints or provenance.
-                first_unverified.get_or_insert(attempt);
+                let verified = eligible || resolution.route_trace.selected_by_preference;
+                // The whole attempt travels with the result: a deferred model's settings,
+                // provider constraints and provenance must not be overwritten by a later one.
+                let attempt = (candidate, matched_policy, resolution);
+                Ok(if verified {
+                    Evaluation::Eligible(attempt)
+                } else {
+                    Evaluation::Unverified(attempt)
+                })
             }
             Ok(harness::HarnessAttempt::Exhausted(trace)) => {
                 let pin_denied = input.harness_override.is_some()
@@ -337,9 +332,10 @@ pub fn resolve_policy(
                             "explicit_harness_excluded: harness `{}` is not permitted by configured targets and caller exclusions",
                             input.harness_override.unwrap()
                         ),
-                        report: Box::new(report),
+                        report: Box::new(report.clone()),
                     });
                 }
+                Ok(Evaluation::Unroutable)
             }
             Err(err) => {
                 report.push_unassessed(
@@ -348,17 +344,20 @@ pub fn resolve_policy(
                     candidate.model_source.label(),
                 );
                 report.outcome = routing::report::SelectionOutcome::ExplicitConstraintError;
-                return Err(MarsError::Selection {
+                Err(MarsError::Selection {
                     code: "invalid_config",
                     message: err.to_string(),
-                    report: Box::new(report),
-                });
+                    report: Box::new(report.clone()),
+                })
             }
         }
-    }
+    })?;
 
-    let Some((selected_index, resolved_model, matched_policy, harness_resolution)) =
-        selected.or(first_unverified)
+    let Some(walk::Selected {
+        position: selected_index,
+        value: (resolved_model, matched_policy, harness_resolution),
+        ..
+    }) = walked.into_selected()
     else {
         return Err(MarsError::Selection {
             code: "model_candidates_exhausted",

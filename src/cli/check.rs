@@ -256,7 +256,7 @@ fn warn_unrunnable_on_pinned_harness(
     let Some(pinned) = &profile.harness else {
         return;
     };
-    let list = crate::build::policy::ModelList::build(profile, None);
+    let list = crate::build::policy::ModelList::build(profile, None, None);
     for entry in list.entries() {
         let other = aliases
             .get(&entry.token)

@@ -208,7 +208,6 @@ targets = [".claude"]
 
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = true
 
 [models.sonnet]
 model = "claude-sonnet-4-6"
@@ -234,6 +233,46 @@ path = "{}"
     assert!(
         !native.contains("model: claude-opus-4-6"),
         "later qualifying policies must not override the first: {native}"
+    );
+}
+
+#[test]
+fn agent_copy_names_the_settings_default_model_when_the_agent_has_none() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
+    let project = dir.child("project");
+    project.create_dir_all().unwrap();
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            r#"
+[settings]
+targets = [".claude"]
+default_model = "opus"
+
+[settings.meridian.agent_copy]
+harnesses = ["claude"]
+
+[models.sonnet]
+model = "claude-sonnet-4-6"
+provider = "anthropic"
+
+[models.opus]
+model = "claude-opus-4-6"
+provider = "anthropic"
+
+[dependencies.src]
+path = "{}"
+"#,
+            source.display().to_string().replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&project, Some("1"));
+
+    let native = claude_native_content(&project, "policy-picker");
+    assert!(
+        native.contains("model: claude-opus-4-6"),
+        "`meridian spawn` tries `default_model` first, so the copy names it: {native}"
     );
 }
 

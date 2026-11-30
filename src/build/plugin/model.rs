@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 
-use crate::build::policy::{ModelList, Role};
+use crate::build::policy::ModelList;
+use crate::build::policy::walk::{Candidate, Evaluation, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::models::{ModelAlias, ModelSpec};
 use mars_schema::HarnessId;
@@ -31,23 +32,31 @@ pub(super) fn resolve_model(
     native_aliases: &[&str],
     aliases: &IndexMap<String, ModelAlias>,
 ) -> ResolvedModel {
-    let Some(default) = list.default_entry() else {
-        return resolve_token(None, harness, native_aliases, aliases);
-    };
-    let own = resolve_token(Some(&default.token), harness, native_aliases, aliases);
-    if own.token.is_some() {
-        return own;
-    }
-    list.attempts()
-        .filter(|entry| entry.role == Role::Backup)
-        .find_map(|backup| {
-            let resolved = resolve_token(Some(&backup.token), harness, native_aliases, aliases);
-            resolved.token.is_some().then_some(ResolvedModel {
-                from_policy: true,
-                ..resolved
-            })
+    let walked = walk(list, None, |_, candidate| {
+        let token = match candidate {
+            // No default: the file names no model, and a backup does not stand in for it.
+            Candidate::Unset | Candidate::Asked(_) => None,
+            Candidate::Entry(entry) => Some(entry.token.as_str()),
+        };
+        let resolved = resolve_token(token, harness, native_aliases, aliases);
+        Ok::<_, std::convert::Infallible>(match (token, resolved.token.is_some()) {
+            (Some(_), false) => Evaluation::Unroutable,
+            _ => Evaluation::Eligible(resolved),
         })
-        .unwrap_or(own)
+    })
+    .unwrap_or_else(|never| match never {});
+    match walked.into_selected() {
+        Some(selected) => ResolvedModel {
+            from_policy: selected.position > 0,
+            ..selected.value
+        },
+        None => resolve_token(
+            list.default_entry().map(|entry| entry.token.as_str()),
+            harness,
+            native_aliases,
+            aliases,
+        ),
+    }
 }
 
 fn resolve_token(

@@ -250,7 +250,11 @@ fn run_show(
 
     let harness = profile.harness.as_ref().map_or("", |h| h.as_str());
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-    let list = ModelList::build(&profile, config.agents.get(&entry.name));
+    let list = ModelList::build(
+        &profile,
+        config.agents.get(&entry.name),
+        config.settings.default_model.as_deref(),
+    );
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());

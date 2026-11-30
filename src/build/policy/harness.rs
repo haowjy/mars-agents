@@ -136,25 +136,26 @@ fn resolve_harness_preference(
             matched_rule: None,
         });
     }
-    if let Some(harness) = overlay_harness {
-        return Some(ResolvedField {
+    preferred_harness(overlay_harness, profile_harness, alias_harness).map(|(harness, source)| {
+        ResolvedField {
             value: harness.to_string(),
-            source: PolicySource::Overlay,
+            source: source.into(),
             matched_rule: None,
-        });
-    }
-    if let Some(harness) = profile_harness {
-        return Some(ResolvedField {
-            value: harness.to_string(),
-            source: PolicySource::Profile,
-            matched_rule: None,
-        });
-    }
-    alias_harness.map(|harness| ResolvedField {
-        value: harness.to_string(),
-        source: PolicySource::Alias,
-        matched_rule: None,
+        }
     })
+}
+
+/// The harness an agent prefers for a model, below the command line: the overlay's, else the
+/// profile's, else the alias's.
+pub(crate) fn preferred_harness<'a>(
+    overlay: Option<&'a str>,
+    profile: Option<&'a str>,
+    alias: Option<&'a str>,
+) -> Option<(&'a str, routing::RouteSource)> {
+    overlay
+        .map(|harness| (harness, routing::RouteSource::Overlay))
+        .or(profile.map(|harness| (harness, routing::RouteSource::Profile)))
+        .or(alias.map(|harness| (harness, routing::RouteSource::Alias)))
 }
 
 fn route_source_for_policy_source(source: PolicySource) -> routing::RouteSource {

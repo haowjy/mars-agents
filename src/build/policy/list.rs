@@ -136,10 +136,15 @@ impl ModelList {
     /// A profile's own list is `models`, or its older spelling: `model` as the first entry
     /// (the default) and each concrete `model-policies` rule as a following entry. A rule that
     /// names the default again sets that entry's settings instead of adding one, and rules with
-    /// no `model` leave the agent with no default. An overlay's `models` replaces the list, or
-    /// splices it in at `...`; its `model` is the short form of `["<model>", "..."]`, except
-    /// that it replaces a profile's `model` that no rule repeats.
-    pub(crate) fn build(profile: &AgentProfile, overlay: Option<&AgentOverlay>) -> Self {
+    /// no `model` leave the agent with no default. An overlay's `model` replaces the first entry
+    /// (the default) and keeps the rest; then its `models` replaces the list, or splices it in
+    /// at `...`. `config_default` (`[settings] default_model`) is the default when no profile
+    /// or layer sets one.
+    pub(crate) fn build(
+        profile: &AgentProfile,
+        overlay: Option<&AgentOverlay>,
+        config_default: Option<&str>,
+    ) -> Self {
         let (mut drafts, mut first_is_default) = profile_drafts(profile);
         let mut profile_rules: Vec<Rule> = Vec::new();
         if let Some(models) = &profile.models {
@@ -149,19 +154,29 @@ impl ModelList {
 
         let mut overlay_rules = Vec::new();
         if let Some(overlay) = overlay {
+            if let Some(model) = &overlay.model {
+                (drafts, first_is_default) = put_first(model, drafts, first_is_default);
+            }
             if let Some(items) = &overlay.models {
                 overlay_rules.extend(items.iter().filter_map(|item| match item {
                     ModelsItem::Entry(entry) => Some(Rule::of_entry(entry)),
                     ModelsItem::Rest => None,
                 }));
                 (drafts, first_is_default) = splice(items, drafts, first_is_default);
-            } else if let Some(model) = &overlay.model {
-                (drafts, first_is_default) = put_first(model, drafts);
             }
             overlay_rules.extend(overlay.model_policies.iter().flatten().map(Rule::of));
         }
 
         fold_default_repeats(&mut drafts);
+        if !first_is_default
+            && let Some(model) = config_default
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+        {
+            drafts.retain(|draft| draft.entry.token != model);
+            drafts.insert(0, bare_draft(model, PolicyLayer::Settings));
+            first_is_default = true;
+        }
         let entries = drafts
             .into_iter()
             .enumerate()
@@ -193,13 +208,6 @@ impl ModelList {
         self.entries
             .first()
             .filter(|entry| entry.role == Role::Default)
-    }
-
-    /// What a launch with no `-m` tries, in order: the default, then the backups.
-    pub(crate) fn attempts(&self) -> impl Iterator<Item = &ListEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.role != Role::OnRequest)
     }
 
     /// The first rule of each layer that is about the model `canonical_id` names, ordered by
@@ -282,6 +290,22 @@ fn draft(entry: &ModelEntry, layer: PolicyLayer, fallback_when: Option<&str>) ->
     }
 }
 
+/// A model named by a line, with nothing else said about it.
+fn bare_draft(model: &str, layer: PolicyLayer) -> Draft {
+    Draft {
+        entry: ListEntry {
+            token: model.to_string(),
+            matcher: Matcher::Name,
+            role: Role::Backup,
+            when: None,
+            layer,
+        },
+        no_fallback: false,
+        from_model_key: false,
+        repeats_default: false,
+    }
+}
+
 /// The profile's entries, and whether the first is the default.
 fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
     let mut drafts: Vec<Draft> = Vec::new();
@@ -303,16 +327,8 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
     let has_default = default.is_some();
     if let Some(model) = default {
         drafts.push(Draft {
-            entry: ListEntry {
-                token: model.to_string(),
-                matcher: Matcher::Name,
-                role: Role::Backup,
-                when: None,
-                layer: PolicyLayer::Profile,
-            },
-            no_fallback: false,
             from_model_key: true,
-            repeats_default: false,
+            ..bare_draft(model, PolicyLayer::Profile)
         });
     }
     for rule in &profile.model_policies {
@@ -335,6 +351,12 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
                 continue;
             }
         }
+        let repeats_default = default == Some(token);
+        if repeats_default && drafts[0].entry.when.is_none() {
+            // While the default stands the rule is its settings, `when` included; the rule
+            // stays in the list as a backup for when an overlay replaces the default.
+            drafts[0].entry.when = rule.when.clone();
+        }
         drafts.push(Draft {
             entry: ListEntry {
                 token: token.to_string(),
@@ -345,34 +367,17 @@ fn profile_drafts(profile: &AgentProfile) -> (Vec<Draft>, bool) {
             },
             no_fallback: rule.no_fallback,
             from_model_key: false,
-            repeats_default: default == Some(token),
+            repeats_default,
         });
     }
     (drafts, has_default)
 }
 
-/// A rule for the profile's `model:` is that entry's settings while the default stands.
+/// A rule for the profile's `model:` is that entry's settings while the default stands, and a
+/// backup once an overlay has replaced the default.
 fn fold_default_repeats(drafts: &mut Vec<Draft>) {
-    let default_at = drafts.iter().position(|draft| draft.from_model_key);
-    let mut at = 0;
-    while at < drafts.len() {
-        if !drafts[at].repeats_default {
-            at += 1;
-            continue;
-        }
-        match default_at {
-            Some(default_at) => {
-                let repeat = drafts.remove(at);
-                if drafts[default_at].entry.when.is_none() {
-                    drafts[default_at].entry.when = repeat.entry.when;
-                }
-            }
-            None => {
-                drafts[at].repeats_default = false;
-                at += 1;
-            }
-        }
-    }
+    let default_stands = drafts.iter().any(|draft| draft.from_model_key);
+    drafts.retain(|draft| !(default_stands && draft.repeats_default));
 }
 
 /// An overlay's `models` applied to the list below it.
@@ -418,30 +423,200 @@ fn splice(
     (out, first_is_default)
 }
 
-/// An overlay's `model`: first in the list, replacing the profile's own `model` that no rule
-/// repeats.
-fn put_first(model: &str, below: Vec<Draft>) -> (Vec<Draft>, bool) {
+/// An overlay's `model`: it replaces the default and the rest of the list stays. With no
+/// default below, it goes in front.
+fn put_first(
+    model: &str,
+    mut below: Vec<Draft>,
+    below_first_is_default: bool,
+) -> (Vec<Draft>, bool) {
     let model = model.trim();
     let when = below
         .iter()
         .find(|below| below.entry.token == model)
         .and_then(|below| below.entry.when.clone());
-    let mut drafts = vec![Draft {
-        entry: ListEntry {
-            token: model.to_string(),
-            matcher: Matcher::Name,
-            role: Role::Backup,
-            when,
-            layer: PolicyLayer::Overlay,
-        },
-        no_fallback: false,
-        from_model_key: false,
-        repeats_default: false,
-    }];
-    drafts.extend(
-        below
-            .into_iter()
-            .filter(|below| !below.from_model_key && below.entry.token != model),
-    );
-    (drafts, true)
+    if below_first_is_default {
+        below.remove(0);
+    }
+    below.retain(|below| below.entry.token != model);
+    let mut first = bare_draft(model, PolicyLayer::Overlay);
+    first.entry.when = when;
+    below.insert(0, first);
+    (below, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::layering::overlay_agent_overlays;
+    use indexmap::IndexMap;
+
+    fn profile(frontmatter: &str) -> AgentProfile {
+        mars_schema::agent::read(&format!("---\nname: a\n{frontmatter}\n---\nbody\n"))
+            .fields
+            .expect("profile")
+    }
+
+    fn overlay(toml: &str) -> AgentOverlay {
+        toml::from_str(toml).expect("overlay")
+    }
+
+    /// `token:role` and `(when)` where set.
+    fn shape(list: &ModelList) -> Vec<String> {
+        list.entries()
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{}:{}{}",
+                    entry.token,
+                    entry.role.label(),
+                    entry
+                        .when
+                        .as_deref()
+                        .map(|when| format!("({when})"))
+                        .unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
+    const REVIEWER: &str = "model: opus\nmodel-policies:\n  - {match: {alias: opus}, when: review}\n  - {match: {alias: sonnet}}\n  - {match: {alias: sol}, no-fallback: true}";
+
+    #[test]
+    fn a_rule_repeating_the_default_is_its_settings() {
+        let list = ModelList::build(&profile(REVIEWER), None, None);
+        assert_eq!(
+            shape(&list),
+            ["opus:default(review)", "sonnet:backup", "sol:on-request"]
+        );
+    }
+
+    #[test]
+    fn rules_without_a_model_leave_no_default() {
+        let list = ModelList::build(
+            &profile("model-policies:\n  - {match: {alias: sonnet}}"),
+            None,
+            None,
+        );
+        assert_eq!(shape(&list), ["sonnet:backup"]);
+        assert!(list.default_entry().is_none());
+    }
+
+    #[test]
+    fn an_on_request_rule_does_not_hide_a_later_backup() {
+        let list = ModelList::build(
+            &profile(
+                "model-policies:\n  - {match: {alias: sol}, no-fallback: true}\n  - {match: {alias: sonnet}}\n  - {match: {alias: sol}}",
+            ),
+            None,
+            None,
+        );
+        assert_eq!(shape(&list), ["sonnet:backup", "sol:backup"]);
+    }
+
+    #[test]
+    fn an_overlay_model_replaces_the_default_and_keeps_the_rest() {
+        let plain = profile("model: terra\nmodel-policies:\n  - {match: {alias: sonnet}}");
+        let list = ModelList::build(&plain, Some(&overlay(r#"model = "luna""#)), None);
+        assert_eq!(shape(&list), ["luna:default", "sonnet:backup"]);
+
+        // A rule repeating the default keeps its place, and its `when`, as a backup.
+        let list = ModelList::build(
+            &profile(REVIEWER),
+            Some(&overlay(r#"model = "luna""#)),
+            None,
+        );
+        assert_eq!(
+            shape(&list),
+            [
+                "luna:default",
+                "opus:backup(review)",
+                "sonnet:backup",
+                "sol:on-request"
+            ]
+        );
+        // Naming the default again keeps its `when`.
+        let list = ModelList::build(
+            &profile(REVIEWER),
+            Some(&overlay(r#"model = "opus""#)),
+            None,
+        );
+        assert_eq!(
+            shape(&list),
+            ["opus:default(review)", "sonnet:backup", "sol:on-request"]
+        );
+    }
+
+    #[test]
+    fn a_splice_drops_the_models_its_line_names() {
+        let plain = profile("models: [terra, luna, sol, sonnet]");
+        let list = ModelList::build(
+            &plain,
+            Some(&overlay(r#"models = ["luna", "sol", "..."]"#)),
+            None,
+        );
+        assert_eq!(
+            shape(&list),
+            [
+                "luna:default",
+                "sol:backup",
+                "terra:backup",
+                "sonnet:backup"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_settings_default_is_the_default_only_when_nothing_else_sets_one() {
+        let rules =
+            profile("model-policies:\n  - {match: {alias: sonnet}}\n  - {match: {alias: opus}}");
+        let list = ModelList::build(&rules, None, Some("opus"));
+        assert_eq!(shape(&list), ["opus:default", "sonnet:backup"]);
+        assert_eq!(
+            list.default_entry().map(|entry| entry.layer),
+            Some(PolicyLayer::Settings)
+        );
+
+        let own = profile("model: terra");
+        let list = ModelList::build(&own, None, Some("opus"));
+        assert_eq!(shape(&list), ["terra:default"]);
+    }
+
+    #[test]
+    fn a_higher_models_line_does_not_bring_back_a_replaced_default() {
+        let plain = profile("model: terra\nmodel-policies:\n  - {match: {alias: sonnet}}");
+        let user = IndexMap::from([("a".to_string(), overlay(r#"model = "luna""#))]);
+        let project = IndexMap::from([("a".to_string(), overlay(r#"models = ["...", "opus"]"#))]);
+        let composed = overlay_agent_overlays(&user, &project);
+        let list = ModelList::build(&plain, composed.get("a"), None);
+        assert_eq!(
+            shape(&list),
+            ["luna:default", "sonnet:backup", "opus:backup"]
+        );
+
+        // And the other way round: `model` over a line takes the line's first entry.
+        let user = IndexMap::from([("a".to_string(), overlay(r#"models = ["sol", "luna"]"#))]);
+        let project = IndexMap::from([("a".to_string(), overlay(r#"model = "luna""#))]);
+        let composed = overlay_agent_overlays(&user, &project);
+        let list = ModelList::build(&plain, composed.get("a"), None);
+        assert_eq!(shape(&list), ["luna:default"]);
+    }
+
+    #[test]
+    fn a_replacing_line_keeps_what_the_layer_below_said_about_its_entries() {
+        let plain = profile("models: [terra, sol]");
+        let user = IndexMap::from([(
+            "a".to_string(),
+            overlay(
+                "models = [{ model = \"sol\", effort = \"low\", when = \"proofs\" }, \"terra\"]",
+            ),
+        )]);
+        let project = IndexMap::from([("a".to_string(), overlay(r#"models = ["sol", "luna"]"#))]);
+        let composed = overlay_agent_overlays(&user, &project);
+        let list = ModelList::build(&plain, composed.get("a"), None);
+        assert_eq!(shape(&list), ["sol:default(proofs)", "luna:backup"]);
+        let matched = list.match_policies(&[], "sol", Some("sol"));
+        let overlay_rule = matched.layer(PolicyLayer::Overlay).expect("overlay rule");
+        assert_eq!(overlay_rule.overrides.effort.as_deref(), Some("low"));
+    }
 }

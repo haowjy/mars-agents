@@ -273,7 +273,11 @@ fn prompt_target_for_agent(
         &policy.routing,
         aliases,
     );
-    let list = ModelList::build(&agent.profile, effective_config.agents.get(&agent.name));
+    let list = ModelList::build(
+        &agent.profile,
+        effective_config.agents.get(&agent.name),
+        effective_config.settings.default_model.as_deref(),
+    );
     let guide = list
         .entries()
         .iter()

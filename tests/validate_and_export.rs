@@ -288,7 +288,7 @@ fn validate_json_reports_retired_skill_key_warning() {
                 && diag["level"] == "warning"
                 && diag["message"].as_str().is_some_and(|message| {
                     message.contains("allow_implicit_invocation")
-                        && message.contains("retired-keys.md#skill-invocation")
+                        && message.contains("retired-keys.md (section \"Skill invocation\")")
                 })
         }),
         "expected retired skill key warning: {stdout}"

@@ -19,7 +19,7 @@ Mars no longer supports Cursor. A project that still links `.cursor` keeps synci
 ## Plugin Distribution
 
 Packages can commit installable plugin artifacts for Claude, Codex, Grok, and
-OpenCode. See [Authoring harness plugins](docs/plugin-authoring.md) for configuration,
+OpenCode. See [Writing and publishing a package](docs/publishing.md#build-plugins-for-harness-marketplaces) for configuration,
 build, verification, and release guidance.
 
 **supported** means the component ships and loads. **impossible** means the harness's
@@ -154,12 +154,11 @@ Use `mars adopt` to bring an existing unmanaged file into `.mars-src/` in one st
 
 ## Docs
 
-- [Schema v1](docs/config/schema-v1.md) — the agent, skill and manifest format; [retired keys](docs/config/retired-keys.md)
-- [Config](docs/config/) — `mars.toml`, agent profiles, compilation, MCP/hooks
-- [Plugin authoring](docs/plugin-authoring.md) — build and release multi-harness plugins
-- [CLI](docs/cli/commands.md) — every command with flags and examples
-- [Internals](docs/internals/) — sync pipeline, lock file, conflicts
-- [Dev](docs/dev/) — local development, troubleshooting, smoke testing
+- [Getting started](docs/README.md) — install, init, add, link, what to commit; it links every task page
+- [Installing and updating packages](docs/packages.md), [your own agents and skills](docs/project-items.md), [choosing models](docs/config/choosing-models.md), [changing an agent](docs/agent-settings.md)
+- [Hooks and MCP servers](docs/config/mcp-and-hooks.md), [using Mars with Meridian](docs/with-meridian.md), [fixing problems](docs/troubleshooting.md), [writing and publishing a package](docs/publishing.md)
+- Reference: [CLI](docs/cli/commands.md), [`mars.toml`](docs/config/mars-toml.md), [schema v1](docs/config/schema-v1.md), [retired keys](docs/config/retired-keys.md)
+- [Internals](docs/internals/) and [dev](docs/dev/) — for contributors
 
 ## License
 

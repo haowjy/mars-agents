@@ -18,7 +18,10 @@ pub struct ResolveArgs {
 pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
     output::warn(
         "command.deprecated",
-        "`mars resolve` is deprecated and goes away in the next minor release: it records an edit to an installed item that the next `mars sync` replaces with the source. To keep a change, use an overlay (`[agents.<name>]` or `[skills.<name>]` in `mars.toml`), or edit the source: https://github.com/haowjy/mars-agents/blob/main/docs/config/retired-keys.md#mars-resolve",
+        format!(
+            "`mars resolve` is deprecated and goes away in the next minor release: it records an edit to an installed item that the next `mars sync` replaces with the source. To keep a change, use an overlay (`[agents.<name>]` or `[skills.<name>]` in `mars.toml`), or edit the source: {}",
+            mars_schema::diagnostic::doc_ref("config/retired-keys.md", "`mars resolve`")
+        ),
     );
     let mars_dir = ctx.layout.store();
     let lock_path = mars_dir.join("sync.lock");

@@ -1,6 +1,6 @@
 # Schema v1
 
-Schema v1 is the format of a Mars package's definition files: Agents (`agents/<name>.md`), skills (`skills/<name>/SKILL.md`) and the `[package]` table of `mars.toml`. One reader in the [`mars-schema`](../../crates/mars-schema/AGENTS.md) crate parses them for the Mars binary, for the [`@meridian-flow/mars-schema`](../../npm/@meridian-flow/mars-schema/README.md) npm package that editors use, and for Meridian Flow. A file the reader accepts means the same thing to every consumer.
+Schema v1 is the format of a Mars package's definition files: Agents (`agents/<name>.md`), skills (`skills/<name>/SKILL.md`) and the `[package]` table of `mars.toml`. One reader, the `mars-schema` crate, parses them for the Mars binary, for the `@meridian-flow/mars-schema` npm package that editors use, and for Meridian Flow. A file the reader accepts means the same thing to every consumer.
 
 A package declares the format it uses. Mars 0.34.0 dropped the format before it; see [Retired keys](retired-keys.md).
 
@@ -15,7 +15,7 @@ schema = 1
 
 - **Not frozen before Mars 1.0.** While Mars is 0.x, a minor release may still change or remove a schema 1 key; the CHANGELOG lists each change. From Mars 1.0, schema 1 is fixed: the same bytes mean the same thing, a minor release only adds optional keys, and a change in meaning needs `schema = 2` with an upgrade path from 1.
 - **Strict.** A package that declares `schema = 1` is read as written. A value it does not allow and a malformed file are errors that name the file; there is no silent fallback. A key it no longer reads is a [`field.retired`](retired-keys.md) warning, and any other unknown key is preserved and reported as `field.unknown`, an `Info`.
-- **Published as data.** The key tables below, the tool vocabulary, and a corpus of input files with their expected readings are fixtures that Mars's tests and Meridian Flow's tests run. See [The contract as data](#the-contract-as-data).
+- **Published as data.** The key tables below and the tool vocabulary are also published as fixtures that Mars's tests and Meridian Flow's tests run, so every consumer reads a file the same way.
 
 ## How Mars reads a package
 
@@ -28,7 +28,7 @@ Mars classifies a package root before it reads any definition:
 | `schema` higher than 1, or not an integer | Refuses the package. A Mars that does not know the schema cannot read it. |
 | no `mars.toml` | The tree is a foreign layout (a Claude plugin, a marketplace, a tree of `SKILL.md` directories, a Codex or OpenCode repository, or a Cursor one). Mars translates it into a schema v1 package; a tree of plain `agents/` and `skills/` folders is translated by Claude's rules (or OpenCode's, when an Agent has a `permission` map or a `tools` map of booleans). A key or value the translation cannot make schema v1 is moved under `harness-overrides.<dialect>` (or dropped when no harness reads it, or when Mars lowers it itself) with a warning, never an error: only an authored schema v1 file is read strictly. See [Dialect](mars-toml.md#dialect). |
 
-The same classification runs for dependencies, the local package, `.mars-src/`, `mars check`, `mars validate` and plugin builds. A consumer's own items in `.mars-src/`, and a manifest-less tree declared `dialect = "mars-native"`, are read as schema 1. Reading finishes for the whole dependency graph before any content is written; see [the sync pipeline](../internals/sync-pipeline.md#preparation-and-the-gate).
+The same classification runs for dependencies, the local package, `.mars-src/`, `mars check`, `mars validate` and plugin builds. A consumer's own items in `.mars-src/`, and a manifest-less tree declared `dialect = "mars-native"`, are read as schema 1. Reading finishes for the whole dependency graph before any content is written; see the sync pipeline.
 
 An installed `.mars/` tree is read by the same readers, with one exception: an Agent with no frontmatter is `frontmatter.missing` only in an authored file.
 
@@ -69,9 +69,9 @@ Field-by-field behaviour is in [Agent profiles](agent-profiles.md).
 
 ### Retired Agent keys
 
-A key Mars no longer reads is a `field.retired` warning with a link to [Retired keys](retired-keys.md), which says what each became. The list is one table, `retired::RETIRED` in the `mars-schema` crate; delete a row and its key is an ordinary `field.unknown`. `tools` as a list is an error (`tools.list-form`): write the action map. A model policy's `override` refuses what it does not define, so `autocompact`, `autocompact_pct` and `harness` there are errors that list the keys it takes.
+A key Mars no longer reads is a `field.retired` warning with a link to [Retired keys](retired-keys.md), which says what each became. `tools` as a list is an error (`tools.list-form`): write the action map. A model policy's `override` refuses what it does not define, so `autocompact`, `autocompact_pct` and `harness` there are errors that list the keys it takes.
 
-The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml` are not part of the schema: a key they do not read is an `Info`. See [Keys Mars does not read](mars-toml.md#keys-mars-does-not-read).
+The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml` are not part of the schema: a key they do not read is a warning in your own project files and an `Info` in a dependency or the user config. See [Keys Mars does not read](mars-toml.md#keys-mars-does-not-read).
 
 ## Skill keys
 
@@ -145,7 +145,7 @@ The launcher reads the bundle's `effort` and passes it through; it never interpr
 
 ## Network
 
-`network` is the Agent's shell network policy: `allow`, `deny` or `allowlist`. An absent `network` means unset, and Mars does not pick a default: the launch bundle carries `"mode": null` and Meridian follows the sandbox. `network-allow` and `network-deny` are host sets. A host is an exact name, an IP address, `*.example.com` (subdomains only) or `**.example.com` (the apex and its subdomains); the reader lowercases it, drops a trailing dot and refuses a URL, a port, a path, a bare `*` and a non-punycode name.
+`network` is the Agent's shell network policy: `allow`, `deny` or `allowlist`. An absent `network` means unset, and Mars does not pick a default: the launch bundle carries `"mode": null` and Meridian follows the sandbox. `network-allow` and `network-deny` are host sets. The host grammar is in [Agent profiles](agent-profiles.md#network).
 
 Host sets are permission sets, so a plain list adds and `{replace: [...]}` clears the lower entries. An Agent in a package may replace `network-allow` but not `network-deny`: a package cannot lift a deny the consumer set.
 
@@ -193,7 +193,7 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 
 For `effort`, layer 7 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.
 
-So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Before 0.42.0 an overlay's top-level field beat its own rules, so a rule beside it never applied. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
+So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
 
 ## harness-overrides and the consumer namespaces
 
@@ -266,18 +266,4 @@ The vocabulary also records, per host, which native tools a capability becomes. 
 - *absent*: the host has no such tool, so a deny is already met (`ls` on Claude and Codex; `work` everywhere but Meridian Flow);
 - *no switch*: the host can do it but has no tool to turn off (Codex reads files through its shell).
 
-The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) ([`project`](../../npm/@meridian-flow/mars-schema/README.md#project)).
-
-## The contract as data
-
-The reader is exercised by fixtures in [`crates/mars-schema/fixtures/`](../../crates/mars-schema/fixtures/), a directory of cases per suite. Mars's tests (`cargo test -p mars-schema`) and the npm package (`node crates/mars-schema-wasm/run-fixtures.mjs`) both run them, and Meridian Flow runs the same corpus against the version of `@meridian-flow/mars-schema` it pins. A change to a pinned reader that changes a fixture's reading is a change to the contract.
-
-| Suite | Pins |
-|---|---|
-| `read` | the reading of one Agent, skill or `mars.toml`: typed fields, ordered frontmatter pairs, body, diagnostics with codes and paths |
-| `emit` | how a value is written as YAML for a splice, including quoting and refusals |
-| `prepare` | classifying and reading one package root |
-| `normalize` | reading a foreign repository as schema v1 packages |
-| `vocabulary` | the capabilities, aliases and per-host native tools |
-
-The API that reads them is described in the [crate](../../crates/mars-schema/README.md) and [npm](../../npm/@meridian-flow/mars-schema/README.md) READMEs.
+The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) (the npm package's `project`).

@@ -1,5 +1,8 @@
 //! Stable diagnostics returned by schema operations.
 
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::item::DefinitionKind;
@@ -87,9 +90,26 @@ pub(crate) fn unrecognized_field(kind: DefinitionKind, key: &str) -> SchemaDiagn
         .unwrap_or_else(|| unknown_field(key_path(key), "", key))
 }
 
-/// The page that says how to fix a key Mars no longer reads, and where the docs for a
-/// `[package]` that predates schema 1 live.
-pub(crate) const DOCS: &str = "https://github.com/haowjy/mars-agents/blob/main/docs/config";
+static DOCS_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names the folder the user docs are installed in, once per process. The schema crate does no
+/// I/O, so the binary finds the folder and tells it here; a reader that never does (the WASM
+/// build, a `cargo install`) names pages by their path inside the docs.
+pub fn set_docs_root(root: PathBuf) {
+    let _ = DOCS_ROOT.set(root);
+}
+
+/// How a message points at a docs page section: `<path> (section "<heading>")`, with the
+/// installed file's absolute path when the docs folder is known, else the page's path inside the
+/// docs. A file tool can open the path; `path#anchor` is not a file. Docs never send the reader
+/// to the network.
+pub fn doc_ref(page: &str, heading: &str) -> String {
+    let page = match DOCS_ROOT.get() {
+        Some(root) => root.join(page).display().to_string(),
+        None => page.to_owned(),
+    };
+    format!("{page} (section \"{heading}\")")
+}
 
 /// A key a reader has no field for. Nothing is lost by ignoring it and it may be intended
 /// (a typo, or a key from a newer Mars), so it is `Info`: `validate`, `check` and `--verbose`

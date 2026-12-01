@@ -17,7 +17,7 @@ relative `MARS_HOME` is taken from the working directory, and a relative `HOME` 
 | `~/.mars/mars.lock` | Its lock, in the same format as a project's |
 | `~/.mars/.mars-src/` | Your own items, written by hand, as in a project's `.mars-src/` |
 | `~/.mars/config.toml` | The settings layer beneath every root, the user level included ([User config](../config/mars-toml.md#user-config)) |
-| `~/.mars/curated.toml` | The user tier of `mars models list` curation ([Curated model rules](../config/mars-curated.md)) |
+| `~/.mars/curated.toml` | The user tier of `mars models list` curation ([Curated model rules](../config/choosing-models.md#curated-model-rules-the-file-format)) |
 | `~/.mars/skills/`, `agents/`, … | The store: what a project keeps in `.mars/`, directly in the folder |
 
 The source cache stays where it was (`MARS_CACHE_DIR`, else the platform cache folder).

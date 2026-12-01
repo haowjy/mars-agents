@@ -557,7 +557,7 @@ fields do not exist here.
 
 `--include`, `--exclude`, `--providers`, `--no-visibility`, `--catalog`, and
 `--unavailable` were removed from `models list`. Put display rules in
-[`mars.curated.toml`](../config/mars-curated.md). Legacy
+[`mars.curated.toml`](../config/choosing-models.md#curated-model-rules-the-file-format). Legacy
 `[settings.model_visibility]` in `mars.toml` or `mars.local.toml` is no longer read, like any
 key Mars has no field for. A dependency package's consumer-only settings are ignored by
 manifest loading and never require the consumer to migrate upstream files.

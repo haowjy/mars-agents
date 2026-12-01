@@ -52,21 +52,19 @@ pub enum ListingAuth {
 /// Lowering policy is a table in the compiler, so `src/harness` never depends on it.
 pub struct HarnessDescriptor {
     pub class: HarnessClass,
-    /// Whether Meridian launches this harness. Under Meridian a launched harness reads its agents
-    /// from Meridian, so Mars leaves its native agent files out (`agent_emission`); one it does
-    /// not launch is run by hand, and Mars writes its agents unless Meridian says it delivers
-    /// them (`AgentSurfacePolicy::delivered_by_meridian`).
-    pub launched_by_meridian: bool,
+    /// Interactive sessions are hosted by Meridian's plugin. Provided content needs native
+    /// files; native agents do too unless Meridian delivers those agents itself.
+    pub plugin_hosted: bool,
 }
 
-/// Default launch-bundle harness try order when `settings.harness_order` is unset. A harness
-/// joins it only when Meridian can launch it. Only a CLI pin picks a harness whose row has
-/// `launched_by_meridian: false` (`routing::evaluate_candidates` skips it for every other source).
+/// Default harness try order. Keep plugin-hosted agy last so shared models prefer their
+/// existing harness, while models only agy serves can fall back to it.
 pub const DEFAULT_HARNESS_ORDER: &[HarnessId] = &[
     HarnessId::Claude,
     HarnessId::Codex,
     HarnessId::Pi,
     HarnessId::OpenCode,
+    HarnessId::Agy,
 ];
 
 pub fn default_harness_order_names() -> Vec<String> {
@@ -81,7 +79,7 @@ const CLAUDE: HarnessDescriptor = HarnessDescriptor {
         provider: "anthropic",
         auth_status: &["auth", "status"],
     },
-    launched_by_meridian: true,
+    plugin_hosted: false,
 };
 
 const CODEX: HarnessDescriptor = HarnessDescriptor {
@@ -89,7 +87,7 @@ const CODEX: HarnessDescriptor = HarnessDescriptor {
         provider: "openai",
         auth_status: &["login", "status"],
     },
-    launched_by_meridian: true,
+    plugin_hosted: false,
 };
 
 const PI: HarnessDescriptor = HarnessDescriptor {
@@ -98,7 +96,7 @@ const PI: HarnessDescriptor = HarnessDescriptor {
         listing: ListingAuth::Gated,
         slugs: SlugShape::Qualified,
     }),
-    launched_by_meridian: true,
+    plugin_hosted: false,
 };
 
 const OPENCODE: HarnessDescriptor = HarnessDescriptor {
@@ -107,7 +105,7 @@ const OPENCODE: HarnessDescriptor = HarnessDescriptor {
         listing: ListingAuth::Ungated,
         slugs: SlugShape::Qualified,
     }),
-    launched_by_meridian: true,
+    plugin_hosted: false,
 };
 
 const AGY: HarnessDescriptor = HarnessDescriptor {
@@ -116,11 +114,11 @@ const AGY: HarnessDescriptor = HarnessDescriptor {
         listing: ListingAuth::Gated,
         slugs: SlugShape::Bare,
     }),
-    launched_by_meridian: false,
+    plugin_hosted: true,
 };
 
-pub fn launched_by_meridian(id: HarnessId) -> bool {
-    descriptor(id).launched_by_meridian
+pub fn plugin_hosted(id: HarnessId) -> bool {
+    descriptor(id).plugin_hosted
 }
 
 pub fn descriptor(id: HarnessId) -> &'static HarnessDescriptor {
@@ -165,10 +163,10 @@ pub fn harness_for_target(target: &str) -> Option<HarnessId> {
 }
 
 /// Whether `target` takes the content a host provides (`mars provide`): a native directory of a
-/// harness Meridian does not launch, so nothing else installs a host's skills, hooks and MCP
-/// servers there. `.agents` and a custom directory take none.
+/// plugin-hosted harness, where the host's skills, hooks and MCP servers need native files.
+/// `.agents` and a custom directory take none.
 pub fn takes_provided(target: &str) -> bool {
-    harness_for_target(target).is_some_and(|id| !launched_by_meridian(id))
+    harness_for_target(target).is_some_and(plugin_hosted)
 }
 
 pub fn native_harness_for_provider(provider: &str) -> Option<HarnessId> {
@@ -224,10 +222,10 @@ mod tests {
     fn provider_candidates_prefer_native_then_follow_default_order() {
         use HarnessId::*;
         for (provider, expected) in [
-            ("openai", vec![Codex, Claude, Pi, OpenCode]),
-            ("anthropic", vec![Claude, Codex, Pi, OpenCode]),
-            ("unknown", vec![Claude, Codex, Pi, OpenCode]),
-            ("google", vec![Claude, Codex, Pi, OpenCode]),
+            ("openai", vec![Codex, Claude, Pi, OpenCode, Agy]),
+            ("anthropic", vec![Claude, Codex, Pi, OpenCode, Agy]),
+            ("unknown", vec![Claude, Codex, Pi, OpenCode, Agy]),
+            ("google", vec![Claude, Codex, Pi, OpenCode, Agy]),
         ] {
             assert_eq!(provider_candidate_order(provider), expected, "{provider}");
         }

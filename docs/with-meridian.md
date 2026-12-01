@@ -21,18 +21,24 @@ reviewer.md
 ```
 
 Skills, hooks and MCP servers are still written to every target. Only the agent files are held
-back, and only for the harnesses Meridian launches (Claude, Codex, OpenCode, Pi). Antigravity
-(`agy`) is not launched by Meridian, but Meridian injects the `agy` agent itself and sets
-`MERIDIAN_DELIVERS_AGENTS=agy` ([below](#what-meridian-passes-to-mars)), so under Meridian Mars
-writes no `.agy/agents/` either.
+back for the harnesses whose agents Meridian delivers (Claude, Codex, OpenCode, Pi).
+Antigravity (`agy`) keeps its native agents unless Meridian sets
+`MERIDIAN_DELIVERS_AGENTS=agy` ([below](#what-meridian-passes-to-mars)), which it does when
+its agy custom-agent setting is off. With custom agents on, Mars writes `.agy/agents/` for
+`agy --agent <profile>`. Routing to agy does not change this plugin layout.
+
+Mars can route a launch to agy without `--harness agy`. Link the target with `mars link agy`
+first; otherwise its route is `disabled_target`. The default order tries Claude, Codex, Pi
+and OpenCode before agy, so shared models keep their existing preference. Launching agy
+spawns requires Meridian 0.31 or later; older Meridian versions still refuse them.
 
 The setting behind this is `agent_emission`:
 
 | `[settings] agent_emission` | Without Meridian | Under `MERIDIAN_MANAGED=1` |
 |---|---|---|
-| `"auto"` (default) | native agent files written | withheld for the harnesses Meridian launches |
+| `"auto"` (default) | native agent files written | withheld for the harnesses whose agents Meridian delivers |
 | `"always"` | written | written |
-| `"never"` | withheld for the harnesses Meridian launches | withheld |
+| `"never"` | withheld for the harnesses whose agents Meridian delivers | withheld |
 
 Use `"always"` when you want the files under Meridian too, for example to open the project in
 Claude Code directly.
@@ -80,7 +86,7 @@ point at no agent, sync warns `config-rename-dangle`.
 | Meridian passes | So that |
 |---|---|
 | `MERIDIAN_MANAGED=1` | agent emission follows the table above |
-| `MERIDIAN_DELIVERS_AGENTS=agy` | Meridian injects the `agy` agent itself, so Mars withholds `.agy/agents/` too (Google bills a custom `agy` agent at a higher rate) |
+| `MERIDIAN_DELIVERS_AGENTS=agy` | When custom agents are off, Meridian delivers the `agy` profile itself, so Mars withholds `.agy/agents/` too |
 | `--provided-root HOST@VERSION=DIR` on `sync`, and `--provided-root DIR` on lookups | the host's own skills, agents, hooks and MCP servers count as installed, and `.agy` receives them |
 | `mars build launch-bundle --json` | the launch itself: model, harness, effort, tool rules |
 

@@ -47,7 +47,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 |---|---|---|
 | `name` | non-empty string | Optional. The file name is the Agent's identity when omitted. |
 | `description` | string | Shown in listings and written to native files. |
-| `harness` | `claude`, `codex`, `opencode`, `pi`, `agy` | Optional routing hint. An unknown name is an error. `agy` is accepted, but a profile's `harness: agy` is skipped with a route diagnostic unless `--harness agy` pins it: only a pin routes to `agy`. |
+| `harness` | `claude`, `codex`, `opencode`, `pi`, `agy` | Optional routing hint. An unknown name is an error. `agy` is an ordinary routing preference, last in the default harness order; the project must permit its `.agy` target. |
 | `model` | string | An alias from `[models]` or a concrete model ID. |
 | `mode` | `primary`, `subagent` | |
 | `model-invocable` | boolean, default `true` | Whether another model can invoke this Agent. |

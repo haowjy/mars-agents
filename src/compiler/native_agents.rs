@@ -678,8 +678,8 @@ pub(crate) fn compile_native_agents(
     for (harness, concerns) in overriding_never {
         let dir = harness.target_dir();
         let message = format!(
-            "agent_emission = \"never\" does not apply to {dir}: Meridian does not launch {harness}, \
-             which can only run an agent from {dir}/agents/, so Mars writes them there",
+            "agent_emission = \"never\" does not apply to {dir}: Meridian does not deliver its agents; \
+             {harness} needs {dir}/agents/, so Mars writes them there",
             harness = harness.as_str(),
         );
         // A dry run has no lock to compare, so a file it would change has no record to wait for.

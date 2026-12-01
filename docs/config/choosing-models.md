@@ -74,7 +74,7 @@ An alias that sets `harness` runs only there, and it has to be an alias because 
 
 ```toml
 [settings]
-min_mars_version = "0.42.0"
+min_mars_version = "0.44.0"
 
 [models.gemini]
 harness = "agy"
@@ -91,7 +91,7 @@ match = ["sonnet"]
 models = ["...", { model = "gemini", no-fallback = true, when = "Second opinion from Gemini" }]
 ```
 
-Meridian never launches `agy`, so for a Meridian spawn the entry is skipped: `agents show` reports ``gemini on-request ... [`agy` is a harness Meridian never launches]`` and the agent runs on the rest of its list. The model is still in the list for you to pick when you start `agy` yourself with `meridian agy -m gemini`. (Mars's `.agy/agents/` copy of the agent does not carry a model: [agy takes it per session](agent-compilation.md#agy-model-and-effort).)
+Mars can select `agy` without a CLI pin, including for a Meridian launch. Enable the `.agy` target (`mars link agy`); without it, the route report says `disabled_target`. The default harness order is Claude, Codex, Pi, OpenCode, then agy: a shared model keeps preferring another harness, while a model only agy serves can fall back to it. Meridian 0.31 or later is needed to launch agy spawns; earlier Meridian versions still refuse them. Mars's `.agy/agents/` copy does not carry a model: [agy takes it per session](agent-compilation.md#agy-model-and-effort).
 
 ## Define an alias
 

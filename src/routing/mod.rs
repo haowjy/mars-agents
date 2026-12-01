@@ -185,7 +185,6 @@ pub fn reason_text(code: &str, harness: &str) -> String {
         }
         "disabled_target" => format!("`{harness}` is not a target of this project"),
         "excluded_by_caller" => format!("`{harness}` is excluded (--exclude-harness)"),
-        NOT_LAUNCHED => format!("`{harness}` is a harness Meridian never launches"),
         other => other.replace('_', " "),
     }
 }
@@ -203,9 +202,6 @@ pub struct RoutingTrace {
     pub assessments: Vec<CandidateAssessment>,
     /// Warnings a launch shows its user.
     pub diagnostics: Vec<String>,
-    /// Candidates left out because Meridian never launches them: expected when a config names
-    /// one on purpose, so only the route report shows them.
-    pub skipped: Vec<String>,
     pub exhaustion_reason: Option<ExhaustionReason>,
 }
 
@@ -270,25 +266,6 @@ pub fn permission_denial(
     }
 }
 
-/// Why a harness cannot be picked without being pinned: `permission_denial`, or a registry row
-/// that says Meridian does not launch it. A pin to such a harness routes (Meridian prints the
-/// command); a profile, overlay, alias, `harness_order`, `default_harness` or provider
-/// fallback never reaches it.
-pub fn unpinned_denial(
-    scope: &HarnessScope,
-    excluded: &[HarnessId],
-    harness: &str,
-) -> Option<&'static str> {
-    permission_denial(scope, excluded, harness).or_else(|| {
-        mars_schema::harness::parse(harness)
-            .is_some_and(|id| !registry::launched_by_meridian(id))
-            .then_some(NOT_LAUNCHED)
-    })
-}
-
-/// `unpinned_denial` reason for a harness whose registry row says Meridian does not launch it.
-pub const NOT_LAUNCHED: &str = "not_launched_by_meridian";
-
 /// The probe-backed harnesses' listings, read lazily.
 pub trait ProbeResolver {
     /// Re-reads those of `harnesses` whose listing was served past its freshness; whether any was.
@@ -349,7 +326,6 @@ pub fn trace_for_fixed_harness(
         candidates_tried: vec![harness.to_string()],
         assessments: vec![assessment],
         diagnostics,
-        skipped: Vec::new(),
         exhaustion_reason: None,
     }
 }
@@ -425,8 +401,7 @@ where
         diagnostics.push("settings.default_harness is excluded by known linked harness constraints; ignoring fallback".to_string());
     }
 
-    let mut skipped = Vec::new();
-    let candidates = candidate_order(input, default_harness, &mut diagnostics, &mut skipped);
+    let candidates = candidate_order(input, default_harness, &mut diagnostics);
 
     let mut trace = RoutingTrace {
         source: if input.settings_harness_order.is_some() {
@@ -442,7 +417,6 @@ where
         candidates_tried: Vec::new(),
         assessments: Vec::new(),
         diagnostics,
-        skipped,
         exhaustion_reason: None,
     };
     let mut unverified = None;
@@ -517,7 +491,6 @@ fn candidate_order(
     input: &RoutingInput<'_>,
     default_harness: Option<String>,
     diagnostics: &mut Vec<String>,
-    skipped: &mut Vec<String>,
 ) -> Vec<(String, Option<usize>, RouteSource)> {
     let mut candidates = Vec::new();
     if let Some((harness, source)) = input.preferred_harness {
@@ -549,15 +522,11 @@ fn candidate_order(
     candidates.extend(
         mars_schema::harness::ALL
             .iter()
-            .filter(|id| registry::launched_by_meridian(**id))
             .map(|id| (id.as_str().to_string(), None, RouteSource::Provider)),
     );
     let mut seen = HashSet::new();
     candidates.retain(|(harness, _, _)| {
-        let denial = unpinned_denial(&input.harness_scope, input.excluded_harnesses, harness);
-        if denial == Some(NOT_LAUNCHED) && seen.insert(format!("{harness}:{NOT_LAUNCHED}")) {
-            skipped.push(format!("Meridian does not launch {harness}; skipping it"));
-        }
+        let denial = permission_denial(&input.harness_scope, input.excluded_harnesses, harness);
         denial.is_none() && seen.insert(harness.clone())
     });
     candidates
@@ -1141,18 +1110,5 @@ mod tests {
                 .contains("PRIVATE_AUTH_DETAIL")
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod launch_filter_tests {
-    use super::*;
-
-    #[test]
-    fn only_a_pin_reaches_a_harness_meridian_does_not_launch() {
-        let scope = HarnessScope::Unrestricted;
-        assert_eq!(unpinned_denial(&scope, &[], "agy"), Some(NOT_LAUNCHED));
-        assert_eq!(unpinned_denial(&scope, &[], "claude"), None);
-        assert_eq!(permission_denial(&scope, &[], "agy"), None);
     }
 }

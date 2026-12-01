@@ -196,9 +196,9 @@ pub struct MarsContext {
 /// Mars runs under Meridian (`MERIDIAN_MANAGED=1`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MeridianManaged {
-    /// Harnesses whose agents Meridian delivers itself though it does not launch them
+    /// Plugin-hosted harnesses whose agents Meridian delivers itself
     /// (`MERIDIAN_DELIVERS_AGENTS`): Mars writes no native agents for them, as for a harness
-    /// Meridian launches.
+    /// without plugin-hosted sessions.
     pub delivers_agents: Vec<mars_schema::HarnessId>,
 }
 

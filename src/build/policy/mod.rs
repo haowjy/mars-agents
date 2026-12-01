@@ -452,10 +452,9 @@ impl<'a> Routes<'a> {
         })
     }
 
-    /// Why `harness` can't be chosen for this launch: the project's targets, the caller's
-    /// exclusions, or a harness Meridian never launches.
+    /// Why `harness` can't be chosen: the project's targets or the caller's exclusions.
     fn denial(&self, harness: &str) -> Option<walk::Reason> {
-        let code = routing::unpinned_denial(
+        let code = routing::permission_denial(
             &self.env.harness_scope,
             self.input.excluded_harnesses,
             harness,

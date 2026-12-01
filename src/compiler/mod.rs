@@ -296,21 +296,20 @@ pub struct AgentSurfacePolicy {
     /// agents Meridian delivers ([`Self::delivered_by_meridian`]).
     pub delivered: AgentSurfaceMode,
     /// `agent_emission = "never"` is set. It withholds the native agents of delivered harnesses
-    /// only: any other harness is run by hand and has no other source for its agents, so it
+    /// only: a plugin-hosted harness needs native agents unless Meridian delivers them, so it
     /// always gets them.
     pub emission_never: bool,
-    /// Harnesses Meridian does not launch but delivers agents for (`MERIDIAN_DELIVERS_AGENTS`).
-    delivers_unlaunched: Vec<mars_schema::HarnessId>,
+    /// Plugin-hosted harnesses Meridian delivers agents for (`MERIDIAN_DELIVERS_AGENTS`).
+    delivers_plugin_hosted: Vec<mars_schema::HarnessId>,
 }
 
 impl AgentSurfacePolicy {
     /// Whether Meridian gives `harness` its agents, so `delivered` decides its native agent
-    /// files: a harness Meridian launches, or one it named in `MERIDIAN_DELIVERS_AGENTS`.
-    /// Only agent emission asks this; what a target takes from a host and routing still go by
-    /// `launched_by_meridian`.
+    /// files: a harness without plugin-hosted sessions, or one explicitly named in
+    /// `MERIDIAN_DELIVERS_AGENTS`. Routing does not depend on agent delivery.
     pub fn delivered_by_meridian(&self, harness: mars_schema::HarnessId) -> bool {
-        crate::harness::registry::launched_by_meridian(harness)
-            || self.delivers_unlaunched.contains(&harness)
+        !crate::harness::registry::plugin_hosted(harness)
+            || self.delivers_plugin_hosted.contains(&harness)
     }
 }
 
@@ -342,7 +341,7 @@ pub fn agent_surface_policy(
     AgentSurfacePolicy {
         delivered,
         emission_never: *emission == AgentEmission::Never,
-        delivers_unlaunched: meridian
+        delivers_plugin_hosted: meridian
             .map(|meridian| meridian.delivers_agents.clone())
             .unwrap_or_default(),
     }

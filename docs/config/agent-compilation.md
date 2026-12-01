@@ -578,7 +578,7 @@ YAML frontmatter + markdown body.
 
 MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `deny` or `ask`). This
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
-[agent-profiles.md](agent-profiles.md#tools).
+[agent-profiles.md](../agent-settings.md#what-to-write).
 
 Server and tool segments are preserved **verbatim** — no case normalization during parse
 or projection. `*` is the only wildcard. Five canonical forms:
@@ -725,7 +725,7 @@ Compact per-field, per-target classification:
 | `network` | preserved | meridian-only | dropped | meridian-only | meridian-only | meridian-only |
 | `network-allow`, `network-deny` | preserved | meridian-only | dropped | meridian-only | meridian-only | meridian-only |
 | `model-invocable`, `user-invocable` | preserved | dropped when `false` | dropped when `false` | dropped when `false` | dropped when `false` | dropped when `false` |
-| `tools` allowlist and denials | preserved | exact (incl. projected MCP) | dropped | exact (`permission` map) | dropped | exact allowlist; denials dropped |
+| `tools` allowlist and denials | preserved | exact for an allowlist and whole-tool denies (incl. projected MCP); scoped denies dropped | dropped | exact (`permission` map) | dropped | exact allowlist; denials dropped |
 | `tools` `ask` rules | preserved | dropped | dropped | exact (`permission` map) | dropped | dropped |
 | `mcp(...)` in `tools` | preserved | exact (projected into tool lists) | approximate | approximate | approximate | allow exact (nothing to write); deny and `ask` dropped |
 | `effort` | preserved | exact (moved to a level the model takes, with a warning) | exact (same) | approximate | approximate | meridian-only (not written) |

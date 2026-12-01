@@ -479,7 +479,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   then `ask`, then `allow`. How narrow a pattern is never matters, so a profile's
   `bash(git status *): allow` does not beat a project-wide `"bash(git *)" = "deny"`, and
   `bash: deny` beside `bash(rg *): allow` turns Bash off
-  ([what to write for each case](agent-profiles.md#tools)). `*` is refused in `[settings.tools]`,
+  ([what to write for each case](../agent-settings.md#what-to-write)). `*` is refused in `[settings.tools]`,
   naming the file and key: `approval` is already the default for calls no rule matches.
   A package cannot ship `[settings]`; what it can ship is [`[package.tools]`](#package-tool-rules-packagetools),
   which is folded into its agents' own rules and so is a profile rule here, covered by a project-wide
@@ -525,9 +525,9 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
 - **What is reported.**
   - A project-wide deny that a target's native agent files cannot carry is one line for the
     project in `mars sync`: the rule is named once per target, not once per agent, and
-    `--verbose` lists it. Native `.claude` and `.opencode` files carry every deny
-    (scoped ones included), and `.codex` and `.pi` carry none, so the rule holds there only for
-    launches through Meridian.
+    `--verbose` lists it. Native `.opencode` files carry every deny, scoped ones included. `.claude` files carry whole-tool
+    denies (`edit`, `web`) and drop a scoped one such as `bash(git push *)`, and `.codex` and `.pi`
+    carry none, so those rules hold there only for launches through Meridian.
   - A restriction every agent must keep belongs here and not in `opencode.json`: an OpenCode
     agent file's rules come after `opencode.json` in OpenCode's order, so an agent that carries
     an allow or `ask` rule decides the tools it names itself (`*` rules, every tool). `mars sync`

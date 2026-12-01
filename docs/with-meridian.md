@@ -11,7 +11,7 @@ itself. A copy of the same agent in `.claude/agents/` would compete with that ro
 doesn't write one:
 
 ```text
-$ MERIDIAN_MANAGED=1 mars sync --force
+$ MERIDIAN_MANAGED=1 mars sync
   - .claude/agents/reviewer.md (native agent)
 
   removed     1 native agents
@@ -22,7 +22,9 @@ reviewer.md
 
 Skills, hooks and MCP servers are still written to every target. Only the agent files are held
 back, and only for the harnesses Meridian launches (Claude, Codex, OpenCode, Pi). Antigravity
-(`agy`) is not launched by Meridian, so its agents are still written to `.agy/agents/`.
+(`agy`) is not launched by Meridian, but Meridian injects the `agy` agent itself and sets
+`MERIDIAN_DELIVERS_AGENTS=agy` ([below](#what-meridian-passes-to-mars)), so under Meridian Mars
+writes no `.agy/agents/` either.
 
 The setting behind this is `agent_emission`:
 
@@ -55,8 +57,8 @@ $ MERIDIAN_MANAGED=1 mars sync
   emitted     1 native agents
 ```
 
-An agent gets a copy when it pins that harness or the first model in its list that routes runs
-there, and the copy names that model. A `mode: primary` agent never gets one, because a lead is
+An agent gets a copy when it pins that harness, when the first model in its list that routes runs
+there, or when it names neither a harness nor a model, and the copy names that model. A `mode: primary` agent never gets one, because a lead is
 its own session. The next sync removes copies that stop qualifying. `include_fanout` is
 deprecated and read as nothing; delete it.
 

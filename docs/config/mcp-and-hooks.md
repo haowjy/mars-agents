@@ -16,6 +16,7 @@ package they go under `hooks/` and `mcp/` at the package root):
 .mars-src/hooks/protect-tmux-server/run.sh
 .mars-src/hooks/protect-tmux-server/context.sh
 .mars-src/mcp/notes/mcp.toml
+.mars-src/mcp/notes/server.js
 ```
 
 ```toml
@@ -46,7 +47,7 @@ if grep -q kill-server <&0; then echo "no" >&2; exit 2; fi
 ```toml
 # mcp.toml: the secret is named, never stored; the harness reads it at runtime
 command = "node"
-args = ["server.js"]
+args = ["${MARS_MCP_DIR}/server.js"]   # Mars copies this folder into each target and fills in its path
 
 [env]
 NOTES_TOKEN = { from = "env", var = "MY_NOTES_TOKEN" }
@@ -392,10 +393,8 @@ target, a token-using server's name must be a single path component: a name
 like `github/copilot` is skipped with a warning. A token-free server may use
 any name.
 
-A token server's entry therefore holds a machine path. `.claude/`, `.codex/`,
-`.pi/` and `.opencode/` are usually gitignored, but `.mcp.json` at the project root
-is not: a team that commits it should expect per-machine diffs for such
-servers, or gitignore `.mcp.json`.
+A token server's entry therefore holds a machine path, and so does a hook's command. Don't commit
+the generated target folders or `.mcp.json`; see [what to commit](../README.md#what-each-file-is-and-what-to-commit).
 
 If something Mars does not own already occupies an installed path, sync warns,
 leaves that content untouched, and withholds the target's config entry so

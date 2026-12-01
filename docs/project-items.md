@@ -9,10 +9,12 @@ table or a published package.
   agents/reviewer.md
   skills/commit-style/SKILL.md
   mcp/echo/mcp.toml
+  mcp/echo/echo.js
   hooks/no-kill/hook.toml
+  hooks/no-kill/run.sh
 ```
 
-`.mars-src/` is yours and is committed. `.mars/` is Mars's store, rebuilt by sync; never edit it,
+`.mars-src/` is yours and is committed ([what else to commit](README.md#what-each-file-is-and-what-to-commit)). `.mars/` is Mars's store, rebuilt by sync; never edit it,
 and never edit the copies in `.claude/` either, because the next sync overwrites them.
 
 ## Write an agent and a skill
@@ -47,8 +49,9 @@ SKILLS
 - review-notes: How to write review notes
 ```
 
-Edit the file, run `mars sync`, and every target has the new text. The file name is the item's
-name, and `mars why reviewer` reports `provided by: _self`.
+Edit the file, run `mars sync`, and every target has the new text. Keep the file name and the
+`name:` line the same: the listing, `mars agents show` and the native file use `name:`, while
+`mars why` takes the file name. `mars why reviewer` reports `provided by: _self`.
 
 **An item of yours replaces a package item with the same name**, which is how you change a
 package's agent without forking it; the warning above is the only notice. If you want to change
@@ -81,7 +84,7 @@ the script it runs. Both go under `.mars-src/`:
 ```toml
 # .mars-src/mcp/echo/mcp.toml
 command = "node"
-args = ["echo.js"]
+args = ["${MARS_MCP_DIR}/echo.js"]   # Mars copies this folder into each target and fills in its path
 ```
 
 ```toml
@@ -111,16 +114,9 @@ choosing targets and what each harness supports are in
 
 ## Develop a package against a project
 
-To work on a package you published and see its effect in a project that consumes it, point the
-dependency at your checkout without editing the shared `mars.toml`:
-
-```bash
-mars override team-agents --path ../team-agents
-```
-
-It writes `[overrides.team-agents]` to `mars.local.toml` (keep that file out of git), and every
-sync reads your folder instead of the git source. To go back, delete the table and sync. Writing a
-package is in [Writing and publishing a package](publishing.md).
+To see a package you are writing take effect in a project that consumes it, point the dependency at
+your checkout with `mars override`. How is in
+[Try it in a project before you release](publishing.md#try-it-in-a-project-before-you-release).
 
 ## Reference
 

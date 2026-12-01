@@ -185,7 +185,7 @@ mars sync [--force] [--diff] [--frozen]
 | `--ignore-requires-mars` | Ignore packages' `requires-mars` version constraints |
 | `--ignore-requires-meridian` | Ignore packages' `requires-meridian` version constraints |
 | `--verbose` | Also print `info` notes, such as a key in a dependency that Mars does not read, and every lossy field per item and target |
-| `--provided-root HOST@VERSION=DIR` | A host's bundle, installed as the host layer into the targets no host launches (`.agy`); see below |
+| `--provided-root HOST@VERSION=DIR` | A host's bundle, installed as the host layer into plugin-hosted targets (`.agy`); see below |
 
 A project's sync also installs the [user level](user-level.md#in-a-project): its pinned dependencies as `_user-<name>`, its `.mars-src` as `_user-self`, recorded in `.mars/machine.lock` and kept out of commits. `mars --user sync` resolves the user level and says that projects install the change on their next sync.
 
@@ -809,7 +809,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--provided-root <dir>` | A host's bundle directory, the last layer for agents and skills; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
-| `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). Only a pin reaches `agy`, which Meridian builds a command for and does not run; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
+| `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). `agy` can also be selected without a pin. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
 | `--exclude-harness <name>` | Leave a harness out of this invocation. Repeatable; cannot widen the project's targets. |
 | `--refresh-models` / `--no-refresh-models` | Refresh the models catalog and harness probes now and wait, or read the disk caches only. |
 | `--effort <level>` | Override effort: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. `auto` sends no effort; `none` asks for reasoning off. The bundle carries the level the model and harness take, with a warning when it moved; see [Effort](../config/schema-v1.md#effort). |

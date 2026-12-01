@@ -391,7 +391,7 @@ harnesses = ["claude"]
 | `network-allow` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Allowed host permission set. Plain lists add across user/project/local/profile/overlay/CLI; `{ replace = [...] }` clears lower entries. |
 | `network-deny` | string[] or [replace table](#adding-to-or-replacing-a-permission-list) | `[]` | Denied host permission set, with the same merge rule. Denies win at enforcement. |
 | `tools` | table | `{}` | Project-wide tool denies, written `[settings.tools]`. See [Project-wide tool rules](#project-wide-tool-rules) |
-| `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection; the first installed candidate wins, and a harness it does not list is still tried after the listed ones. `agy` may be listed but is skipped: only `--harness agy` routes to it |
+| `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection, including `agy`; defaults to `claude, codex, pi, opencode, agy`. Verified candidates beat unverified ones, so agy can beat OpenCode for a model both list. A harness not listed is still tried after the listed ones; target scope and caller exclusions still apply |
 | `provider_order` | string[] | unset | Provider preference for model-first routing tie-breaks, used after model-name matching. Entries are kept as written. `mars models list` warns once for an entry Mars has not seen in its model catalog, a harness probe listing, or a harness's native provider; it only reads probes the listing already loaded. `models resolve`, sync and launch bundles do not check |
 | `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. See [Model policies](schema-v1.md#model-policies) |
 
@@ -567,7 +567,7 @@ model = "opus"
   project before reading any config; `mars build launch-bundle` is the one command that falls
   back to the user file alone when the project has no `mars.toml`.
 
-`[settings.meridian.agent_copy]` is the intentional exception to blanket native-agent suppression. It emits selected harness-native copies, for the harnesses Meridian launches, even when `MERIDIAN_MANAGED=1` or `agent_emission = "never"`; it selects by model routing, so it never covers Antigravity, whose agents carry no model (Mars writes those under `auto` with `MERIDIAN_MANAGED=1` and under `never`); `agent_emission = "always"` still emits all native agents instead.
+`[settings.meridian.agent_copy]` is the intentional exception to blanket native-agent suppression. It emits selected harness-native copies, for the harnesses Meridian launches, even when `MERIDIAN_MANAGED=1` or `agent_emission = "never"`; it selects by model routing. Antigravity qualifies when Meridian delivers its agents (`MERIDIAN_DELIVERS_AGENTS=agy`); otherwise Mars writes its native agents under `auto` with `MERIDIAN_MANAGED=1` and under `never`. Antigravity agent files carry no model; `agent_emission = "always"` still emits all native agents instead.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

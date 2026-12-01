@@ -57,8 +57,7 @@ pub struct HarnessDescriptor {
     pub plugin_hosted: bool,
 }
 
-/// Default harness try order. Keep plugin-hosted agy last so shared models prefer their
-/// existing harness, while models only agy serves can fall back to it.
+/// Default harness try order; routing still prefers verified over unverified candidates.
 pub const DEFAULT_HARNESS_ORDER: &[HarnessId] = &[
     HarnessId::Claude,
     HarnessId::Codex,

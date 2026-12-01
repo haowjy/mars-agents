@@ -27,10 +27,18 @@ Antigravity (`agy`) keeps its native agents unless Meridian sets
 its agy custom-agent setting is off. With custom agents on, Mars writes `.agy/agents/` for
 `agy --agent <profile>`. Routing to agy does not change this plugin layout.
 
-Mars can route a launch to agy without `--harness agy`. Link the target with `mars link agy`
-first; otherwise its route is `disabled_target`. The default order tries Claude, Codex, Pi
-and OpenCode before agy, so shared models keep their existing preference. Launching agy
-spawns requires Meridian 0.31 or later; older Meridian versions still refuse them.
+Mars can route a launch to agy without `--harness agy`. With no `targets` key, every
+harness is permitted, including agy; a project that sets `targets` without `.agy` gets
+`disabled_target`. Linking `.agy` installs the plugin files, not routing permission for a
+project with no target restriction.
+
+The shipped default order is Claude, Codex, Pi, OpenCode, then agy. Verified candidates
+beat unverified ones: when agy and OpenCode both list a model and agy's latest listing
+succeeded, agy wins because OpenCode's listing never confirms sign-in. For example, the
+same cached listings can route `neon` and `gemini-4-carbon` to agy rather than OpenCode.
+An explicit `harness_order` changes the preference order, not that verification rule.
+Meridian 0.31 or later runs agy headless for spawns and execs it for `meridian agy`; older
+Meridian versions still refuse agy launches.
 
 The setting behind this is `agent_emission`:
 

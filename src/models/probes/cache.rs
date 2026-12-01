@@ -45,6 +45,9 @@ struct CacheEntry<R> {
     fetched_at: u64,
     last_attempt_at: u64,
     last_error: Option<String>,
+    /// Which environment ran the latest attempt (see [`attempt_env`]); absent in older files.
+    #[serde(default)]
+    attempt_env: Option<String>,
     result: Option<R>,
 }
 
@@ -53,8 +56,14 @@ impl<R: CachedProbe> CacheEntry<R> {
         self.result.as_ref().filter(|result| result.is_usable())
     }
 
+    /// A failure another environment recorded (a shell without `node` cannot start pi) says
+    /// nothing about this one, so only a failure from this environment counts.
     fn latest_attempt_ok(&self) -> bool {
         self.last_attempt_at <= self.fetched_at
+            || self
+                .attempt_env
+                .as_deref()
+                .is_some_and(|env| env != attempt_env())
     }
 
     fn observation(&self) -> ProbeObservation {
@@ -127,6 +136,15 @@ pub fn ttl_secs() -> u64 {
         .unwrap_or(DEFAULT_TTL_SECS)
 }
 
+/// The part of the environment a probe's outcome depends on and a shell can change: what `PATH`
+/// finds, including `node` for pi. Compared only for equality.
+fn attempt_env() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::env::var_os("PATH").hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 fn now_unix_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -187,6 +205,7 @@ fn persist_probe_attempt<R: CachedProbe>(
                 fetched_at: last_good.fetched_at,
                 last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
                 last_error: Some(failure_message(result)),
+                attempt_env: Some(attempt_env()),
                 result: last_good.result.clone(),
             },
         );
@@ -201,6 +220,7 @@ fn persist_probe_attempt<R: CachedProbe>(
             fetched_at: if usable { now } else { 0 },
             last_attempt_at: now,
             last_error: (!usable).then(|| failure_message(result)),
+            attempt_env: Some(attempt_env()),
             result: Some(result.clone()),
         },
     );

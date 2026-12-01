@@ -25,8 +25,7 @@ When native emission selects an agent for a harness, a second artifact is emitte
 Harness-native artifacts are format-translated and field-stripped. They serve as agent discovery surfaces for harness-native invocation (e.g. `codex --agent coder`). Meridian always uses the `.mars/` artifact for its own spawn logic and applies all policy fields through its own projection layer.
 
 Universal agents (no `harness:`) are always installed to `.mars/agents/` and
-can be launched by Meridian against any harness. In standalone/default
-`EmitAll`, they are also lowered to every configured target harness. Under
+can be launched by Meridian against any harness. With `agent_emission = "auto"` outside Meridian (or `"always"`), they are also lowered to every configured target harness. Under
 Meridian-managed suppression they remain canonical-only unless
 `[settings.meridian.agent_copy]` creates a qualifying native copy through the
 agent's list of models: it qualifies when the first model of the list that routes, the one
@@ -191,7 +190,7 @@ bundle with no native name and a `note`, and is not written to the file.
 
 Mars owns both permission-rule names and unscoped harness tool names. A profile's capability
 (`edit`, `web`, `ask_user`, …) becomes both facts through one explicit table per harness
-(`crates/mars-schema/src/tool_natives.rs`, which is authoritative; the table below is a reading copy of the [vocabulary fixture](../../crates/mars-schema/fixtures/vocabulary/expected.json));
+(the table below is the vocabulary Mars reads);
 no name is derived by convention. The launch bundle puts permission spellings (including
 patterns) in `native` and unscoped availability names in `native_tools`. A capability can cover
 several native tools, and the launch bundle reports one of three outcomes per rule:
@@ -501,7 +500,7 @@ Under Meridian with `MERIDIAN_DELIVERS_AGENTS=agy`, none is written ([Emission C
 | `approval`, `sandbox`, `network`, `model-policies` | not written | meridian-only |
 
 `tools` is always written, because an `agy` agent with no `tools` key has no write and no shell.
-`agy` has no wildcard (`*` and `all` fail the agent at its first prompt), so with no rules, or rules that only allow, it is every tool name Mars knows for `agy` (`tool_natives::every_tool`). With an allowlist (`"*": deny` plus allows)
+`agy` has no wildcard (`*` and `all` fail the agent at its first prompt), so with no rules, or rules that only allow, it is every tool name Mars knows for `agy`. With an allowlist (`"*": deny` plus allows)
 it is the native names of the allowed tools. Mars never writes `call_mcp_tool`: an agent whose
 `tools` lists it fails at its first prompt, and `agy` gives every agent every MCP server whatever
 `tools` says. `tools` is an allowlist, so a deny of a whole tool (`edit: deny`) is carried by leaving
@@ -514,7 +513,7 @@ can spell writes no `tools` key and is reported.
 **Scoped denies and asks on `agy`.** `agy --settings` takes `permissions.deny` and `permissions.ask` for one
 launch, so the launch bundle (`mars build launch-bundle --harness agy`) carries a scoped rule there as
 `native_permission`, a list of permission strings, with a `note` saying what `agy` does not catch. `native`, `native_tools` and `native_status` keep their meaning (tool names and whether Mars knows them), so a scoped rule on `agy` still reads `native_status: unknown`. Every other entry omits `native_permission`. `agy`
-blocks only these forms (`agy_permission::translate`); every other rule stays `unknown` with its reason
+blocks only these forms; every other rule stays `unknown` with its reason
 appended to the `note`, and an allow is never carried, because `--settings` replaces the user's allow list.
 
 | Rule | `agy` permission |
@@ -579,7 +578,7 @@ YAML frontmatter + markdown body.
 
 MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `deny` or `ask`). This
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
-[agent-profiles.md](agent-profiles.md#tools).
+[Changing an agent for your project](../agent-settings.md#what-to-write).
 
 Server and tool segments are preserved **verbatim** — no case normalization during parse
 or projection. `*` is the only wildcard. Five canonical forms:
@@ -626,10 +625,6 @@ governed by the `mcp/<name>/mcp.toml` server lane (see
 | Antigravity agent native | Nothing is written for MCP; a deny or `ask` is reported as lost |
 | Codex / Pi agent native | Tool lists not emitted today → MCP lossiness |
 | Launch bundle | `tools.rules[].native` carries permission tokens; legacy `ToolsSpec.mcp` duplicates allowed names. Neither carries server definitions |
-
-Implementation: grammar in [`crates/mars-schema/src/mcp.rs`](../../crates/mars-schema/src/mcp.rs),
-projection in [`Host::mcp_token`](../../crates/mars-schema/src/tool_project.rs). Foreign
-spellings are lifted by [`crates/mars-schema/src/lift.rs`](../../crates/mars-schema/src/lift.rs).
 
 ## Lossiness Model
 
@@ -730,8 +725,8 @@ Compact per-field, per-target classification:
 | `network` | preserved | meridian-only | dropped | meridian-only | meridian-only | meridian-only |
 | `network-allow`, `network-deny` | preserved | meridian-only | dropped | meridian-only | meridian-only | meridian-only |
 | `model-invocable`, `user-invocable` | preserved | dropped when `false` | dropped when `false` | dropped when `false` | dropped when `false` | dropped when `false` |
-| `tools` allowlist and denials | preserved | exact (incl. projected MCP) | dropped | dropped | dropped | exact allowlist; denials dropped |
-| `tools` `ask` rules | preserved | dropped | dropped | dropped | dropped | dropped |
+| `tools` allowlist and denials | preserved | exact for an allowlist and whole-tool denies (incl. projected MCP); scoped denies dropped | dropped | exact (`permission` map) | dropped | exact allowlist; denials dropped |
+| `tools` `ask` rules | preserved | dropped | dropped | exact (`permission` map) | dropped | dropped |
 | `mcp(...)` in `tools` | preserved | exact (projected into tool lists) | approximate | approximate | approximate | allow exact (nothing to write); deny and `ask` dropped |
 | `effort` | preserved | exact (moved to a level the model takes, with a warning) | exact (same) | approximate | approximate | meridian-only (not written) |
 | `skills.load` | preserved | exact for subagents; approximate for `--agent` | approximate | approximate | approximate | approximate (body line) |

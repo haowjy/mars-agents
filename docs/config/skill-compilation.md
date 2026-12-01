@@ -158,7 +158,7 @@ Mars compiles universal frontmatter fields to each target's native field names d
 |---|---|---|---|---|---|---|
 | `name` | preserved | `name` | `name` | `name` | `name` | `name` |
 | `description` | preserved | `description` | `description` | `description` | `description` | `description` |
-| `model-invocable: false` | preserved | `disable-model-invocation: true` | sibling `openai.yaml`: `policy.allow_implicit_invocation: false`¹ | dropped, and reported³ | `disable-model-invocation: true` | dropped, and reported³ |
+| `model-invocable: false` | preserved | `disable-model-invocation: true` | sibling `openai.yaml`: `policy.allow_implicit_invocation: false`¹ | dropped, and reported² | `disable-model-invocation: true` | dropped, and reported² |
 | `model-invocable: true` | preserved | (omit) | (omit) | (omit) | (omit) | (omit) |
 | `user-invocable: false` | preserved | `user-invocable: false` | dropped | dropped | dropped | `disable-slash-command: true` |
 | `user-invocable: true` | preserved | (omit) | (omit) | (omit) | (omit) | (omit) |
@@ -249,7 +249,7 @@ The launch bundle reads skills from `.mars/skills/`; Meridian gets skill content
 
 Mars reads every skill with the schema reader and emits diagnostics during `mars sync`, `mars check` and `mars validate`.
 Field-loss diagnostics also surface via `mars check` and `mars init`, which run a
-lossiness preview (`lossiness_preview::collect_prepared_source_lossiness_diagnostics`)
+lossiness preview
 against the project's configured managed targets.
 
 | Code | Severity | Cause |

@@ -1,24 +1,141 @@
-# MCP Servers and Hooks
+# Hooks and MCP servers
 
-Packages can ship MCP server registrations and lifecycle hooks alongside their
-agents and skills. Mars compiles these into target-specific config files during
-`mars sync`.
+Packages and projects ship MCP servers and lifecycle hooks beside their agents and skills, and Mars
+writes each one into the file every linked harness reads. This page starts with one hook and one
+server synced into four harnesses, then covers each in turn. Everything after the walkthrough is
+reference.
 
-- **MCP servers** are registered per harness target, in the file that harness
-  reads (see [Where servers are written](#where-servers-are-written)), from
-  `mcp/<name>/mcp.toml` package definitions.
-- **MCP tool-policy refs** (`mcp(...)` entries in an Agent's `tools` map)
-  gate which MCP tools an agent may use — separate from server registration.
-  Per-harness projection: [agent-compilation.md](agent-compilation.md#mcp-tool-policy-references).
-- **Hooks** are written once in Claude's hook format (`[hooks]` in `hook.toml`)
-  and installed natively in Claude, Codex, OpenCode and Pi (translated for Antigravity), or contributed as
-  target-native hooks (JSON for Claude, Codex and Antigravity; TypeScript for
-  OpenCode and Pi). Their complete hook directories install beside the target.
-- **Server files** shipped beside `mcp.toml` are installed with their server
-  directory when `command` or `args` names it with `${MARS_MCP_DIR}`.
+## Walkthrough: one hook and one server, four harnesses
 
-Config entries are tracked in `mars.lock` so Mars can clean them up
-automatically when a package is removed or updated.
+Say you want a guard that blocks a dangerous tmux command, and a notes server that needs a secret.
+In a project with `.claude`, `.codex`, `.opencode` and `.pi` linked, put them in `.mars-src/` (in a
+package they go under `hooks/` and `mcp/` at the package root):
+
+```text
+.mars-src/hooks/protect-tmux-server/hook.toml
+.mars-src/hooks/protect-tmux-server/run.sh
+.mars-src/hooks/protect-tmux-server/context.sh
+.mars-src/mcp/notes/mcp.toml
+```
+
+```toml
+# hook.toml: Claude's "hooks" object, written as TOML
+[[hooks.PreToolUse]]
+matcher = "Bash"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'bash "${MARS_HOOK_DIR}/run.sh"'
+if = "Bash(*tmux*)"           # Claude-only filter
+onFailure = "block"           # fail closed on Claude
+timeout = 10
+
+[[hooks.SessionStart]]
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = 'bash "${MARS_HOOK_DIR}/context.sh"'
+timeout = 10
+```
+
+```bash
+# run.sh: reads Claude's JSON on stdin; exit 2 blocks, with the reason on stderr
+if grep -q kill-server <&0; then echo "no" >&2; exit 2; fi
+```
+
+```toml
+# mcp.toml: the secret is named, never stored; the harness reads it at runtime
+command = "node"
+args = ["server.js"]
+
+[env]
+NOTES_TOKEN = { from = "env", var = "MY_NOTES_TOKEN" }
+```
+
+```console
+$ mars sync
+  warning: `.codex/hooks.json` has 2 new or moved hook handler(s) (PreToolUse[0][0], SessionStart[0][0]); open Codex and run `/hooks` to review and trust them. Codex skips them until then
+  warning: hook `protect-tmux-server`: `.opencode` does not run `SessionStart`: OpenCode has no per-session start hook (a plugin's setup runs once per project)
+  warning: MCP server `notes`: Codex forwards `MY_NOTES_TOKEN` by name and cannot set it as `NOTES_TOKEN`; `NOTES_TOKEN` is not set for the server.
+  + hooks/claude/protect-tmux-server (hook)
+  + hooks/codex/protect-tmux-server (hook)
+  + hooks/opencode/protect-tmux-server (hook)
+  + hooks/pi/protect-tmux-server (hook)
+  ~ .claude/settings.local.json (generated hook file)
+  ~ .codex/hooks.json (generated hook file)
+  ~ .opencode/plugins/mars-protect-tmux-server.hooks.ts (generated hook file)
+  ~ .pi/extensions/mars-protect-tmux-server.hooks.ts (generated hook file)
+  ~ .mcp.json (MCP servers, .claude)
+  ~ .codex/config.toml (MCP servers, .codex)
+  ~ .opencode/opencode.json (MCP servers, .opencode)
+  ~ .pi/mcp.json (MCP servers, .pi)
+```
+
+Write it once because each harness has its own hook format and MCP file, and Mars renders the one
+definition for all of them. The server landed as `env.NOTES_TOKEN = "${MY_NOTES_TOKEN}"` in
+`.mcp.json` (Claude and Pi), `environment.NOTES_TOKEN = "{env:MY_NOTES_TOKEN}"` in
+`.opencode/opencode.json`, and an entry in `.codex/config.toml`. The three warnings are the lesson
+of the run:
+
+- Codex runs a project's `hooks.json` only after you trust it once with `/hooks`.
+- OpenCode has no session-start event, so that part of the hook is skipped there; the rest installs.
+- Codex forwards an environment variable by name, so it can't map `MY_NOTES_TOKEN` to
+  `NOTES_TOKEN`. Name the variable the same as the key (`NOTES_TOKEN = { from = "env", var =
+  "NOTES_TOKEN" }`) and Codex gets it.
+
+Claude's `.claude/settings.local.json` holds the hook as written, with `${MARS_HOOK_DIR}`
+replaced by the installed copy:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"/work/project/.claude/hooks/protect-tmux-server/run.sh\"",
+            "if": "Bash(*tmux*)",
+            "onFailure": "block",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"/work/project/.claude/hooks/protect-tmux-server/context.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Codex's `.codex/hooks.json` gets the same two events with `.codex` paths. Codex
+ignores `if` and `onFailure`, so the script must do that filtering itself, and
+the trust warning above stays until you open `/hooks` in Codex once.
+
+OpenCode and Pi get generated TypeScript instead of entries:
+`.opencode/plugins/mars-protect-tmux-server.hooks.ts` and
+`.pi/extensions/mars-protect-tmux-server.hooks.ts`. OpenCode has no
+per-session-start event, so its file carries `PreToolUse` only; the warning
+says so.
+
+Each target also gets its own copy of the hook directory, which is why the
+commands point at `.claude/hooks/protect-tmux-server/run.sh`,
+`.codex/hooks/protect-tmux-server/run.sh` and so on. Edit the package and sync
+again to update all of them.
+
+---
+
+*Everything below is reference: where each harness reads servers, every `mcp.toml` and `hook.toml` key, and the warnings sync prints.*
 
 ## Where servers are written
 
@@ -72,47 +189,12 @@ An entry is Mars's only while its content still equals what Mars last wrote
 
 ### Upgrading
 
-**Using `[hooks]` in a package.**
-
-- Set `requires-mars = ">=0.25.0"` in the package's [`mars.toml`](mars-toml.md). A Mars older
-  than 0.25 rejects `[hooks]` and fails the whole sync, not just your hook, and
-  `mars check` fails when the requirement is missing or lower, and `mars version` writes it. A path or branch
-  dependency has no version to fall back on, so a too-old Mars hard-errors on it.
-- A plugin package that moves an `opencode.ts` native hook into `[hooks]` loses its
-  hook in the OpenCode plugin tree built by `mars build plugin`; the tree
-  reports `plugin-native-hook-dropped`. Keep the `opencode.ts` native hook for
-  the plugin tree until the tree can load generated hooks.
-- Mars now reads a dependency's `hook.toml` leniently (see
-  [Validation by origin](#validation-by-origin)): an unknown key or event in a
-  dependency warns instead of failing the sync. Your own project's hooks stay
-  strict.
-- Claude Code before 2.1.295 ignores `onFailure`, and a guard written with
-  `onFailure = "block"` then fails open there.
-- An OpenCode or Pi target table must name its native hook, as in
-  `[targets.".opencode"]` followed by `native-hook = "opencode.ts"`. An empty table
-  is now an error in your project's hooks (`hook.native-hook-required`); a
-  dependency's hook with one keeps its last good install. Earlier releases read
-  an empty table as `opencode.json` and installed that file as a plugin.
-
-**From Mars 0.23 or earlier.** Those releases wrote Claude servers to
-`.claude/.mcp.json` and Codex servers to `.codex/codex_mcp.json`, which neither harness
-read, and recorded MCP servers and old hooks in `mars.lock` by name, without
-`emitted_json`. Mars 0.25 no longer reads them or those files. It never fails the
-sync over them: it forgets the records, removes nothing, and warns
-(`lock-config-entries-dropped`) once, naming each entry. Delete leftovers by hand:
-the entries in those two files, `.codex/codex_hooks.json`, and the `hooks` object in
-`.opencode/opencode.json`.
-
-**From Mars 0.11 or earlier.** Those releases wrote a version 2 `mars.lock`, which Mars
-0.25 reads for its dependencies only (`lock-v2-dropped`): installed files count as local
-content, so the first sync warns about each and `mars sync --force` adopts them,
-overwriting any local edits at those paths. Syncing once with any Mars from 0.12 to 0.24
-first migrates the lock cleanly.
-
-- `.mcp.json` at the project root is new: a project that does not ignore it sees a
-  new untracked file.
-- When Mars removes its last entry and the MCP file holds nothing else, Mars deletes
-  the file. A file with other content, including only comments, stays.
+Set `requires-mars = ">=0.25.0"` in a package that uses `[hooks]`: a Mars older than 0.25 rejects
+`[hooks]` and fails the whole sync, and `mars check` fails when the requirement is missing or lower
+(`mars version` writes it). An OpenCode or Pi target table must name its native hook
+(`[targets.".opencode"]` with `native-hook = "opencode.ts"`); an empty one is an error in your
+project's hooks (`hook.native-hook-required`). Older installs and what to delete are in
+[Retired and deprecated](retired-keys.md#older-hook-and-mcp-installs).
 
 ## Tool-policy MCP references vs server definitions
 
@@ -737,78 +819,6 @@ content or event validation; only file existence and substitution are checked
 in preflight. `unchecked` is therefore meaningless and rejected for file-mode
 targets, even when set to `false`.
 
-### Walkthrough: sync one hook into four harnesses
-
-The `protect-tmux-server` hook from the top of this section, in a project whose
-four targets are linked (`mars link .claude`, then the same for `.codex`,
-`.opencode` and `.pi`):
-
-```console
-$ mars sync
-  + hooks/claude/protect-tmux-server (hook)
-  + hooks/codex/protect-tmux-server (hook)
-  + hooks/opencode/protect-tmux-server (hook)
-  + hooks/pi/protect-tmux-server (hook)
-  ~ .opencode/plugins/mars-protect-tmux-server.hooks.ts (generated hook file)
-  ~ .pi/extensions/mars-protect-tmux-server.hooks.ts (generated hook file)
-
-  installed   4 new items
-  wrote       2 generated hook files
-  warning: hook `protect-tmux-server`: `.opencode` does not run `SessionStart`: OpenCode has no per-session start hook (a plugin's setup runs once per project)
-  warning: `.codex/hooks.json` has 2 new or moved hook handler(s) (PreToolUse[0][0], SessionStart[0][0]); open Codex and run `/hooks` to review and trust them. Codex skips them until then
-```
-
-One item per target, plus the two generated files. Claude's
-`.claude/settings.local.json` holds the hook as written, with `${MARS_HOOK_DIR}`
-replaced by the installed copy:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"/work/project/.claude/hooks/protect-tmux-server/run.sh\"",
-            "if": "Bash(*tmux*)",
-            "onFailure": "block",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"/work/project/.claude/hooks/protect-tmux-server/context.sh\"",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-Codex's `.codex/hooks.json` gets the same two events with `.codex` paths. Codex
-ignores `if` and `onFailure`, so the script must do that filtering itself, and
-the trust warning above stays until you open `/hooks` in Codex once.
-
-OpenCode and Pi get generated TypeScript instead of entries:
-`.opencode/plugins/mars-protect-tmux-server.hooks.ts` and
-`.pi/extensions/mars-protect-tmux-server.hooks.ts`. OpenCode has no
-per-session-start event, so its file carries `PreToolUse` only; the warning
-says so.
-
-Each target also gets its own copy of the hook directory, which is why the
-commands point at `.claude/hooks/protect-tmux-server/run.sh`,
-`.codex/hooks/protect-tmux-server/run.sh` and so on. Edit the package and sync
-again to update all of them.
-
 ### Worked examples
 
 **One hook in four harnesses, with a Codex-only event.** Here `[hooks]`
@@ -1089,9 +1099,8 @@ root, placed `mars-<name>.ts` path, and installed checksum. Removal deletes
 only that exact lock-owned output and leaves every other plugin or extension
 untouched.
 
-Removal matches recorded entries only. Command-path sweeps for hook records that
-carry no emitted entry (before v0.12.0) are gone; see
-[Upgrading](#upgrading) for what Mars does with such records.
+Removal matches recorded entries only. What Mars does with records from before 0.12 is in
+[Retired and deprecated](retired-keys.md#older-hook-and-mcp-installs).
 
 ## Collision Resolution
 
@@ -1159,26 +1168,3 @@ On a normal `mars sync`, successful removal emits an info diagnostic:
 info[stale-config-entry]: removed stale config entries from `.claude`:
   mcp:context7, hook:tool.pre:audit
 ```
-
-## Windows Compatibility
-
-**Hook script invocation** — native hook files own the entire command
-string, including the shell and quoting. Mars substitutes the absolute
-`${MARS_HOOK_DIR}` value and normalizes that substituted directory's separators
-to `/`, keeping JSON and TypeScript string literals escape-safe. Author commands
-for every platform the package claims to support; Mars does not synthesize a
-Windows command branch.
-
-**Agent filename validation** — Mars validates agent names against Windows
-filename constraints at compile time, on all platforms. An agent named with
-characters invalid on Windows (`: * ? < > | " / \`) or matching a reserved
-device name (`CON`, `PRN`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) is skipped
-with a diagnostic error. This ensures agent packages stay portable regardless
-of the authoring platform.
-
-**Path separator matching** — when Mars matches config entries and lock file
-provenance records against paths, it treats `/` and `\` as equivalent. Filters
-and stale-cleanup logic authored on one platform work correctly on another.
-
-**`mars cache info --json`** — on Windows, backslashes in path values are
-properly escaped in JSON output so the JSON is always valid.

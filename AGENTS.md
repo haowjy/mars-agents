@@ -124,6 +124,13 @@ branches only in a worktree (`../mars-agents.worktrees/<slug>`, passed to spawns
 `--task-dir`). Each area's `AGENTS.md` holds the rules that guard it; read it before
 changing that area.
 
+## Docs
+
+**User docs teach the task.** Each page under `docs/` (outside `docs/dev/` and
+`docs/internals/`) shows how to do what a reader came to do, with a working example, and says
+why they would do it that way. A reference row listing a key is not enough on its own. A change
+in behavior updates the doc that teaches it, in the same change.
+
 ## Merging and Releasing
 
 A fix restores intended behavior; changing what users are meant to see is a feature.

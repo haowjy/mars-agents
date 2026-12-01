@@ -1,5 +1,7 @@
 # CLI Reference
 
+One section per command, in the order of `mars -h`. To learn a task rather than look up a flag, start with [Getting started](../README.md); each task page links back here for its flags.
+
 All commands support three global flags:
 
 | Flag | Description |
@@ -112,6 +114,40 @@ mars add source1 source2          # Multi-source (no filters)
 
 ---
 
+## `mars adopt`
+
+Move an unmanaged item from a target directory into `.mars-src/`, then sync.
+
+```bash
+mars adopt <path> [--dry-run]
+```
+
+| Argument/Flag | Description |
+|---|---|
+| `path` | Path to an unmanaged agent file or skill directory inside a managed target |
+| `--dry-run` | Show what would happen without moving anything or syncing |
+
+**Behavior:**
+- Validates that `path` is inside a managed target directory and is not already tracked by Mars
+- Agent files (`.md` inside `agents/`) are moved to `.mars-src/agents/<name>.md`
+- Skill directories (containing `SKILL.md`) are moved to `.mars-src/skills/<name>/`
+- Runs `mars sync` so the item is immediately installed back through the normal pipeline
+- Same-filesystem only in MVP; the target directory must be on the same filesystem as the project root
+
+A relative `path` resolves against the working directory when it exists there; otherwise, with an explicit `--root`, against the project root it selects.
+
+`mars adopt` works in any project — `[package]` in `mars.toml` is not required.
+
+```bash
+mars adopt .claude/agents/my-agent.md        # adopt an agent
+mars adopt .claude/skills/my-skill           # adopt a skill
+mars adopt .claude/agents/my-agent.md --dry-run  # preview only
+```
+
+After adoption, the item lives in `.mars-src/` (your editable source) and is tracked in `mars.lock`. Edit it there and run `mars sync` to propagate changes.
+
+---
+
 ## `mars remove`
 
 Remove a dependency and prune its installed items.
@@ -201,6 +237,37 @@ Displays a table with columns: SOURCE, LOCKED, CONSTRAINT, UPDATEABLE, LATEST. I
 
 ---
 
+## `mars version`
+
+Version and release a package repository.
+
+```bash
+mars version <patch|minor|major|X.Y.Z> [--push] [--no-tag] [--force] [--no-plugins]
+```
+
+The command requires a clean Git worktree, runs the package publish checks, updates
+`[package].version` and `CHANGELOG.md`, commits the release, and creates the annotated version
+tag. `--push` pushes the current branch and tag after the local release succeeds.
+
+`--no-tag` leaves tagging to CI: the command does everything else (checks, plugin rebuild,
+commit, the refusal when the tag already exists) but creates no tag, and `--push` pushes only
+the branch. `--json` then reports `"tag": null`; the text output prints `vX.Y.Z (not tagged)`.
+
+When `[package].requires-mars` is missing or lower than the package's floor (what
+[`mars check`](#mars-check) derives from the keys the package uses), `mars version` writes
+`requires-mars = ">=<floor>"` in the same commit and says so; `--json` adds `requires_mars`. It
+changes that value, or adds the line after `version`, and keeps every other byte of `mars.toml`.
+It stops with the line to write when `[package]` is written as dotted keys. A `requires-mars` it
+cannot parse is left for `mars check` to report.
+
+When `[plugin]` is configured, `mars version` first stages all selected plugin trees at the new
+version. It then publishes the plugin directory and generated root catalogs/`package.json` in the
+same release commit. Build or commit failure restores every release-touched path and the starting
+commit. `--no-plugins` skips this configured plugin build; use it only when intentionally
+releasing with unchanged plugin output. Plugin configuration is still validated.
+
+---
+
 ## `mars list`
 
 List installed agents and skills.
@@ -218,48 +285,6 @@ mars list [--source NAME] [--kind KIND] [--status]
 Default view shows name + description from frontmatter (the YAML metadata block at the top of each Markdown profile). With `--status`, output includes the dependency source name, version, and integrity status (`ok`, `modified`, `missing`, `conflicted`). Items from the [user level](user-level.md#in-a-project) or a host that the project's own copy or path kept out are listed under NOT INSTALLED HERE, with the reason.
 
 `--json` prints an object: `root`, `agents`, `skills`, `bootstrap` and `yielded` (each with `name`, `kind`, `target`, `source` and `why`). `--status --json` prints a top-level array of the status rows.
-
----
-
-## `mars agents` and `mars skills`
-
-Inspect the installed agents or skills, after variants and overrides are applied.
-
-```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
-mars agents show NAME [--exclude-harness HARNESS]...
-mars agents set NAME --models A,B,C [--user-config]
-mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
-mars skills show NAME
-```
-
-| Flag | Description |
-|---|---|
-| `--mode MODE` | Agents only: `primary` or `subagent` |
-| `--type TYPE` | Skills only: match `metadata.type` exactly |
-| `--model-invocable` | Only items a model may pick for itself |
-| `--source NAME` | Filter by dependency name |
-| `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
-| `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
-| `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](json-output.md#provided-content) |
-
-The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
-
-- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
-- `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
-- `subagents`: the profile's list of agents it may spawn.
-
-`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
-
-The JSON of `list` and `show` (the `default` and `selected` routes, each model entry's `role` and `reason` codes) is in [JSON output](json-output.md#what-an-agent-runs-on).
-
-The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
-
-`list --json` and `show --json` carry the command's warnings (an agent file skipped as unreadable) in `warnings`, an array of the lines the text form prints on stderr; under `--json` they are not printed.
-
-A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. A failing `show` still carries what `list` would have warned about (an agent file skipped for bad frontmatter, say): `--json` adds a top-level `warnings` array of strings beside `error`, and text prints them before the error. Meridian's `meridian spawn subagents` reads `mars agents --json`.
-
-`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it. A name no installed agent has fails with exit 3. The file's comments and formatting are kept.
 
 ---
 
@@ -301,40 +326,6 @@ Adds a `rename` entry to the dependency's config in `mars.toml` and re-syncs.
 Cross-source agent/skill collisions auto-rename both colliders with
 `__{source_name}`; use `rename` when you want a custom installed name or want to
 avoid the automatic suffix.
-
----
-
-## `mars adopt`
-
-Move an unmanaged item from a target directory into `.mars-src/`, then sync.
-
-```bash
-mars adopt <path> [--dry-run]
-```
-
-| Argument/Flag | Description |
-|---|---|
-| `path` | Path to an unmanaged agent file or skill directory inside a managed target |
-| `--dry-run` | Show what would happen without moving anything or syncing |
-
-**Behavior:**
-- Validates that `path` is inside a managed target directory and is not already tracked by Mars
-- Agent files (`.md` inside `agents/`) are moved to `.mars-src/agents/<name>.md`
-- Skill directories (containing `SKILL.md`) are moved to `.mars-src/skills/<name>/`
-- Runs `mars sync` so the item is immediately installed back through the normal pipeline
-- Same-filesystem only in MVP; the target directory must be on the same filesystem as the project root
-
-A relative `path` resolves against the working directory when it exists there; otherwise, with an explicit `--root`, against the project root it selects.
-
-`mars adopt` works in any project — `[package]` in `mars.toml` is not required.
-
-```bash
-mars adopt .claude/agents/my-agent.md        # adopt an agent
-mars adopt .claude/skills/my-skill           # adopt a skill
-mars adopt .claude/agents/my-agent.md --dry-run  # preview only
-```
-
-After adoption, the item lives in `.mars-src/` (your editable source) and is tracked in `mars.lock`. Edit it there and run `mars sync` to propagate changes.
 
 ---
 
@@ -388,6 +379,12 @@ mars link .agy --local       # Sync .agy on this machine only
 
 ---
 
+## `mars provide`
+
+Deprecated; use `--provided-root` on `sync` and lookups. See [what changed](../config/retired-keys.md#mars-provide).
+
+---
+
 ## `mars unlink`
 
 Stop managing a target and remove Mars-owned content from it.
@@ -416,6 +413,165 @@ mars unlink .agents          # Remove deprecated .agents target
 mars unlink .claude          # Stop managing .claude
 mars unlink .agy --local     # Stop syncing .agy on this machine; the project's own link stays
 ```
+
+---
+
+## `mars validate`
+
+Run the sync without writing anything and report what it found.
+
+```bash
+mars validate [--strict] [--provided-root HOST@VERSION=DIR]
+```
+
+| Flag | Description |
+|---|---|
+| `--strict` | Treat warnings as errors |
+| `--provided-root HOST@VERSION=DIR` | The host bundle `mars sync` would get (see [`mars sync`](#mars-sync)), so a ref to one of its skills is judged as the sync judges it |
+
+It reports what `mars sync` would, from the same inputs: an Agent's skill references among them (`missing-skill`, `provided-skill-unavailable`, `provided-skill-undeclared`), plus the tool-rule notes only validate prints. Exit code 0 = no errors, 1 = an error, or with `--strict` a warning; 2 = it could not run (a config error, such as a `--provided-root` that is not a directory). `--json` prints `clean`, `diagnostics`, `error_count` and `warning_count`. `--user` validates the user level.
+
+---
+
+## `mars export`
+
+Print what a sync would install, as JSON, and write nothing.
+
+```bash
+mars export [--user] [--root PATH]
+```
+
+The output is always JSON (`--json` changes nothing). It holds `schema_version` (1), `status` (`complete`), `root` (`kind` and `path`), `dependencies`, `items`, `outputs` and `diagnostics`. Each item names its `kind`, `name`, `source` and the `action` a sync would take; each output names the `dest_path` under `.mars/` it would hold. Agent and skill bodies are not in it.
+
+```text
+$ mars export
+{"dependencies":[],"diagnostics":[],"items":[{"action":"skip","kind":"agent","name":"hi","source":"_self"}],"outputs":[{"dest_path":"agents/hi.md","item_name":"hi","kind":"agent","source":"_self"}],"root":{"kind":"project","path":"/work/proj"},"schema_version":1,"status":"complete"}
+```
+
+---
+
+## `mars check`
+
+Validate a source package before publishing.
+
+```bash
+mars check [path] [--verbose]
+mars check --root PATH
+```
+
+| Argument | Description |
+|---|---|
+| `path` | Directory to validate (default: current directory) |
+| `--verbose` | Also list each dropped field per item and target, and `Approximate` mappings |
+| `--root PATH` | The same directory, named as every other command names its root; `path` wins when both are given, so `meridian mars check <path>` (which appends `--root`) checks `<path>` |
+
+Does not require a mars project (no `mars.toml` needed). It prints the findings in the package's files, one group per file in the order `mars.toml` first and then by path, each with its code and file and each group sorted errors first. What only the binary checks (the `requires-mars` floor, hooks, plugin output, model aliases, dependency resolution) prints after the groups, without a file. Errors exit 1; warnings and info do not. Info prints here and not in a default `mars sync`.
+
+What its files say is the same function `@meridian-flow/mars-schema` exports as `check` (`mars_schema::check`). A level says what the author loses: an error, the file or package won't load or install; a warning, something written won't take effect; info, nothing written is lost.
+
+| Code | Level | When |
+|---|---|---|
+| `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
+| `definition.duplicate-name` | error | two Agents, or two skills, with one `name`; reported on each file |
+| `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
+| `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
+| `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
+| `selection.duplicate-slug` | warning, info | two dependencies install one slug (warning); a root item and a dependency's (info: the root's is installed) |
+| `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
+| `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a `name` that differs from the file or folder, a value quoted so YAML could read it |
+
+Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores `.mars/provided.lock`, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
+
+`mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
+- Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
+- Configured plugin output: missing/skipped builds, stale inputs, a different package or Mars
+  version, hand-edited or missing generated files, root files left holding an earlier build's
+  output, and conflicts at generated package-root paths
+- `[package].requires-mars` against the package's floor, which is the highest first-Mars among
+  the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
+  `hook.toml` (0.25.0), and a `deny` or `ask` in `[package.tools]` (0.30.0). A missing or lower
+  requirement is an error that names the key and the line to write. See
+  [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
+- Plugin compatibility: unknown `[plugin].harnesses` values
+- Hooks (`hooks/<name>/hook.toml`) that use `[hooks]`: warns when an `if` sits on an event that is not a tool event (it never matches), and for each event, handler type or matcher a managed target cannot render. See [Declaring Hooks in a Package](../config/mcp-and-hooks.md#declaring-hooks-in-a-package)
+- A model policy whose `alias` is not in the catalog, read from `mars.lock`
+- The `source package validates` line, printed only when there are no errors
+
+If a `mars.toml` is present in the target directory, also runs a **field-loss
+preview** against the configured managed
+targets — reports what each native target cannot express from the source tree's
+agents and skills.
+
+`--json` prints `agents`, `skills`, `errors` and `warnings` (strings, with each warning-level finding of a file among them), and `diagnostics`: one `{ source_path, code, severity, path, message }` per finding in a file, info included, in the order above. A `skill-ref.dependency` entry also has `dependency`, with the Agent's output path as `source_path`. A finding of level info is in `diagnostics` only, except a `field.unknown` note, which is also in `warnings` as it was before `diagnostics` existed.
+
+```bash
+mars check                   # Check current directory
+mars check ../my-agents      # Check another directory
+```
+
+---
+
+## `mars doctor`
+
+Diagnose problems in an installed mars project.
+
+```bash
+mars doctor
+```
+
+Checks:
+- Config validity (parses `mars.toml`)
+- Lock file integrity
+- Each locked item of a managed target and of `.mars`: file exists on disk, no conflict markers, checksum computability
+- Config-lock consistency: dependencies in config match lock entries
+- Targets the sync does not manage (a retired one the config still names): their records and `.mars/<surface>/<target>/` copies are not checked
+- Target health: each managed target has the expected files with correct content
+- Curation files: `mars.curated.toml`, `mars.curated.local.toml` and the user `curated.toml` parse
+- What the run read outside the root: a user `config.toml` or `curated.toml` still at the Mars 0.40 location, a set `MARS_CONFIG_DIR`, a home project (with the steps left to move it)
+- At the user level (`--user`): files in `~/.mars` that the user `mars.lock` does not record (an old home project's store), named so you can delete them
+- Target divergence: reports locally modified files (plain `mars sync` overwrites edited native agents and skills; edited hooks are kept until `mars sync --force`, which resets every diverged item in the project), missing files (`mars sync` restores them), items of the wrong kind (a file where a directory belongs, or the reverse) and items Mars could not read (fix the cause it names); see [troubleshooting.md](../troubleshooting.md#target-divergence)
+
+Exit code 0 = healthy, 2 = an error was found. Doctor checks what is on disk against the lock; it does not judge an Agent's skill references. [`mars validate`](#mars-validate) does. With `--json`, `diagnostics` lists every finding with its `level`, `code` and `message`; `errors` and `warnings` keep listing the messages as before and are deprecated and stay for one minor release. See [Fixing problems](../troubleshooting.md).
+
+---
+
+## `mars repair`
+
+Rebuild managed state from config + dependencies.
+
+```bash
+mars repair
+```
+
+Runs one forced sync. If the lock file is corrupt, repair treats it as empty in
+memory and rebuilds from config plus dependencies. The corrupt on-disk bytes
+are replaced only when the full pipeline finalizes successfully. If recovery
+encounters unreadable removed-schema hooks, it halts before materialization
+and leaves the corrupt lock untouched.
+
+---
+
+## `mars cache`
+
+Manage the global source cache.
+
+```bash
+mars cache <info|clean>
+```
+
+### `mars cache info`
+
+Show cache location and disk usage (total, archives, git clone cache; `archives` holds one directory per fetched commit).
+
+- Prints cache path plus total size breakdown.
+- Supports `--json` with `path`, `total_bytes`, `archives_bytes`, and `git_bytes`.
+
+### `mars cache clean`
+
+Remove cached source trees (archives + git clones).
+
+- Removes cache contents while preserving the cache directory structure.
+- Prints reclaimed bytes (total, archives, git) and supports `--json`.
 
 ---
 
@@ -567,202 +723,6 @@ mars --user models alias qwen opencode-go/qwen3.8-flash --note "bulk reads only"
 
 ---
 
-## `mars check`
-
-Validate a source package before publishing.
-
-```bash
-mars check [path] [--verbose]
-mars check --root PATH
-```
-
-| Argument | Description |
-|---|---|
-| `path` | Directory to validate (default: current directory) |
-| `--verbose` | Also list each dropped field per item and target, and `Approximate` mappings |
-| `--root PATH` | The same directory, named as every other command names its root; `path` wins when both are given, so `meridian mars check <path>` (which appends `--root`) checks `<path>` |
-
-Does not require a mars project (no `mars.toml` needed). It prints the findings in the package's files, one group per file in the order `mars.toml` first and then by path, each with its code and file and each group sorted errors first. What only the binary checks (the `requires-mars` floor, hooks, plugin output, model aliases, dependency resolution) prints after the groups, without a file. Errors exit 1; warnings and info do not. Info prints here and not in a default `mars sync`.
-
-What its files say is the same function `@meridian-flow/mars-schema` exports as `check` (`mars_schema::check`). A level says what the author loses: an error, the file or package won't load or install; a warning, something written won't take effect; info, nothing written is lost.
-
-| Code | Level | When |
-|---|---|---|
-| `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
-| `definition.duplicate-name` | error | two Agents, or two skills, with one `name`; reported on each file |
-| `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
-| `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
-| `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
-| `selection.duplicate-slug` | warning, info | two dependencies install one slug (warning); a root item and a dependency's (info: the root's is installed) |
-| `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
-| `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a `name` that differs from the file or folder, a value quoted so YAML could read it |
-
-Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores `.mars/provided.lock`, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
-
-`mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
-- Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
-- Configured plugin output: missing/skipped builds, stale inputs, a different package or Mars
-  version, hand-edited or missing generated files, root files left holding an earlier build's
-  output, and conflicts at generated package-root paths
-- `[package].requires-mars` against the package's floor, which is the highest first-Mars among
-  the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), and a `deny` or `ask` in `[package.tools]` (0.30.0). A missing or lower
-  requirement is an error that names the key and the line to write. See
-  [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
-- Plugin compatibility: unknown `[plugin].harnesses` values
-- Hooks (`hooks/<name>/hook.toml`) that use `[hooks]`: warns when an `if` sits on an event that is not a tool event (it never matches), and for each event, handler type or matcher a managed target cannot render. See [Declaring Hooks in a Package](../config/mcp-and-hooks.md#declaring-hooks-in-a-package)
-- A model policy whose `alias` is not in the catalog, read from `mars.lock`
-- The `source package validates` line, printed only when there are no errors
-
-If a `mars.toml` is present in the target directory, also runs a **field-loss
-preview** against the configured managed
-targets — reports what each native target cannot express from the source tree's
-agents and skills.
-
-`--json` prints `agents`, `skills`, `errors` and `warnings` (strings, with each warning-level finding of a file among them), and `diagnostics`: one `{ source_path, code, severity, path, message }` per finding in a file, info included, in the order above. A `skill-ref.dependency` entry also has `dependency`, with the Agent's output path as `source_path`. A finding of level info is in `diagnostics` only, except a `field.unknown` note, which is also in `warnings` as it was before `diagnostics` existed.
-
-```bash
-mars check                   # Check current directory
-mars check ../my-agents      # Check another directory
-```
-
----
-
-## `mars version`
-
-Version and release a package repository.
-
-```bash
-mars version <patch|minor|major|X.Y.Z> [--push] [--no-tag] [--force] [--no-plugins]
-```
-
-The command requires a clean Git worktree, runs the package publish checks, updates
-`[package].version` and `CHANGELOG.md`, commits the release, and creates the annotated version
-tag. `--push` pushes the current branch and tag after the local release succeeds.
-
-`--no-tag` leaves tagging to CI: the command does everything else (checks, plugin rebuild,
-commit, the refusal when the tag already exists) but creates no tag, and `--push` pushes only
-the branch. `--json` then reports `"tag": null`; the text output prints `vX.Y.Z (not tagged)`.
-
-When `[package].requires-mars` is missing or lower than the package's floor (what
-[`mars check`](#mars-check) derives from the keys the package uses), `mars version` writes
-`requires-mars = ">=<floor>"` in the same commit and says so; `--json` adds `requires_mars`. It
-changes that value, or adds the line after `version`, and keeps every other byte of `mars.toml`.
-It stops with the line to write when `[package]` is written as dotted keys. A `requires-mars` it
-cannot parse is left for `mars check` to report.
-
-When `[plugin]` is configured, `mars version` first stages all selected plugin trees at the new
-version. It then publishes the plugin directory and generated root catalogs/`package.json` in the
-same release commit. Build or commit failure restores every release-touched path and the starting
-commit. `--no-plugins` skips this configured plugin build; use it only when intentionally
-releasing with unchanged plugin output. Plugin configuration is still validated.
-
----
-
-## `mars export`
-
-Print what a sync would install, as JSON, and write nothing.
-
-```bash
-mars export [--user] [--root PATH]
-```
-
-The output is always JSON (`--json` changes nothing). It holds `schema_version` (1), `status` (`complete`), `root` (`kind` and `path`), `dependencies`, `items`, `outputs` and `diagnostics`. Each item names its `kind`, `name`, `source` and the `action` a sync would take; each output names the `dest_path` under `.mars/` it would hold. Agent and skill bodies are not in it.
-
-```text
-$ mars export
-{"dependencies":[],"diagnostics":[],"items":[{"action":"skip","kind":"agent","name":"hi","source":"_self"}],"outputs":[{"dest_path":"agents/hi.md","item_name":"hi","kind":"agent","source":"_self"}],"root":{"kind":"project","path":"/work/proj"},"schema_version":1,"status":"complete"}
-```
-
----
-
-## `mars doctor`
-
-Diagnose problems in an installed mars project.
-
-```bash
-mars doctor
-```
-
-Checks:
-- Config validity (parses `mars.toml`)
-- Lock file integrity
-- Each locked item of a managed target and of `.mars`: file exists on disk, no conflict markers, checksum computability
-- Config-lock consistency: dependencies in config match lock entries
-- Targets the sync does not manage (a retired one the config still names): their records and `.mars/<surface>/<target>/` copies are not checked
-- Target health: each managed target has the expected files with correct content
-- Curation files: `mars.curated.toml`, `mars.curated.local.toml` and the user `curated.toml` parse
-- What the run read outside the root: a user `config.toml` or `curated.toml` still at the Mars 0.40 location, a set `MARS_CONFIG_DIR`, a home project (with the steps left to move it)
-- At the user level (`--user`): files in `~/.mars` that the user `mars.lock` does not record (an old home project's store), named so you can delete them
-- Target divergence: reports locally modified files (plain `mars sync` overwrites edited native agents and skills; edited hooks are kept until `mars sync --force`, which resets every diverged item in the project), missing files (`mars sync` restores them), items of the wrong kind (a file where a directory belongs, or the reverse) and items Mars could not read (fix the cause it names); see [troubleshooting.md](../troubleshooting.md#target-divergence)
-
-Exit code 0 = healthy, 2 = an error was found. Doctor checks what is on disk against the lock; it does not judge an Agent's skill references. [`mars validate`](#mars-validate) does. With `--json`, `diagnostics` lists every finding with its `level`, `code` and `message`; `errors` and `warnings` keep listing the messages as before and are deprecated and stay for one minor release. See [Fixing problems](../troubleshooting.md).
-
----
-
-## `mars validate`
-
-Run the sync without writing anything and report what it found.
-
-```bash
-mars validate [--strict] [--provided-root HOST@VERSION=DIR]
-```
-
-| Flag | Description |
-|---|---|
-| `--strict` | Treat warnings as errors |
-| `--provided-root HOST@VERSION=DIR` | The host bundle `mars sync` would get (see [`mars sync`](#mars-sync)), so a ref to one of its skills is judged as the sync judges it |
-
-It reports what `mars sync` would, from the same inputs: an Agent's skill references among them (`missing-skill`, `provided-skill-unavailable`, `provided-skill-undeclared`), plus the tool-rule notes only validate prints. Exit code 0 = no errors, 1 = an error, or with `--strict` a warning; 2 = it could not run (a config error, such as a `--provided-root` that is not a directory). `--json` prints `clean`, `diagnostics`, `error_count` and `warning_count`. `--user` validates the user level.
-
----
-
-## `mars repair`
-
-Rebuild managed state from config + dependencies.
-
-```bash
-mars repair
-```
-
-Runs one forced sync. If the lock file is corrupt, repair treats it as empty in
-memory and rebuilds from config plus dependencies. The corrupt on-disk bytes
-are replaced only when the full pipeline finalizes successfully. If recovery
-encounters unreadable removed-schema hooks, it halts before materialization
-and leaves the corrupt lock untouched.
-
----
-
-## `mars provide`
-
-Deprecated; use `--provided-root` on `sync` and lookups. See [what changed](../config/retired-keys.md#mars-provide).
-
----
-
-## `mars cache`
-
-Manage the global source cache.
-
-```bash
-mars cache <info|clean>
-```
-
-### `mars cache info`
-
-Show cache location and disk usage (total, archives, git clone cache; `archives` holds one directory per fetched commit).
-
-- Prints cache path plus total size breakdown.
-- Supports `--json` with `path`, `total_bytes`, `archives_bytes`, and `git_bytes`.
-
-### `mars cache clean`
-
-Remove cached source trees (archives + git clones).
-
-- Removes cache contents while preserving the cache directory structure.
-- Prints reclaimed bytes (total, archives, git) and supports `--json`.
-
----
-
 ## `mars build`
 
 Build artifacts from static project state.
@@ -859,3 +819,45 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--agent-tool-rules <path>` | JSON file (`-` reads stdin) of tool rules that replace the agent's own profile and overlay rules; see below. |
 
 The bundle is JSON, described field by field in [JSON output](json-output.md#the-launch-bundle).
+
+---
+
+## `mars agents` and `mars skills`
+
+Inspect the installed agents or skills, after variants and overrides are applied.
+
+```bash
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
+mars agents show NAME [--exclude-harness HARNESS]...
+mars agents set NAME --models A,B,C [--user-config]
+mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
+mars skills show NAME
+```
+
+| Flag | Description |
+|---|---|
+| `--mode MODE` | Agents only: `primary` or `subagent` |
+| `--type TYPE` | Skills only: match `metadata.type` exactly |
+| `--model-invocable` | Only items a model may pick for itself |
+| `--source NAME` | Filter by dependency name |
+| `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
+| `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
+| `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](json-output.md#provided-content) |
+
+The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
+
+- `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
+- `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
+- `subagents`: the profile's list of agents it may spawn.
+
+`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
+
+The JSON of `list` and `show` (the `default` and `selected` routes, each model entry's `role` and `reason` codes) is in [JSON output](json-output.md#what-an-agent-runs-on).
+
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
+
+`list --json` and `show --json` carry the command's warnings (an agent file skipped as unreadable) in `warnings`, an array of the lines the text form prints on stderr; under `--json` they are not printed.
+
+A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. A failing `show` still carries what `list` would have warned about (an agent file skipped for bad frontmatter, say): `--json` adds a top-level `warnings` array of strings beside `error`, and text prints them before the error. Meridian's `meridian spawn subagents` reads `mars agents --json`.
+
+`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it. A name no installed agent has fails with exit 3. The file's comments and formatting are kept.

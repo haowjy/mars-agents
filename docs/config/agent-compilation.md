@@ -60,9 +60,9 @@ Native artifact emission is controlled by `settings.agent_emission` in `mars.tom
 agent_emission = "always"
 ```
 
-**`MERIDIAN_MANAGED=1`** — when Meridian invokes mars, it sets this env var. Under `auto`, native artifacts are suppressed for each harness whose agents Meridian delivers: the harnesses it launches, where Meridian manages delegation through `.mars/agents/` and `meridian spawn` and does not want harness-native artifacts competing with that routing, and any harness named in `MERIDIAN_DELIVERS_AGENTS` (below). Meridian does not launch Antigravity (`agy`), which a person runs from the command `meridian agy` prints; unless `MERIDIAN_DELIVERS_AGENTS` names it, Mars still writes its agents to `.agy/agents/` for `agy --agent <profile>`. Set `agent_emission = "always"` to emit all native artifacts under Meridian, or `"never"` to emit none for the delivered harnesses (`agent_copy` below still applies to them). `never` does not reach a harness whose agents Meridian does not deliver: Antigravity can then only run an agent from `.agy/agents/`, so Mars writes them there and warns `agent_emission = "never" does not apply to .agy` on the sync that writes or changes one (`--verbose` lists it every time).
+**`MERIDIAN_MANAGED=1`** — when Meridian invokes Mars, it sets this env var. Under `auto`, native artifacts are suppressed for each harness whose agents Meridian delivers: Claude, Codex, OpenCode, Pi, and any harness named in `MERIDIAN_DELIVERS_AGENTS` (below). Antigravity (`agy`) has plugin-hosted interactive sessions and still needs `.agy/agents/` for `agy --agent <profile>` unless Meridian delivers its agents itself. Set `agent_emission = "always"` to emit all native artifacts under Meridian, or `"never"` to emit none for the delivered harnesses (`agent_copy` below still applies to them). `never` does not reach a harness whose agents Meridian does not deliver: Mars still writes its native agents and warns `agent_emission = "never" does not apply to .agy` on the sync that writes or changes one (`--verbose` lists it every time).
 
-**`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of harness IDs (`agy`) whose agents Meridian delivers itself though it does not launch the harness. Meridian sets `agy` when its agy custom-agent setting is off: `meridian agy` then prints no `--agent`, and Meridian's `agy` plugin hook injects the profile from `.mars/agents/`. Google bills an `agy` custom agent, and any subagent it starts, at several times the default agent's rate, so a profile left in `.agy/agents/` would be a plugin agent the default agent could start as a native subagent. For each named harness, agent emission works as for a launched harness: `auto` and `never` withhold its native agents and the next sync removes the ones Mars wrote (files the lock records; a file you wrote yourself stays). `always` still writes them. `agent_copy` applies as for a launched harness, but it writes an agent only where the agent's model routes to the harness, and routing never picks Antigravity without a pin, so `agent_copy` writes no `.agy` agents. Nothing else changes for it: Antigravity keeps its skills, hooks and MCP server in `.agy/`, and routing still picks it only for a CLI pin. Unknown IDs and empty entries are ignored, so a Meridian naming a harness this Mars lacks changes nothing. The variable is read only under `MERIDIAN_MANAGED=1`: run without Meridian, nothing else delivers a harness's agents, so a stray value must not withhold them.
+**`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of plugin-hosted harness IDs (`agy`) whose agents Meridian delivers itself. Meridian sets `agy` when its agy custom-agent setting is off: it omits `--agent` and delivers the profile itself. For each named harness, `auto` and `never` withhold its native agents and the next sync removes the ones Mars wrote (files the lock records; a file you wrote yourself stays). `always` still writes them. `agent_copy` can write a selective `.agy` agent when the agent's model routes there. Nothing else changes for it: Antigravity keeps its skills, hooks and MCP server in `.agy/`, and routing is independent of agent delivery. Unknown IDs and empty entries are ignored, so a Meridian naming a harness this Mars lacks changes nothing. The variable is read only under `MERIDIAN_MANAGED=1`: run without Meridian, nothing else delivers a harness's agents, so a stray value must not withhold them.
 
 Use `[settings.meridian.agent_copy]` for a selective override under managed mode or `agent_emission = "never"`:
 
@@ -507,7 +507,7 @@ it is the native names of the allowed tools. Mars never writes `call_mcp_tool`: 
 that tool's names out of the list. Two capabilities that share a native name (`write` and `edit` both name `write_to_file`) resolve as everywhere else, the deny wins: `write: allow` beside `edit: deny` leaves `write_to_file` out, and sync reports the allow as lost. `agy` has no deny list and its shell takes no pattern, so a scoped
 deny (`bash(rm *)`), an `ask` and an MCP deny stay out of the file and sync reports each as a lost restriction, and so
 is an allow the file cannot name or scope (`bash(npx test *)`, which would otherwise need the whole shell): the agent
-has less than the profile grants. Nothing enforces what is lost in `agy` (Meridian prints the `agy` command for the user to run interactively, and never starts it as a spawn). An allowlist that names no tool Mars
+has less than the profile grants. The native agent file does not enforce those lost restrictions. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; launch-time scoped permissions are described below. An allowlist that names no tool Mars
 can spell writes no `tools` key and is reported.
 
 **Scoped denies and asks on `agy`.** `agy --settings` takes `permissions.deny` and `permissions.ask` for one
@@ -530,17 +530,18 @@ An MCP rule carries both spellings because `agy` names a server from the `.agy/`
 A file path is relative, with no `..`, `~` or glob, and a trailing `/` is dropped; `dir/*` and `dir/**` mean the directory and
 everything under it. A permission string never reaches the agent file's `tools:` or the bundle's
 `allowed` and `disallowed` lists: one unknown name in `tools:` fails the agent at its first prompt.
-The agent file still lacks these rules, so sync reports each one as lost, marked "enforced only when
-launched by `meridian agy`": `agy --agent <name>` run by hand reads only the file.
+The agent file still lacks these rules, so sync reports each one as lost. Meridian passes
+the launch-time permissions for both headless spawns and `meridian agy`;
+`agy --agent <name>` run by hand reads only the file.
 
 #### `agy` model and effort
 
 `agy --model <slug>` takes the model and its effort as one value, and `agy --model <tiered slug>
 --effort <other>` fails. `mars build launch-bundle --harness agy` therefore resolves both to one
 slug from `agy models`, and `routing.harness_model` is the value to pass as `--model`; the
-`execution_policy.effort` is the tier that slug carries. Only a `--harness agy` pin routes to
-`agy`: a profile, overlay or alias harness, `harness_order`, `default_harness` and the provider
-fallback skip it.
+`execution_policy.effort` is the tier that slug carries. Routing can select `agy` automatically or through a profile, overlay or alias harness,
+`harness_order`, `default_harness`, or a `--harness agy` pin. Target scope and caller
+exclusions apply in every case.
 
 | Model asked for | `harness_model` |
 |---|---|

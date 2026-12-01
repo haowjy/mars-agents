@@ -462,7 +462,7 @@ default_harness = "claude""#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("pi,opencode,codex,claude")
+        Some("pi,opencode,codex,claude,agy")
     );
     assert!(bundle["routing"]["route_trace"].is_object());
     assert_eq!(
@@ -1129,7 +1129,7 @@ harness_order = ["pi", "opencode"]"#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("claude,pi,opencode,codex")
+        Some("claude,pi,opencode,codex,agy")
     );
 }
 
@@ -1522,7 +1522,7 @@ Review code changes."#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("claude,codex,pi,opencode")
+        Some("claude,codex,pi,opencode,agy")
     );
 }
 
@@ -2783,12 +2783,11 @@ fn agy_bundle(agent_content: &str, args: &[&str]) -> (std::process::Output, Valu
 }
 
 #[test]
-fn build_launch_bundle_never_routes_to_agy_without_a_pin() {
+fn build_launch_bundle_routes_to_agy_without_a_pin() {
     let agent = "---\nname: reviewer\nmodel: gemini-3.8-flash\nharness: agy\n---\nReview.";
-    let (output, _) = agy_bundle(agent, &[]);
-    assert!(!output.status.success(), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Meridian does not launch agy"), "{stderr}");
+    let (output, bundle) = agy_bundle(agent, &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(bundle["routing"]["harness"], "agy");
 }
 
 #[test]

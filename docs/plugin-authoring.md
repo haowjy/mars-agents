@@ -188,7 +188,7 @@ there), the build warns `plugin-native-hook-dropped` and names the harnesses tha
 adapters alike. A hook file may not be named like the generated adapter (`mars-<name>.hooks.ts`);
 the build fails. Events the adapter cannot carry are reported as `hook-event-skipped`.
 
-NativeHooks, tokens, and the drop codes are in
+Native hooks, tokens, and the drop codes are in
 [Plugin builds](config/mcp-and-hooks.md#plugin-builds) and
 [Declaring Hooks in a Package](config/mcp-and-hooks.md#declaring-hooks-in-a-package).
 
@@ -198,8 +198,8 @@ Run `mars check` before building or releasing. In addition to source validation,
 reports configured plugin output that is missing, stale, hand-edited, skipped, or in
 conflict with a package-root generated file. It also warns when:
 
-- `[package].requires-mars` allows a Mars older than the package's floor (0.20.0 for
-  `schema = 1`, 0.19.0 for a plugin package with no `schema`, the first that keeps `[plugin]`);
+- `[package].requires-mars` allows a Mars older than the package's floor (0.20.0, the first that
+  keeps `[plugin]` in a `schema = 1` package);
   this is an error, and `mars version` raises it;
 - plugin-only package or `[plugin]` metadata is invalid, including an unknown harness;
 - generated output records a different package version;

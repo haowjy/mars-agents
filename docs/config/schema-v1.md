@@ -1,6 +1,6 @@
 # Schema v1
 
-Schema v1 is the format of a Mars package's definition files: Agents (`agents/<name>.md`), skills (`skills/<name>/SKILL.md`) and the `[package]` table of `mars.toml`. One reader in the [`mars-schema`](../../crates/mars-schema/AGENTS.md) crate parses them for the Mars binary, for the [`@meridian-flow/mars-schema`](../../npm/@meridian-flow/mars-schema/README.md) npm package that editors use, and for Meridian Flow. A file the reader accepts means the same thing to every consumer.
+Schema v1 is the format of a Mars package's definition files: Agents (`agents/<name>.md`), skills (`skills/<name>/SKILL.md`) and the `[package]` table of `mars.toml`. One reader, the `mars-schema` crate, parses them for the Mars binary, for the `@meridian-flow/mars-schema` npm package that editors use, and for Meridian Flow. A file the reader accepts means the same thing to every consumer.
 
 A package declares the format it uses. Mars 0.34.0 dropped the format before it; see [Retired keys](retired-keys.md).
 
@@ -69,9 +69,9 @@ Field-by-field behaviour is in [Agent profiles](agent-profiles.md).
 
 ### Retired Agent keys
 
-A key Mars no longer reads is a `field.retired` warning with a link to [Retired keys](retired-keys.md), which says what each became. The list is one table, `retired::RETIRED` in the `mars-schema` crate; delete a row and its key is an ordinary `field.unknown`. `tools` as a list is an error (`tools.list-form`): write the action map. A model policy's `override` refuses what it does not define, so `autocompact`, `autocompact_pct` and `harness` there are errors that list the keys it takes.
+A key Mars no longer reads is a `field.retired` warning with a link to [Retired keys](retired-keys.md), which says what each became. `tools` as a list is an error (`tools.list-form`): write the action map. A model policy's `override` refuses what it does not define, so `autocompact`, `autocompact_pct` and `harness` there are errors that list the keys it takes.
 
-The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml` are not part of the schema: a key they do not read is an `Info`. See [Keys Mars does not read](mars-toml.md#keys-mars-does-not-read).
+The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml` are not part of the schema: a key they do not read is a warning in your own project files and an `Info` in a dependency or the user config. See [Keys Mars does not read](mars-toml.md#keys-mars-does-not-read).
 
 ## Skill keys
 
@@ -266,11 +266,11 @@ The vocabulary also records, per host, which native tools a capability becomes. 
 - *absent*: the host has no such tool, so a deny is already met (`ls` on Claude and Codex; `work` everywhere but Meridian Flow);
 - *no switch*: the host can do it but has no tool to turn off (Codex reads files through its shell).
 
-The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) ([`project`](../../npm/@meridian-flow/mars-schema/README.md#project)).
+The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) (the npm package's `project`).
 
 ## The contract as data
 
-The reader is exercised by fixtures in [`crates/mars-schema/fixtures/`](../../crates/mars-schema/fixtures/), a directory of cases per suite. Mars's tests (`cargo test -p mars-schema`) and the npm package (`node crates/mars-schema-wasm/run-fixtures.mjs`) both run them, and Meridian Flow runs the same corpus against the version of `@meridian-flow/mars-schema` it pins. A change to a pinned reader that changes a fixture's reading is a change to the contract.
+The reader is exercised by a fixture corpus that Mars's tests, the npm package and Meridian Flow all run. A change to a pinned reader that changes a fixture's reading is a change to the contract.
 
 | Suite | Pins |
 |---|---|
@@ -280,4 +280,4 @@ The reader is exercised by fixtures in [`crates/mars-schema/fixtures/`](../../cr
 | `normalize` | reading a foreign repository as schema v1 packages |
 | `vocabulary` | the capabilities, aliases and per-host native tools |
 
-The API that reads them is described in the [crate](../../crates/mars-schema/README.md) and [npm](../../npm/@meridian-flow/mars-schema/README.md) READMEs.
+The API that reads them is in the `mars-schema` crate and `@meridian-flow/mars-schema` package READMEs.

@@ -13,7 +13,7 @@ Mars uses three project files plus an optional user file:
 |---|---|---|
 | `mars.toml` | Dependencies, filters, settings | Yes |
 | `mars.lock` | Resolved versions, checksums, ownership | Yes |
-| `mars.local.toml` | Developer-local overrides | No (gitignored) |
+| `mars.local.toml` | Developer-local overrides | No (add it to `.gitignore` yourself; `mars init` doesn't) |
 | `~/.mars/config.toml` | Your own `[settings]`, `[models]`, `[agents]` and `[skills]` for every root, in the `mars.local.toml` schema | User-owned |
 
 `~/.mars` is the [user level](../cli/user-level.md)'s folder (`MARS_HOME` moves it), which also
@@ -168,7 +168,7 @@ back to. `mars check` validates both fields before publishing.
 corresponding check for `sync`, `upgrade`, `add`, and `repair`, and always emit
 a warning.
 
-Project-local items are read from `.mars-src/` during sync. With `[package]`, the current package also supplies its own agents and skills as Mars-native `_self` items. `.mars-src` overrides a matching package item before staging; self items then overlay matching dependency destinations after dependency renames. Source-package discovery walks the rooted package tree and includes convention folders named `agents/`, `skills/`, and `bootstrap/` at non-hidden depth up to `MAX_DISCOVERY_WALK_DEPTH = 5`, grounded to the shallowest discovered package layer. Duplicate `(kind, name)` items in one source fail with `DiscoveryCollision`.
+Project-local items are read from `.mars-src/` during sync. With `[package]`, the current package also supplies its own agents and skills as Mars-native `_self` items. `.mars-src` overrides a matching package item before staging; self items then overlay matching dependency destinations after dependency renames. Source-package discovery walks the rooted package tree and includes convention folders named `agents/`, `skills/`, and `bootstrap/` at non-hidden depth up to five levels down, grounded to the shallowest discovered package layer. Two items of one kind and name in one source fail the sync.
 
 ### `[plugin]` (optional)
 
@@ -364,7 +364,7 @@ Rules:
 [settings]
 targets = [".claude", ".opencode"]
 agent_emission = "auto"
-min_mars_version = "0.12.0"
+min_mars_version = "0.42.0"
 models_cache_ttl_hours = 24
 default-network = "allowlist"
 network-allow = ["github.com", "*.github.com", "**.pypi.org"]
@@ -601,7 +601,7 @@ The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list
 
 ### `[agents.<name>]` (overlay)
 
-Overlays are **your project's** policy for an installed agent or skill, layered over the package's text without forking it. They are consumer configuration: they are not part of [schema v1](schema-v1.md), the package files never see them, and a dependency's own `[agents.*]` and `[skills.*]` tables are inert in your project. Available in both `mars.toml` and `mars.local.toml`; a matching local block replaces the project block except for the composing network and `tools` permission sets.
+Overlays are **your project's** policy for an installed agent or skill, layered over the package's text without forking it. They are consumer configuration: they are not part of [schema v1](schema-v1.md), the package files never see them, and a dependency's own `[agents.*]` and `[skills.*]` tables are inert in your project. Available in both `mars.toml` and `mars.local.toml`; a matching local block merges with the project block field by field (the network and `tools` permission sets compose; see [`mars.local.toml`](#marslocaltoml)).
 
 An agent overlay is read when Mars builds a launch bundle and when it writes native agent files. `.mars/agents/<name>.md` keeps the package's text. A launch bundle applies the overlay to an agent from `--provided-root` too, by its name.
 
@@ -829,7 +829,7 @@ exclude = ["thinking"]
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `harness` | string | yes | Which harness runs this model (`claude`, `codex`, `opencode`, `agy`, etc.) |
+| `harness` | string | no | Which harness runs this model (`claude`, `codex`, `opencode`, `agy`, etc.). Without it the alias routes by what the harnesses list |
 | `model` | string | no | Explicit model ID. If set, skips auto-resolution. |
 | `provider` | string | no | API provider name for auto-resolution filtering |
 | `description` | string | no | Human-readable alias description shown in `mars models aliases`. an empty value clears the description a lower layer set |
@@ -851,7 +851,7 @@ During sync, model aliases from the full dependency tree are merged into a singl
 
 1. **Consumer `[models]`** — wins field by field. If you define `[models.opus]` in your `mars.toml`, no dependency can override a field you set.
 2. **Dependencies** — declaration order in `mars.toml` breaks ties. The dep listed first wins when two siblings define the same alias.
-3. **Builtins** — lowest priority (mars ships zero builtins today, but the layer exists).
+3. **Built-ins** — lowest priority: `opus`, `sonnet`, `haiku`, `codex`, `gpt` and `gemini`, as auto-resolve patterns. They apply only while no layer (no package, no config file) sets routing for any alias. Once one does, **all six disappear** and only the aliases the layers define remain: defining `[models.fast]` makes `haiku` stop resolving.
 
 Within the dependency tree, the ordering follows these rules:
 
@@ -863,9 +863,9 @@ Within the dependency tree, the ordering follows these rules:
 ```mermaid
 flowchart TD
     subgraph "Merge Layers (highest → lowest)"
-        C["Layer 2: Consumer [models]<br/>Always wins"]
-        D["Layer 1: Dependencies<br/>Declaration-order first-wins among siblings"]
-        B["Layer 0: Builtins<br/>Lowest priority"]
+        C["Consumer [models]<br/>Always wins"]
+        D["Dependencies<br/>Declaration-order first-wins among siblings"]
+        B["Built-ins<br/>Only while no layer sets routing"]
     end
 
     C --> D --> B
@@ -905,7 +905,7 @@ Dependency-sourced alias winners are persisted in committed `mars.lock` under `d
 
 ## `mars.local.toml`
 
-Developer-local overlays. Gitignored by `mars init`.
+Developer-local overlays. `mars init` doesn't ignore this file: add `mars.local.toml` to `.gitignore` yourself, because it can hold machine paths.
 
 ```toml
 [overrides.base]
@@ -957,8 +957,9 @@ table decides:
 - **A table of fields**, a fixed set of named keys (`[settings]`, `[settings.meridian]`,
   `[agents.<name>]`, `[skills.<name>]`, `[package]`, a dependency entry, the top level, Agent and
   skill frontmatter): the key is not read and stays in the file. It is an `Info`, `field.unknown`,
-  with one text. `mars validate`, `mars check` and `--verbose` print it; a default `mars sync` and
-  a launch bundle do not. This is the case for a typo, for a key a newer Mars reads, and for a key
+  with one text. In your project's own `mars.toml` or `mars.local.toml` it is a **warning** that
+  every default `mars sync` prints, with a did-you-mean when a known key is close. In a dependency
+  or the user config it is an `Info` that `mars validate`, `mars check` and `--verbose` print. This is the case for a typo, for a key a newer Mars reads, and for a key
   an older Mars once read and has deleted (`autocompact`, `[settings.model_visibility]`,
   `fanout_agents`, `[package].bootstrap`).
 - **A table that already refuses what it does not define**: a model-policy `override`, whose every
@@ -969,13 +970,14 @@ A value of a key Mars reads stays closed: an unknown value fails the load at its
 what is allowed.
 
 ```text
-$ mars sync --verbose
-  info: mars.toml: [agents.coder] unknown key `modle` is not read by Mars v0.31.0 (a typo, or a key from a newer Mars); it stays in the file
+$ mars sync
+warning: mars.local.toml: unknown key `setting` is not read by Mars v0.42.1 (a typo, or a key from a newer Mars); it stays in the file. Did you mean `settings`?
 ```
 
-A typo of a key that restricts (`network-dney`, `default_netwrok`) is an `Info` like any other;
-Mars cannot tell it from a key it does not know. Run `mars validate` after editing restrictions.
-`mars validate --strict` promotes warnings to errors and leaves `Info` alone.
+A typo of a key that restricts (`network-dney`, `default_netwrok`) is reported the same way:
+Mars cannot tell it from a key it does not know, and the restriction is not applied. Run
+`mars validate` after editing restrictions. `mars validate --strict` promotes warnings,
+including this one, to errors.
 
 ### Rewriting the tool lists
 

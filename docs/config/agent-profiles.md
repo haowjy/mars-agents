@@ -126,7 +126,7 @@ models:
   - {model: fable, no-fallback: true, when: "Rare full step-back review"}
 ```
 
-A profile that sets `models` sets no `model`, and its `model-policies` holds only glob rules. Config layers change the list with their own `models`; see [`[agents.<name>]`](mars-toml.md#agents). A package that uses `models` sets `requires-mars` to `>=0.42.0`; `mars check` says so.
+A profile that sets `models` sets no `model`, and its `model-policies` holds only glob rules. Config layers change the list with their own `models`; see [`[agents.<name>]`](mars-toml.md#agentsname-overlay). A package that uses `models` sets `requires-mars` to `>=0.42.0`; `mars check` says so.
 
 `mars check` reports as errors: `model` or a concrete `model-policies` rule beside `models`, an empty `models`, a model listed twice, `no-fallback` on the first entry, and `...` (which stands for the list of the layer below; a profile has none). It warns when a `when` sits on a glob rule (only entries are shown) and when an agent that pins `harness:` lists an alias that pins another harness.
 
@@ -161,11 +161,11 @@ Mars reads `model` with the concrete [`model-policies`](#model-policies) rules a
 | Default | none (universal agent) |
 
 Routing and model-selection hint. Native emission is controlled separately by
-the agent emission policy. In standalone/default `EmitAll`, every canonical
+the agent emission policy. With `agent_emission = "auto"` outside Meridian (or `"always"`), every canonical
 agent is lowered to every configured target harness, whether or not
 `harness:` is set; a nonmatching model field is omitted from that native artifact.
-Meridian-managed `SuppressAll` keeps agents canonical-only, while
-`EmitSelective` emits only qualifying copies. An unknown harness name is an error.
+Under Meridian (`MERIDIAN_MANAGED=1`, or `agent_emission = "never"`) agents stay canonical-only, and
+`[settings.meridian.agent_copy]` emits only the copies it names. An unknown harness name is an error.
 
 ```yaml
 harness: claude
@@ -200,7 +200,7 @@ mode: subagent
 | Required | no |
 | Default | `true` |
 
-Who can invoke the agent. `model-invocable: false` keeps another model from choosing the agent by itself; `user-invocable: false` keeps the user from invoking it directly (a slash command or picker). Only the hyphenated spellings exist: `model_invocable` and `user_invocable` are errors that name them. A value must be `true` or `false`; `yes` and `no` are errors.
+Who can invoke the agent. `model-invocable: false` keeps another model from choosing the agent by itself; `user-invocable: false` keeps the user from invoking it directly (a slash command or picker). Only the hyphenated spellings exist: `model_invocable` and `user_invocable` are `field.retired` warnings: validation passes, they have no effect, and the agent stays invocable. See [Retired keys](retired-keys.md#agent-underscore-spellings). A value must be `true` or `false`; `yes` and `no` are errors.
 
 No native agent file carries either key: an explicit `false` is reported as dropped lossiness. The consumer's `[agents.<name>]` overlay can set both; see [mars.toml](mars-toml.md#agentsname-overlay).
 
@@ -434,8 +434,9 @@ precedence.
 An `allow` or `ask` that a stricter rule covers stays in the agent's rules, and `mars validate`
 names the pair (`tool-rule-covered`), so a rule that can never apply is visible.
 
-A list (`tools: [read, grep]`), the scalar spellings (`tools: allow`, `tools: Read, Grep`) and
-`disallowed-tools` are errors in schema 1. A denial is `tools: {agent: deny}`.
+A list (`tools: [read, grep]`) and the scalar spellings (`tools: allow`, `tools: Read, Grep`) are
+errors in schema 1. `disallowed-tools` is a `field.retired` **warning**: validation passes and the
+deny it listed is **not applied**, so the tool stays allowed ([Retired keys](retired-keys.md#agent-deny-lists)). A denial is `tools: {agent: deny}`.
 `tools: {replace: [...]}` is an error as well: replacement tables belong to the consumer's
 `[agents.<name>.tools]` overlay, and a profile has no lower package policy to replace. See
 [Adding to or replacing a permission list](mars-toml.md#adding-to-or-replacing-a-permission-list).
@@ -546,7 +547,7 @@ model-policies:
 
 Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval` and `network` is an error, and the host sets `network-allow` and `network-deny` are not valid there.
 
-**Declared backups.** One function builds the agent's list (`src/build/policy`): the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
+**Declared backups.** One function builds the agent's list : the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
 
 A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry.
 

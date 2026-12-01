@@ -2,7 +2,7 @@
 
 Mars 0.34.0 dropped support for the format packages used before [schema v1](schema-v1.md), and with it `mars migrate`. A key an old Mars read and this one does not, is reported once as a `field.retired` warning that links here, and it stays in the file. A target directory it no longer writes (`.cursor`) is a `retired-target` warning on each sync. The warning is a warning because what the key set is lost: a `disallowed-tools` entry no longer denies a tool, a `permission` no longer restricts the Agent. Fix it by hand, using the entry below.
 
-The list lives in one file, `crates/mars-schema/src/retired.rs`. A key that is not in it, or that was never Mars's, is a `field.unknown` `Info` instead.
+A key that is not listed here, or that was never Mars's, is an ordinary `field.unknown` instead.
 
 A package that was migrated by Mars 0.33 or earlier has none of these keys. To convert one that was not, run `mars migrate` from Mars 0.33.x in the package's repository, then upgrade.
 

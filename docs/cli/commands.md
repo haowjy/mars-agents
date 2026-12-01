@@ -18,7 +18,7 @@ that write fail and name `--user`. See [The user level](user-level.md).
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | `check`: validation errors found; `resolve` (deprecated): unresolved conflict markers remain |
+| `1` | `check` and `validate`: validation errors found; `models prompting`: unknown reference; `resolve` (deprecated): unresolved conflict markers remain |
 | `2` | Config, resolution, validation, lock, request, collision, or frozen-violation errors, including a definition that breaks [schema v1](../config/schema-v1.md) |
 | `3` | I/O, source fetch, HTTP, or git CLI errors |
 
@@ -49,7 +49,7 @@ mars init [TARGET] [--link DIR...]
   same way, and refuse home the same way
 - When the project's `mars.toml` declares `[package]`, runs a **field-loss preview**
   against configured managed targets, reporting what each target cannot express
-  (lossiness diagnostics via `collect_prepared_source_lossiness_diagnostics`). A consumer
+  (lossiness diagnostics). A consumer
   project has no package to publish, so it gets no preview
 
 ```bash
@@ -139,6 +139,11 @@ mars sync [--force] [--diff] [--frozen]
 | `--force` | Overwrite local modifications for managed files |
 | `--diff` | Dry run: show what would change without applying |
 | `--frozen` | Error if lock file would change (CI mode). Installing what `mars.lock` already records, as on a fresh clone with no `.mars/` or target directories, is allowed |
+| `--refresh-models` | Refresh the models.dev catalog and harness probes now and wait, before the sync |
+| `--no-refresh-models` | Read the catalog and probes from disk only; start no background refresh |
+| `--no-upgrade-hint` | Leave out the upgrade hint line printed after a sync |
+| `--ignore-requires-mars` | Ignore packages' `requires-mars` version constraints |
+| `--ignore-requires-meridian` | Ignore packages' `requires-meridian` version constraints |
 | `--verbose` | Also print `info` notes, such as a key in a dependency that Mars does not read, and every lossy field per item and target |
 | `--provided-root HOST@VERSION=DIR` | A host's bundle, installed as the host layer into the targets no host launches (`.agy`); see below |
 
@@ -161,12 +166,13 @@ The summary also lists each MCP config file a run wrote or deleted (`.mcp.json`,
 Upgrade dependencies to newest versions within their constraints.
 
 ```bash
-mars upgrade [names...]
+mars upgrade [names...] [--bump]
 ```
 
 | Argument | Description |
 |---|---|
 | `names` | Specific dependency names to upgrade (default: all). Any dependency in the resolved graph, one a package requires as well as one `mars.toml` names |
+| `--bump` | Also rewrite each direct dependency's `version` constraint in `mars.toml` to the latest tag it resolved to |
 
 Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`). It moves dependency versions and never edits definitions.
 
@@ -485,30 +491,12 @@ mars models catalog [--refresh-models|--no-refresh-models]
 `catalog_providers` let through; `--json` carries both, as `fetched_models_count` (`null` when
 it served stale data) and `models_count`.
 
-`mars models refresh` fetches models.dev metadata synchronously into the per-user
-catalog snapshot (`models-catalog-v2.json` in the Mars cache root, `MARS_CACHE_DIR`), shared by every
-project on the machine. The snapshot holds every models.dev provider; a project's
-`catalog_providers` filters what it reads, and its `models_cache_ttl_hours` decides when it asks for
-a refresh. A machine with no snapshot is seeded, stale, from the project's old
-`.mars/models-cache.json`, which is never written again. The catalog is indefinite last-known-good data:
-the default 24-hour interval controls when to *refresh*, not when reads expire.
-Fresh cache returns without network work. Stale usable cache returns immediately
-and claims one detached background refresh across concurrent readers; cold/empty/corrupt cache fetches
-synchronously. Failed or empty refreshes retain last-good data and back off for
-five minutes. `--refresh-models` forces a synchronous fetch;
-`--no-refresh-models` and `MARS_OFFLINE` use disk only, with no worker or probe.
-`MARS_OFFLINE` also overrides `--refresh-models`. The internal
-`models __refresh-catalog` worker is not a user-facing command. Stale JSON
-`cache_refresh.refresh.status` distinguishes `spawned`, `already_in_progress`,
-`cooldown`, and `spawn_failed`; none reports that the asynchronous fetch succeeded.
-If a peer completes between the initial read and the launch claim,
-`cache_refresh.status = "peer_refreshed"` returns its new cache snapshot without
-launching another worker, including with refresh-after set to zero. A failed
-peer instead yields `cooldown` with its recorded failure. The refresh claim
-expires after 120 seconds if a worker crashes; the models.dev HTTP request has
-a 60-second end-to-end deadline covering DNS, redirects, and response body,
-leaving room for startup and cache writes. Ad-hoc
-`build launch-bundle` can refresh its cache without a `mars.toml` project.
+`mars models refresh` fetches the models.dev catalog now and waits for it. Every other models
+command (and `sync` and `build launch-bundle`) reads the catalog from disk and, when it is older
+than `models_cache_ttl_hours` (24 by default), starts a refresh in the background and carries on
+with what it has. `--refresh-models` makes that refresh synchronous; `--no-refresh-models` and the
+`MARS_OFFLINE` environment variable read the disk only and start nothing. The catalog is shared by
+every project on the machine. Why it behaves this way is in `src/models/.context/`.
 
 ### `mars models list`
 
@@ -541,12 +529,7 @@ retained listing appears in `diagnostics`; a failed attempt includes its last
 error. A retained listing with a failed latest refresh remains visible in row
 provenance and also emits one top-level diagnostic per harness, even if every
 row is hidden by curation.
-`cache_refresh.status = "stale"` identifies last-good catalog data;
-`cache_refresh.refresh.status` is `spawned`, `already_in_progress`, `cooldown`, or `spawn_failed`.
-`peer_refreshed` reports that another worker completed during this read; it
-does not start a replacement worker.
-`spawned` means only that a worker started, not that its fetch succeeded.
-`last_failure` records the prior failed fetch when present.
+`cache_refresh.status = "stale"` identifies last-good catalog data and `cache_refresh.refresh.status` says whether a background refresh started; it never reports that the fetch succeeded.
 
 ### `mars models aliases`
 
@@ -570,15 +553,7 @@ harnesses, and harness scope. It never probes harnesses. `--json` returns
 metadata and numeric fields are nullable). Meridian's exact-ID guard and
 catalog sync should use this command. The old list-all `harness`,
 `harness_candidates`, `matched_aliases`, `runnable_paths`, and `availability`
-fields do not exist here; P4 must derive or drop them.
-
-**Breaking release contract:** Meridian P4 changes `models list --json` to
-`models aliases --json` and `models list --all --json` to
-`models catalog --json`. Publish Mars first; existing Meridian releases remain
-on their exact older `mars-agents` pin. After the new Mars package is available,
-update Meridian's exact pin and lock, verify the installed binary, then release
-Meridian. An installation that overrides Meridian's bundled Mars through `PATH`
-is not protected by the dependency pin and must coordinate both upgrades.
+fields do not exist here.
 
 `--include`, `--exclude`, `--providers`, `--no-visibility`, `--catalog`, and
 `--unavailable` were removed from `models list`. Put display rules in
@@ -592,7 +567,7 @@ manifest loading and never require the consumer to migrate upstream files.
 Print the prompting guidance for an alias or an Agent, with the alias's `note` after it when it has one.
 
 ```bash
-mars models prompting <reference> [--json]
+mars models prompting <reference> [--refresh-models|--no-refresh-models] [--json]
 ```
 
 A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide its list of models declares (with the config's `[agents.<name>]` applied), one line for each entry that has a `when`, ahead of the alias's text.
@@ -610,7 +585,7 @@ Each line is the entry's kind (`alias` or `model`) and name, then its `when` tex
 Show the resolution chain for one alias.
 
 ```bash
-mars models resolve <alias>
+mars models resolve <alias> [--refresh-models|--no-refresh-models]
 ```
 
 ```bash
@@ -653,13 +628,14 @@ mars --user models alias qwen opencode-go/qwen3.8-flash --note "bulk reads only"
 Validate a source package before publishing.
 
 ```bash
-mars check [path]
+mars check [path] [--verbose]
 mars check --root PATH
 ```
 
 | Argument | Description |
 |---|---|
 | `path` | Directory to validate (default: current directory) |
+| `--verbose` | Also list each dropped field per item and target, and `Approximate` mappings |
 | `--root PATH` | The same directory, named as every other command names its root; `path` wins when both are given, so `meridian mars check <path>` (which appends `--root`) checks `<path>` |
 
 Does not require a mars project (no `mars.toml` needed). It prints the findings in the package's files, one group per file in the order `mars.toml` first and then by path, each with its code and file and each group sorted errors first. What only the binary checks (the `requires-mars` floor, hooks, plugin output, model aliases, dependency resolution) prints after the groups, without a file. Errors exit 1; warnings and info do not. Info prints here and not in a default `mars sync`.
@@ -680,7 +656,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores `.mars/provided.lock`, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 
 `mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
-- Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to `MAX_DISCOVERY_WALK_DEPTH = 5`, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
+- Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
 - Configured plugin output: missing/skipped builds, stale inputs, a different package or Mars
   version, hand-edited or missing generated files, root files left holding an earlier build's
   output, and conflicts at generated package-root paths
@@ -695,7 +671,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
 - The `source package validates` line, printed only when there are no errors
 
 If a `mars.toml` is present in the target directory, also runs a **field-loss
-preview** (`collect_prepared_source_lossiness_diagnostics`) against the configured managed
+preview** against the configured managed
 targets — reports what each native target cannot express from the source tree's
 agents and skills.
 
@@ -736,6 +712,23 @@ version. It then publishes the plugin directory and generated root catalogs/`pac
 same release commit. Build or commit failure restores every release-touched path and the starting
 commit. `--no-plugins` skips this configured plugin build; use it only when intentionally
 releasing with unchanged plugin output. Plugin configuration is still validated.
+
+---
+
+## `mars export`
+
+Print what a sync would install, as JSON, and write nothing.
+
+```bash
+mars export [--user] [--root PATH]
+```
+
+The output is always JSON (`--json` changes nothing). It holds `schema_version` (1), `status` (`complete`), `root` (`kind` and `path`), `dependencies`, `items`, `outputs` and `diagnostics`. Each item names its `kind`, `name`, `source` and the `action` a sync would take; each output names the `dest_path` under `.mars/` it would hold. Agent and skill bodies are not in it.
+
+```text
+$ mars export
+{"dependencies":[],"diagnostics":[],"items":[{"action":"skip","kind":"agent","name":"hi","source":"_self"}],"outputs":[{"dest_path":"agents/hi.md","item_name":"hi","kind":"agent","source":"_self"}],"root":{"kind":"project","path":"/work/proj"},"schema_version":1,"status":"complete"}
+```
 
 ---
 
@@ -990,7 +983,10 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--fallback-root <path>` | A secondary Mars project consulted for agents and skills the project lacks. |
 | `--provided-root <dir>` | A host's bundle directory, the last layer for agents and skills; see [Provided content](#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
+| `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
 | `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). Only a pin reaches `agy`, which Meridian builds a command for and does not run; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
+| `--exclude-harness <name>` | Leave a harness out of this invocation. Repeatable; cannot widen the project's targets. |
+| `--refresh-models` / `--no-refresh-models` | Refresh the models catalog and harness probes now and wait, or read the disk caches only. |
 | `--effort <level>` | Override effort: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. `auto` sends no effort; `none` asks for reasoning off. The bundle carries the level the model and harness take, with a warning when it moved; see [Effort](../config/schema-v1.md#effort). |
 | `--config-effort <level>` | The caller's own configured effort (Meridian's `primary.effort`), same values as `--effort`. Below the Agent's and the model policies' effort, above the alias's `default_effort`; its source is `config`. |
 | `--approval <mode>` | Override approval: `default`, `auto`, `confirm`, `never`. |
@@ -1156,7 +1152,7 @@ The two fields stay distinct on every harness:
 `routing.harness_model`. Native Codex/Claude preserve the requested spelling;
 Pi/OpenCode use the selected probe slug. Example: `-m gptmini` on a project with that alias → Codex +
 `harness_model: "gpt-5.4-mini"` (`provider-match`), not `openai/gpt-5.4-mini`. See
-[`src/models/.context/CONTEXT.md`](../../src/models/.context/CONTEXT.md).
+`src/models/.context/CONTEXT.md` in the source tree.
 
 ```bash
 # Ad-hoc: route gpt-5.4-mini from any directory

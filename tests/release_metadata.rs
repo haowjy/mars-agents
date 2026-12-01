@@ -40,7 +40,7 @@ fn npm_stub_declares_windows_optional_package() {
 }
 
 #[test]
-fn windows_npm_package_publishes_exe_only_for_win32_x64() {
+fn windows_npm_package_publishes_exe_and_docs_for_win32_x64() {
     let pkg: serde_json::Value = serde_json::from_str(&read(
         "npm/@meridian-flow/mars-agents-win32-x64/package.json",
     ))
@@ -60,7 +60,10 @@ fn windows_npm_package_publishes_exe_only_for_win32_x64() {
     );
     assert_eq!(
         pkg.get("files").and_then(serde_json::Value::as_array),
-        Some(&vec![serde_json::Value::String("mars.exe".to_string())])
+        Some(&vec![
+            serde_json::Value::String("mars.exe".to_string()),
+            serde_json::Value::String("docs".to_string())
+        ])
     );
 }
 

@@ -22,3 +22,10 @@ sudo apt install earlyoom
 # EARLYOOM_ARGS="-m 4,3 -s 10,5 --prefer '(^|/)(rg|ripgrep)$' --sort-by-rss -g -r 60"
 sudo systemctl enable --now earlyoom
 ```
+
+## Building a wheel from a checkout
+
+The wheel ships the user docs from `wheel-data/`, which is not committed. Run
+`scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs` before `maturin build`,
+`maturin develop`, `uv build` or `pip install .`; without it maturin stops with `No such data
+directory`. The release workflow does this for the wheel, the sdist and each npm platform package.

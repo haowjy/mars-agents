@@ -17,6 +17,7 @@ pub mod check;
 pub(crate) mod conflict_markers;
 pub mod doctor;
 pub mod export;
+mod help_docs;
 pub mod init;
 pub mod link;
 pub mod list;
@@ -44,7 +45,7 @@ pub mod why;
 
 use std::path::{Component, Path, PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::error::{ConfigError, LockError, MarsError};
 pub use crate::types::MarsContext;
@@ -125,6 +126,19 @@ pub struct Cli {
     /// Output in JSON format.
     #[arg(long, global = true)]
     pub json: bool,
+}
+
+impl Cli {
+    /// Parses the process's arguments like `Cli::try_parse`. When the user docs ship beside the
+    /// binary, `-h` ends with where they are and warnings name the pages by path.
+    pub fn try_parse_with_docs() -> Result<Self, clap::Error> {
+        let mut cmd = Self::command();
+        if let Some(docs) = help_docs::locate() {
+            cmd = help_docs::with_footers(cmd, &docs);
+            mars_schema::diagnostic::set_docs_root(docs);
+        }
+        Self::from_arg_matches(&cmd.try_get_matches()?)
+    }
 }
 
 #[derive(Debug, Subcommand)]

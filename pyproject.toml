@@ -23,3 +23,6 @@ Repository = "https://github.com/haowjy/mars-agents"
 [tool.maturin]
 bindings = "bin"
 strip = true
+# `scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs` fills it before a build.
+data = "wheel-data"
+include = [{ path = "wheel-data/**/*", format = "sdist" }]

@@ -1,4 +1,46 @@
-# Troubleshooting
+# Fixing problems
+
+When a sync, a launch or an agent misbehaves, work down this list. Each step reads more than the
+one before, and none of the first three changes anything.
+
+1. **`mars validate`** runs a sync without writing and reports what it would find: a file that
+   breaks [schema v1](config/schema-v1.md), a skill an agent names that nothing ships, a key Mars
+   doesn't read. Fix what it prints first.
+2. **`mars doctor`** compares the files on disk with `mars.lock`: missing, edited or misplaced
+   items, and a `.mars/` that isn't ignored.
+3. **`mars why <name>`** and **`mars agents show <name>`** explain one item: which dependency
+   provides it, and what a launch would use (model, harness, effort, skills), including why a model
+   was skipped.
+4. **`mars sync`** restores what doctor found missing. **`mars repair`** rebuilds everything from
+   config and dependencies, for a corrupt lock or a store in an unknown state.
+
+For example, after deleting an installed agent by hand:
+
+```text
+$ mars doctor
+  ⚠ missing in target: .claude/agents/reviewer.md
+  ⚠ target divergence detected; run `mars sync` to restore missing files
+$ mars sync
+$ mars doctor
+  ⚠ .mars/ is not in .gitignore — add `.mars/` to your .gitignore to avoid committing cached data
+```
+
+`mars sync --verbose` adds the notes a default sync leaves out: keys Mars doesn't read in a
+dependency and every field a target can't carry, item by item.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `MARS_HOME` | Moves the user level (`~/.mars`) |
+| `MARS_CACHE_DIR` | Where fetched sources and the models catalog are cached |
+| `MARS_OFFLINE` (`1`, `true`, `yes`) | Read the models catalog from disk only; start no refresh. Beats `--refresh-models` |
+| `MARS_NO_UPGRADE_HINT` (`1`) | Leave out the upgrade hint that `mars sync` prints |
+| `MARS_MODELS_API_URL` | Fetch the catalog from this URL instead of models.dev |
+| `MARS_PROBE_TIMEOUT_SECS` | How long to wait for a harness to list its models (default 5) |
+| `MARS_PROBE_CACHE_TTL_SECS` | How long a harness's model listing stands before it is read again (default 60) |
+| `MARS_NATIVE_HARNESS_AUTH_TIMEOUT_SECS` | How long to wait for a harness's sign-in check (default 2) |
+| `MERIDIAN_MANAGED` | Set by Meridian; see [Using Mars with Meridian](with-meridian.md) |
 
 ## `mars doctor`
 
@@ -127,7 +169,7 @@ mars repair    # Full rebuild if sync doesn't fix it
 
 Current sync behavior is source-wins: `mars sync` overwrites local modifications with upstream content rather than producing conflict markers. Conflict markers in managed files would only come from manual edits or legacy state from an older mars version.
 
-If conflict markers are present, run `mars sync` to reinstall the source, or keep a change with an overlay ([`mars resolve`](../config/retired-keys.md#mars-resolve) is deprecated). Until `mars resolve` is removed, it still clears the markers after you edit them out:
+If conflict markers are present, run `mars sync` to reinstall the source, or keep a change with an overlay ([`mars resolve`](config/retired-keys.md#mars-resolve) is deprecated). Until `mars resolve` is removed, it still clears the markers after you edit them out:
 
 ```bash
 mars resolve                     # Resolve all
@@ -183,36 +225,15 @@ git commit -m "Update lock file"
 
 Run `mars sync` and read its warnings (with `--json`, the `diagnostics[]` array). Each code
 below has its full account in
-[What sync reports](../config/mcp-and-hooks.md#what-sync-reports).
+[What sync reports](config/mcp-and-hooks.md#what-sync-reports).
 
 | What you see | Cause and fix |
 |---|---|
-| Hook works on Claude but not on Codex | Codex runs `.codex/hooks.json` only in a trusted project. Trust the project once in Codex. See [Ordering and Codex trust](../config/mcp-and-hooks.md#ordering-and-codex-trust) |
+| Hook works on Claude but not on Codex | Codex runs `.codex/hooks.json` only in a trusted project. Trust the project once in Codex. See [Ordering and Codex trust](config/mcp-and-hooks.md#ordering-and-codex-trust) |
 | `codex-hooks-need-trust` | A sync added or moved a handler in `.codex/hooks.json`. Codex skips it, silently, until you review it in `/hooks`. Adding a hook ahead of an existing one moves the later one too |
-| `hook-event-skipped` | The target has no counterpart for an event, handler type or matcher. The hook's other events still install. The table in [Which harness gets what](../config/mcp-and-hooks.md#which-harness-gets-what) shows what each harness runs |
+| `hook-event-skipped` | The target has no counterpart for an event, handler type or matcher. The hook's other events still install. The table in [Which harness gets what](config/mcp-and-hooks.md#which-harness-gets-what) shows what each harness runs |
 | `field.removed` (`fragment`) | A `hook.toml` target table uses `fragment`, the old name of `native-hook`, removed in 0.28; use `native-hook`, or delete `fragment` when `native-hook` is set. For a dependency's hook, see `hook-invalid-kept` below |
 | `hook-invalid-kept` | A dependency's `hook.toml` failed validation under this Mars. Mars keeps that hook as the last sync installed it, or installs nothing if there was none. Update Mars, or ask the package for a fix |
 | `hook-not-installed` | Mars withheld the hook's config entry because its directory was not installed into that target (an unmanaged or edited copy sits at the path the warning names). Resolve that path, then sync again |
 | The hook is on neither warning list and still does nothing | Check the target is linked (`mars link`) and not in the hook's `skip-targets` |
 | `mars sync` fails on a package's `hook.toml` | The package uses `[hooks]` and your Mars is older than 0.25. Update Mars |
-
-## Diagnostic Workflow
-
-For any issue, start with:
-
-```bash
-mars doctor          # What's wrong?
-mars sync            # Can sync fix it?
-mars repair          # Nuclear option: rebuild everything
-```
-
-If the problem persists after repair, check:
-1. Is `mars.toml` valid? (`mars doctor` reports config errors)
-2. Are git sources accessible? (network, auth)
-3. Is the managed root writable? (permissions)
-
-## Smoke Checks
-
-For a change to how a hook renders for a harness, run `scripts/hook-smoke`. It syncs a scratch project with a guard hook and a context hook, then runs a one-shot prompt on each installed harness and reports whether the guard blocked and the context arrived. `--sync-only` checks the installed files and runs no harness.
-
-For parser, discovery, transport, or sync regressions, use the manual smoke matrices in [Smoke Testing (POSIX)](smoke-testing-posix.md) or [Smoke Testing (Windows)](smoke-testing-windows.md).

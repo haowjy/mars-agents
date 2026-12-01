@@ -61,6 +61,7 @@ impl McpDirs {
 pub struct McpServerEntry {
     pub name: String,
     pub transport: mars_schema::mcp_server::McpTransport,
+    pub eager_tools: Vec<String>,
     /// The source the server came from; `_self` for the project's own.
     pub source: String,
 }

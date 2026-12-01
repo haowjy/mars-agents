@@ -279,6 +279,24 @@ MCP servers: every server a dependency makes visible to you is registered
 transitive dependency). `exclude` matches agents and skills only, so there is
 currently no way to drop one server from a dependency.
 
+### Make a tool visible up front in Antigravity
+
+By default, `agy` exposes MCP tools through `call_mcp_tool`. If the agent should see a tool
+directly, list its name as the server reports it in `eager_tools`:
+
+```toml
+# mcp/context7/mcp.toml
+command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
+eager_tools = ["query-docs"]
+```
+
+With `.agy` linked (`mars link agy`), run `mars sync` to set `tools.query-docs.eager` to `true`
+on the server in `.agy/mcp_config.json`. Other tools still load on demand. This setting changes
+how tools are presented, not whether the agent is allowed to call them. Claude, Codex, OpenCode
+and Pi ignore it without a warning. See
+[Configure eager tools](https://antigravity.google/docs/mcp?tab=cli#configure-eager-tools).
+
 ### Remote servers
 
 A server with `url` instead of `command` is a remote server over Streamable HTTP.

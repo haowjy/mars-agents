@@ -36,7 +36,7 @@ pub(super) fn claude_render(server: &McpServerEntry) -> McpRender {
 pub(crate) const AGY_PLUGIN_SERVER_PREFIX: &str = "_agy_";
 
 pub(super) fn agy_render(server: &McpServerEntry) -> McpRender {
-    mars_schema::mcp_servers::render_agy(&server.transport)
+    mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools)
 }
 
 pub(crate) fn render_all(
@@ -108,6 +108,7 @@ mod tests {
                     })
                     .collect(),
             },
+            eager_tools: Vec::new(),
             source: "_self".to_owned(),
         }
     }

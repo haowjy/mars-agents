@@ -207,9 +207,9 @@ fn agy_command(command: &str) -> String {
 /// variable passed through by name is left out and a renamed one cannot be written (a `${VAR}`
 /// that the plugin does not declare in `variables` is passed literally, and declaring one turns
 /// the whole plugin off until the user fills it in), and a remote entry has no `type`.
-pub fn render_agy(transport: &McpTransport) -> McpRender {
+pub fn render_agy(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
     let mut lossy = Vec::new();
-    let value = match transport {
+    let mut value = match transport {
         McpTransport::Stdio { command, args, env } => {
             let (_, renamed) = partition_env(env);
             lossy.extend(renamed.into_iter().map(|(key, variable)| McpLoss {
@@ -241,6 +241,13 @@ pub fn render_agy(transport: &McpTransport) -> McpRender {
             entry
         }
     };
+    if !eager_tools.is_empty() {
+        value["tools"] = eager_tools
+            .iter()
+            .map(|name| (name.clone(), serde_json::json!({ "eager": true })))
+            .collect::<Map<_, _>>()
+            .into();
+    }
     McpRender { value, lossy }
 }
 

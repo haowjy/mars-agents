@@ -82,6 +82,8 @@ pub struct McpServerDef {
     pub visibility: Visibility,
     /// Optional target filter — if empty, applies to all targets.
     pub targets: Vec<String>,
+    /// Tools made available directly to the model in Antigravity.
+    pub eager_tools: Vec<String>,
 }
 
 /// A parsed `mcp.toml` and the fields it set that its transport does not use.
@@ -108,6 +110,8 @@ struct RawServer {
     visibility: Option<String>,
     #[serde(default)]
     targets: Vec<String>,
+    #[serde(default)]
+    eager_tools: Vec<String>,
 }
 
 /// Why an `mcp.toml` did not parse. The caller prefixes the file it came from.
@@ -209,6 +213,7 @@ pub fn parse_mcp_toml(text: &str) -> Result<ParsedMcpToml, McpParseError> {
             transport,
             visibility,
             targets: raw.targets,
+            eager_tools: raw.eager_tools,
         },
         ignored_fields,
         unknown_visibility,
@@ -237,6 +242,14 @@ pub fn render_mcp_toml(def: &McpServerDef) -> String {
     if !def.targets.is_empty() {
         doc["targets"] = value(
             def.targets
+                .iter()
+                .map(String::as_str)
+                .collect::<toml_edit::Array>(),
+        );
+    }
+    if !def.eager_tools.is_empty() {
+        doc["eager_tools"] = value(
+            def.eager_tools
                 .iter()
                 .map(String::as_str)
                 .collect::<toml_edit::Array>(),

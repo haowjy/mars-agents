@@ -8,7 +8,7 @@
 /// - Preserve env references symbolically (mars never resolves secrets)
 /// - Warn (or error under `--strict`) when an env var is absent at sync time
 /// - Provide parsed MCP items for per-target collision resolution
-/// - Lower each item to a `McpServerEntry { name, transport }` per target for
+/// - Lower each item to a `McpServerEntry` per target for
 ///   adapter config writing
 use std::path::Path;
 

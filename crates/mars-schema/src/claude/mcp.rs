@@ -241,5 +241,6 @@ fn translate(name: &str, declared: &Declared<'_>, out: &mut Imported) -> Option<
         transport: transport?,
         visibility: Visibility::Local,
         targets: Vec::new(),
+        eager_tools: Vec::new(),
     })
 }

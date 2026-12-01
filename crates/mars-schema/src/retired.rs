@@ -2,7 +2,7 @@
 //! reader that meets a key warns once (`field.retired`) and does not read it. Delete this module and every key here
 //! falls back to the ordinary `field.unknown`.
 
-use crate::diagnostic::{DOCS, PathSegment, SchemaDiagnostic, Severity};
+use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, doc_ref};
 use crate::tool_policy::DISALLOWED_SPELLINGS;
 
 /// The table a retired key sat in.
@@ -100,6 +100,11 @@ pub fn retired_target(name: &str) -> Option<&'static RetiredTarget> {
     RETIRED_TARGETS.iter().find(|target| target.dir == dir)
 }
 
+/// Where `retired-keys.md` says what became of the key at `anchor`.
+fn retired_keys(anchor: &str) -> String {
+    doc_ref(&format!("config/retired-keys.md#{anchor}"))
+}
+
 /// The warning for a harness name at `path` when `name` is a harness Mars retired; naming it
 /// has no effect.
 pub(crate) fn harness_diagnostic(name: &str, path: Vec<PathSegment>) -> Option<SchemaDiagnostic> {
@@ -117,9 +122,9 @@ pub(crate) fn harness_diagnostic(name: &str, path: Vec<PathSegment>) -> Option<S
         Severity::Warning,
         path,
         format!(
-            "`{at}` names `{}`, a harness Mars no longer supports, so naming it has no effect; remove it: {DOCS}/retired-keys.md#{}",
+            "`{at}` names `{}`, a harness Mars no longer supports, so naming it has no effect; remove it: {}",
             name.trim(),
-            retired.anchor
+            retired_keys(retired.anchor)
         ),
     ))
 }
@@ -185,8 +190,9 @@ impl RetiredTarget {
     /// What a project that links this target is told; `unlink` is the command that removes it.
     pub fn message(&self, unlink: &str) -> String {
         format!(
-            "`{}` is a target Mars no longer writes: nothing is synced to it. Run `{unlink}` to remove what earlier syncs installed there: {DOCS}/retired-keys.md#{}",
-            self.dir, self.anchor
+            "`{}` is a target Mars no longer writes: nothing is synced to it. Run `{unlink}` to remove what earlier syncs installed there: {}",
+            self.dir,
+            retired_keys(self.anchor)
         )
     }
 }
@@ -203,7 +209,8 @@ fn managed_root_note(managed_root: Option<&str>) -> Option<SchemaDiagnostic> {
             PathSegment::Key("managed_root".to_owned()),
         ],
         format!(
-            "`settings.managed_root` is a key Mars no longer reads, so it has no effect, and a sync removes what Mars installed in `{managed_root}` unless `targets` names it. To keep `{managed_root}`, write `targets = [\"{managed_root}\"]` under `[settings]` (`mars link {managed_root}` writes it and installs again) and delete `managed_root`. Without `targets`, routing is no longer limited to the harnesses the project named: {DOCS}/retired-keys.md#managed_root"
+            "`settings.managed_root` is a key Mars no longer reads, so it has no effect, and a sync removes what Mars installed in `{managed_root}` unless `targets` names it. To keep `{managed_root}`, write `targets = [\"{managed_root}\"]` under `[settings]` (`mars link {managed_root}` writes it and installs again) and delete `managed_root`. Without `targets`, routing is no longer limited to the harnesses the project named: {}",
+            retired_keys("managed_root")
         ),
     ))
 }
@@ -234,12 +241,16 @@ pub(crate) fn diagnostic(
         Scope::Namespace => format!("harness-overrides.{key}"),
         Scope::Agent | Scope::Skill => key.to_owned(),
     };
-    Some(SchemaDiagnostic::new(
-        "field.retired",
-        Severity::Warning,
-        path,
-        format!(
-            "`{name}` is a key Mars no longer reads, so what it set has no effect: {DOCS}/retired-keys.md#{anchor}"
-        ),
-    ).losing())
+    Some(
+        SchemaDiagnostic::new(
+            "field.retired",
+            Severity::Warning,
+            path,
+            format!(
+                "`{name}` is a key Mars no longer reads, so what it set has no effect: {}",
+                retired_keys(anchor)
+            ),
+        )
+        .losing(),
+    )
 }

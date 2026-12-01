@@ -77,6 +77,8 @@ A source can be a GitHub shorthand (`owner/repo`, `owner/repo@^1.0`), an HTTPS o
 a local path (`../my-agents`). Every form, filters and version pins are in
 [Installing and updating packages](packages.md).
 
+The docs match the installed version and ship with it: `mars -h` ends with the folder they are in and a map from topic to page, and each command's `-h` ends with the page that teaches it ([Help and the docs on disk](cli/commands.md#help-and-the-docs-on-disk)).
+
 ## Where to go next
 
 | You want to | Read |

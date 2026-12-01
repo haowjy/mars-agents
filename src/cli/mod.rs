@@ -129,15 +129,15 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Parses the process's arguments like `Cli::try_parse`; a help request also writes the docs
-    /// folder and ends its text with where they are.
+    /// Parses the process's arguments like `Cli::try_parse`. When the user docs ship beside the
+    /// binary, `-h` ends with where they are and warnings name the pages by path.
     pub fn try_parse_with_docs() -> Result<Self, clap::Error> {
-        let args = std::env::args().collect::<Vec<_>>();
         let mut cmd = Self::command();
-        if help_docs::is_help_request(&args) {
-            cmd = help_docs::with_footers(cmd);
+        if let Some(docs) = help_docs::locate() {
+            cmd = help_docs::with_footers(cmd, &docs);
+            mars_schema::diagnostic::set_docs_root(docs);
         }
-        Self::from_arg_matches(&cmd.try_get_matches_from(args)?)
+        Self::from_arg_matches(&cmd.try_get_matches_from(std::env::args())?)
     }
 }
 

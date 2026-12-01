@@ -254,6 +254,10 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
 
+      - name: Stage the user docs for the wheel
+        shell: bash
+        run: scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs
+
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
@@ -278,6 +282,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
+
+      - name: Stage the user docs for the sdist
+        shell: bash
+        run: scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs
 
       - name: Build sdist
         uses: PyO3/maturin-action@v1
@@ -438,6 +446,7 @@ jobs:
             (
               cd "$pkg_dir"
               npm version "$VERSION" --no-git-tag-version --allow-same-version
+              "$GITHUB_WORKSPACE/scripts/stage-user-docs.sh" docs
               if [[ "$binary" == *.exe ]]; then
                 cp "$GITHUB_WORKSPACE/artifacts/$binary" mars.exe
               else

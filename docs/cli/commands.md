@@ -17,7 +17,7 @@ that write fail and name `--user`. See [The user level](user-level.md).
 
 ## Help and the docs on disk
 
-`mars -h` and `mars <command> -h` print the whole help text as before, then end with a `Docs:` line. The first help request of each version writes these user docs to `~/.mars/docs/<version>/` (`$MARS_HOME/docs/<version>/` when set), through a temporary folder renamed into place, so a reader never sees half of it. `mars -h` ends with that folder and a topic → page map; a command's `-h` ends with the absolute path of the page that teaches it (`mars models` → `config/choosing-models.md`, `mars sync` → `config/mars-toml.md`, `mars agents` → `config/agent-profiles.md`). No other command writes them. When the folder cannot be written, `-h` prints without the `Docs:` lines and says on stderr where the write failed.
+`mars -h` and `mars <command> -h` print the whole help text, then end with a `Docs:` line. The user docs ship as files with the install: `docs/` beside the `mars` binary in an npm package, `<prefix>/share/mars-agents/docs/` for a `uv tool install` or `pip install` (the prefix is the environment holding `bin/mars`). `mars -h` ends with that folder and a topic → page map; a command's `-h` ends with the absolute path of the page that teaches it (`mars models` → `config/choosing-models.md`, `mars add` → `packages.md`, `mars doctor` → `troubleshooting.md`). Warnings that point at a page, such as `field.retired`, name the same installed file. Mars writes nothing for this. A `cargo install` or a development build has no docs folder: `-h` prints without the `Docs:` lines, and a warning names the page inside the docs (`config/retired-keys.md#agent-autocompact`).
 
 ## Exit Codes
 

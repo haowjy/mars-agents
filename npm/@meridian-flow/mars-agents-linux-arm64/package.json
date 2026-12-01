@@ -17,6 +17,7 @@
     "glibc"
   ],
   "files": [
-    "mars"
+    "mars",
+    "docs"
   ]
 }

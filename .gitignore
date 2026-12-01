@@ -22,3 +22,7 @@ meridian.toml
 # Python bytecode from scripts/
 __pycache__/
 *.pyc
+
+# User docs staged for the wheel and the npm packages (scripts/stage-user-docs.sh)
+/wheel-data/
+/npm/@meridian-flow/mars-agents-*/docs/

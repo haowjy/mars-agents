@@ -103,6 +103,15 @@ idempotent. That job reads the tag's `CHANGELOG.md`, so the tagged commit must
 carry the fix: a tag left on a sectionless release commit needs a new release,
 not a re-run.
 
+## User docs in the packages
+
+`scripts/stage-user-docs.sh DEST` copies `docs/` without `dev/` and `internals/`. `release.yml`
+runs it before each wheel and sdist build (into `wheel-data/data/share/mars-agents/docs`, which
+`pyproject.toml` names as maturin's `data` directory) and before each npm platform publish (into
+the package's `docs/`, listed in its `files`). The binary finds the folder beside itself or at
+`../share/mars-agents/docs`. A new place that builds a wheel or packs an npm platform package
+stages the docs first.
+
 ## Manual Backfill
 
 `release.yml` also runs on manual `v*` tag pushes, and on a manual dispatch

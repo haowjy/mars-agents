@@ -52,6 +52,15 @@ of [a lease or lock](../../../../.context/state-machines/lease-or-lock.md).
   keeps `fetched_at` and `result` and sets `last_attempt_at = max(now, fetched_at + 1)`, so the
   failure shows through `latest_attempt_ok` even within the same second as the last success. With
   none, it stores the failed result with `fetched_at: 0`.
+- **A probe that never started the binary writes nothing.** The file is shared by every shell,
+  and a shell without `node` cannot start pi though pi works elsewhere: its failure says what
+  that shell lacks, not what pi answered. `command::run_command` marks a spawn error or exit
+  126/127 (`env` returns 127 for a missing interpreter) as `NotStarted`; the probe result carries
+  it as `not_started`, and `persist_probe_attempt` skips the write. That shell still sees its own
+  failure in-process (`StaleFailed` or `Failed`). A crash, hang or bad output after the binary
+  starts is a fact about the harness and is written and shared as above. Do not key the failure by
+  environment instead: any key fine enough to separate shells also separates healthy callers
+  with different `PATH`s, and a pi broken everywhere then reads as healthy.
 - **The locks are best effort and taken differently.** The background trigger uses
   `FileLock::try_acquire` and skips. The synchronous path uses `acquire` and, when it cannot open
   the lock at all, returns stale evidence instead of writing. Removing that guard lets a probe

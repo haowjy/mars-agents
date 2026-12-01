@@ -2,7 +2,7 @@
 //! and the cleanup of its output.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -19,52 +19,113 @@ pub(super) fn probe_timeout() -> Duration {
         .unwrap_or(Duration::from_secs(DEFAULT_PROBE_TIMEOUT_SECS))
 }
 
-pub(super) fn run_command(cmd: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let program = resolve_command(cmd);
-    let mut child = Command::new(&program)
+/// Why a probe command produced no output.
+#[derive(Debug)]
+pub(super) enum CommandError {
+    /// The binary never ran: the spawn failed, or the shell reported it could not execute it
+    /// (126) or find it (127, which `env` also returns for a missing interpreter such as
+    /// `node`). That says what this process's environment lacks, not what the harness answered,
+    /// so it is never written to the cache shared by every shell.
+    NotStarted(String),
+    /// The binary ran and crashed, hung or printed something unusable.
+    Failed(String),
+}
+
+impl CommandError {
+    pub(super) fn is_not_started(&self) -> bool {
+        matches!(self, Self::NotStarted(_))
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::NotStarted(message) | Self::Failed(message)) = self;
+        f.write_str(message)
+    }
+}
+
+impl CommandError {
+    fn failed(message: impl Into<String>) -> Self {
+        Self::Failed(message.into())
+    }
+}
+
+/// Run `program` and return its stdout, or its stderr when stdout is blank (pi 0.75+ may print
+/// its CLI text to stderr only).
+pub(super) fn run_command(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, CommandError> {
+    let mut child = Command::new(program)
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("spawn failed: {error}"))?;
+        .map_err(|error| CommandError::NotStarted(format!("spawn failed: {error}")))?;
 
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "stdout capture unavailable".to_string())?;
-    let stdout_reader = thread::spawn(move || {
-        let mut stdout = stdout;
-        let mut output = Vec::new();
-        stdout
-            .read_to_end(&mut output)
-            .map(|_| output)
-            .map_err(|error| format!("stdout read failed: {error}"))
-    });
+        .ok_or_else(|| CommandError::failed("stdout capture unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| CommandError::failed("stderr capture unavailable"))?;
+    let stdout_reader = thread::spawn(move || read_stream_to_end(stdout, "stdout"));
+    let stderr_reader = thread::spawn(move || read_stream_to_end(stderr, "stderr"));
 
     match child
         .wait_timeout(timeout)
-        .map_err(|error| format!("wait failed: {error}"))?
+        .map_err(|error| CommandError::failed(format!("wait failed: {error}")))?
     {
         Some(status) if status.success() => {
             let stdout = stdout_reader
                 .join()
-                .map_err(|_| "stdout reader panicked".to_string())??;
-            String::from_utf8(stdout).map_err(|error| format!("invalid utf8: {error}"))
+                .map_err(|_| CommandError::failed("stdout reader panicked"))??;
+            let stderr = stderr_reader
+                .join()
+                .map_err(|_| CommandError::failed("stderr reader panicked"))??;
+            let stdout = String::from_utf8(stdout)
+                .map_err(|error| CommandError::failed(format!("invalid utf8 stdout: {error}")))?;
+            let stderr = String::from_utf8(stderr)
+                .map_err(|error| CommandError::failed(format!("invalid utf8 stderr: {error}")))?;
+            Ok(if stdout.trim().is_empty() {
+                stderr
+            } else {
+                stdout
+            })
         }
         Some(status) => {
             let _ = stdout_reader.join();
-            Err(format!("exit code {}", status.code().unwrap_or(-1)))
+            let _ = stderr_reader.join();
+            let code = status.code();
+            let message = format!("exit code {}", code.unwrap_or(-1));
+            Err(if matches!(code, Some(126 | 127)) {
+                CommandError::NotStarted(message)
+            } else {
+                CommandError::Failed(message)
+            })
         }
         None => {
             let _ = child.kill();
             let _ = child.wait();
             let _ = stdout_reader.join();
-            Err("timeout".to_string())
+            let _ = stderr_reader.join();
+            Err(CommandError::failed("timeout"))
         }
     }
 }
 
-fn resolve_command(cmd: &str) -> PathBuf {
+fn read_stream_to_end(mut stream: impl Read, label: &str) -> Result<Vec<u8>, CommandError> {
+    let mut output = Vec::new();
+    stream
+        .read_to_end(&mut output)
+        .map(|_| output)
+        .map_err(|error| CommandError::failed(format!("{label} read failed: {error}")))
+}
+
+pub(super) fn resolve_command(cmd: &str) -> PathBuf {
     let resolver = crate::harness::host::PathExecutableResolver;
     crate::harness::host::resolve_binary_path(cmd, &resolver).unwrap_or_else(|| cmd.into())
 }

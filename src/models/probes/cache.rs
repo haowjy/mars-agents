@@ -32,6 +32,9 @@ pub trait CachedProbe: Clone + Serialize + DeserializeOwned {
     /// A listing that may stand as last-good evidence.
     fn is_usable(&self) -> bool;
     fn error(&self) -> Option<&str>;
+    /// The probe never ran the binary (see `command::CommandError::NotStarted`). Its failure
+    /// describes the caller's environment, so it is not written to the shared file.
+    fn not_started(&self) -> bool;
     fn listing(&self) -> Listing;
 }
 
@@ -169,7 +172,9 @@ fn failure_message<R: CachedProbe>(result: &R) -> String {
 }
 
 /// The one write decision, for foreground and detached refreshes alike. Returns the retained
-/// last-good listing when a failed attempt had to keep it.
+/// last-good listing when a failed attempt had to keep it. A probe that could not start the
+/// binary writes nothing: the file records what the harness answered, and a shell without
+/// `node` was never answered by pi.
 fn persist_probe_attempt<R: CachedProbe>(
     path: &Path,
     existing: Option<&CacheEntry<R>>,
@@ -179,18 +184,23 @@ fn persist_probe_attempt<R: CachedProbe>(
     if !result.is_usable()
         && let Some(last_good) = existing.filter(|entry| entry.last_good().is_some())
     {
-        write_cache(
-            path,
-            &CacheEntry {
-                schema_version: R::SCHEMA_VERSION,
-                harness: R::HARNESS.as_str().to_string(),
-                fetched_at: last_good.fetched_at,
-                last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
-                last_error: Some(failure_message(result)),
-                result: last_good.result.clone(),
-            },
-        );
+        if !result.not_started() {
+            write_cache(
+                path,
+                &CacheEntry {
+                    schema_version: R::SCHEMA_VERSION,
+                    harness: R::HARNESS.as_str().to_string(),
+                    fetched_at: last_good.fetched_at,
+                    last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
+                    last_error: Some(failure_message(result)),
+                    result: last_good.result.clone(),
+                },
+            );
+        }
         return last_good.result.clone();
+    }
+    if result.not_started() {
+        return None;
     }
     let usable = result.is_usable();
     write_cache(

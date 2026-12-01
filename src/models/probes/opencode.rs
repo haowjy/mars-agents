@@ -3,7 +3,7 @@ use std::time::Duration;
 use mars_schema::HarnessId;
 use serde::{Deserialize, Serialize};
 
-use super::command::{probe_timeout, run_command, strip_ansi};
+use super::command::{probe_timeout, resolve_command, run_command, strip_ansi};
 
 /// Result of probing OpenCode's runtime availability.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -14,6 +14,9 @@ pub struct OpenCodeProbeResult {
     pub model_probe_success: bool,
     /// Redacted error message if probing failed.
     pub error: Option<String>,
+    /// The probe could not start the binary; not persisted, so never serialized.
+    #[serde(skip)]
+    pub not_started: bool,
 }
 
 /// Probe OpenCode with the configured timeout.
@@ -39,6 +42,10 @@ impl super::cache::CachedProbe for OpenCodeProbeResult {
         self.error.as_deref()
     }
 
+    fn not_started(&self) -> bool {
+        self.not_started
+    }
+
     fn listing(&self) -> super::Listing {
         super::Listing {
             slugs: self.model_slugs.clone(),
@@ -53,13 +60,17 @@ impl super::cache::CachedProbe for OpenCodeProbeResult {
 pub fn probe_with_timeout(timeout: Duration) -> OpenCodeProbeResult {
     let mut result = OpenCodeProbeResult::default();
 
-    match run_command(HarnessId::OpenCode.as_str(), &["models"], timeout) {
+    match run_command(
+        &resolve_command(HarnessId::OpenCode.as_str()),
+        &["models"],
+        timeout,
+    ) {
         Ok(stdout) => {
             result.model_slugs = parse_models_output(&stdout);
             result.model_probe_success = true;
         }
         Err(error) => {
-            result.model_probe_success = false;
+            result.not_started = error.is_not_started();
             result.error = Some(format!("model probe failed: {error}"));
         }
     }

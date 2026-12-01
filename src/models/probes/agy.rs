@@ -3,7 +3,7 @@ use std::time::Duration;
 use mars_schema::HarnessId;
 use serde::{Deserialize, Serialize};
 
-use super::command::{probe_timeout, run_command, strip_ansi};
+use super::command::{probe_timeout, resolve_command, run_command, strip_ansi};
 
 /// Result of probing `agy models`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -14,6 +14,9 @@ pub struct AgyProbeResult {
     pub model_probe_success: bool,
     /// Redacted error message if probing failed.
     pub error: Option<String>,
+    /// The probe could not start the binary; not persisted, so never serialized.
+    #[serde(skip)]
+    pub not_started: bool,
 }
 
 /// Probe `agy` with the configured timeout.
@@ -39,6 +42,10 @@ impl super::cache::CachedProbe for AgyProbeResult {
         self.error.as_deref()
     }
 
+    fn not_started(&self) -> bool {
+        self.not_started
+    }
+
     fn listing(&self) -> super::Listing {
         super::Listing {
             slugs: self.slugs.clone(),
@@ -55,12 +62,19 @@ impl super::cache::CachedProbe for AgyProbeResult {
 /// evidence" rather than as a listing.
 pub fn probe_with_timeout(timeout: Duration) -> AgyProbeResult {
     let mut result = AgyProbeResult::default();
-    match run_command(HarnessId::Agy.as_str(), &["models"], timeout) {
+    match run_command(
+        &resolve_command(HarnessId::Agy.as_str()),
+        &["models"],
+        timeout,
+    ) {
         Ok(stdout) => {
             result.slugs = parse_models_output(&stdout);
             result.model_probe_success = true;
         }
-        Err(error) => result.error = Some(format!("model probe failed: {error}")),
+        Err(error) => {
+            result.not_started = error.is_not_started();
+            result.error = Some(format!("model probe failed: {error}"));
+        }
     }
     result
 }

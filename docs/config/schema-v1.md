@@ -15,7 +15,7 @@ schema = 1
 
 - **Not frozen before Mars 1.0.** While Mars is 0.x, a minor release may still change or remove a schema 1 key; the CHANGELOG lists each change. From Mars 1.0, schema 1 is fixed: the same bytes mean the same thing, a minor release only adds optional keys, and a change in meaning needs `schema = 2` with an upgrade path from 1.
 - **Strict.** A package that declares `schema = 1` is read as written. A value it does not allow and a malformed file are errors that name the file; there is no silent fallback. A key it no longer reads is a [`field.retired`](retired-keys.md) warning, and any other unknown key is preserved and reported as `field.unknown`, an `Info`.
-- **Published as data.** The key tables below, the tool vocabulary, and a corpus of input files with their expected readings are fixtures that Mars's tests and Meridian Flow's tests run. See [The contract as data](#the-contract-as-data).
+- **Published as data.** The key tables below and the tool vocabulary are also published as fixtures that Mars's tests and Meridian Flow's tests run, so every consumer reads a file the same way.
 
 ## How Mars reads a package
 
@@ -267,17 +267,3 @@ The vocabulary also records, per host, which native tools a capability becomes. 
 - *no switch*: the host can do it but has no tool to turn off (Codex reads files through its shell).
 
 The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) (the npm package's `project`).
-
-## The contract as data
-
-The reader is exercised by a fixture corpus that Mars's tests, the npm package and Meridian Flow all run. A change to a pinned reader that changes a fixture's reading is a change to the contract.
-
-| Suite | Pins |
-|---|---|
-| `read` | the reading of one Agent, skill or `mars.toml`: typed fields, ordered frontmatter pairs, body, diagnostics with codes and paths |
-| `emit` | how a value is written as YAML for a splice, including quoting and refusals |
-| `prepare` | classifying and reading one package root |
-| `normalize` | reading a foreign repository as schema v1 packages |
-| `vocabulary` | the capabilities, aliases and per-host native tools |
-
-The API that reads them is in the `mars-schema` crate and `@meridian-flow/mars-schema` package READMEs.

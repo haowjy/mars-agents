@@ -67,6 +67,18 @@ tagging, `mars version patch --push --no-tag` bumps and pushes the branch and le
 the pipeline, so a commit that fails checks is never tagged. `mars version minor`, `major` and
 `X.Y.Z` work the same way; `--force` skips the check and is for emergencies.
 
+### What a checkout with `[package]` installs for itself
+
+A checkout that declares `[package]` syncs its own agents and skills into `.mars/` under `_self`,
+using Mars-native frontmatter; `.mars-src/` works independently and wins over a matching package
+definition. Discovery takes the shallowest folder level that holds any agents or skills, so a nested
+distribution such as `cw/` is ignored while shallower items exist, and becomes eligible if they all
+disappear. A root `SKILL.md` takes the package's name. Keep generated targets in hidden folders
+(`.codex`): a non-hidden target such as `out/native` can itself be discovered as input and
+suppress a root `SKILL.md` on later syncs. If an unowned file sits where a self item must be
+installed, the sync fails before changing anything, even with `--force`: move the file, then sync.
+Don't delete authored sources or the lock to recover.
+
 ## Try it in a project before you release
 
 In a project that consumes the package, point the dependency at your checkout instead of

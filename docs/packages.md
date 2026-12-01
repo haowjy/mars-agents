@@ -132,6 +132,19 @@ Two items with one name inside a **single** package fail the sync. A file you ma
 path Mars wants is left alone with a warning that names it, and `mars sync --force` takes it over.
 Move your own agents to [`.mars-src/`](project-items.md), which is yours.
 
+## Use a git submodule or a checkout you never publish
+
+For a package that lives in your repository or a submodule, use a path and no version:
+
+```toml
+[dependencies.base]
+path = "./meridian-base"
+```
+
+A path source is read again on every sync, has no versions, and never appears in `mars outdated`.
+To keep the git URL in `mars.toml` for everyone and use a checkout only yourself, use
+`mars override base --path ./meridian-base` ([Your own agents](project-items.md#develop-a-package-against-a-project)).
+
 ## Show a target on this machine only
 
 ```bash

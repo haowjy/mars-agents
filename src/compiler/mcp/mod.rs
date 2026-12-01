@@ -95,11 +95,11 @@ pub(crate) fn discover_mcp_items(
             })
         })?;
         let resolved_name = def.name.as_deref().unwrap_or(&server_name).to_string();
-        for field in ignored_fields {
+        for warning in ignored_fields {
             diag.warn(
                 "mcp-ignored-field",
                 format!(
-                    "{}: `{field}` does not apply to this server's transport and is ignored",
+                    "{}: {warning}",
                     crate::provided::display_path(source_name, package_root, &toml_path)
                 ),
             );

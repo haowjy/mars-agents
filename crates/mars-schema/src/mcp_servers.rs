@@ -760,3 +760,38 @@ fn is_variable_name(name: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp_server::parse_mcp_toml;
+    use serde_json::json;
+
+    #[test]
+    fn eager_tools_are_rendered_only_for_agy() {
+        let tools = json!({"lookup": {"eager": true}, "status": {"eager": true}});
+        for (toml, claude) in [
+            (
+                r#"command = "example-server""#,
+                json!({"command": "example-server", "args": []}),
+            ),
+            (
+                r#"url = "https://example.invalid/mcp""#,
+                json!({"url": "https://example.invalid/mcp", "type": "http"}),
+            ),
+        ] {
+            let def = parse_mcp_toml(&format!("{toml}\neager_tools = ['lookup', 'status']"))
+                .unwrap()
+                .def;
+            assert!(render_agy(&def.transport, &[]).value.get("tools").is_none());
+
+            let rendered = render_agy(&def.transport, &def.eager_tools);
+            assert_eq!(rendered.value["tools"], tools);
+            assert!(rendered.lossy.is_empty());
+
+            let rendered = render(&def.transport, Flavor::Claude);
+            assert_eq!(rendered.value, claude);
+            assert!(rendered.lossy.is_empty());
+        }
+    }
+}

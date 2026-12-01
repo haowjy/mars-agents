@@ -536,14 +536,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   - `mars check`, `mars init` and the plugin build never apply these rules, since they preview
     or build a package for other projects.
 
-- **Older Mars.** A Mars before 0.29.0 ignores `[settings.tools]` and rule entries without a
-  word, so the deny does nothing there. A Mars from 0.29.0 up to 0.30.0 accepts only `deny` and
-  fails the load on `allow` or `ask`, and applies the older precedence (a longer or narrower
-  allow can beat a deny). A project that relies on a project-wide rule must make sure everyone's
-  Mars is new enough. Set `min_mars_version = "0.30.0"` or higher: a Mars older than that
-  value fails `mars sync` and `mars build launch-bundle`. A binary released before 0.30.0 still
-  ignores the line, so it protects only against 0.30.0 and later, and Mars warns about a missing
-  floor only when a key needs a release newer than 0.30.0.
+- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule.
 
 ### User config
 

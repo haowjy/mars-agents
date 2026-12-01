@@ -193,7 +193,7 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 
 For `effort`, layer 7 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.
 
-So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Before 0.42.0 an overlay's top-level field beat its own rules, so a rule beside it never applied. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
+So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
 
 ## harness-overrides and the consumer namespaces
 

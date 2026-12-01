@@ -23,8 +23,10 @@ sandbox:     read-only
 effort:      high
 ```
 
-`mars agents show` is the check: it prints the agent as a launch would use it, with every layer
-applied. A value Mars doesn't know fails the load at its line:
+`mars agents show` is the check for these three: it prints the agent as a launch would use it, with
+every layer applied. It does not print tool rules (`tool-rules: (none)` even with a deny set); for
+those, read the permissions Mars wrote into the agent file (see
+[What each harness enforces](#what-each-harness-enforces)). A value Mars doesn't know fails the load at its line:
 
 ```text
 error: config error: failed to parse mars.toml: TOML parse error at line 10, column 10
@@ -112,10 +114,17 @@ can hold and reports the rest; Meridian enforces the whole set itself from the l
 A restriction an agent file can't carry is a warning on `mars sync`, one line for the project:
 
 ```text
+  warning: project setting `tools.bash(git push *)` loses what it declares across .claude (shell) that the target does not apply; run `mars sync --verbose` for the rules per item and target
+```
+
+`mars sync --verbose` lists each item and target:
+
+```text
   warning: project `tools.bash(git push *)`: 1 field dropped for .claude (deny bash(git push *))
 ```
 
-`mars sync --verbose` lists each item and target. If a rule must hold when someone starts the
+The merged rules are in the agent file of a target that carries them: with `.opencode` linked,
+`.opencode/agents/reviewer.md` has `permission: bash: git push *: deny`. If a rule must hold when someone starts the
 harness by hand, pick a harness that carries it, or accept that it holds only under Meridian. The
 full per-harness table is in [What each harness gets](config/agent-compilation.md#lossiness-matrix).
 

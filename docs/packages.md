@@ -84,7 +84,7 @@ $ mars upgrade --bump
 
 ```toml
 [dependencies.team-agents]
-url = "file:///tmp/pkg"
+url = "github.com/you/team-agents"
 version = "v0.2.0"      # was "^0.1"
 ```
 
@@ -122,9 +122,11 @@ one by its path inside its package:
 ```
 
 After a sync, `team-agents` keeps `reviewer` (no clash is left) and the other installs as
-`strict-reviewer`. `mars rename agents/reviewer.md agents/strict-reviewer.md` writes that entry
-when the name is unambiguous. Don't rename the already suffixed name
-(`agents/reviewer__strict.md`): the command accepts it and changes nothing. If config names a
+`strict-reviewer`. In a clash, write that table by hand: `mars rename` works only on a name with
+no clash, and refuses `agents/reviewer.md` here (`not a managed item`). Don't run it on the
+suffixed name (`agents/reviewer__strict.md`) either: it exits 0 and writes an entry that does
+nothing, and a later `[dependencies.strict.rename]` table then fails to load with `duplicate key
+'rename'`. If you ran it, delete that entry. If config names a
 renamed agent (`[agents.reviewer]`, a fanout list), sync warns `config-rename-dangle` and lists the
 new names; update the config.
 
@@ -143,7 +145,7 @@ path = "./meridian-base"
 
 A path source is read again on every sync, has no versions, and never appears in `mars outdated`.
 To keep the git URL in `mars.toml` for everyone and use a checkout only yourself, use
-`mars override base --path ./meridian-base` ([Your own agents](project-items.md#develop-a-package-against-a-project)).
+`mars override base --path ./meridian-base` ([Try it in a project before you release](publishing.md#try-it-in-a-project-before-you-release)).
 
 ## Show a target on this machine only
 

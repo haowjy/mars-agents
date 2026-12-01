@@ -43,11 +43,20 @@ mars doctor               # the files on disk against mars.lock
 ```
 
 `mars doctor` warns `.mars/ is not in .gitignore` right after `init`, because `mars init` leaves
-`.gitignore` alone. Add the two entries yourself:
+`.gitignore` alone. Add the entries yourself, for the files Mars generates (see the table below
+for why):
 
 ```text
 .mars/
 mars.local.toml
+mars.curated.local.toml
+.claude/
+.codex/
+.opencode/
+.pi/
+.agy/
+.agents/
+.mcp.json
 ```
 
 ## What each file is, and what to commit
@@ -55,11 +64,18 @@ mars.local.toml
 | Path | What it is | Commit? |
 |---|---|---|
 | `mars.toml` | Your dependencies and settings | Yes |
-| `mars.lock` | The exact version of every dependency and every file Mars installed | Yes |
-| `.claude/`, `.codex/`, ... (a **target**) | Copies of the installed agents and skills, which the harness reads | Yes: a teammate who only uses Claude Code needs no Mars |
-| `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No |
-| `mars.local.toml` | Settings that are yours alone on this machine, such as a local path to a package | No |
 | `.mars-src/` | Agents and skills you wrote for this project ([your own agents](project-items.md)) | Yes |
+| `mars.lock` | The exact version of every dependency and every file Mars installed | Optional: commit it in a team project so everyone stays on the same versions |
+| `mars.curated.toml` | Models you hide or show in `mars models list` ([choosing models](config/choosing-models.md#curated-model-rules-the-file-format)) | Yes: it is shared by the team |
+| `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No |
+| `mars.local.toml`, `mars.curated.local.toml` | Settings that are yours alone on this machine, such as a local path to a package or your own hidden models | No |
+| `.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`, `.agents/` (the **targets**) | Copies of the installed agents and skills, which the harness reads | No |
+| `.mcp.json`, `.opencode/opencode.json` | MCP servers Mars registered for a harness | No |
+
+Don't commit the generated files. A hook or an MCP server that ships its own script is registered
+with the absolute path of the folder it was installed into, such as
+`/home/you/project/.claude/hooks/no-kill/run.sh`, so a committed copy points a teammate's harness
+at your home folder. A teammate runs `mars sync` and gets the same files with their own paths.
 
 Mars changes only the paths it recorded in `mars.lock`. A target can hold files of your own beside
 the installed ones, and Mars leaves them alone.

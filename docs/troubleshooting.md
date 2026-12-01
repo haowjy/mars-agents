@@ -44,39 +44,23 @@ dependency and every field a target can't carry, item by item.
 
 ## `mars doctor`
 
-The primary diagnostic tool. It reports all detected issues at once.
+`mars doctor` checks what is on disk against `mars.lock` and reports every problem at once. It
+prints to stdout. A `⚠` line is a warning and leaves the exit code at 0; a `✗` line is an error and
+makes it 2, so `mars doctor || exit 1` in CI fails only on errors, not on missing files:
 
-```bash
-mars doctor
+```text
+$ mars doctor
+  ⚠ missing in target: .claude/agents/reviewer.md
+  ⚠ target divergence detected; run `mars sync` to restore missing files
+  ✗ dependency `extra` is in config but not in lock — run `mars sync`
+
+  2 warning(s)
+  1 error(s)
+$ echo $?
+2
 ```
 
-### What it checks
-
-| Area | What's validated |
-|---|---|
-| Config | `mars.toml` parses without errors |
-| Lock file | `mars.lock` parses without errors |
-| File integrity | Every locked item exists on disk |
-| Conflict markers | Agent files don't contain `<<<<<<<` / `>>>>>>>` |
-| Config-lock consistency | Every dependency in config has a lock entry |
-| Legacy item symlinks | Symlinked agents and skills in `.mars/` are reported for normalization |
-| Repository hygiene | `.mars/` gitignore coverage and an unconfigured legacy `.agents/` tree that has content (an empty one is not reported) |
-| Target divergence | Each locked item's target copy matches lock checksum |
-
-### Exit codes
-
-| Code | Meaning |
-|---|---|
-| 0 | All checks passed |
-| 2 | Issues found (printed to stderr) |
-
-### Example output
-
-```
-  agents/coder.md has unresolved conflict markers
-  dependency `dev` is in config but not in lock — run `mars sync`
-  legacy symlinked agent `coder` detected in managed dir — run `mars sync` to normalize to copied content
-```
+What it checks, and its `--json` output, are in [`mars doctor`](cli/commands.md#mars-doctor).
 
 ### Target divergence
 
@@ -93,40 +77,25 @@ A generated hook file (`mars-<name>.ts` or `mars-<name>.hooks.ts` under `.pi/ext
 
 ## `mars repair`
 
-When things are broken beyond what `mars sync` can fix.
-
-```bash
-mars repair
-```
-
-### What it does
-
-1. Loads the lock file. If corrupt, treats it as empty in memory and warns while preserving the on-disk bytes.
-2. Runs one forced sync (`--force` mode) to rebuild managed files from config and dependencies.
-3. Replaces a corrupt lock only if the complete pipeline reaches atomic finalization. Unreadable removed-schema hooks cause a recovery halt before materialization.
-
-### When to use
-
-- Lock file is corrupt (parse errors)
-- Files were manually deleted or moved
-- Managed root is in an inconsistent state
-- `mars sync` reports errors that don't resolve
-
-### What it doesn't do
-
-- Fix config errors (you need to fix `mars.toml` manually)
-- Recover deleted sources (the git cache may need to re-fetch)
-- Preserve local modifications (forced sync overwrites everything)
+When `mars sync` can't fix the state, `mars repair` runs one forced sync that rebuilds the managed
+files from config and dependencies, and replaces a corrupt `mars.lock`. It overwrites local
+modifications to managed files and fixes no config error. Details are in
+[`mars repair`](cli/commands.md#mars-repair).
 
 ## Common Problems
 
 ### "no mars.toml found"
 
-Mars auto-detects from the current directory, then maps the managed root back to the project root (directory containing `mars.toml`), stopping at the nearest `.git` boundary. Solutions:
+The project root is the nearest folder, going up from where you run `mars`, that holds `mars.toml`.
+A `.git` folder doesn't stop the search: a repository nested inside a Mars project finds the outer
+project's `mars.toml`, and `mars add` there edits it. The error reads:
 
-- Run `mars init` to create the config
-- Use `--root <path>` to point directly at the project root (the directory holding `mars.toml`) when auto-detection picks the wrong location
-- Make sure you're inside the git repository that contains the project root
+```text
+error: config error: no mars.toml found from /tmp/work/x to filesystem root. Run `mars init` to start a project here, or `mars --user <command>` to use your user level.
+```
+
+- Run `mars init` in the folder to start a project there
+- Use `--root <path>` to start the search elsewhere when it picks the wrong project
 
 ### "dependency `X` has both `url` and `path`"
 

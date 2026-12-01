@@ -1,16 +1,11 @@
 use mars_schema::HarnessId;
 use std::collections::HashSet;
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use wait_timeout::ChildExt;
 
+use super::command::{probe_timeout, run_command, strip_ansi};
 use crate::harness::host::{PathExecutableResolver, resolve_binary_path};
-
-const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 5;
 
 pub const PI_REQUIRED_HELP_TOKEN_GROUPS: &[&[&str]] = &[
     &["--mode"],
@@ -40,6 +35,9 @@ pub struct PiProbeResult {
     #[serde(default)]
     pub model_slugs: HashSet<String>,
     pub error: Option<String>,
+    /// The probe could not start the binary; not persisted, so never serialized.
+    #[serde(skip)]
+    pub not_started: bool,
 }
 
 pub fn probe() -> PiProbeResult {
@@ -64,6 +62,10 @@ impl super::cache::CachedProbe for PiProbeResult {
         self.error.as_deref()
     }
 
+    fn not_started(&self) -> bool {
+        self.not_started
+    }
+
     fn listing(&self) -> super::Listing {
         super::Listing {
             slugs: self.model_slugs.iter().cloned().collect(),
@@ -81,6 +83,7 @@ pub fn probe_with_timeout(timeout: Duration) -> PiProbeResult {
         return PiProbeResult {
             compatible: false,
             error: Some("pi binary not found".to_string()),
+            not_started: true,
             ..PiProbeResult::default()
         };
     };
@@ -93,6 +96,7 @@ pub fn probe_with_timeout(timeout: Duration) -> PiProbeResult {
                 binary_path: binary_path_text,
                 compatible: false,
                 error: Some(format!("pi --version probe failed: {error}")),
+                not_started: error.is_not_started(),
                 ..PiProbeResult::default()
             };
         }
@@ -106,6 +110,7 @@ pub fn probe_with_timeout(timeout: Duration) -> PiProbeResult {
                 version: first_non_empty_line(&version_output),
                 compatible: false,
                 error: Some(format!("pi --help probe failed: {error}")),
+                not_started: error.is_not_started(),
                 ..PiProbeResult::default()
             };
         }
@@ -126,6 +131,7 @@ pub fn probe_with_timeout(timeout: Duration) -> PiProbeResult {
                 help_surface_tokens_missing: missing,
                 model_slugs: HashSet::new(),
                 error: Some(format!("pi --list-models probe failed: {error}")),
+                not_started: error.is_not_started(),
             };
         }
     };
@@ -139,87 +145,8 @@ pub fn probe_with_timeout(timeout: Duration) -> PiProbeResult {
         help_surface_tokens_missing: missing,
         model_slugs: parse_models_output(&list_models_output),
         error: None,
+        not_started: false,
     }
-}
-
-fn probe_timeout() -> Duration {
-    std::env::var("MARS_PROBE_TIMEOUT_SECS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(DEFAULT_PROBE_TIMEOUT_SECS))
-}
-
-fn run_command(
-    program: &std::path::Path,
-    args: &[&str],
-    timeout: Duration,
-) -> Result<String, String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("spawn failed: {error}"))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "stdout capture unavailable".to_string())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "stderr capture unavailable".to_string())?;
-    let stdout_reader = thread::spawn(move || read_stream_to_end(stdout, "stdout"));
-    let stderr_reader = thread::spawn(move || read_stream_to_end(stderr, "stderr"));
-
-    match child
-        .wait_timeout(timeout)
-        .map_err(|error| format!("wait failed: {error}"))?
-    {
-        Some(status) if status.success() => {
-            let stdout = stdout_reader
-                .join()
-                .map_err(|_| "stdout reader panicked".to_string())??;
-            let stderr = stderr_reader
-                .join()
-                .map_err(|_| "stderr reader panicked".to_string())??;
-            effective_probe_output(stdout, stderr)
-        }
-        Some(status) => {
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
-            Err(format!("exit code {}", status.code().unwrap_or(-1)))
-        }
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
-            Err("timeout".to_string())
-        }
-    }
-}
-
-fn read_stream_to_end(mut stream: impl Read, label: &'static str) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    stream
-        .read_to_end(&mut output)
-        .map(|_| output)
-        .map_err(|error| format!("{label} read failed: {error}"))
-}
-
-/// Pi 0.75+ may print CLI text to stderr only; prefer stdout when non-empty.
-fn effective_probe_output(stdout: Vec<u8>, stderr: Vec<u8>) -> Result<String, String> {
-    let stdout =
-        String::from_utf8(stdout).map_err(|error| format!("invalid utf8 stdout: {error}"))?;
-    let stderr =
-        String::from_utf8(stderr).map_err(|error| format!("invalid utf8 stderr: {error}"))?;
-    Ok(if stdout.trim().is_empty() {
-        stderr
-    } else {
-        stdout
-    })
 }
 
 fn first_non_empty_line(output: &str) -> Option<String> {
@@ -228,26 +155,6 @@ fn first_non_empty_line(output: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
-}
-
-fn strip_ansi(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            while let Some(&next) = chars.peek() {
-                chars.next();
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            result.push(ch);
-        }
-    }
-
-    result
 }
 
 fn parse_models_output(output: &str) -> HashSet<String> {

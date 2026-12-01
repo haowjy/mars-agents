@@ -16,14 +16,13 @@ the three `CachedProbe` impls in `pi.rs`, `opencode.rs` and `agy.rs`; the refres
 | `fetched_at` | when a *successful* listing was stored; `0` when the stored result is a failure |
 | `last_attempt_at` | when any attempt finished, success or not |
 | `last_error` | why the last attempt failed |
-| `attempt_env` | hash of `PATH` where the last attempt ran; absent in older files |
 | `result: Option<...>` and `model_probe_success` | the last listing, successful or not |
 | `schema_version` | a mismatch makes the whole file read as absent |
 | `harness` | written for all four, not checked on read; kept because older builds read a `pi.json` without `harness: "pi"` as a miss |
 
 Derived, never stored: usable (`result` present and successful), fresh (`fetched_at` within
 `MARS_PROBE_CACHE_TTL_SECS`, default 60), and `latest_attempt_ok`
-(`last_attempt_at <= fetched_at`, or the failed attempt ran under another `attempt_env`).
+(`last_attempt_at <= fetched_at`).
 
 ```mermaid
 stateDiagram-v2
@@ -53,11 +52,15 @@ of [a lease or lock](../../../../.context/state-machines/lease-or-lock.md).
   keeps `fetched_at` and `result` and sets `last_attempt_at = max(now, fetched_at + 1)`, so the
   failure shows through `latest_attempt_ok` even within the same second as the last success. With
   none, it stores the failed result with `fetched_at: 0`.
-- **A failure counts only in the environment that recorded it.** The cache is shared by every
-  shell, and a shell without `node` cannot start pi though pi works elsewhere; its failed attempt
-  would otherwise read as `ListingFailed` in shells that can run pi until their next refresh. A
-  reader whose `PATH` differs treats the listing as healthy. Older files without `attempt_env`
-  keep counting.
+- **A probe that never started the binary writes nothing.** The file is shared by every shell,
+  and a shell without `node` cannot start pi though pi works elsewhere: its failure says what
+  that shell lacks, not what pi answered. `command::run_command` marks a spawn error or exit
+  126/127 (`env` returns 127 for a missing interpreter) as `NotStarted`; the probe result carries
+  it as `not_started`, and `persist_probe_attempt` skips the write. That shell still sees its own
+  failure in-process (`StaleFailed` or `Failed`). A crash, hang or bad output after the binary
+  starts is a fact about the harness and is written and shared as above. Do not key the failure by
+  environment instead: any key fine enough to separate shells also separates healthy callers
+  with different `PATH`s, and a pi broken everywhere then reads as healthy.
 - **The locks are best effort and taken differently.** The background trigger uses
   `FileLock::try_acquire` and skips. The synchronous path uses `acquire` and, when it cannot open
   the lock at all, returns stale evidence instead of writing. Removing that guard lets a probe

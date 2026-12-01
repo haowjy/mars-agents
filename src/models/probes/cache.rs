@@ -32,6 +32,9 @@ pub trait CachedProbe: Clone + Serialize + DeserializeOwned {
     /// A listing that may stand as last-good evidence.
     fn is_usable(&self) -> bool;
     fn error(&self) -> Option<&str>;
+    /// The probe never ran the binary (see `command::CommandError::NotStarted`). Its failure
+    /// describes the caller's environment, so it is not written to the shared file.
+    fn not_started(&self) -> bool;
     fn listing(&self) -> Listing;
 }
 
@@ -45,9 +48,6 @@ struct CacheEntry<R> {
     fetched_at: u64,
     last_attempt_at: u64,
     last_error: Option<String>,
-    /// Which environment ran the latest attempt (see [`attempt_env`]); absent in older files.
-    #[serde(default)]
-    attempt_env: Option<String>,
     result: Option<R>,
 }
 
@@ -56,14 +56,8 @@ impl<R: CachedProbe> CacheEntry<R> {
         self.result.as_ref().filter(|result| result.is_usable())
     }
 
-    /// A failure another environment recorded (a shell without `node` cannot start pi) says
-    /// nothing about this one, so only a failure from this environment counts.
     fn latest_attempt_ok(&self) -> bool {
         self.last_attempt_at <= self.fetched_at
-            || self
-                .attempt_env
-                .as_deref()
-                .is_some_and(|env| env != attempt_env())
     }
 
     fn observation(&self) -> ProbeObservation {
@@ -136,15 +130,6 @@ pub fn ttl_secs() -> u64 {
         .unwrap_or(DEFAULT_TTL_SECS)
 }
 
-/// The part of the environment a probe's outcome depends on and a shell can change: what `PATH`
-/// finds, including `node` for pi. Compared only for equality.
-fn attempt_env() -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::env::var_os("PATH").hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
 fn now_unix_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -187,7 +172,9 @@ fn failure_message<R: CachedProbe>(result: &R) -> String {
 }
 
 /// The one write decision, for foreground and detached refreshes alike. Returns the retained
-/// last-good listing when a failed attempt had to keep it.
+/// last-good listing when a failed attempt had to keep it. A probe that could not start the
+/// binary writes nothing: the file records what the harness answered, and a shell without
+/// `node` was never answered by pi.
 fn persist_probe_attempt<R: CachedProbe>(
     path: &Path,
     existing: Option<&CacheEntry<R>>,
@@ -197,19 +184,23 @@ fn persist_probe_attempt<R: CachedProbe>(
     if !result.is_usable()
         && let Some(last_good) = existing.filter(|entry| entry.last_good().is_some())
     {
-        write_cache(
-            path,
-            &CacheEntry {
-                schema_version: R::SCHEMA_VERSION,
-                harness: R::HARNESS.as_str().to_string(),
-                fetched_at: last_good.fetched_at,
-                last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
-                last_error: Some(failure_message(result)),
-                attempt_env: Some(attempt_env()),
-                result: last_good.result.clone(),
-            },
-        );
+        if !result.not_started() {
+            write_cache(
+                path,
+                &CacheEntry {
+                    schema_version: R::SCHEMA_VERSION,
+                    harness: R::HARNESS.as_str().to_string(),
+                    fetched_at: last_good.fetched_at,
+                    last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
+                    last_error: Some(failure_message(result)),
+                    result: last_good.result.clone(),
+                },
+            );
+        }
         return last_good.result.clone();
+    }
+    if result.not_started() {
+        return None;
     }
     let usable = result.is_usable();
     write_cache(
@@ -220,7 +211,6 @@ fn persist_probe_attempt<R: CachedProbe>(
             fetched_at: if usable { now } else { 0 },
             last_attempt_at: now,
             last_error: (!usable).then(|| failure_message(result)),
-            attempt_env: Some(attempt_env()),
             result: Some(result.clone()),
         },
     );

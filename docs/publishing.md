@@ -1,14 +1,200 @@
-# Authoring Harness Plugins
+# Writing and publishing a package
 
-Mars can turn a publishable agent package into committed plugin artifacts for Claude,
-Codex, Grok, and OpenCode. The generated files contain the package's published
-items plus the dependency graph selected by its filters, renames, and visibility rules.
+A package is a repository other projects add with `mars add`. This page takes a folder of agents
+and skills to a tagged release, then covers the extras: plugin builds for harness marketplaces
+and setup instructions for `meridian bootstrap`. To keep agents in one project without
+publishing them, use [`.mars-src/`](project-items.md) instead.
 
-The README records the generated [component support](../README.md#component-support),
-[verification levels](../README.md#verification-level), and hand-written
-[install commands](../README.md#install-commands).
+## Lay out the package
 
-## Configure the plugin
+```text
+team-agents/
+  mars.toml
+  agents/reviewer.md
+  skills/review-notes/SKILL.md
+  mcp/<name>/mcp.toml          # optional: MCP servers
+  hooks/<name>/hook.toml       # optional: hooks
+  bootstrap/<doc>/BOOTSTRAP.md # optional: setup instructions
+```
+
+```toml
+# mars.toml
+[package]
+name = "team-agents"
+version = "0.1.0"
+schema = 1
+```
+
+`schema = 1` is required: a package without it is refused (`manifest.schema-missing`). The agent
+and skill files follow [schema v1](config/schema-v1.md). Mars finds `agents/`, `skills/`, `mcp/`,
+`hooks/` and `bootstrap/` folders by convention, a few levels down from the root. A checkout that
+declares `[package]` also installs its own agents and skills into its `.mars/` under the source
+name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consumer would get
+without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
+`uses-providers`, `tools`) is in [`[package]`](config/mars-toml.md#package-optional).
+
+## Check it, then release it
+
+```text
+$ mars check
+  1 agents, 1 skills
+
+  ✗ [package] `requires-mars` is not set, but `schema = 1` needs Mars 0.20.0: write `requires-mars = ">=0.20.0"`
+
+  1 error(s) found
+```
+
+`mars check` validates the package as a consumer's sync would, and also checks the floor of
+`requires-mars`: the oldest Mars that reads every key the package uses. `mars version` writes the
+floor for you, bumps the version, commits, and tags:
+
+```text
+$ mars version patch
+  [package] `requires-mars` is now ">=0.20.0": `schema = 1` needs Mars 0.20.0
+v0.1.1
+$ git tag
+v0.1.1
+$ mars check
+  ✓ all checks passed
+```
+
+Consumers constrain versions by the `v`-prefixed semver tags this creates
+([Installing and updating packages](packages.md#pin-update-and-bump-versions)). With CI that owns
+tagging, `mars version patch --push --no-tag` bumps and pushes the branch and leaves the tag to
+the pipeline, so a commit that fails checks is never tagged. `mars version minor`, `major` and
+`X.Y.Z` work the same way; `--force` skips the check and is for emergencies.
+
+## Try it in a project before you release
+
+In a project that consumes the package, point the dependency at your checkout instead of
+the git source:
+
+```bash
+mars override team-agents --path ../team-agents
+```
+
+This writes `[overrides.team-agents]` to `mars.local.toml`, so nobody else's project changes. Edit
+the package, run `mars sync`, and the project installs what is on disk. To return to the git
+source, delete the table and sync.
+
+## Declare that you depend on Meridian's skills
+
+If an agent lists a skill that Meridian itself supplies (named `<skill>__meridian`), declare the
+provider so the reference is valid on a machine without Meridian:
+
+```toml
+[package]
+uses-providers = ["meridian"]
+```
+
+The rest of what `uses-providers` does is in
+[Provided skills and `uses-providers`](config/mars-toml.md#provided-skills-and-uses-providers).
+
+## Ship setup instructions (bootstrap docs)
+
+Bootstrap docs are read-only markdown that `meridian bootstrap` gives an agent so it can walk a
+user through first-time setup. They are prompt context, never executed.
+
+### Two tiers
+
+Bootstrap docs come from two sources, loaded in this order:
+
+1. **Skill-level** — `skills/<name>/resources/BOOTSTRAP.md` in a source package
+2. **Package-level** — `bootstrap/<doc-name>/BOOTSTRAP.md` in a source package
+
+#### Skill-level bootstrap docs
+
+Place a `BOOTSTRAP.md` inside a skill's `resources/` directory:
+
+```
+skills/my-skill/
+  SKILL.md
+  resources/
+    BOOTSTRAP.md       # setup instructions specific to this skill
+    other-resource.md  # other skill resources, unaffected
+```
+
+During `mars sync`, skill-level bootstrap docs copy to native harness directories alongside other skill resources:
+
+```
+.mars/skills/my-skill/resources/BOOTSTRAP.md       # canonical
+.claude/skills/my-skill/resources/BOOTSTRAP.md     # native copy
+.codex/skills/my-skill/resources/BOOTSTRAP.md      # native copy
+```
+
+This makes skill-level bootstrap docs visible to standalone mars users who read skill directories directly.
+
+#### Package-level bootstrap docs
+
+Place a `BOOTSTRAP.md` inside a named subdirectory of `bootstrap/`:
+
+```
+bootstrap/
+  image-generation/
+    BOOTSTRAP.md       # e.g. instructions to enable image_generation in ~/.codex/config.toml
+  workspace-setup/
+    BOOTSTRAP.md       # e.g. instructions to configure workspace roots
+```
+
+During `mars sync`, package-level bootstrap docs sync to `.mars/bootstrap/`:
+
+```
+.mars/bootstrap/image-generation/BOOTSTRAP.md
+.mars/bootstrap/workspace-setup/BOOTSTRAP.md
+```
+
+Package-level bootstrap docs are **not** copied to native harness directories. They are consumed by Meridian at launch time only.
+
+#### Manifest-declared bootstrap docs
+
+A plugin manifest (JSON, such as `.claude-plugin/plugin.json`) can declare bootstrap docs instead of relying on `bootstrap/<doc-name>/BOOTSTRAP.md` discovery:
+
+```json
+{
+  "bootstrapDocs": ["./docs/global-auth"],
+  "bootstrap_docs": ["./docs/workspace-setup"]
+}
+```
+
+`mars.toml` has no bootstrap field: `[package.bootstrap]` is not read: an unknown key like any other, which `mars check` and `mars validate` show as `Info`. Top-level `bootstrapDocs` or `bootstrap_docs` keys in `mars.toml` are unknown tables too. Put the doc in `bootstrap/<doc-name>/BOOTSTRAP.md`.
+
+Each path points to either:
+
+- a bootstrap doc directory containing `BOOTSTRAP.md`
+- a bootstrap container directory with child doc directories
+
+### Writing a BOOTSTRAP.md
+
+A bootstrap doc is plain markdown. Write it as instructions for an agent to follow when helping a user set up their environment.
+
+Good bootstrap docs:
+- Explain what needs to be configured and why
+- Include the exact file paths, config keys, and values to check or set
+- Note what the agent should verify before making changes (e.g. "check if X is already enabled")
+- Give the agent enough context to explain the change to the user
+
+```markdown
+# Image Generation Setup
+
+This skill requires `image_generation` to be enabled in your Codex configuration.
+
+## Steps
+
+1. Check `~/.codex/config.toml` for an `[capabilities]` section.
+2. If `image_generation` is not set to `true`, prompt the user to enable it.
+3. After the user confirms, add or update:
+   ```toml
+   [capabilities]
+   image_generation = true
+   ```
+4. Confirm the change was saved.
+```
+
+## Build plugins for harness marketplaces
+
+Mars can turn a publishable agent package into committed plugin artifacts for Claude, Codex, Grok and OpenCode. The generated files contain the package's published items plus the dependency graph selected by its filters, renames and visibility rules.
+
+### Configure the plugin
 
 A plugin package needs `[package]` and `[plugin]` tables:
 
@@ -66,7 +252,7 @@ For CI or inspection, `mars build plugin PATH --out <dir>` writes only the owned
 tree and sentinel. It does not write package-root catalogs or `package.json`, and it can
 build a package without `[plugin]`.
 
-## OpenCode agents
+### OpenCode agents
 
 The OpenCode tree registers each published agent through the plugin `ctx.agent` API as
 `<plugin>:<agent>`, lowered the way `mars sync` lowers `.opencode/agents/<name>.md`. OpenCode's
@@ -97,7 +283,7 @@ this as a `plugin-model-default` info diagnostic, not a warning. This is deliber
 model may reach a user through Anthropic, OpenRouter, opencode-go or another provider, and Mars
 can't know which one that user has.
 
-## Agent models
+### Agent models
 
 A Claude tree takes `model:` when it names a package alias that resolves in one of two ways:
 
@@ -109,7 +295,7 @@ A Claude tree takes `model:` when it names a package alias that resolves in one 
 
 Codex plugins don't load agents (the build says so), so nothing here reaches Codex.
 
-### Fallback models
+#### Fallback models
 
 When the default of an agent's [list of models](config/agent-profiles.md#models) doesn't run on
 the tree's harness, the build takes the first backup, in list order, whose model does, using the
@@ -131,7 +317,7 @@ The older `model: terra` with the rules `terra`, `luna`, `sonnet` is the same li
   info above. When a rule does, the build reports one `plugin-model-fallback` info per tree
   naming each agent and the alias it took; `--verbose` or `--json` shows it.
 
-## MCP server files
+### MCP server files
 
 A server may ship its own files beside `mcp.toml` and name them with
 `${MARS_MCP_DIR}`:
@@ -153,7 +339,7 @@ token. The Claude/Codex/Grok tree writes
 runtime. Entries that do not use the token are written unchanged and ship no
 directory.
 
-## Remote MCP servers
+### Remote MCP servers
 
 A server with `url` (and optional `headers`) instead of `command` ships as a remote
 entry: `type: http` in the Claude/Codex/Grok tree, `type: remote` in the OpenCode `mcp.json`. It has no directory to install.
@@ -162,7 +348,7 @@ An env header becomes `prefix${VAR}` (`prefix{env:VAR}` for OpenCode, whose
 Codex 0.164.0 passes `${VAR}` in the shared Claude tree literally, so the build warns
 once per env header when Codex is a target.
 
-## MCP environment variables
+### MCP environment variables
 
 The shared Claude tree is consumed by Claude, Codex, and Grok. A same-name pass-through:
 
@@ -176,7 +362,7 @@ mapping such as `TOKEN = { from = "env", var = "OTHER_TOKEN" }` remains
 `"env": {"TOKEN": "${OTHER_TOKEN}"}` for Claude compatibility. Codex 0.164.0 passes
 that value literally, so the plugin build warns once for the affected server.
 
-## Hooks in a plugin build
+### Hooks in a plugin build
 
 A hook that declares `[hooks]` in its `hook.toml` reaches the Claude/Codex/Grok tree
 only: Mars writes `hooks/hooks.json` there, cut down to what Codex can parse, since Codex
@@ -192,7 +378,7 @@ Native hooks, tokens, and the drop codes are in
 [Plugin builds](config/mcp-and-hooks.md#plugin-builds) and
 [Declaring Hooks in a Package](config/mcp-and-hooks.md#declaring-hooks-in-a-package).
 
-## Check before release
+### Check before release
 
 Run `mars check` before building or releasing. In addition to source validation, it
 reports configured plugin output that is missing, stale, hand-edited, skipped, or in
@@ -209,7 +395,7 @@ conflict with a package-root generated file. It also warns when:
 `mars check` does not rebuild output. Use `mars build plugin`, review the resulting diff,
 and run the check again.
 
-## Release
+### Release
 
 For package repositories, release with:
 
@@ -228,5 +414,4 @@ To let CI own the tag, run `mars version patch --push --no-tag`. It bumps, rebui
 plugin, commits and pushes the branch without a tag; CI runs its checks on that commit and
 creates the tag and release only if they pass, so a broken commit is never tagged.
 
-After pushing a plugin-carrying release, use the README's
-[install commands](../README.md#install-commands) to verify remote installation.
+After pushing a plugin-carrying release, install it with each harness's own plugin command from the pushed repository and check that the agents and skills load.

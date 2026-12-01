@@ -852,7 +852,7 @@ composes default-export native hooks. `[hooks]` reaches only the shared Claude t
 Mars records generated file hashes, input and dependency identities, version, and root-file
 ownership in the sentinel. It atomically replaces owned output, recovers interrupted staging, and
 refuses a non-empty directory or root file it does not own. See
-[Authoring harness plugins](../plugin-authoring.md).
+[Build plugins](../publishing.md#build-plugins-for-harness-marketplaces).
 
 ### `mars build launch-bundle`
 

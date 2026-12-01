@@ -545,7 +545,7 @@ These rules describe automatic fallback, not equivalent explicit overrides:
 
 **Guide.** `mars models prompting @agent` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/commands.md#what-an-agent-runs-on).
 
-The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../plugin-authoring.md#fallback-models).
+The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../publishing.md#fallback-models).
 
 A native copy follows the list. Under `[settings.meridian.agent_copy]`, a `mode: primary` agent and an agent in `[settings.meridian.fanout]` get none, and any other agent gets a copy for a harness only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. Standalone emission (`agent_emission = "always"` or `auto` outside Meridian) writes a file for each configured harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
 

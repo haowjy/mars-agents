@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.43.2] - 2026-12-01
+
+### Fixed
+- Pi models no longer show "reading pi's model listing failed" in a shell that can run pi after a shell without `node` on PATH failed to start it.
+
 ## [0.43.1] - 2026-12-01
 
 ### Fixed

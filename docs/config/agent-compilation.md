@@ -578,7 +578,7 @@ YAML frontmatter + markdown body.
 
 MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `deny` or `ask`). This
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
-[agent-profiles.md](../agent-settings.md#what-to-write).
+[Changing an agent for your project](../agent-settings.md#what-to-write).
 
 Server and tool segments are preserved **verbatim** — no case normalization during parse
 or projection. `*` is the only wildcard. Five canonical forms:

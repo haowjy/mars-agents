@@ -72,47 +72,12 @@ An entry is Mars's only while its content still equals what Mars last wrote
 
 ### Upgrading
 
-**Using `[hooks]` in a package.**
-
-- Set `requires-mars = ">=0.25.0"` in the package's [`mars.toml`](mars-toml.md). A Mars older
-  than 0.25 rejects `[hooks]` and fails the whole sync, not just your hook, and
-  `mars check` fails when the requirement is missing or lower, and `mars version` writes it. A path or branch
-  dependency has no version to fall back on, so a too-old Mars hard-errors on it.
-- A plugin package that moves an `opencode.ts` native hook into `[hooks]` loses its
-  hook in the OpenCode plugin tree built by `mars build plugin`; the tree
-  reports `plugin-native-hook-dropped`. Keep the `opencode.ts` native hook for
-  the plugin tree until the tree can load generated hooks.
-- Mars now reads a dependency's `hook.toml` leniently (see
-  [Validation by origin](#validation-by-origin)): an unknown key or event in a
-  dependency warns instead of failing the sync. Your own project's hooks stay
-  strict.
-- Claude Code before 2.1.295 ignores `onFailure`, and a guard written with
-  `onFailure = "block"` then fails open there.
-- An OpenCode or Pi target table must name its native hook, as in
-  `[targets.".opencode"]` followed by `native-hook = "opencode.ts"`. An empty table
-  is now an error in your project's hooks (`hook.native-hook-required`); a
-  dependency's hook with one keeps its last good install. Earlier releases read
-  an empty table as `opencode.json` and installed that file as a plugin.
-
-**From Mars 0.23 or earlier.** Those releases wrote Claude servers to
-`.claude/.mcp.json` and Codex servers to `.codex/codex_mcp.json`, which neither harness
-read, and recorded MCP servers and old hooks in `mars.lock` by name, without
-`emitted_json`. Mars 0.25 no longer reads them or those files. It never fails the
-sync over them: it forgets the records, removes nothing, and warns
-(`lock-config-entries-dropped`) once, naming each entry. Delete leftovers by hand:
-the entries in those two files, `.codex/codex_hooks.json`, and the `hooks` object in
-`.opencode/opencode.json`.
-
-**From Mars 0.11 or earlier.** Those releases wrote a version 2 `mars.lock`, which Mars
-0.25 reads for its dependencies only (`lock-v2-dropped`): installed files count as local
-content, so the first sync warns about each and `mars sync --force` adopts them,
-overwriting any local edits at those paths. Syncing once with any Mars from 0.12 to 0.24
-first migrates the lock cleanly.
-
-- `.mcp.json` at the project root is new: a project that does not ignore it sees a
-  new untracked file.
-- When Mars removes its last entry and the MCP file holds nothing else, Mars deletes
-  the file. A file with other content, including only comments, stays.
+Set `requires-mars = ">=0.25.0"` in a package that uses `[hooks]`: a Mars older than 0.25 rejects
+`[hooks]` and fails the whole sync, and `mars check` fails when the requirement is missing or lower
+(`mars version` writes it). An OpenCode or Pi target table must name its native hook
+(`[targets.".opencode"]` with `native-hook = "opencode.ts"`); an empty one is an error in your
+project's hooks (`hook.native-hook-required`). Older installs and what to delete are in
+[Retired and deprecated](retired-keys.md#older-hook-and-mcp-installs).
 
 ## Tool-policy MCP references vs server definitions
 
@@ -1089,9 +1054,8 @@ root, placed `mars-<name>.ts` path, and installed checksum. Removal deletes
 only that exact lock-owned output and leaves every other plugin or extension
 untouched.
 
-Removal matches recorded entries only. Command-path sweeps for hook records that
-carry no emitted entry (before v0.12.0) are gone; see
-[Upgrading](#upgrading) for what Mars does with such records.
+Removal matches recorded entries only. What Mars does with records from before 0.12 is in
+[Retired and deprecated](retired-keys.md#older-hook-and-mcp-installs).
 
 ## Collision Resolution
 

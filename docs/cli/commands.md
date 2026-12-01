@@ -382,21 +382,7 @@ After adoption, the item lives in `.mars-src/` (your editable source) and is tra
 
 ## `mars resolve`
 
-> **Deprecated** in 0.39.0 and removed in the next minor release. It warns (`command.deprecated`) each run. See [what changed](../config/retired-keys.md#mars-resolve).
-
-Mark conflicts as resolved after manually editing conflicted files.
-
-```bash
-mars resolve [file]
-```
-
-| Argument | Description |
-|---|---|
-| `file` | Specific file to resolve (default: all conflicted items) |
-
-Checks for remaining conflict markers (`<<<<<<<`, `>>>>>>>`). If the file is clean, updates the lock file's `installed_checksum` to match the current disk content.
-
-> **Note:** Current sync behavior is source-wins — `mars sync` overwrites local modifications with upstream content (with a warning) rather than producing conflict markers. Conflict markers would only appear from manual edits to managed files or legacy state from an older mars version. `mars resolve` still clears them until it is removed; to keep a change to an installed item, use an overlay or edit the source instead.
+Deprecated in 0.39.0 and removed in the next minor release; it warns on each run (`command.deprecated`). See [what to do instead](../config/retired-keys.md#mars-resolve).
 
 ---
 
@@ -791,90 +777,7 @@ and leaves the corrupt lock untouched.
 
 ## `mars provide`
 
-Install a host program's own skills, hooks and MCP servers. Deprecated: it warns on stderr and goes in the next minor release. Give the bundle to [`mars sync --provided-root`](#mars-sync) and to lookups as `--provided-root DIR` instead.
-
-```bash
-mars provide <provider>@<version>=<directory> [--root <dir>] [--json]
-```
-
-A host ships its content with its binary and hands Mars the directory holding it
-(Meridian runs this on every launch). Mars copies `<directory>/skills/*` into
-`.mars/skills/` and records the names in `.mars/provided.lock`, which no other
-command writes. It also validates `<directory>/hooks/*` and `<directory>/mcp/*` and
-stages them at `.mars/provided/<provider>/`. It never touches `mars.toml`, `mars.lock`
-or a managed target: the next `mars sync` installs provided skills, hooks and MCP servers
-into the linked targets whose harness Meridian does not launch (`.agy` today) and into no
-other. A launched harness reads `.mars/skills/` itself. `--root <dir>` must hold
-its own `mars.toml`; a directory without one is refused rather than walked up
-from, so a host always fills the root it named.
-
-| Field | Meaning |
-|---|---|
-| `<provider>` | The host's own namespace, separate from dependency keys. `[a-z0-9][a-z0-9-]*` |
-| `<version>` | Opaque, non-empty; recorded for display and change detection (host versions need not be semver) |
-| `<directory>` | Must exist. Holds any of `skills/`, `hooks/` and `mcp/`. A skill is a directory named `<skill>__<provider>` whose `SKILL.md` has the same `name`; a hook is `hooks/<name>/hook.toml` with `visibility = "exported"`; an MCP server is `mcp/<name>/mcp.toml` |
-
-Entries starting with `_` or `.` are ignored, as are top-level files, so
-a Python package's `__init__.py`, `__pycache__/` and `AGENTS.md` are not entries.
-A directory with none of the three provides nothing: it removes every skill the provider
-recorded and its staged hooks and MCP servers, and the next sync removes what they installed.
-That is how a host retracts; there is no `--remove`.
-
-A skill is compared by each file's bytes and executable bit, since an installed copy
-is `0o644` plus the source's execute bits. Every installed file gets that mode, so
-adding or removing a file's execute bit replaces the installed skill on the next run, with or without a version bump.
-
-`--json` prints `status`, `provider`, `version`, `skills` (the recorded names
-after the run), `installed`, `replaced`, `adopted`, `removed`, `shadowed`,
-`collisions` and `warnings`. `status` is one of:
-
-| Status | Meaning |
-|---|---|
-| `up-to-date` | A re-plan would write nothing: `provided.lock` and the installed trees already match the source |
-| `applied` | Skills were installed, replaced, adopted or removed |
-| `busy` | Another Mars process holds `.mars/sync.lock`; nothing was written |
-| `sync-pending` | An interrupted sync owns canonical destinations; run `mars repair` (or `mars sync`) to recover, then provide again |
-
-All four exit 0. Validation failures exit 2 before anything is written:
-`provided-name-invalid` (a name or `SKILL.md` `name` that is not `<skill>__<provider>`),
-`provided-skill-invalid` (a missing directory or `SKILL.md`, or one the schema rejects),
-`provided-hook-invalid` (a `hook.toml` the reader rejects, including one without
-`visibility = "exported"`) and `provided-mcp-invalid`.
-
-Mars only deletes names its own record lists. A directory it did not create is
-adopted when its bytes match the source and reported as `collisions` otherwise; a
-provided skill whose destination a package owns is reported as `shadowed` and left
-to the package. Both are reported on every run while they last, from the fast
-path and the locked one alike, not only on the run that first saw them. Plain
-text prints source diagnostics (schema warnings) only for `applied`; `--json`
-carries them in `warnings` on every status.
-
-Mars's records of what sync installed from a host are machine-local too, in
-`.mars/machine.lock` (the schema of `mars.lock`), never in `mars.lock`. A provided hook, MCP
-server or skill whose name a package or `.mars-src/` also provides is skipped with a
-`provided-shadowed` warning, and the package's is installed. A provided hook in a hook
-schema this Mars retired keeps what the last sync installed and warns; it never fails
-`sync`, `upgrade` or `remove`, and `--frozen` ignores provided content.
-
-`.mars/provided.lock` is machine-local (`version = 1`, one `[providers.<name>]`
-table per provider with `version`, `digest` and `skills`). `digest` is `pending`
-while an apply is in flight; the next run replans from the files on disk. The
-file is written by another build, so a recorded name must be a single path
-component ending in `__<that provider>`; anything else makes the file corrupt
-(one warning, an empty record) rather than letting a record point a removal at
-another provider's directory.
-
-`mars sync` reads it. It writes it only to drop a skill whose `.mars/skills/<name>` the sync now records as its own in the lock (a host that moved to `--provided-root`), so each directory has one owner. It counts a recorded name as available for refs from a
-package that declares the provider in `uses-providers` (see
-[mars.toml](../config/mars-toml.md#provided-skills-and-uses-providers)) only while
-`.mars/skills/<name>` is a directory, and treats a recorded destination as Mars-owned, so a
-package item or `.mars-src/` item that wants the same destination replaces it instead of
-colliding. A corrupt or newer `provided.lock` reads as "nothing provided" with one
-`provided-lock-unusable` warning; a missing one is silent. `mars doctor` warns, rather than
-errors, on a missing `<skill>__<provider>` ref, since it has no manifest to read declarations from
-and does not read the record: it scans the canonical store. See
-[canonical ownership](../internals/lock-file.md#canonical-ownership) for the rule the two records
-share.
+Deprecated; use `--provided-root` on `sync` and lookups. See [what changed](../config/retired-keys.md#mars-provide).
 
 ---
 

@@ -135,3 +135,123 @@ A value of a key Mars reads is checked against the keys it allows, so these are 
 ## An Agent with no frontmatter
 
 An Agent whose first line is not exactly `---` has no frontmatter, so every field takes its default and it reads as the widest Agent. Schema 1 refuses it (`frontmatter.missing`), in a package and in a project's own `.mars-src/agents`. Put two `---` lines above a body-only Agent's text, or delete the stray line above the fence.
+
+## Tool lists in `[agents.<name>.tools]`
+
+Mars 0.31.0 no longer reads the `allowed`, `disallowed` and `mcp` lists of
+`[agents.<name>.tools]` (`allowed` and `disallowed` were deprecated in 0.29.0). A list fails the
+load, in that table and in `[settings.tools]` alike, at the line of the list:
+
+```text
+error: config error: failed to parse mars.toml: TOML parse error at line 4, column 14
+  |
+4 | disallowed = ["bash(rm *)"]
+  |              ^^^^^^^^^^^^^^
+wanted string or table
+```
+
+Rewrite each list by hand as rule entries:
+
+- `disallowed = ["k"]` becomes `k = "deny"`.
+- `allowed = ["k"]` becomes `k = "allow"`. An entry replaces the same key from the profile and
+  from `[settings.tools]`, which a list entry only added beside, so drop the line where a stricter
+  rule for `k` exists.
+- `mcp = ["server"]` becomes `"mcp(server)" = "allow"`, `"ask"` or `"deny"`, as you want it.
+
+## `mars provide`
+
+`mars provide` is deprecated (`command.deprecated`) and goes in the next minor release. A host program that used it to hand Mars its skills, hooks and MCP servers now gives the bundle directory to `mars sync --provided-root HOST@VERSION=DIR` and to lookups as `--provided-root DIR`. Nothing is recorded in `.mars/provided.lock` any more; delete it. The flags are in [the CLI reference](../cli/commands.md#mars-sync).
+
+## `--fallback-root`
+
+`mars agents`, `mars skills` and `mars build launch-bundle` still accept `--fallback-root`, a
+second project consulted for items the root lacks, and warn that it is deprecated. It goes in
+the next minor release: install those items at the user level instead.
+
+## `MARS_CONFIG_DIR` and the Mars 0.40 config folder
+
+`MARS_CONFIG_DIR` is read as `MARS_HOME` when that is unset, with a
+warning to rename it; when both are set, `MARS_HOME` wins and the warning says to unset the old
+one. Mars 0.40 kept `config.toml` and `curated.toml` in the platform config folder
+(`$XDG_CONFIG_HOME/mars` or `~/.config/mars` on Linux, `~/Library/Application Support/mars` on
+macOS). While `~/.mars` has no copy of a file and the old folder does, Mars reads the old one and
+warns to move it; when both exist, `~/.mars` wins and the warning says the old one is ignored.
+This holds only for the default folder: with `MARS_HOME` or `MARS_CONFIG_DIR` set, Mars reads
+the files from that folder alone. The next minor release reads neither old name.
+
+## Moving a home project
+
+Before the user level, a `~/mars.toml` was how people installed for themselves. Its store is
+`~/.mars/`, the folder the user level now uses. Mars no longer opens it by walk-up.
+
+While `~/mars.toml` or `~/mars.lock` exists, home holds that project and `~/.mars` holds its
+files, so the user level is not written there: every write with `--user` (`sync`, `add`,
+`remove`, `upgrade`, …) fails, and a project's sync installs no user level. Any command that
+meets the home project (a walk-up that passes home, `--root ~`, a project sync, `--user doctor`,
+a refused write) ends with one `home-project` warning listing the steps still left, after the
+command has run; under `--json` it is in `diagnostics`. To move it:
+
+1. Run `mars --root ~ unlink <target>` for each target `~/mars.lock` records, which removes what
+   Mars installed there. This works from the lock alone if `~/mars.toml` is already gone.
+2. Delete `~/mars.lock` and the old store's files in `~/.mars/` (all generated; the warning names
+   them, and keeps any `config.toml`, `curated.toml`, `mars.toml` and `.mars-src/` you already
+   moved in).
+3. Move `~/mars.toml` to `~/.mars/mars.toml` and delete its `targets` line (or merge it into the
+   `~/.mars/mars.toml` you have). A path dependency written relative to `~` must be rewritten
+   relative to `~/.mars`, or as an absolute path.
+4. Move `~/.mars-src/`, if you have one, to `~/.mars/.mars-src/`.
+5. Run `mars --user sync`.
+
+A file in `~/.mars` that the user `mars.lock` does not record is not the user level's: a user
+sync does not delete it, and replaces it only with `mars --user sync --force` (without, it warns
+that the path is taken, as in a project); lookups do not serve it, and `mars --user doctor` lists
+it. The user level reads no `machine.lock` or `provided.lock` there.
+
+For this minor release, `--root` naming the home directory exactly still opens it, but only to
+read it and to `unlink` its targets: any other write (`sync`, `add`, `link`, `repair`, …) is
+refused, since it could adopt the user level's files in `~/.mars` and later delete them as its
+own. The next minor release refuses `--root ~` entirely.
+
+## Older hook and MCP installs
+
+**Using `[hooks]` in a package.**
+
+- Set `requires-mars = ">=0.25.0"` in the package's [`mars.toml`](mars-toml.md). A Mars older
+  than 0.25 rejects `[hooks]` and fails the whole sync, not just your hook, and
+  `mars check` fails when the requirement is missing or lower, and `mars version` writes it. A path or branch
+  dependency has no version to fall back on, so a too-old Mars hard-errors on it.
+- A plugin package that moves an `opencode.ts` native hook into `[hooks]` loses its
+  hook in the OpenCode plugin tree built by `mars build plugin`; the tree
+  reports `plugin-native-hook-dropped`. Keep the `opencode.ts` native hook for
+  the plugin tree until the tree can load generated hooks.
+- Mars now reads a dependency's `hook.toml` leniently (see
+  [Validation by origin](#validation-by-origin)): an unknown key or event in a
+  dependency warns instead of failing the sync. Your own project's hooks stay
+  strict.
+- Claude Code before 2.1.295 ignores `onFailure`, and a guard written with
+  `onFailure = "block"` then fails open there.
+- An OpenCode or Pi target table must name its native hook, as in
+  `[targets.".opencode"]` followed by `native-hook = "opencode.ts"`. An empty table
+  is now an error in your project's hooks (`hook.native-hook-required`); a
+  dependency's hook with one keeps its last good install. Earlier releases read
+  an empty table as `opencode.json` and installed that file as a plugin.
+
+**From Mars 0.23 or earlier.** Those releases wrote Claude servers to
+`.claude/.mcp.json` and Codex servers to `.codex/codex_mcp.json`, which neither harness
+read, and recorded MCP servers and old hooks in `mars.lock` by name, without
+`emitted_json`. Mars 0.25 no longer reads them or those files. It never fails the
+sync over them: it forgets the records, removes nothing, and warns
+(`lock-config-entries-dropped`) once, naming each entry. Delete leftovers by hand:
+the entries in those two files, `.codex/codex_hooks.json`, and the `hooks` object in
+`.opencode/opencode.json`.
+
+**From Mars 0.11 or earlier.** Those releases wrote a version 2 `mars.lock`, which Mars
+0.25 reads for its dependencies only (`lock-v2-dropped`): installed files count as local
+content, so the first sync warns about each and `mars sync --force` adopts them,
+overwriting any local edits at those paths. Syncing once with any Mars from 0.12 to 0.24
+first migrates the lock cleanly.
+
+- `.mcp.json` at the project root is new: a project that does not ignore it sees a
+  new untracked file.
+- When Mars removes its last entry and the MCP file holds nothing else, Mars deletes
+  the file. A file with other content, including only comments, stays.

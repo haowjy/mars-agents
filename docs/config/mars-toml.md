@@ -521,7 +521,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   `"bash(pkill -f *)" = "deny"`. An entry's value is `allow`, `deny` or `ask`; its key is any
   profile tool key. The `allowed` and `disallowed` lists of Mars before 0.31.0 are no longer read:
   the table takes rule entries only, so a list fails the load (see
-  [Rewriting the tool lists](#rewriting-the-tool-lists)).
+  [Tool lists in `[agents.<name>.tools]`](retired-keys.md#tool-lists-in-agentsnametools)).
 - **What is reported.**
   - A project-wide deny that a target's native agent files cannot carry is one line for the
     project in `mars sync`: the rule is named once per target, not once per agent, and
@@ -978,30 +978,6 @@ A typo of a key that restricts (`network-dney`, `default_netwrok`) is reported t
 Mars cannot tell it from a key it does not know, and the restriction is not applied. Run
 `mars validate` after editing restrictions. `mars validate --strict` promotes warnings,
 including this one, to errors.
-
-### Rewriting the tool lists
-
-Mars 0.31.0 no longer reads the `allowed`, `disallowed` and `mcp` lists of
-`[agents.<name>.tools]` (`allowed` and `disallowed` were deprecated in 0.29.0). A list fails the
-load, in that table and in `[settings.tools]` alike, at the line of the list:
-
-```text
-error: config error: failed to parse mars.toml: TOML parse error at line 4, column 14
-  |
-4 | disallowed = ["bash(rm *)"]
-  |              ^^^^^^^^^^^^^^
-wanted string or table
-```
-
-Rewrite each list by hand as rule entries:
-
-- `disallowed = ["k"]` becomes `k = "deny"`.
-- `allowed = ["k"]` becomes `k = "allow"`. An entry replaces the same key from the profile and
-  from `[settings.tools]`, which a list entry only added beside, so drop the line where a stricter
-  rule for `k` exists.
-- `mcp = ["server"]` becomes `"mcp(server)" = "allow"`, `"ask"` or `"deny"`, as you want it.
-
-`mars models list` / `mars models resolve` now return local-config parse/validation errors instead of silently falling back to defaults. Fallback-to-default only happens when `mars.toml` is absent.
 
 If an override references a dependency name not in config, Mars prints a warning but continues.
 

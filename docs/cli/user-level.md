@@ -1,10 +1,51 @@
-# The user level
+# Installing for yourself
 
-The user level holds the agents, skills, hooks and MCP servers you install for yourself rather
-than for one project. Mars treats it as a root of its own, with a manifest, a lock and a store,
-but it has no targets. A user-level sync writes only its store and its lock and never touches
-`~/.claude`, `~/.codex` or any other harness folder. Every project's sync installs it into that
-project, kept out of the project's commits ([In a project](#in-a-project)).
+Some agents and skills you want in every repository you open (a note-taking skill, your own
+reviewer) and not in any repository's `mars.toml`. Install them at the **user level**:
+
+```bash
+mars --user add acme/my-skills        # from any folder; or a local path
+```
+
+```text
+  + agents/reviewer.md (agent)
+
+  installed   1 new items
+  projects install the change on their next `mars sync`
+```
+
+Then run `mars sync` in any project. The user-level items land in that project's targets:
+
+```text
+$ cd ~/code/my-app && mars sync
+  + agents/reviewer.md (agent)
+  + .claude/agents/reviewer.md (native agent)
+```
+
+Nothing is added to the project's `mars.toml` or `mars.lock`, and Mars lists the new files in the
+repository's `.git/info/exclude`, so `git add -A` leaves them out:
+
+```text
+/.claude/agents/reviewer.md
+/.mars/machine.lock
+/.mars/staging/_user-pkgB
+```
+
+The reason to do it this way: the project stays yours and your teammates' to define, while your own
+tools follow you. A user-level sync writes only `~/.mars` and never touches `~/.claude`, so no
+harness reads your items outside a project that has synced them.
+
+**The project wins.** If the project's own packages or `.mars-src/` provide an agent or skill with
+the same name, your copy is not installed there, and `mars list` shows it under NOT INSTALLED HERE
+with the reason.
+
+**Update** with `mars --user upgrade`; each project installs the change on its next sync. A
+project's own `mars upgrade` leaves the user level alone. **Remove** with `mars --user remove`.
+Your own items, written by hand, go in `~/.mars/.mars-src/`, the same as in a project
+([Your own agents](../project-items.md)).
+
+The rest of this page is the reference: where the files are, which root each command uses, and
+exactly what a project sync installs and keeps out of git.
 
 ## Where its files are
 
@@ -21,15 +62,6 @@ relative `MARS_HOME` is taken from the working directory, and a relative `HOME` 
 | `~/.mars/skills/`, `agents/`, … | The store: what a project keeps in `.mars/`, directly in the folder |
 
 The source cache stays where it was (`MARS_CACHE_DIR`, else the platform cache folder).
-
-**From Mars 0.40.** `MARS_CONFIG_DIR` is read as `MARS_HOME` when that is unset, with a
-warning to rename it; when both are set, `MARS_HOME` wins and the warning says to unset the old
-one. Mars 0.40 kept `config.toml` and `curated.toml` in the platform config folder
-(`$XDG_CONFIG_HOME/mars` or `~/.config/mars` on Linux, `~/Library/Application Support/mars` on
-macOS). While `~/.mars` has no copy of a file and the old folder does, Mars reads the old one and
-warns to move it; when both exist, `~/.mars` wins and the warning says the old one is ignored.
-This holds only for the default folder: with `MARS_HOME` or `MARS_CONFIG_DIR` set, Mars reads
-the files from that folder alone. The next minor release reads neither old name.
 
 No `init` step exists. With neither `mars.toml` nor `.mars-src/` the user level is empty. A
 `.mars-src/` alone is enough: `mars --user sync` installs its items and writes `mars.lock`, and
@@ -149,40 +181,4 @@ The walk-up for `mars.toml` skips your home directory, including when it starts 
 `mars add` and `mars link` refuse the home directory and `~/.mars` and name `--user`, and a
 command run from home that finds no project names only `--user`.
 
-### Moving a home project
-
-Before the user level, a `~/mars.toml` was how people installed for themselves. Its store is
-`~/.mars/`, the folder the user level now uses. Mars no longer opens it by walk-up.
-
-While `~/mars.toml` or `~/mars.lock` exists, home holds that project and `~/.mars` holds its
-files, so the user level is not written there: every write with `--user` (`sync`, `add`,
-`remove`, `upgrade`, …) fails, and a project's sync installs no user level. Any command that
-meets the home project (a walk-up that passes home, `--root ~`, a project sync, `--user doctor`,
-a refused write) ends with one `home-project` warning listing the steps still left, after the
-command has run; under `--json` it is in `diagnostics`. To move it:
-
-1. Run `mars --root ~ unlink <target>` for each target `~/mars.lock` records, which removes what
-   Mars installed there. This works from the lock alone if `~/mars.toml` is already gone.
-2. Delete `~/mars.lock` and the old store's files in `~/.mars/` (all generated; the warning names
-   them, and keeps any `config.toml`, `curated.toml`, `mars.toml` and `.mars-src/` you already
-   moved in).
-3. Move `~/mars.toml` to `~/.mars/mars.toml` and delete its `targets` line (or merge it into the
-   `~/.mars/mars.toml` you have). A path dependency written relative to `~` must be rewritten
-   relative to `~/.mars`, or as an absolute path.
-4. Move `~/.mars-src/`, if you have one, to `~/.mars/.mars-src/`.
-5. Run `mars --user sync`.
-
-A file in `~/.mars` that the user `mars.lock` does not record is not the user level's: a user
-sync does not delete it, and replaces it only with `mars --user sync --force` (without, it warns
-that the path is taken, as in a project); lookups do not serve it, and `mars --user doctor` lists
-it. The user level reads no `machine.lock` or `provided.lock` there.
-
-For this minor release, `--root` naming the home directory exactly still opens it, but only to
-read it and to `unlink` its targets: any other write (`sync`, `add`, `link`, `repair`, …) is
-refused, since it could adopt the user level's files in `~/.mars` and later delete them as its
-own. The next minor release refuses `--root ~` entirely.
-
-## `--fallback-root`
-`mars agents`, `mars skills` and `mars build launch-bundle` still accept `--fallback-root`, a
-second project consulted for items the root lacks, and warn that it is deprecated. It goes in
-the next minor release: install those items at the user level instead.
+If a `~/mars.toml` from before the user level still exists, see [Moving a home project](../config/retired-keys.md#moving-a-home-project).

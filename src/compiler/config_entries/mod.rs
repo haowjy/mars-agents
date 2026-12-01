@@ -44,6 +44,7 @@ pub(crate) fn lower_mcp_servers(mcp: &[(McpDirs, &ParsedMcpItem)]) -> Vec<McpSer
         .map(|(dir, parsed)| McpServerEntry {
             name: parsed.name.clone(),
             transport: lower_transport(parsed, dir),
+            eager_tools: parsed.def.eager_tools.clone(),
             source: parsed.source_name.clone(),
         })
         .collect()

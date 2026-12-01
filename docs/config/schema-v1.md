@@ -145,7 +145,7 @@ The launcher reads the bundle's `effort` and passes it through; it never interpr
 
 ## Network
 
-`network` is the Agent's shell network policy: `allow`, `deny` or `allowlist`. An absent `network` means unset, and Mars does not pick a default: the launch bundle carries `"mode": null` and Meridian follows the sandbox. `network-allow` and `network-deny` are host sets. A host is an exact name, an IP address, `*.example.com` (subdomains only) or `**.example.com` (the apex and its subdomains); the reader lowercases it, drops a trailing dot and refuses a URL, a port, a path, a bare `*` and a non-punycode name.
+`network` is the Agent's shell network policy: `allow`, `deny` or `allowlist`. An absent `network` means unset, and Mars does not pick a default: the launch bundle carries `"mode": null` and Meridian follows the sandbox. `network-allow` and `network-deny` are host sets. The host grammar is in [Agent profiles](agent-profiles.md#network).
 
 Host sets are permission sets, so a plain list adds and `{replace: [...]}` clears the lower entries. An Agent in a package may replace `network-allow` but not `network-deny`: a package cannot lift a deny the consumer set.
 

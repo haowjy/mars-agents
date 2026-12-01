@@ -405,21 +405,14 @@ routing may discover installed harnesses. Physical target directories are not an
 Local targets add to the project's: a machine syncs and may route through every target either file names, and an empty local list adds nothing. With no project `targets`, a local `targets = []` says there are none, as it does in `mars.toml`: nothing is synced and routing is limited to no harness. An explicit `--harness` cannot
 expand target permission; a disabled profile/alias preference is skipped.
 
-Network hosts are canonicalized to lowercase without a trailing dot, deduplicated, and
-sorted in the launch bundle. Each entry is an exact host, an IP address, `*.x` (subdomains
-only), or `**.x` (the apex and subdomains). Wildcards require at least two DNS labels. IPv4-mapped
-IPv6 is canonicalized to IPv4. URLs, schemes, ports, paths, numeric or `0x`-style terminal DNS
-labels, empty strings, and a bare `*` are errors; internationalized names must use punycode.
-Under `deny`, both host sets are inert and omitted. Under `allow`, the
-allow set is inert and omitted; deny hosts still apply. `allowlist` without an allowed host
-fails closed to `deny` and adds a bundle warning.
+The host grammar (exact host, IP, `*.x`, `**.x`) and how `deny`, `allow` and an empty `allowlist` treat the host sets are in [Agent profiles: network](agent-profiles.md#network) and [Schema v1](schema-v1.md#network).
 
 Network policy keys in `[settings]` and overlays are `default_network` (or `default-network`),
 `network-allow` and `network-deny`; the underscore spellings `network_allow` and `network_deny` are
 read too. A package's Agent file ([schema v1](schema-v1.md#network)) takes only the hyphenated
 spelling. A network-looking key Mars doesn't read is [an unknown key](#keys-mars-does-not-read)
-like any other: a typo such as `network-dney` restricts nothing, and `mars validate` and
-`mars check` show it.
+like any other: a typo such as `network-dney` restricts nothing, and `mars sync` warns about it
+in your own `mars.toml` and `mars.local.toml`.
 
 #### Package tool rules: `[package.tools]`
 

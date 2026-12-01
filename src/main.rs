@@ -1,7 +1,5 @@
-use clap::Parser;
-
 fn main() {
-    let cli = mars_agents::cli::Cli::try_parse().unwrap_or_else(|error| {
+    let cli = mars_agents::cli::Cli::try_parse_with_docs().unwrap_or_else(|error| {
         let args = std::env::args().collect::<Vec<_>>();
         if let Some(hint) = removed_models_list_flag_hint(&args) {
             eprint!("{error}");

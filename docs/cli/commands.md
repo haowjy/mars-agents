@@ -13,6 +13,10 @@ Your home directory is never one. With no project, commands that only read (`bui
 launch-bundle`, `agents` other than `agents set`, `skills`, `models` other than `models alias`, `list`, `why`) use the user level, and commands
 that write fail and name `--user`. See [The user level](user-level.md).
 
+## Help and the docs on disk
+
+`mars -h` and `mars <command> -h` print the whole help text as before, then end with a `Docs:` line. The first help request of each version writes these user docs to `~/.mars/docs/<version>/` (`$MARS_HOME/docs/<version>/` when set), through a temporary folder renamed into place, so a reader never sees half of it. `mars -h` ends with that folder and a topic → page map; a command's `-h` ends with the absolute path of the page that teaches it (`mars models` → `config/choosing-models.md`, `mars sync` → `config/mars-toml.md`, `mars agents` → `config/agent-profiles.md`). No other command writes them. When the folder cannot be written, `-h` prints without the `Docs:` lines and says on stderr where the write failed.
+
 ## Exit Codes
 
 | Code | Meaning |

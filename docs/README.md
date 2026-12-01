@@ -81,6 +81,8 @@ Mars accepts several source forms:
 
 ## Documentation
 
+The pages that teach a task (guides, config, CLI) ship inside the `mars` binary: `mars -h` writes them once per version to `~/.mars/docs/<version>/` (`$MARS_HOME/docs/<version>/`) and ends with that path and a map from topic to page, and each command's `-h` ends with its page. The Internals and Dev pages below are in the repository only.
+
 ### Guides
 
 | Document | Contents |

@@ -7,6 +7,17 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-01
+
+### Added
+- Route to Antigravity (`agy`) without a CLI harness pin. The shipped order remains `claude, codex, pi, opencode, agy`, but verified candidates beat unverified ones: agy can beat OpenCode for a model both list. No `targets` key permits every harness; configured targets without `.agy` reject it. See [using Mars with Meridian](https://github.com/haowjy/mars-agents/blob/main/docs/with-meridian.md).
+
+### Changed
+- `agy` listed in `harness_order` or `default_harness` now takes part in routing; before, it loaded without a warning and routing skipped it. A config that listed agy ahead of other harnesses now routes models agy serves there.
+
+### Removed
+- Remove the `not_launched_by_meridian` route reason. Target restrictions and caller exclusions still apply. See [route reasons](https://github.com/haowjy/mars-agents/blob/main/docs/cli/json-output.md#what-an-agent-runs-on).
+
 ## [0.43.2] - 2026-12-01
 
 ### Fixed

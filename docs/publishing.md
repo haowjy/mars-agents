@@ -33,6 +33,9 @@ name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consu
 without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
 `uses-providers`, `tools`) is in [`[package]`](config/mars-toml.md#package-optional).
 
+An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
+Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
+
 ## Check it, then release it
 
 ```text

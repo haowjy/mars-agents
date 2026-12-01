@@ -28,7 +28,7 @@ Mars classifies a package root before it reads any definition:
 | `schema` higher than 1, or not an integer | Refuses the package. A Mars that does not know the schema cannot read it. |
 | no `mars.toml` | The tree is a foreign layout (a Claude plugin, a marketplace, a tree of `SKILL.md` directories, a Codex or OpenCode repository, or a Cursor one). Mars translates it into a schema v1 package; a tree of plain `agents/` and `skills/` folders is translated by Claude's rules (or OpenCode's, when an Agent has a `permission` map or a `tools` map of booleans). A key or value the translation cannot make schema v1 is moved under `harness-overrides.<dialect>` (or dropped when no harness reads it, or when Mars lowers it itself) with a warning, never an error: only an authored schema v1 file is read strictly. See [Dialect](mars-toml.md#dialect). |
 
-The same classification runs for dependencies, the local package, `.mars-src/`, `mars check`, `mars validate` and plugin builds. A consumer's own items in `.mars-src/`, and a manifest-less tree declared `dialect = "mars-native"`, are read as schema 1. Reading finishes for the whole dependency graph before any content is written; see [the sync pipeline](../internals/sync-pipeline.md#preparation-and-the-gate).
+The same classification runs for dependencies, the local package, `.mars-src/`, `mars check`, `mars validate` and plugin builds. A consumer's own items in `.mars-src/`, and a manifest-less tree declared `dialect = "mars-native"`, are read as schema 1. Reading finishes for the whole dependency graph before any content is written; see the sync pipeline.
 
 An installed `.mars/` tree is read by the same readers, with one exception: an Agent with no frontmatter is `frontmatter.missing` only in an authored file.
 

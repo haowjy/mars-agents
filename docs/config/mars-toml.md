@@ -100,7 +100,7 @@ Limits:
 
 Present only in source packages — repos that other projects depend on via `mars add`. Consumer projects that just install agents/skills from external packages do not need this section.
 
-To keep project-local agents and skills without publishing, use `.mars-src/` instead. See [local-development.md](../dev/local-development.md#mars-src--project-local-agents-and-skills).
+To keep project-local agents and skills without publishing, use `.mars-src/` instead. See [Your own agents and skills](../project-items.md).
 
 ```toml
 [package]
@@ -285,7 +285,7 @@ A remote repository is fetched at the entry's `sha`, else its `ref`, else its de
 
 `plugin` cannot be combined with `subpath` (the marketplace entry says where the plugin is) or `dialect` (a marketplace plugin is read as a Claude plugin); a `plugin` that is not one name (letters, digits, `-`, `_` and `.`, starting with a letter or digit), one the marketplace does not list, and a source that is not a marketplace are errors that say so (the unknown name lists the plugins).
 
-`mars.lock` records two commits for a plugin whose files live in another repository: the marketplace's (`url`, `version`, `commit`, where every dependency keeps them) and the plugin content's (`content.url`, `content.subpath`, `content.commit`); see [Lock File](../internals/lock-file.md). `mars sync` fetches both locked commits and changes nothing while the marketplace stays at its locked commit and its entry names the same repository and path. `mars upgrade` re-reads the marketplace at its ref, takes the plugin's current source from it and resolves the content commit anew, and reports a plugin whose source moved ("old -> new"). `mars sync --frozen` requires the locked content commit.
+`mars.lock` records two commits for a plugin whose files live in another repository: the marketplace's (`url`, `version`, `commit`, where every dependency keeps them) and the plugin content's (`content.url`, `content.subpath`, `content.commit`); see Lock File. `mars sync` fetches both locked commits and changes nothing while the marketplace stays at its locked commit and its entry names the same repository and path. `mars upgrade` re-reads the marketplace at its ref, takes the plugin's current source from it and resolves the content commit anew, and reports a plugin whose source moved ("old -> new"). `mars sync --frozen` requires the locked content commit.
 
 Supported source forms in v1:
 - GitHub shorthand, `github:` aliases, repo URLs, and tree URLs
@@ -772,7 +772,7 @@ Branch or commit pins (non-semver strings) bypass version resolution entirely an
 
 ## Dialect
 
-The `dialect` key on `[dependencies.<dep>]` controls how Mars reads a dependency's layout and frontmatter and translates it to schema v1 when the package is prepared (see [Preparation and the gate](../internals/sync-pipeline.md#preparation-and-the-gate)). It accepts: `claude`, `agent-skills`, `codex`, `opencode`, `cursor`, `mars-native`.
+The `dialect` key on `[dependencies.<dep>]` controls how Mars reads a dependency's layout and frontmatter and translates it to schema v1 when the package is prepared (see Preparation and the gate). It accepts: `claude`, `agent-skills`, `codex`, `opencode`, `cursor`, `mars-native`.
 
 It applies to a dependency with no `mars.toml`. A root with a `mars.toml` is a Mars package and is read as schema v1 whatever `dialect` says; one with no `schema` is an error.
 
@@ -974,7 +974,7 @@ including this one, to errors.
 
 If an override references a dependency name not in config, Mars prints a warning but continues.
 
-See [local-development.md](../dev/local-development.md) for workflows.
+See [Your own agents and skills](../project-items.md) and [Writing and publishing a package](../publishing.md) for workflows.
 
 ## Reserved Names
 

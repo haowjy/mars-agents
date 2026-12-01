@@ -149,9 +149,9 @@ mars sync [--force] [--diff] [--frozen]
 
 A project's sync also installs the [user level](user-level.md#in-a-project): its pinned dependencies as `_user-<name>`, its `.mars-src` as `_user-self`, recorded in `.mars/machine.lock` and kept out of commits. `mars --user sync` resolves the user level and says that projects install the change on their next sync.
 
-`--provided-root HOST@VERSION=DIR` installs a host's bundle (the directory it gives lookups as `--provided-root DIR`; skills, agents, hooks and MCP servers) as the dependency `_provided-<HOST>`, only into targets whose harness the host does not launch (`.agy` today). Its name, version and directory are recorded in `.mars/machine.lock`, and a later sync without the flag keeps it while that directory exists. Every command that syncs takes the flag: `sync`, `add`, `remove`, `upgrade`, `repair`, `rename`, `override`, `adopt` and `link`, and `validate`, which runs the sync without writing. A package's or the user level's item of the same name wins over the host's. The bundle's skills count as provided here for every agent's `skills` refs whatever the targets, since the host supplies them where it launches the agent: a `.claude`-only project given the flag is not warned about `work__meridian`, and nothing is written for it. Such a project records no bundle, so it needs the flag on every sync, as Meridian passes it. A `DIR` that is not a directory fails the command. Launch lookups never read a host's copies in a store; they read the bundle in place ([Provided content](#provided-content)).
+`--provided-root HOST@VERSION=DIR` installs a host's bundle (the directory it gives lookups as `--provided-root DIR`; skills, agents, hooks and MCP servers) as the dependency `_provided-<HOST>`, only into targets whose harness the host does not launch (`.agy` today). Its name, version and directory are recorded in `.mars/machine.lock`, and a later sync without the flag keeps it while that directory exists. Every command that syncs takes the flag: `sync`, `add`, `remove`, `upgrade`, `repair`, `rename`, `override`, `adopt` and `link`, and `validate`, which runs the sync without writing. A package's or the user level's item of the same name wins over the host's. The bundle's skills count as provided here for every agent's `skills` refs whatever the targets, since the host supplies them where it launches the agent: a `.claude`-only project given the flag is not warned about `work__meridian`, and nothing is written for it. Such a project records no bundle, so it needs the flag on every sync, as Meridian passes it. A `DIR` that is not a directory fails the command. Launch lookups never read a host's copies in a store; they read the bundle in place ([Provided content](json-output.md#provided-content)).
 
-This is the core operation. It runs the full [sync pipeline](../internals/sync-pipeline.md): resolve → prepare → target → diff → apply. A project whose `min_mars_version` the running Mars does not meet fails with `[compat-version]` and exit 2 before anything is resolved or written. Mars reads every dependency's and the project's own definitions as [schema v1](../config/schema-v1.md) before it writes any installed content. An error (`field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*` and `frontmatter.*`) fails the sync with exit 2 and changes no installed content, target file or `mars.lock` (a fresh project still gains `.mars/sync.lock`, created before the gate). A dependency's `hook.toml` that fails validation (a removed `fragment` key, say) does not fail the sync: Mars warns, naming the package, and keeps the hook as the last sync installed it. Warnings (a restriction a translation could not keep, the lossiness a target cannot express) are printed and the sync goes on. A key or table Mars does not read in the project's own `mars.toml` or `mars.local.toml` (`field.unknown`) is a warning that names the closest key it does read (`target` → `targets`, `[setting]` → `[settings]`), because a misspelt `targets` leaves no targets and the sync removes what Mars installed in them. In a dependency or the user config it is an `info` note: `--verbose` prints it, a default sync does not. A dependency whose `[package]` has no `schema` is refused (`manifest.schema-missing`). A key Mars no longer reads is a `field.retired` warning that links to [Retired keys](../config/retired-keys.md). Native agent materialization follows `settings.agent_emission`; `[settings.meridian.agent_copy]` can selectively emit qualifying harness-native agent copies even when emission is otherwise suppressed.
+This is the core operation. It runs the full sync pipeline: resolve → prepare → target → diff → apply. A project whose `min_mars_version` the running Mars does not meet fails with `[compat-version]` and exit 2 before anything is resolved or written. Mars reads every dependency's and the project's own definitions as [schema v1](../config/schema-v1.md) before it writes any installed content. An error (`field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*` and `frontmatter.*`) fails the sync with exit 2 and changes no installed content, target file or `mars.lock` (a fresh project still gains `.mars/sync.lock`, created before the gate). A dependency's `hook.toml` that fails validation (a removed `fragment` key, say) does not fail the sync: Mars warns, naming the package, and keeps the hook as the last sync installed it. Warnings (a restriction a translation could not keep, the lossiness a target cannot express) are printed and the sync goes on. A key or table Mars does not read in the project's own `mars.toml` or `mars.local.toml` (`field.unknown`) is a warning that names the closest key it does read (`target` → `targets`, `[setting]` → `[settings]`), because a misspelt `targets` leaves no targets and the sync removes what Mars installed in them. In a dependency or the user config it is an `info` note: `--verbose` prints it, a default sync does not. A dependency whose `[package]` has no `schema` is refused (`manifest.schema-missing`). A key Mars no longer reads is a `field.retired` warning that links to [Retired keys](../config/retired-keys.md). Native agent materialization follows `settings.agent_emission`; `[settings.meridian.agent_copy]` can selectively emit qualifying harness-native agent copies even when emission is otherwise suppressed.
 
 A target that no `mars.toml` or `mars.local.toml` names any longer has what Mars installed in it removed by the next sync, as `mars unlink` does. An output that no longer matches what Mars wrote (an edited skill, a file you added inside a skill's directory) stays, loses its record, and the sync warns once per target (`output-kept`), so a second sync is quiet. A path that cannot be deleted (`output-remove-failed`) keeps its record and does not stop the sync; the next one retries it, and until it succeeds the summary says `pending` for that target instead of `removed` (`pending_targets` in `--json`). An empty directory Mars cannot remove is left without a warning. `--diff` lists what it would delete and, with the same warning, what it would keep.
 
@@ -241,7 +241,7 @@ mars skills show NAME
 | `--source NAME` | Filter by dependency name |
 | `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
 | `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
-| `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](#provided-content) |
+| `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](json-output.md#provided-content) |
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add three fields:
 
@@ -251,45 +251,7 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `f
 
 `show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
 
-#### What an agent runs on
-
-Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
-
-- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
-- `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
-
-```json
-{
-  "name": "reviewer",
-  "default": {
-    "model": "opus",
-    "model_id": "claude-opus-5-5",
-    "harness": "claude",
-    "effort": "medium",
-    "decided_by": {"layer": "overlay", "path": "/home/me/.mars/config.toml"}
-  }
-}
-```
-
-`default` (in `list`) and `selected` (in `show`) share one shape:
-
-- `model`: the alias or model ID as written in the list; `null` when the agent has no default. `harness` is still the one a launch runs the harness's own default model on, or the backup it falls back to.
-- `model_id`: the model it names; `null` for an alias the cached catalog cannot resolve.
-- `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
-- `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
-- `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
-- `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
-- `error`: only when no route exists; `harness` is then `null`.
-- `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
-
-Each entry of `show`'s `models` carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
-
-- `model_id`, `harness`, `effort`: as above, for that entry alone.
-- `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
-- `runs`: `false` when no route exists for the entry.
-- `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `excluded_by_caller` (`--exclude-harness`), `disabled_target` (the project's targets leave the harness out), `not_launched_by_meridian` (a harness Meridian never launches, `agy`), `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the listing is unconfirmed, so a launch prefers a verified backup), `no_model` (the alias names no model), or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; so does the harness the model's provider is made for (`claude` for an Anthropic model, `codex` for an OpenAI one) when the targets or `--exclude-harness` leave it out. Otherwise an entry with no route is `no_route`, and says "no alias or model named" only when no provider of the catalog lists the model, whatever `catalog_providers` leaves in. A launch that finds no route prints the same reason for each entry. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
-
-Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
+The JSON of `list` and `show` (the `default` and `selected` routes, each model entry's `role` and `reason` codes) is in [JSON output](json-output.md#what-an-agent-runs-on).
 
 The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (`not checked whether opencode is signed in`); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
 
@@ -298,10 +260,6 @@ The text form of `show` prints the same: a `runs on:` line (the selected route a
 A name that matches nothing fails with exit 3 and, with `--json`, the error code `agent_not_found` or `skill_not_found`; a name sync renamed on a collision (`mars.lock` records only `<name>__<source>` copies of it) fails with `agent_renamed` or `skill_renamed` and lists the names to use. `--source` keeps only items from that dependency, so it leaves out provided items. A failing `show` still carries what `list` would have warned about (an agent file skipped for bad frontmatter, say): `--json` adds a top-level `warnings` array of strings beside `error`, and text prints them before the error. Meridian's `meridian spawn subagents` reads `mars agents --json`.
 
 `mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it. A name no installed agent has fails with exit 3. The file's comments and formatting are kept.
-
-### Provided content
-
-`--provided-root DIR` names a host's bundle directory, the one it gives [`mars provide`](#mars-provide), and reads it in place: nothing is installed or recorded, so it needs no sync. The layout is `agents/<name>.md` and `skills/<name>/SKILL.md`; a name starting with `_` or `.` is not an entry, and neither is an agent file that is a symlink or a skill directory with a symlink anywhere in it, which `mars provide` would refuse. It is the last layer every by-name lookup of an agent or skill goes through, after the project root and `--fallback-root`, and it answers a name only when neither installed layer has it. A host's copies in an installed layer's store (`_provided-*` records, and the skills `mars provide` recorded in `provided.lock`) are not read, so an older host's copy never outranks the bundle. An installed layer whose `mars.lock` cannot be read is skipped whole, with a warning (in a launch bundle, in its `warnings`). A name sync renamed on a collision counts as installed: when an installed layer's `mars.lock` records two or more `<name>__<source>` copies of it, each from the source its suffix names, the lookup fails and lists them instead of falling through to the host's copy. A `__` name the lock does not record that way, such as a `<skill>__<provider>` skill `mars provide` installed, is not a rename. A `DIR` that is not a directory fails with exit 2.
 
 ---
 
@@ -394,7 +352,7 @@ Set a local development override for a source.
 mars override <name> --path <local-path>
 ```
 
-Writes to `mars.local.toml` and re-syncs. A relative `--path` resolves and is stored as `mars add` does with a local path. The local path replaces the git URL for resolution. `<name>` is the dependency name from `mars.toml`. See [local-development.md](../dev/local-development.md).
+Writes to `mars.local.toml` and re-syncs. A relative `--path` resolves and is stored as `mars add` does with a local path. The local path replaces the git URL for resolution. `<name>` is the dependency name from `mars.toml`. See [Your own agents and skills](../project-items.md) and [Writing and publishing a package](../publishing.md#try-it-in-a-project-before-you-release).
 
 ---
 
@@ -413,7 +371,7 @@ mars link <target> [--force] [--local]
 
 **Behavior:**
 - Adds `<target>` to `mars.toml [settings] targets` and runs a sync, so the target gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and its records move from `.mars/machine.lock` to `mars.lock`
-- With `--local`, a target `mars.toml` already names stays a project target, nothing is written, and the command says so; otherwise the target is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` ([lock files](../internals/lock-file.md#two-files))
+- With `--local`, a target `mars.toml` already names stays a project target, nothing is written, and the command says so; otherwise the target is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
 - If a path in the target exists on disk without an installed-content claim for that `target_root` (no output record, or a pending-deletion record), Mars preserves it and warns `target-unmanaged-collision`, as a sync does. `mars link <target> --force` is `mars sync --force`: it adopts colliding paths in every target, not only this one, and resets local edits to managed items under `.mars/`, which a plain sync keeps with a `disk-lock-divergent` warning
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
 - `mars link cursor` fails: Mars no longer writes `.cursor` ([Cursor](../config/retired-keys.md#cursor)). A project whose `targets` still names it gets a `retired-target` warning on every sync
@@ -736,9 +694,9 @@ Checks:
 - Curation files: `mars.curated.toml`, `mars.curated.local.toml` and the user `curated.toml` parse
 - What the run read outside the root: a user `config.toml` or `curated.toml` still at the Mars 0.40 location, a set `MARS_CONFIG_DIR`, a home project (with the steps left to move it)
 - At the user level (`--user`): files in `~/.mars` that the user `mars.lock` does not record (an old home project's store), named so you can delete them
-- Target divergence: reports locally modified files (plain `mars sync` overwrites edited native agents and skills; edited hooks are kept until `mars sync --force`, which resets every diverged item in the project), missing files (`mars sync` restores them), items of the wrong kind (a file where a directory belongs, or the reverse) and items Mars could not read (fix the cause it names); see [troubleshooting.md](../dev/troubleshooting.md#target-divergence)
+- Target divergence: reports locally modified files (plain `mars sync` overwrites edited native agents and skills; edited hooks are kept until `mars sync --force`, which resets every diverged item in the project), missing files (`mars sync` restores them), items of the wrong kind (a file where a directory belongs, or the reverse) and items Mars could not read (fix the cause it names); see [troubleshooting.md](../troubleshooting.md#target-divergence)
 
-Exit code 0 = healthy, 2 = an error was found. Doctor checks what is on disk against the lock; it does not judge an Agent's skill references. [`mars validate`](#mars-validate) does. With `--json`, `diagnostics` lists every finding with its `level`, `code` and `message`; `errors` and `warnings` keep listing the messages as before and are deprecated and stay for one minor release. See [troubleshooting.md](../dev/troubleshooting.md).
+Exit code 0 = healthy, 2 = an error was found. Doctor checks what is on disk against the lock; it does not judge an Agent's skill references. [`mars validate`](#mars-validate) does. With `--json`, `diagnostics` lists every finding with its `level`, `code` and `message`; `errors` and `warnings` keep listing the messages as before and are deprecated and stay for one minor release. See [Fixing problems](../troubleshooting.md).
 
 ---
 
@@ -872,7 +830,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Uses no agent profile; routing is driven by `--model` and the installed harness environment
 
 **Agent/profile mode** (`--agent <name>`):
-- Reads `.mars/agents/<name>.md` from the nearest `mars.toml` project, then from `--fallback-root`, then `agents/<name>.md` from `--provided-root` ([Provided content](#provided-content))
+- Reads `.mars/agents/<name>.md` from the nearest `mars.toml` project, then from `--fallback-root`, then `agents/<name>.md` from `--provided-root` ([Provided content](json-output.md#provided-content))
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
 - Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
@@ -884,7 +842,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 |---|---|
 | `--agent <name>` | Agent name from `.mars/agents/<name>.md`. Omit for ad-hoc mode. |
 | `--fallback-root <path>` | A secondary Mars project consulted for agents and skills the project lacks. |
-| `--provided-root <dir>` | A host's bundle directory, the last layer for agents and skills; see [Provided content](#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
+| `--provided-root <dir>` | A host's bundle directory, the last layer for agents and skills; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
 | `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). Only a pin reaches `agy`, which Meridian builds a command for and does not run; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
@@ -900,176 +858,4 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--skill <name>` | Add extra skills by name. Repeatable; also accepts `--skill a,b`. |
 | `--agent-tool-rules <path>` | JSON file (`-` reads stdin) of tool rules that replace the agent's own profile and overlay rules; see below. |
 
-**Supplying the agent's tool rules (`--agent-tool-rules`):** a caller that stored an agent's rules (a session that continues) passes them back instead of combining them with `[settings.tools]` itself. The file is a JSON array; each entry has `capability`, `pattern` (string or `null`) and `action` (`allow`, `deny`, `ask`), and `origin` (`profile`, `overlay` or `package`), the fields of a bundle's `tools.rules` entry, so rules a bundle emitted can be passed back. Other fields are ignored; an entry of origin `project` is skipped, and any other `origin` fails the command like any bad entry. A `*` rule is `capability: "*"`; an MCP rule is `capability: "mcp"` with `pattern: "server/tool"`. The rules replace the agent's profile and overlay tool rules, order and origin kept, with or without `--agent`; the current `[settings.tools]` is then applied and projected as usual, so `rules`, `covered_by`, `native`, `allowed` and `disallowed` come out as for a profile that had written those rules. The supplied rules also stand in for the `[agents.<name>.tools]` overlay's rules, but with `--agent` an overlay rule entry replaces the same key in `[settings.tools]` only when the supplied rules also hold an `overlay` rule with that key and action (`allowed` and `disallowed` never did). An exemption added or changed after the rules were stored therefore applies from the next new session; until then the project rule joins and the strictest decides. Without `--agent` no exemption applies. An entry that does not parse fails the command with its index and the reason, exit 2, and prints nothing.
-
-**Output JSON structure:**
-
-```jsonc
-{
-  "version": 4,
-  "agent": "agent-name-or-null",
-  "agent_source_path": "...",
-  "agent_body": "raw-agent-markdown-body",
-  "routing": {
-    "model": "...",
-    "harness": "...",
-    "selection_kind": "auto|fixed",
-    "match_evidence": "confirmed|constrained|passthrough|none",
-    "harness_model": "...",
-    "harness_model_source": "provider-match|cached-probe|passthrough|synthesized",
-    "harness_model_confidence": "confirmed|likely|unknown",
-    "catalog_row": { "provider_key": "anthropic", "id": "claude-opus-4-8", "cost_input": 5.0, "cost_output": 25.0, "cost_cache_read": 0.5, "cost_cache_write": 6.25 },
-    "route_trace": { "version": 3, "model_attempts": [{ "selected_by_preference": false }], "..." }
-  },
-  "execution_policy": {
-    "effort": "high",
-    "approval": "auto",
-    "sandbox": "workspace-write",
-    "network": { "mode": "allow", "allow": [], "deny": ["blocked.example"] },
-    "autocompact": null,
-    "autocompact_pct": null,
-    "timeout": null
-  },
-  "prompt_surface": { "..." },
-  "scaffold_slots": { "..." },
-  "tools": {
-    "capability_natives": {
-      "agent": { "native": ["Agent", "SendMessage", "ListAgents"], "native_status": "known" },
-      "task": { "native": ["TaskCreate", "TaskGet", "TaskList", "TaskOutput", "TaskUpdate", "TaskStop", "TodoWrite"], "native_status": "known" }
-    },
-    "rules": [
-      { "capability": "edit", "pattern": null, "action": "deny", "origin": "profile",
-        "native": ["Edit", "Write", "NotebookEdit"],
-        "native_tools": ["Edit", "Write", "NotebookEdit"], "native_status": "known" },
-      { "capability": "bash", "pattern": "rg *", "action": "allow", "origin": "profile",
-        "native": ["Bash(rg *)"], "native_tools": ["Bash"], "native_status": "known" }
-    ],
-    "allowed": ["Bash(rg *)"],
-    "disallowed": ["Edit", "Write", "NotebookEdit"],
-    "mcp": [],
-    "opencode_permission": [
-      { "permission": "bash", "pattern": "rg *", "action": "allow" }
-    ]
-  },
-  "skills": {
-    "loaded": [{ "name": "...", "skill_type": "...", "source_path": "...", "body": "..." }],
-    "available": [{ "name": "...", "skill_type": "...", "description": "...", "source_path": "..." }],
-    "missing": ["..."]
-  },
-  "provenance": {
-    "model_source": "cli|profile|project",
-    "harness_source": "...",
-    "effort_source": "cli|overlay|overlay-model-policy|profile-model-policy|profile|settings-model-policy|alias|unset",
-    "approval_source": "...",
-    "sandbox_source": "...",
-    "network_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|settings-model-policy|config|unset",
-    "autocompact_source": "...",
-    "autocompact_pct_source": "...",
-    "matched_policy_rule": "profile:0",
-    "selection_kind": "...",
-    "match_evidence": "...",
-    "candidates_tried": "..."
-  },
-  "warnings": ["..."]
-}
-```
-
-- `agent_body` is the raw post-frontmatter markdown body of the agent's file in agent/profile mode, and `agent_source_path` is that file, wherever the lookup found it.
-- `agent_body` is omitted in ad-hoc mode (no `--agent`).
-- `skills.*.skill_type` is the skill's `metadata.type`, or `reference` when it sets none.
-- `execution_policy` holds `effort`, `approval`, `sandbox`, `network`, `autocompact`, `autocompact_pct` and `timeout`. Compaction comes only from the model alias; an Agent has no compaction setting. `effort` is the resolved level, or `null` when none is sent (`auto`, a model that does not reason, or Antigravity, which folds the level into `harness_model`); a request the model or harness does not take moves to the nearest level they share, with a `launch.warning`. `routing.catalog_row` is the models.dev row of the model the harness runs, `{provider_key, id, cost_input, cost_output, cost_cache_read, cost_cache_write}`, or `null` when there is none; read prices from it instead of joining the catalog yourself.
-- `execution_policy.network` is one resolved `{mode, allow, deny}` object. `mode` is
-  `"allow"`, `"deny"`, `"allowlist"`, or `null`; Meridian resolves a remaining unset mode
-  from the sandbox. Mars removes inert sets (`deny` removes both; `allow` removes `allow`) and
-  turns an empty allowlist into `deny` with a warning. The field governs shell connections
-  only; `tools: web` separately governs built-in web tools. See [Network](../config/schema-v1.md#network).
-- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched.
-
-**`tools.capability_natives`** is always present, independent of the profile's tool policy. It
-maps the `agent` (sub-agent) and `task` (task-list) capabilities to the resolved harness's
-native tools so a launcher can enforce platform rules without maintaining its own name table.
-Each entry has `native` and `native_status` with the same meaning and projection source as a
-`tools.rules[]` entry, plus `note` when the status is `unknown`. `absent` means the harness has
-no such tool. The native list deliberately includes names retained for supported older harness
-builds, such as Claude's `TaskOutput`.
-
-**`tools.rules`** is the tool-policy contract: one entry per statement in the profile, in
-profile order, for the resolved harness. Read meaning from `capability` and emission from
-`native`, and tool availability from `native_tools`; do not derive any one from another.
-
-| Field | Meaning |
-|---|---|
-| `capability` | Canonical capability (`bash`, `edit`, `web`, …), `*` for "every other tool" (an allowlist; it names no tool, so `native` and `native_tools` are empty and `native_status` is omitted), `mcp` for MCP refs, or the author's spelling when Mars does not recognize the name |
-| `pattern` | Scope inside `capability(...)`, or `null`. A `bash` prefix `X:*` is normalized to `X *`. For `mcp`, the `server/tool` reference |
-| `action` | `allow`, `deny` or `ask` |
-| `origin` | Where the rule came from: `profile` (the agent's own), `overlay` (a rule entry in `[agents.<name>.tools]`), `package` (the package's `[package.tools]`, added to an Agent that does not name the key) or `project` (`[settings.tools]`; also an `ask` cut down to an agent's own allow, when the agent closes `*`). Not part of a rule's identity: a profile rule and a project rule with the same key and action are one rule, and it keeps the profile's origin |
-| `native` | The harness's permission names for the rule, after scoped-name and conflict resolution. Empty unless `native_status` is `known`; a known rule is also empty when a stricter rule covers it or owns the shared permission. Already resolved: `edit: deny` + `write: allow` on Claude gives the `edit` deny `Edit`, `Write`, `NotebookEdit` and the `write` allow none, so emit `native` as given |
-| `native_tools` | The unscoped harness tool names concerned by the surviving `native` permissions. Never strip patterns or otherwise derive this field from `native`. For a `*: deny` allowlist, the availability set (such as Claude `--tools`) is the union from known `allow` and `ask` rules; a `deny` rule never grants availability. Empty whenever `native` is empty |
-| `native_permission` | `agy` only: the permission strings (`command(git reset --hard)`) Mars carries for this rule's action, for a launcher to pass in `--settings` `permissions.deny` or `permissions.ask`. Omitted on every other entry and harness. Read it only from entries with no `covered_by`; it does not change `native`, `native_tools` or `native_status` |
-| `native_status` | `known`: Mars knows the harness permission, whether it survives conflict resolution or is shadowed. `absent`: the harness has no such tool, nothing to enforce. `unknown`: Mars cannot name it for this harness, a gap to report. Omitted for `*` |
-| `covered_by` | Present only when a stricter rule wins every call this rule would match, or every name it has on this harness: `{"action": "deny", "key": "bash(uname *)"}`, the covering rule as its author wrote it. The rule never applies, and `native` and `native_tools` are empty. Test for it with this field, not with an empty `native`. A reader that ignores it stays safe: a covered rule carries no native name to emit. Omitted when the rule is not covered |
-| `note` | A harness-specific consequence the consumer must surface. On an `unknown` rule, why Mars could not name it (`"codex loads skills by reading files; no switch"`); on a `known` rule, why the valid native permission is broader, or why a stricter rule left it no native name. Permission gaps never add an entry to `warnings[]`: `note` is the only channel |
-
-**`tools.opencode_permission`** is present only when the resolved harness is OpenCode: the
-`permission` map Mars writes to the agent's native file, as a list in the order OpenCode's
-last-match rule reads it. Each entry is `{permission, pattern, action}`; a map key with a plain
-value has pattern `*`, and a `*` entry comes first. It comes from the same function as the
-file, over the same effective `rules` (the profile, the overlay, `[settings.tools]`, or
-`--agent-tool-rules`) and the author's `harness-overrides.opencode.permission` in written
-order, and it is never looser than either. An agent with neither gets `[]`. A launcher appends
-what only it knows after these entries (a refusal in place of `ask` when headless, its own
-grants and denies). `execution_policy.native_config.permission` still carries the author's
-override with its keys sorted, as before; read the list, not that.
-
-**`tools.set_aside`** is always `[]`. It listed the rules a project-wide deny covers; those now
-stay in `rules` with empty `native` and `native_tools`, a `covered_by` and a `note` naming the stricter rule
-(see [Project-wide tool rules](../config/mars-toml.md#project-wide-tool-rules)). It stays for one
-release so a reader of the field keeps working.
-
-`tools.allowed`, `tools.disallowed` and `tools.mcp` are flat native-name lists derived from
-`rules` for consumers that predate it. They cannot express `ask`, `*`, or the capability behind
-a name; `allowed` never reflects an allowlist, and `mcp` never contains server definitions or
-commands. Prefer `rules`. A native name that rules of different actions share goes to the
-strictest, so no name is in both `allowed` and `disallowed`.
-
-Claude path scopes use its permission categories, not every bare tool name:
-`write(path)`, `edit(path)` and `notebook(path)` become `Edit(path)`, while `read(path)`,
-`glob(path)` and `grep(path)` become `Read(path)`. If two scoped capabilities become the same
-permission, Mars keeps the strictest action (`deny`, then `ask`, then `allow`) and notes the
-shadowed rule. `native_tools` separately keeps the callable tools: scoped `write` names
-`["Write"]`, scoped `edit` names `["Edit", "Write", "NotebookEdit"]`, and scoped `grep`
-names `["Grep"]`. `WebFetch(domain:...)` is already the native scoped form.
-
-The two fields stay distinct on every harness:
-
-| Harness | Canonical rule | `native` permission | `native_tools` availability |
-|---|---|---|---|
-| Claude | `write(src/**)` | `Edit(src/**)` | `Write` |
-| Codex | `bash(git *)` | `exec_command(git *)` | `exec_command` |
-| OpenCode | `web` | `websearch`, `webfetch` | `websearch`, `webfetch` |
-| Pi | `edit(src/**)` | `edit(src/**)`, `write(src/**)` | `edit`, `write` |
-
-**Warning semantics:** `warnings[]` contains only unexpected, user-actionable conditions. Routing path facts are NOT warnings — `harness_model_source: "passthrough"` and `harness_model_confidence: "unknown"` (e.g., Pi or explicit harness) appear in routing/provenance fields and do not produce warnings. Real warnings include: enabled-target constraints exhausting auto-routing candidates.
-
-**`harness_model` resolution:** Alias `provider` does not always become `provider/model` in
-`routing.harness_model`. Native Codex/Claude preserve the requested spelling;
-Pi/OpenCode use the selected probe slug. Example: `-m gptmini` on a project with that alias → Codex +
-`harness_model: "gpt-5.4-mini"` (`provider-match`), not `openai/gpt-5.4-mini`. See
-`src/models/.context/CONTEXT.md` in the source tree.
-
-```bash
-# Ad-hoc: route gpt-5.4-mini from any directory
-mars build launch-bundle --model gpt-5.4-mini --json
-
-# Agent mode: build bundle for a synced agent
-mars build launch-bundle --agent my-agent --json
-
-# Agent mode with a host's built-in agents; [agents.router] still applies
-mars build launch-bundle --agent router --provided-root /opt/tool/bundle --json
-
-# Override harness explicitly
-mars build launch-bundle --model gpt-5.4-mini --harness codex --json
-
-# Add extra skills
-mars build launch-bundle --agent my-agent --skill my-skill --json
-```
+The bundle is JSON, described field by field in [JSON output](json-output.md#the-launch-bundle).

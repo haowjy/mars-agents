@@ -308,7 +308,7 @@ fn read_package(
             child_path("package", "schema"),
             format!(
                 "`[package]` has no `schema`: add `schema = 1`, or migrate the package with `mars migrate` from Mars 0.33.x ({})",
-                crate::diagnostic::doc_ref("config/retired-keys.md#package-without-schema")
+                crate::diagnostic::doc_ref("config/retired-keys.md", "Package without schema")
             ),
         ));
     } else if !matches!(package.get("schema"), Some(toml::Value::Integer(1))) {

@@ -54,7 +54,7 @@
         "composer",
         "harness"
       ],
-      "message": "`models.composer.harness` names `cursor`, a harness Mars no longer supports, so naming it has no effect; remove it: config/retired-keys.md#cursor"
+      "message": "`models.composer.harness` names `cursor`, a harness Mars no longer supports, so naming it has no effect; remove it: config/retired-keys.md (section \"Cursor\")"
     }
   ],
   "local-dependencies": {

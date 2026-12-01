@@ -38,7 +38,7 @@
       "path": [
         "mcp-tools"
       ],
-      "message": "`mcp-tools` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md#agent-mcp-tools",
+      "message": "`mcp-tools` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md (section \"Agent MCP tools\")",
       "lost": true
     }
   ]

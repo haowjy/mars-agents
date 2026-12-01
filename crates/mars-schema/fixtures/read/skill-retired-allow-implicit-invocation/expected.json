@@ -22,7 +22,7 @@
       "path": [
         "allow_implicit_invocation"
       ],
-      "message": "`allow_implicit_invocation` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md#skill-invocation",
+      "message": "`allow_implicit_invocation` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md (section \"Skill invocation\")",
       "lost": true
     },
     {

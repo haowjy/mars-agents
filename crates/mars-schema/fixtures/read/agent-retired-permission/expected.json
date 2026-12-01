@@ -36,7 +36,7 @@
       "path": [
         "permission"
       ],
-      "message": "`permission` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md#agent-host-keys",
+      "message": "`permission` is a key Mars no longer reads, so what it set has no effect: config/retired-keys.md (section \"Agent host keys\")",
       "lost": true
     }
   ]

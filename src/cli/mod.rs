@@ -137,7 +137,7 @@ impl Cli {
             cmd = help_docs::with_footers(cmd, &docs);
             mars_schema::diagnostic::set_docs_root(docs);
         }
-        Self::from_arg_matches(&cmd.try_get_matches_from(std::env::args())?)
+        Self::from_arg_matches(&cmd.try_get_matches()?)
     }
 }
 

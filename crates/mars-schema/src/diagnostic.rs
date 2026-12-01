@@ -99,14 +99,16 @@ pub fn set_docs_root(root: PathBuf) {
     let _ = DOCS_ROOT.set(root);
 }
 
-/// How a message points at a docs page (`config/retired-keys.md#anchor`): the installed file's
-/// absolute path when the docs folder is known, else the page's path inside the docs. Docs never
-/// send the reader to the network.
-pub fn doc_ref(page: &str) -> String {
-    match DOCS_ROOT.get() {
+/// How a message points at a docs page section: `<path> (section "<heading>")`, with the
+/// installed file's absolute path when the docs folder is known, else the page's path inside the
+/// docs. A file tool can open the path; `path#anchor` is not a file. Docs never send the reader
+/// to the network.
+pub fn doc_ref(page: &str, heading: &str) -> String {
+    let page = match DOCS_ROOT.get() {
         Some(root) => root.join(page).display().to_string(),
         None => page.to_owned(),
-    }
+    };
+    format!("{page} (section \"{heading}\")")
 }
 
 /// A key a reader has no field for. Nothing is lost by ignoring it and it may be intended

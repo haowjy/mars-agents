@@ -1,6 +1,8 @@
 fn main() {
     let cli = mars_agents::cli::Cli::try_parse_with_docs().unwrap_or_else(|error| {
-        let args = std::env::args().collect::<Vec<_>>();
+        let args = std::env::args_os()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
         if let Some(hint) = removed_models_list_flag_hint(&args) {
             eprint!("{error}");
             eprintln!("hint: {hint}");

@@ -15,43 +15,43 @@ pub(crate) enum Scope {
     Namespace,
 }
 
-/// (scope, key, the anchor on `retired-keys.md`). The tool-policy keys are not listed: they come
-/// from [`anchor`], which reads the spellings the translators already name.
+/// (scope, key, the heading on `retired-keys.md`). The tool-policy keys are not listed: they come
+/// from [`heading`], which reads the spellings the translators already name.
 const RETIRED: &[(Scope, &str, &str)] = &[
-    (Scope::Agent, "mcp-tools", "agent-mcp-tools"),
+    (Scope::Agent, "mcp-tools", "Agent MCP tools"),
     (
         Scope::Agent,
         "model_invocable",
-        "agent-underscore-spellings",
+        "Agent underscore spellings",
     ),
-    (Scope::Agent, "user_invocable", "agent-underscore-spellings"),
-    (Scope::Agent, "network_allow", "agent-underscore-spellings"),
-    (Scope::Agent, "network_deny", "agent-underscore-spellings"),
-    (Scope::Agent, "permission", "agent-host-keys"),
-    (Scope::Agent, "resident-rearm-budget", "agent-host-keys"),
-    (Scope::Agent, "meridian-capabilities", "agent-host-keys"),
-    (Scope::Agent, "fanout", "agent-fanout"),
-    (Scope::Agent, "autocompact", "agent-autocompact"),
-    (Scope::Agent, "autocompact_pct", "agent-autocompact"),
-    (Scope::Skill, "type", "skill-type-and-when_to_use"),
-    (Scope::Skill, "when_to_use", "skill-type-and-when_to_use"),
+    (Scope::Agent, "user_invocable", "Agent underscore spellings"),
+    (Scope::Agent, "network_allow", "Agent underscore spellings"),
+    (Scope::Agent, "network_deny", "Agent underscore spellings"),
+    (Scope::Agent, "permission", "Agent host keys"),
+    (Scope::Agent, "resident-rearm-budget", "Agent host keys"),
+    (Scope::Agent, "meridian-capabilities", "Agent host keys"),
+    (Scope::Agent, "fanout", "Agent fanout"),
+    (Scope::Agent, "autocompact", "Agent autocompact"),
+    (Scope::Agent, "autocompact_pct", "Agent autocompact"),
+    (Scope::Skill, "type", "Skill type and when_to_use"),
+    (Scope::Skill, "when_to_use", "Skill type and when_to_use"),
     (
         Scope::Skill,
         "model_invocable",
-        "agent-underscore-spellings",
+        "Agent underscore spellings",
     ),
-    (Scope::Skill, "user_invocable", "agent-underscore-spellings"),
-    (Scope::Skill, "disable-model-invocation", "skill-invocation"),
-    (Scope::Skill, "invocation", "skill-invocation"),
+    (Scope::Skill, "user_invocable", "Agent underscore spellings"),
+    (Scope::Skill, "disable-model-invocation", "Skill invocation"),
+    (Scope::Skill, "invocation", "Skill invocation"),
     (
         Scope::Skill,
         "allow_implicit_invocation",
-        "skill-invocation",
+        "Skill invocation",
     ),
-    (Scope::Package, "visibility", "package-visibility"),
-    (Scope::Namespace, "flow", "host-namespaces"),
-    (Scope::Namespace, "meridian", "host-namespaces"),
-    (Scope::Namespace, "cursor", "cursor"),
+    (Scope::Package, "visibility", "Package visibility"),
+    (Scope::Namespace, "flow", "Host namespaces"),
+    (Scope::Namespace, "meridian", "Host namespaces"),
+    (Scope::Namespace, "Cursor", "Cursor"),
 ];
 
 /// A target directory Mars no longer writes. Sync leaves it and what it recorded there alone;
@@ -59,8 +59,8 @@ const RETIRED: &[(Scope, &str, &str)] = &[
 /// entries Mars added, not the files.
 pub struct RetiredTarget {
     pub dir: &'static str,
-    /// The anchor on `retired-keys.md`.
-    pub anchor: &'static str,
+    /// The heading on `retired-keys.md`.
+    pub heading: &'static str,
     /// The JSON file, from the project root, that held MCP servers, and the object in it.
     pub mcp_path: &'static str,
     pub mcp_section: &'static str,
@@ -77,7 +77,7 @@ pub struct RetiredTarget {
 
 pub const RETIRED_TARGETS: &[RetiredTarget] = &[RetiredTarget {
     dir: ".cursor",
-    anchor: "cursor",
+    heading: "Cursor",
     mcp_path: ".cursor/mcp.json",
     mcp_section: "mcpServers",
     hook_file: "hooks.json",
@@ -100,9 +100,9 @@ pub fn retired_target(name: &str) -> Option<&'static RetiredTarget> {
     RETIRED_TARGETS.iter().find(|target| target.dir == dir)
 }
 
-/// Where `retired-keys.md` says what became of the key at `anchor`.
-fn retired_keys(anchor: &str) -> String {
-    doc_ref(&format!("config/retired-keys.md#{anchor}"))
+/// Where `retired-keys.md` says what became of the key under `heading`.
+fn retired_keys(heading: &str) -> String {
+    doc_ref("config/retired-keys.md", heading)
 }
 
 /// The warning for a harness name at `path` when `name` is a harness Mars retired; naming it
@@ -124,7 +124,7 @@ pub(crate) fn harness_diagnostic(name: &str, path: Vec<PathSegment>) -> Option<S
         format!(
             "`{at}` names `{}`, a harness Mars no longer supports, so naming it has no effect; remove it: {}",
             name.trim(),
-            retired_keys(retired.anchor)
+            retired_keys(retired.heading)
         ),
     ))
 }
@@ -192,7 +192,7 @@ impl RetiredTarget {
         format!(
             "`{}` is a target Mars no longer writes: nothing is synced to it. Run `{unlink}` to remove what earlier syncs installed there: {}",
             self.dir,
-            retired_keys(self.anchor)
+            retired_keys(self.heading)
         )
     }
 }
@@ -215,15 +215,15 @@ fn managed_root_note(managed_root: Option<&str>) -> Option<SchemaDiagnostic> {
     ))
 }
 
-fn anchor(scope: Scope, key: &str) -> Option<&'static str> {
+fn heading(scope: Scope, key: &str) -> Option<&'static str> {
     let listed = RETIRED
         .iter()
         .find(|(known_scope, known, _)| *known_scope == scope && *known == key)
-        .map(|(_, _, anchor)| *anchor);
+        .map(|(_, _, heading)| *heading);
     listed.or_else(|| match scope {
-        Scope::Agent if DISALLOWED_SPELLINGS.contains(&key) => Some("agent-deny-lists"),
+        Scope::Agent if DISALLOWED_SPELLINGS.contains(&key) => Some("Agent deny lists"),
         Scope::Skill if crate::skill::tool_keys().any(|known| known == key) => {
-            Some("skill-tool-policy")
+            Some("Skill tool policy")
         }
         _ => None,
     })
@@ -235,7 +235,7 @@ pub(crate) fn diagnostic(
     key: &str,
     path: Vec<PathSegment>,
 ) -> Option<SchemaDiagnostic> {
-    let anchor = anchor(scope, key)?;
+    let heading = heading(scope, key)?;
     let name = match scope {
         Scope::Package => format!("package.{key}"),
         Scope::Namespace => format!("harness-overrides.{key}"),
@@ -248,9 +248,41 @@ pub(crate) fn diagnostic(
             path,
             format!(
                 "`{name}` is a key Mars no longer reads, so what it set has no effect: {}",
-                retired_keys(anchor)
+                retired_keys(heading)
             ),
         )
         .losing(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_heading_a_warning_names_is_in_retired_keys_md() {
+        let page = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/config/retired-keys.md"
+        ))
+        .unwrap();
+        let headings = page
+            .lines()
+            .filter(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim())
+            .collect::<Vec<_>>();
+        let named = RETIRED
+            .iter()
+            .map(|(_, _, heading)| *heading)
+            .chain(RETIRED_TARGETS.iter().map(|target| target.heading))
+            .chain([
+                "Agent deny lists",
+                "Skill tool policy",
+                "managed_root",
+                "Package without schema",
+            ]);
+        for heading in named {
+            assert!(headings.contains(&heading), "no section \"{heading}\"");
+        }
+    }
 }

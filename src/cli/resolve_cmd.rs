@@ -20,7 +20,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         "command.deprecated",
         format!(
             "`mars resolve` is deprecated and goes away in the next minor release: it records an edit to an installed item that the next `mars sync` replaces with the source. To keep a change, use an overlay (`[agents.<name>]` or `[skills.<name>]` in `mars.toml`), or edit the source: {}",
-            mars_schema::diagnostic::doc_ref("config/retired-keys.md#mars-resolve")
+            mars_schema::diagnostic::doc_ref("config/retired-keys.md", "`mars resolve`")
         ),
     );
     let mars_dir = ctx.layout.store();

@@ -447,6 +447,7 @@ jobs:
               cd "$pkg_dir"
               npm version "$VERSION" --no-git-tag-version --allow-same-version
               "$GITHUB_WORKSPACE/scripts/stage-user-docs.sh" docs
+              test -f docs/README.md
               if [[ "$binary" == *.exe ]]; then
                 cp "$GITHUB_WORKSPACE/artifacts/$binary" mars.exe
               else

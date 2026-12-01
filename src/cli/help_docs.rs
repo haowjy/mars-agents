@@ -55,6 +55,22 @@ const COMMAND_PAGES: &[(&str, &str, &str)] = &[
     ("doctor", "troubleshooting.md", "`mars doctor`"),
     ("repair", "troubleshooting.md", "`mars repair`"),
     ("models refresh", "cli/commands.md", "`mars models`"),
+    (
+        "models alias",
+        "config/choosing-models.md",
+        "The one-command path",
+    ),
+    (
+        "models aliases",
+        "config/choosing-models.md",
+        "See the result",
+    ),
+    ("agents show", "config/choosing-models.md", "See the result"),
+    (
+        "agents set",
+        "config/choosing-models.md",
+        "The one-command path",
+    ),
     ("resolve", "config/retired-keys.md", "`mars resolve`"),
     ("version", "publishing.md", "Check it, then release it"),
     ("check", "publishing.md", "Check it, then release it"),

@@ -225,7 +225,7 @@ own. The next minor release refuses `--root ~` entirely.
   reports `plugin-native-hook-dropped`. Keep the `opencode.ts` native hook for
   the plugin tree until the tree can load generated hooks.
 - Mars now reads a dependency's `hook.toml` leniently (see
-  [Validation by origin](#validation-by-origin)): an unknown key or event in a
+  [Validation by origin](mcp-and-hooks.md#validation-by-origin)): an unknown key or event in a
   dependency warns instead of failing the sync. Your own project's hooks stay
   strict.
 - Claude Code before 2.1.295 ignores `onFailure`, and a guard written with

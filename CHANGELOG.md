@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-01
+
+### Fixed
+- `mars agents set -h`, `mars agents show -h`, `mars models alias -h` and `mars models aliases -h` now point at `config/choosing-models.md`, the page that teaches choosing and annotating an agent's models. Before, they pointed at the command reference.
+
 ## [0.43.0] - 2026-12-01
 
 ### Added

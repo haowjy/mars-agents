@@ -660,6 +660,8 @@ settings rules; see [Model policies](schema-v1.md#model-policies) and the profil
 
 #### `models` in an overlay
 
+To do one of the common things with an agent's models (change its default, add a backup, note a model), start with [Choosing and annotating an agent's models](choosing-models.md); this section is the full rule set.
+
 `models` is the agent's whole ordered list for this layer; the first entry is the default, and
 the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
 default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table

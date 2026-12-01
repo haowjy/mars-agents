@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-01
+
+### Added
+- `mars -h` and each command's `-h` now end with where the user docs are on disk and the page and section that teach the command. The docs ship as files with the install: `docs/` beside `mars` in each npm platform package, `<prefix>/share/mars-agents/docs/` in the wheel. `mars -h` adds a topic → page map. A `cargo install` has no docs, and `-h` prints without the footer. See [the CLI reference](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#help-and-the-docs-on-disk).
+
+### Changed
+- `field.retired` and the other warnings that point at `retired-keys.md` name the installed page and section, as `<path> (section "<heading>")`, or `config/retired-keys.md (section "<heading>")` when there are no docs on disk, instead of a GitHub URL.
+
 ## [0.42.1] - 2026-11-30
 
 ### Fixed

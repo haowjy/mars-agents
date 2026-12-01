@@ -85,7 +85,7 @@ pub(crate) struct Row {
     pub effort: Option<String>,
     /// `false` when no route exists for the row. A row with a `reason` that still runs, on
     /// another harness, is `true`. `reason.code` is one of `excluded_by_caller`, `disabled_target`,
-    /// `not_launched_by_meridian`, `no_model`, `no_route` (it can't run), or
+    /// `no_model`, `no_route` (it can't run), or
     /// `other_harness`, `unverified` (it runs).
     pub runs: bool,
     pub reason: Option<Reason>,

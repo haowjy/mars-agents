@@ -218,10 +218,10 @@ fn compile_with_policy(
     compile_native_agents(&ctx, policy, &emitting, &mut router, &mut diag)
 }
 
-/// Under Meridian a launched harness reads its agents from Meridian, so only a harness it does
-/// not launch (`agy`) keeps native agents, whatever `agent_emission` says.
+/// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,
+/// whatever `agent_emission` says.
 #[test]
-fn native_agents_under_meridian_go_only_to_unlaunched_harnesses() {
+fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
     let agent = parse_mars_agent("---\nname: worker\n---\n# Worker\n", "worker");
     let emitted = |emission: crate::config::AgentEmission| {
         let dir = TempDir::new().unwrap();

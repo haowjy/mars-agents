@@ -8,7 +8,7 @@ The evaluator's rules are in [CONTEXT.md](CONTEXT.md).
 Which harness candidate the evaluator has accepted for one model (`mod.rs`, `acceptance.rs`). The
 state is per candidate, derived on demand from four fields (`installed`, `skip_reason`, `auth`,
 `match_evidence`), and the scan is the machine around it. The candidate order is the preferred
-harness, then `harness_order` or the default order, then `default_harness`, then all known.
+harness, then `harness_order` or the default order (Claude, Codex, Pi, OpenCode, agy), then `default_harness`, then all known. Plugin hosting does not block a candidate; permission is target scope and caller exclusions only.
 
 ```mermaid
 stateDiagram-v2

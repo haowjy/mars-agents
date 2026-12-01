@@ -341,7 +341,7 @@ fn sync_env(project: &assert_fs::fixture::ChildPath, env: &[(&str, &str)]) -> St
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The contract Meridian relies on for agy: under management, an unlaunched harness keeps
+/// The contract Meridian relies on for agy: under management, a plugin-hosted harness keeps
 /// its native agents unless `MERIDIAN_DELIVERS_AGENTS` names it; then Mars withholds them
 /// and removes the ones it wrote, and nothing else in `.agy/` changes. Unmanaged, the
 /// variable is ignored.
@@ -381,7 +381,7 @@ fn delivered_harness_agents_are_withheld_only_under_management() {
     let steady = sync_env(&project, &managed);
     assert!(
         steady.contains("already up to date"),
-        "agy is not launched by Meridian, so its agent stays put:\n{steady}"
+        "agy agents are not delivered by Meridian, so its agent stays put:\n{steady}"
     );
 
     mine.write_str("---\nname: mine\n---\n# Mine\n").unwrap();

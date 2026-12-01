@@ -128,12 +128,7 @@ impl ModelAttemptReport {
                     skip_reason: assessment.skip_reason.map(str::to_string),
                 })
                 .collect(),
-            diagnostics: trace
-                .selected_diagnostics()
-                .iter()
-                .chain(&trace.skipped)
-                .cloned()
-                .collect(),
+            diagnostics: trace.selected_diagnostics().to_vec(),
         }
     }
 

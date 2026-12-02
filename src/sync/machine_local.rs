@@ -29,7 +29,7 @@ use mars_schema::hooks::HookOutput;
 use mars_schema::item::ItemKind;
 
 use crate::compiler::config_entries::render::RenderedHooks;
-use crate::diagnostic::DiagnosticCollector;
+use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layout::Layout;
 use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, RecordRef};
 use crate::sync::package_dir::PackageDir;
@@ -507,15 +507,15 @@ pub(crate) fn decide<'s>(
                 continue;
             }
             withheld.push(dir.clone());
-            leave_out(
-                &mut records,
+            records.push(leave_out(
                 diag,
+                DiagnosticLevel::Warning,
                 "machine-local-entry-withheld",
                 (dir.kind(), dir.target().to_string(), name.clone()),
                 source,
                 format!("{noun} `{name}`"),
                 why.clone(),
-            );
+            ));
         }
     }
     target.withhold(&withheld);
@@ -684,18 +684,17 @@ pub(crate) fn settled(
     }
 }
 
-/// Record that `source`'s `kind` `name` on `target` is left out for the project's sake, and warn
-/// once: the record is news (`RecordRef::Yielded`) when it is new or its reason changed. What
-/// one source leaves out for one reason is one line.
+/// Group what one source leaves out for one reason into a single diagnostic. The associated
+/// yielded record is news when it is new or its reason changed.
 pub(crate) fn leave_out(
-    records: &mut Vec<crate::lock::YieldedRecord>,
     diag: &mut DiagnosticCollector,
+    level: DiagnosticLevel,
     code: &'static str,
     (kind, target, name): ClaimKey,
     source: &str,
     what: String,
     why: String,
-) {
+) -> crate::lock::YieldedRecord {
     diag.hold_each(
         RecordRef::Yielded {
             kind,
@@ -703,6 +702,7 @@ pub(crate) fn leave_out(
             name: name.clone(),
             source: source.to_string(),
         },
+        level,
         crate::diagnostic::ItemGroup {
             code,
             subject: &format!("{}{CAUSE}{why}", crate::layer::source_label(source)),
@@ -710,11 +710,11 @@ pub(crate) fn leave_out(
         },
         what,
     );
-    records.push(crate::lock::YieldedRecord {
+    crate::lock::YieldedRecord {
         kind,
         target,
         name,
         source: source.into(),
         why,
-    });
+    }
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 
 use crate::config::EffectiveConfig;
-use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector};
+use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector, DiagnosticLevel};
 use crate::discover;
 use crate::error::MarsError;
 use crate::hash;
@@ -149,11 +149,11 @@ impl TargetState {
 
     /// The one pass where a layer's content yields to a better layer's (`layer::yielded`): after
     /// collection, an agent, skill, hook or MCP server that a better-ranked layer also has on the
-    /// same target is dropped, with one warning. The project's rank-1 claims are its
+    /// same target is dropped, with one diagnostic. The project's rank-1 claims are its
     /// dependencies' items, its own `.mars-src` items and, against a machine-local item, a path at
     /// that item's location the project holds (`machine_local::ProjectClaims`). Agents and skills
     /// are keyed by their name before collision renames, so a name the project renamed still
-    /// blocks the user level's copy. The warning is news when the yielding source's record
+    /// blocks the user level's copy. A warning is news when the yielding source's record
     /// changes or the winner's does, so it prints once whichever came first. Nothing of a dropped
     /// item is installed, so no loss is recorded for it; `yielded_items` keeps them for `mars
     /// list` and `mars why`.
@@ -230,31 +230,33 @@ impl TargetState {
         let gives_way =
             |key: &ClaimKey, source: &str| dropped.contains(&(key.clone(), Layer::of(source)));
         let mut yielded_items = Vec::new();
-        let mut warn = |diag: &mut DiagnosticCollector,
-                        key: &ClaimKey,
-                        source: &str,
-                        what: String| {
-            let why = match (held_paths.get(key), Layer::of(source)) {
-                (Some(path), _) => format!("the project has its own `{path}`"),
-                (None, Layer::Host) => "a package or the user level also provides it".to_string(),
-                (None, _) => "the project also provides it".to_string(),
+        let mut report =
+            |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
+                use DiagnosticLevel::{Info, Warning};
+
+                let (level, why) = match (held_paths.get(key), Layer::of(source)) {
+                    (Some(path), _) => (Warning, format!("the project has its own `{path}`")),
+                    (None, Layer::Host) => {
+                        (Info, "a package or the user level also provides it".into())
+                    }
+                    (None, _) => (Warning, "the project also provides it".into()),
+                };
+                yielded_items.push(crate::sync::machine_local::leave_out(
+                    diag,
+                    level,
+                    "provided-shadowed",
+                    key.clone(),
+                    source,
+                    what,
+                    why,
+                ));
             };
-            crate::sync::machine_local::leave_out(
-                &mut yielded_items,
-                diag,
-                "provided-shadowed",
-                key.clone(),
-                source,
-                what,
-                why,
-            );
-        };
         collected.retain(|item| {
             let key = item_key(item);
             if !gives_way(&key, &item.source_name) {
                 return true;
             }
-            warn(
+            report(
                 diag,
                 &key,
                 &item.source_name,
@@ -273,7 +275,7 @@ impl TargetState {
                     source.to_string(),
                     name.to_string(),
                 ));
-                warn(diag, &key, source, format!("hook `{name}` on `.{target}`"));
+                report(diag, &key, source, format!("hook `{name}` on `.{target}`"));
                 continue;
             }
             self.select_hook(&claim.target_name, &claim.item, claim.parsed);
@@ -294,7 +296,7 @@ impl TargetState {
         self.selected_mcp = kept;
         for selected in yielded_mcp {
             let target = selected.dir.target();
-            warn(
+            report(
                 diag,
                 &(
                     ItemKind::McpServer,

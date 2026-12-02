@@ -141,7 +141,7 @@ fn dropping_a_target_removes_its_provided_records_from_the_machine_lock() {
 }
 
 #[test]
-fn a_hosts_hook_and_mcp_server_yield_to_a_package_with_one_warning_in_either_order() {
+fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let dir = TempDir::new().unwrap();
     let package = dir.child("pkg");
     write_bundle(package.path(), true);
@@ -153,17 +153,24 @@ fn a_hosts_hook_and_mcp_server_yield_to_a_package_with_one_warning_in_either_ord
             .count()
     };
 
-    // Package first, then the host arrives: one line for the one cause.
+    // Package first, then the host arrives: sync is quiet, but validate groups the findings.
     let first = project(&dir);
     add_package(&first, package.path());
     provide(&first, bundle.path());
     let arrival = sync(&first);
+    assert_eq!(yielded(&arrival), 0, "{arrival}");
+    let validation = mars()
+        .args(["validate", "--strict", "--root"])
+        .arg(&first)
+        .assert()
+        .success();
+    let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
-        yielded(&arrival) == 1
-            && arrival.contains("2 items from meridian are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
-        "hook and MCP server, on one line:\n{arrival}"
+        yielded(&details) == 1
+            && details.contains("info[provided-shadowed]: 2 items from meridian are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
+        "hook and MCP server, on one info line:\n{details}"
     );
-    assert_eq!(yielded(&sync(&first)), 0);
+    assert!(!details.contains("_provided-"), "{details}");
 
     // Host first, then the package arrives.
     fs::remove_dir_all(&first).unwrap();
@@ -171,15 +178,9 @@ fn a_hosts_hook_and_mcp_server_yield_to_a_package_with_one_warning_in_either_ord
     provide(&second, bundle.path());
     sync(&second);
     let arrival = add_package(&second, package.path());
-    assert!(
-        arrival.contains("from meridian are not installed here: hook `guard` on `.agy`"),
-        "{arrival}"
-    );
-    assert_eq!(yielded(&sync(&second)), 0);
+    assert_eq!(yielded(&arrival), 0, "{arrival}");
 
-    // The package's copy is the installed one, and nothing of the host's is named by its
-    // internal source name in what the user read.
-    assert!(!arrival.contains("_provided-"), "{arrival}");
+    // The package's copy is the installed one.
     let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
     assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
 }

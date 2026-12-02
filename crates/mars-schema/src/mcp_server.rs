@@ -6,7 +6,7 @@
 //! *is*. Discovery, `${MARS_MCP_DIR}` substitution, env preflight and target
 //! rendering stay in the binary, which consumes these types.
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::visibility::Visibility;
@@ -82,15 +82,16 @@ pub struct McpServerDef {
     pub visibility: Visibility,
     /// Optional target filter — if empty, applies to all targets.
     pub targets: Vec<String>,
+    /// Tools made available directly to the model in Antigravity.
+    pub eager_tools: Vec<String>,
 }
 
-/// A parsed `mcp.toml` and the fields it set that its transport does not use.
+/// A parsed `mcp.toml` and the values ignored while reading it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMcpToml {
     pub def: McpServerDef,
-    /// `headers` on a `command` server; `args` or `env` on a `url` server.
-    /// Ignored, like an unknown key, so a stray field cannot drop a server.
-    pub ignored_fields: Vec<&'static str>,
+    /// Warnings about known fields or entries ignored without dropping the server.
+    pub ignored_fields: Vec<String>,
     /// A `visibility` that is neither `local` nor `exported`, which [`McpServerDef::visibility`]
     /// reads as `local`. The caller says so.
     pub unknown_visibility: Option<String>,
@@ -108,6 +109,8 @@ struct RawServer {
     visibility: Option<String>,
     #[serde(default)]
     targets: Vec<String>,
+    #[serde(default)]
+    eager_tools: Vec<String>,
 }
 
 /// Why an `mcp.toml` did not parse. The caller prefixes the file it came from.
@@ -156,10 +159,12 @@ pub fn parse_mcp_toml(text: &str) -> Result<ParsedMcpToml, McpParseError> {
     let raw: RawServer = toml::from_str(text).map_err(|error| McpParseError(error.to_string()))?;
     let fail = |message: &str| Err(McpParseError(message.to_string()));
     let mut ignored_fields = Vec::new();
+    let wrong_transport =
+        |field| format!("`{field}` does not apply to this server's transport and is ignored");
     let transport = match (raw.command, raw.url) {
         (Some(command), None) => {
             if raw.headers.is_some() {
-                ignored_fields.push("headers");
+                ignored_fields.push(wrong_transport("headers"));
             }
             McpTransport::Stdio {
                 command,
@@ -169,10 +174,10 @@ pub fn parse_mcp_toml(text: &str) -> Result<ParsedMcpToml, McpParseError> {
         }
         (None, Some(url)) => {
             if raw.args.is_some() {
-                ignored_fields.push("args");
+                ignored_fields.push(wrong_transport("args"));
             }
             if raw.env.is_some() {
-                ignored_fields.push("env");
+                ignored_fields.push(wrong_transport("env"));
             }
             let headers = raw
                 .headers
@@ -203,12 +208,17 @@ pub fn parse_mcp_toml(text: &str) -> Result<ParsedMcpToml, McpParseError> {
             None => (Visibility::Local, Some(text)),
         },
     };
+    let mut eager_tools: IndexSet<_> = raw.eager_tools.into_iter().collect();
+    if eager_tools.shift_remove("") {
+        ignored_fields.push("empty tool names in `eager_tools` are ignored".to_owned());
+    }
     Ok(ParsedMcpToml {
         def: McpServerDef {
             name: raw.name,
             transport,
             visibility,
             targets: raw.targets,
+            eager_tools: eager_tools.into_iter().collect(),
         },
         ignored_fields,
         unknown_visibility,
@@ -237,6 +247,14 @@ pub fn render_mcp_toml(def: &McpServerDef) -> String {
     if !def.targets.is_empty() {
         doc["targets"] = value(
             def.targets
+                .iter()
+                .map(String::as_str)
+                .collect::<toml_edit::Array>(),
+        );
+    }
+    if !def.eager_tools.is_empty() {
+        doc["eager_tools"] = value(
+            def.eager_tools
                 .iter()
                 .map(String::as_str)
                 .collect::<toml_edit::Array>(),
@@ -278,4 +296,28 @@ pub fn render_mcp_toml(def: &McpServerDef) -> String {
         }
     }
     doc.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eager_tools_round_trip_without_empty_or_duplicate_names() {
+        let parsed = parse_mcp_toml(
+            r#"
+command = "example-server"
+eager_tools = ["lookup", "", "status", "lookup", ""]
+future_key = true
+"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.def.eager_tools, ["lookup", "status"]);
+        assert_eq!(parsed.ignored_fields.len(), 1);
+
+        let rendered = render_mcp_toml(&parsed.def);
+        let reread = parse_mcp_toml(&rendered).unwrap();
+        assert_eq!(reread.def, parsed.def);
+        assert!(reread.ignored_fields.is_empty());
+    }
 }

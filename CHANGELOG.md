@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-02
+
+### Added
+- Set `eager_tools` in a package's `mcp.toml` to put selected MCP tools directly in the Antigravity CLI's tool list. [See the setup example](https://github.com/haowjy/mars-agents/blob/main/docs/config/mcp-and-hooks.md#make-a-tool-visible-up-front-in-antigravity).
+
 ## [0.44.0] - 2026-12-01
 
 ### Added

@@ -266,6 +266,7 @@ pub(crate) struct ItemGroup<'a> {
 }
 
 struct GroupedItems {
+    level: DiagnosticLevel,
     code: &'static str,
     subject: String,
     describe: fn(&str, usize, &str) -> String,
@@ -496,15 +497,18 @@ impl DiagnosticCollector {
 
     /// A warning for `item`, joined with the others of its `group` into one line at `drain`.
     pub(crate) fn warn_each(&mut self, group: ItemGroup<'_>, item: impl Into<String>) {
-        let item = item.into();
-        let existing = self
-            .grouped
-            .iter_mut()
-            .find(|found| found.code == group.code && found.subject == group.subject);
+        self.report_each(DiagnosticLevel::Warning, group, item.into());
+    }
+
+    fn report_each(&mut self, level: DiagnosticLevel, group: ItemGroup<'_>, item: String) {
+        let existing = self.grouped.iter_mut().find(|found| {
+            found.level == level && found.code == group.code && found.subject == group.subject
+        });
         match existing {
             Some(found) if found.items.contains(&item) => {}
             Some(found) => found.items.push(item),
             None => self.grouped.push(GroupedItems {
+                level,
                 code: group.code,
                 subject: group.subject.to_owned(),
                 describe: group.describe,
@@ -513,15 +517,22 @@ impl DiagnosticCollector {
         }
     }
 
-    /// [`Self::warn_each`] for a loss that is news only when the sync changes `record`
+    /// Grouped findings that are news only when the sync changes `record`
     /// ([`Self::hold`]): the items that are news share one line.
-    pub(crate) fn hold_each(&mut self, record: RecordRef, group: ItemGroup<'_>, item: String) {
+    pub(crate) fn hold_each(
+        &mut self,
+        record: RecordRef,
+        level: DiagnosticLevel,
+        group: ItemGroup<'_>,
+        item: String,
+    ) {
         if self.lists_held {
-            self.warn_each(group, item);
+            self.report_each(level, group, item);
         } else {
             self.held_groups.push((
                 record,
                 GroupedItems {
+                    level,
                     code: group.code,
                     subject: group.subject.to_owned(),
                     describe: group.describe,
@@ -588,7 +599,8 @@ impl DiagnosticCollector {
         for (record, group) in std::mem::take(&mut self.held_groups) {
             if record.is_news(old, new) {
                 for item in group.items {
-                    self.warn_each(
+                    self.report_each(
+                        group.level,
                         ItemGroup {
                             code: group.code,
                             subject: &group.subject,
@@ -731,7 +743,8 @@ impl DiagnosticCollector {
             if group.items.len() > shown {
                 names.push_str(&format!(" and {} more", group.items.len() - shown));
             }
-            self.diagnostics.push(Diagnostic::warning(
+            self.diagnostics.push(Diagnostic::new(
+                group.level,
                 group.code,
                 (group.describe)(&group.subject, group.items.len(), &names),
             ));

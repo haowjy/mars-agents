@@ -1026,7 +1026,7 @@ stays. Mars writes no `.gitignore`: ignoring `.agy/` and committing `.agents/plu
 usual choice (a pointer to a missing `.agy` is silent to `agy`). `plugin.json` carries a
 `version` because `agy plugin validate --strict` warns on a plugin without one.
 
-**Provided by a host.** A host that runs [`mars provide`](../cli/commands.md#mars-provide) (Meridian) gets its skills, hooks and MCP servers installed here, because plugin-hosted sessions need native files for that content. They go through the same readers and keyed entries as a package's. Their records are in `.mars/machine.lock`, not `mars.lock`. A package's hook or MCP server of the same name wins, with a `provided-shadowed` warning.
+**Provided by a host.** When a host such as Meridian passes a bundle to [`mars sync --provided-root`](../cli/commands.md#mars-sync), its skills, hooks and MCP servers are installed here because plugin-hosted sessions need native files for them. They go through the same readers and keyed entries as a package's. Their records are in `.mars/machine.lock`, not `mars.lock`. A package or user-level hook or MCP server of the same name wins. To see why the host's copy was skipped, run `mars validate` (look for `info[provided-shadowed]`) or `mars sync --verbose`.
 
 **Skills.** Linking `.agents` too puts the neutral copy and the `agy` copy of each skill in front
 of `agy` under one name; Mars warns (`deprecated-agents-target`) and says to run

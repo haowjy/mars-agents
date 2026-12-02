@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.45.1] - 2026-12-02
+
+### Changed
+- When a package or user-level item wins over a host-provided default, Mars reports `provided-shadowed` as info instead of a warning. Use `mars validate` or `mars sync --verbose` to see the note.
+
 ## [0.45.0] - 2026-12-02
 
 ### Added

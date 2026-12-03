@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.45.2] - 2026-12-03
+
+### Fixed
+- In `@meridian-flow/mars-schema`'s JS/WASM `resolve()`, replaying a locked Claude marketplace plugin (`plugin = "..."`, not in `refresh`) now requests only its recorded `LockedDependency.content` tree instead of the full marketplace repository root (`path: null`).
+
 ## [0.45.1] - 2026-12-02
 
 ### Changed

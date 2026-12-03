@@ -8,7 +8,7 @@
 //! lock while the marketplace is the locked commit, and resolved anew otherwise.
 
 use super::package::{Flow, Pending, Run};
-use super::version::{VersionMode, locked_matches};
+use super::version::{Selected, VersionMode, locked_matches};
 use super::{
     Dependency, Failure, Level, LockedContent, LockedDependency, Need, Origin, PluginDetail,
     PluginRoot, Ref, Rooted, SourceId, Spec,
@@ -63,8 +63,12 @@ impl<'a> Run<'a> {
     pub(super) fn root_package(
         &mut self,
         pending: &Pending<'_>,
-        marketplace: &Ref,
+        selected: &Selected,
     ) -> Flow<(Rooted, Option<PluginRoot>)> {
+        if let Some((rooted, plugin)) = &selected.kept_plugin {
+            return Ok((rooted.clone(), Some(plugin.clone())));
+        }
+        let marketplace = &selected.reference;
         let dep = pending.dep;
         let named = pending.id.plugin();
         let plain = Rooted {
@@ -197,11 +201,11 @@ impl<'a> Run<'a> {
         self.report_move(pending, plugin_name, &content);
         Ok((
             rooted,
-            Some(PluginRoot {
-                hint: PluginHint {
+            Some(PluginRoot::Listed {
+                hint: Box::new(PluginHint {
                     entry: entry.clone(),
                     at_marketplace_root,
-                },
+                }),
                 content,
                 named: named.is_some(),
             }),

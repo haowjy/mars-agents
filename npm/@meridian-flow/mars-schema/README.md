@@ -159,7 +159,7 @@ for (;;) {
 - **Commits are peeled.** A tag's `commit` is the commit an annotated tag points at, never the tag object. Tags need no order, and tags that are not versions are ignored.
 - **A tree need's `commit` can be a tag object's id.** Locks written by Mars 0.34 and earlier name annotated tags that way. Peel it (`GET /git/tags/{sha}`), or fetch through `tarball`, and answer with the id from the need.
 - **Answers are keyed, and the later one wins.** A tags answer is keyed by `url`, a ref answer by `(url, ref)`, a tree answer by `(url, commit, path)`. Two answers with one key: the later one in the list is the answer, found, `missing` or `failed`, so a retry is appended. The result depends on which answer is last for each key, never on the order of the list.
-- **Tree answers** also cover the folders below their `path`, so a whole-repository answer cached by commit serves every later need at that `url` and `commit`. A need takes the answer for its own key, else the one for the nearest folder above it, else the whole repository's. A found answer for the need, or for a nearer folder, beats a broader one that `failed` or is `missing`, and the reverse: a `failed` answer for the need itself is that need's answer even when a whole-repository answer was found. `files` paths are repository-relative. A package with a `subpath` asks for that folder; a package with none, and every marketplace plugin, asks for the root, because the marketplace reader needs its root `mars.toml`, the marketplace file and the local plugins' folders. Send files only (a symlink as its target's content; one that points outside the repository is an error to report as `failed`). Binary files may be left out.
+- **Tree answers** also cover the folders below their `path`, so a whole-repository answer cached by commit serves every later need at that `url` and `commit`. A need takes the answer for its own key, else the one for the nearest folder above it, else the whole repository's. A found answer for the need, or for a nearer folder, beats a broader one that `failed` or is `missing`, and the reverse: a `failed` answer for the need itself is that need's answer even when a whole-repository answer was found. `files` paths are repository-relative. A package with a `subpath` asks for that folder; a package with none asks for the root. Finding a plugin in a marketplace also needs the root, but a kept named plugin can read its content tree directly (see below). Send files only (a symlink as its target's content; one that points outside the repository is an error to report as `failed`). Binary files may be left out.
 - **`{need, missing: true}`** says the commit or ref does not exist. For a commit from `locked` it drops that row with the `locked-commit-unreachable` warning, and resolution picks again from the tags, as `mars sync` does; anywhere else it is an `unavailable` failure. **`{need, failed: reason}`** is any other error, always `unavailable`, and never drops a lock, so a transient error cannot move one.
 - **Path dependencies** (`path = …`) are never a need: a fetched package's path names its author's disk, so it is the `path` failure. `[local-dependencies]` are never followed.
 
@@ -172,6 +172,16 @@ The result is one of:
 - `{ failed, diagnostics }`: the first failure, with `kind`, `message` (the text `mars sync` prints for it) and the fields of its kind (see `ResolveFailure` in `index.d.ts`). A failure of the resolution is data; only an argument that is not the shape above throws `input.invalid`.
 
 `diagnostics` are the notes of the final pass, plus the notes of choices kept across restarts (an engine fallback, a stale lock row).
+
+**Keep both locations for a named marketplace plugin.** In its lock row, `url`, `version` and
+`commit` name the marketplace; `content.url`, `content.commit` and `content.subpath` locate the
+plugin. When the lock is kept and has the content URL and commit, `resolve` asks for that content
+tree, not the marketplace listing. Answer from the plugin's kept baseline: only its `mars.toml`,
+if present, is read for dependencies and engine requirements. If there is no `mars.toml`, an
+empty `files` map at the requested key is enough. If the lock lacks the content location, or
+the plugin is refreshed, answer with the marketplace tree so Mars can find the plugin. Also
+answer with the listing if the plugin's separate content commit is missing: Mars keeps the
+marketplace commit and uses the entry to resolve a new content commit.
 
 A package cycle resolves when its constraints agree, as in `mars sync`; each package is in the other's `required_by`. The edge that closes a cycle is held to its constraint like any other: `a ^1` that needs `b`, which needs `a ^2`, is a `conflict`. `supplied` (an edited manifest over a fetched tree) is reserved and throws for now.
 

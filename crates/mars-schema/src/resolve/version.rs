@@ -6,12 +6,12 @@ use std::collections::HashSet;
 
 use semver::Version;
 
-use super::package::{Flow, Pending, Run, Stop};
+use super::package::{Flow, Pending, Run, Scope, Stop};
 use super::{
-    Dependency, Failure, Level, LockedDependency, Mode, Need, Origin, Ref, Requester, SourceId,
-    Spec,
+    Dependency, Failure, Level, LockedDependency, Mode, Need, Origin, PluginRoot, Ref, Requester,
+    Rooted, SourceId, Spec,
 };
-use crate::git_url::canonicalize_git_url;
+use crate::git_url::{canonicalize_git_url, with_default_scheme};
 use crate::version::{
     Constraint, SelectError, SelectionPolicy, allows, keeps_lock, parse_tag, select, settle,
 };
@@ -74,6 +74,20 @@ impl SingleError {
 
 type Single<T> = Result<T, SingleError>;
 
+pub(super) struct Selected {
+    pub reference: Ref,
+    pub kept_plugin: Option<(Rooted, PluginRoot)>,
+}
+
+impl From<Ref> for Selected {
+    fn from(reference: Ref) -> Self {
+        Self {
+            reference,
+            kept_plugin: None,
+        }
+    }
+}
+
 /// The path a package's files are read at: a plugin reads the whole repository (the marketplace's
 /// root manifest, sentinel and local plugin folders), anything else its own folder.
 fn read_path(dep: &Dependency) -> Option<&str> {
@@ -85,7 +99,7 @@ fn read_path(dep: &Dependency) -> Option<&str> {
 }
 
 impl<'a> Run<'a> {
-    pub(super) fn resolve_single_source(&mut self, pending: &Pending<'_>) -> Single<Ref> {
+    pub(super) fn resolve_single_source(&mut self, pending: &Pending<'_>) -> Single<Selected> {
         let dep = pending.dep;
         let mode = self.req.version_mode(dep);
         match &dep.spec {
@@ -96,7 +110,8 @@ impl<'a> Run<'a> {
                     tag: None,
                     commit: None,
                     origin: Origin::Path { dir: canonical },
-                })
+                }
+                .into())
             }
             Spec::Git { url, .. } => {
                 // Upgrade targets intentionally ignore lock replay.
@@ -197,25 +212,55 @@ impl<'a> Run<'a> {
         );
     }
 
+    /// A matching lock can answer where a kept plugin's files are without reading the listing.
+    /// Only the graph API can do that: installation also needs the listing's component rules.
     fn replay(
         &mut self,
         dep: &Dependency,
-        url: &str,
-        commit: &str,
-        version: &Version,
-        raw: Option<&str>,
-    ) -> Flow<Option<Ref>> {
-        if self.fetch_commit(dep, url, commit)?.is_none() {
-            return Ok(None);
+        row: &LockedDependency,
+        reference: Ref,
+    ) -> Flow<Option<Selected>> {
+        let Origin::Git { url, commit } = &reference.origin else {
+            unreachable!("only git commits are replayed here");
+        };
+        if self.scope == Scope::Graph
+            && let Some(name) = &row.plugin
+            && let Some(content) = &row.content
+            && let (Some(content_url), Some(content_commit)) = (&content.url, &content.commit)
+        {
+            let same_repo = canonicalize_git_url(url) == canonicalize_git_url(content_url);
+            let content_url = if same_repo {
+                url.clone()
+            } else {
+                with_default_scheme(content_url)
+            };
+            let path = content.subpath.as_ref().map(|path| path.as_str());
+            if self.tree(&content_url, content_commit, path)?.is_some() {
+                let rooted = Rooted {
+                    checkout: Origin::Git {
+                        url: content_url,
+                        commit: content_commit.clone(),
+                    },
+                    subpath: path.map(str::to_string),
+                };
+                let plugin = PluginRoot::Kept {
+                    name: name.clone(),
+                    content: content.clone(),
+                };
+                return Ok(Some(Selected {
+                    reference,
+                    kept_plugin: Some((rooted, plugin)),
+                }));
+            }
+            if same_repo && content_commit == commit {
+                return Ok(None);
+            }
+            // A missing external content commit does not invalidate the marketplace pin.
+            // Its listing can still resolve the plugin from its ref.
         }
-        Ok(Some(Ref {
-            version: Some(version.clone()),
-            tag: Some(
-                raw.map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("v{version}")),
-            ),
-            ..git_ref(url, commit)
-        }))
+        Ok(self
+            .fetch_commit(dep, url, commit)?
+            .map(|_| reference.into()))
     }
 
     fn resolve_ref_pin(
@@ -225,7 +270,7 @@ impl<'a> Run<'a> {
         ref_name: &str,
         locked: Option<&LockedDependency>,
         mode: VersionMode,
-    ) -> Single<Ref> {
+    ) -> Single<Selected> {
         let dep = pending.dep;
         let name = &dep.name;
         let locked_commit = locked.and_then(|source| source.commit.as_deref());
@@ -281,9 +326,9 @@ impl<'a> Run<'a> {
             tag: Some(ref_name.to_string()),
             ..resolved
         };
-        if let Some(commit) = preferred {
-            if self.fetch_commit(dep, url, commit)?.is_some() {
-                return Ok(pinned(git_ref(url, commit)));
+        if let Some((row, commit)) = locked.zip(preferred) {
+            if let Some(selected) = self.replay(dep, row, pinned(git_ref(url, commit)))? {
+                return Ok(selected);
             }
             if mode == VersionMode::Frozen {
                 return Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into());
@@ -297,25 +342,27 @@ impl<'a> Run<'a> {
                 false,
             );
         }
-        Ok(pinned(self.fetch_ref(dep, url, ref_name)?))
+        Ok(pinned(self.fetch_ref(dep, url, ref_name)?).into())
     }
 
     fn resolve_untagged(
         &mut self,
         dep: &Dependency,
         url: &str,
-        locked_commit: Option<&str>,
+        locked: Option<&LockedDependency>,
         locked_unreachable: bool,
         policy: SelectionPolicy,
-    ) -> Single<Ref> {
+    ) -> Single<Selected> {
         let preferred = match policy {
             SelectionPolicy::LatestOnly => None,
             SelectionPolicy::PreferLockThenLatest if locked_unreachable => None,
-            SelectionPolicy::PreferLockThenLatest => locked_commit,
+            SelectionPolicy::PreferLockThenLatest => locked,
         };
-        if let Some(commit) = preferred {
-            if self.fetch_commit(dep, url, commit)?.is_some() {
-                return Ok(git_ref(url, commit));
+        if let Some(row) = preferred
+            && let Some(commit) = row.commit.as_deref()
+        {
+            if let Some(selected) = self.replay(dep, row, git_ref(url, commit))? {
+                return Ok(selected);
             }
             self.note(
                 Level::Warning,
@@ -324,7 +371,7 @@ impl<'a> Run<'a> {
                 false,
             );
         }
-        Ok(self.fetch_ref(dep, url, "HEAD")?)
+        Ok(self.fetch_ref(dep, url, "HEAD")?.into())
     }
 
     fn resolve_git_source(
@@ -333,7 +380,7 @@ impl<'a> Run<'a> {
         url: &str,
         locked: Option<&LockedDependency>,
         mode: VersionMode,
-    ) -> Single<Ref> {
+    ) -> Single<Selected> {
         let dep = pending.dep;
         let name = &dep.name;
         let constraints = self.constraints_of(name);
@@ -378,18 +425,18 @@ impl<'a> Run<'a> {
                 // the walk has not met yet (a package that asks for itself at a ref, later): the
                 // commit is replayed, and that request checks the selector when it comes.
                 if locked_version.is_none() && !has_semver {
-                    let Some(commit) = locked_commit else {
+                    let Some((row, commit)) = locked.zip(locked_commit) else {
                         return self.frozen(format!(
                             "--frozen requires locked commit for unpinned source `{name}` ({url})"
                         ));
                     };
-                    return Ok(self.at_commit(dep, url, commit)?);
+                    return self.frozen_replay(dep, row, git_ref(url, commit), url, commit);
                 }
-                if locked.is_none() {
+                let Some(row) = locked else {
                     return self.frozen(format!(
                         "--frozen requires lock entry for source `{name}` ({url})"
                     ));
-                }
+                };
                 let Some(locked_version) = locked_version else {
                     return self.frozen(format!(
                         "--frozen requires parseable locked semver version for source `{name}` ({url}); found {locked_version_raw:?}"
@@ -410,27 +457,23 @@ impl<'a> Run<'a> {
                         "--frozen lock version {locked_version} for `{name}` is incompatible with {why}"
                     ));
                 }
-                return match self.replay(dep, url, commit, &locked_version, locked_version_raw)? {
-                    Some(resolved) => Ok(resolved),
-                    None => Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into()),
-                };
+                let reference = tagged(url, commit, locked_version, locked_version_raw);
+                return self.frozen_replay(dep, row, reference, url, commit);
             }
         };
 
         // A lock row with a commit and no version is an untagged repository's HEAD; the same
         // rule keeps it. A selector that is no version (a ref pin since dropped) is not it.
         let mut locked_unreachable = false;
-        if let Some(commit) = locked_commit
+        if let Some((row, commit)) = locked.zip(locked_commit)
             && (locked_version.is_some() || locked_version_raw.is_none())
             && keeps_lock(&requests, locked_version.as_ref(), policy, &excluded)
         {
-            let kept = match locked_version.as_ref() {
-                Some(version) => self.replay(dep, url, commit, version, locked_version_raw)?,
-                None => self
-                    .fetch_commit(dep, url, commit)?
-                    .map(|_| git_ref(url, commit)),
+            let reference = match locked_version.as_ref() {
+                Some(version) => tagged(url, commit, version.clone(), locked_version_raw),
+                None => git_ref(url, commit),
             };
-            match kept {
+            match self.replay(dep, row, reference)? {
                 Some(resolved) => return Ok(resolved),
                 None => {
                     self.locked_unreachable(url, commit);
@@ -454,7 +497,7 @@ impl<'a> Run<'a> {
             }
         };
         let Some(selected) = selected else {
-            return self.resolve_untagged(dep, url, locked_commit, locked_unreachable, policy);
+            return self.resolve_untagged(dep, url, locked, locked_unreachable, policy);
         };
         let resolved = Ref {
             version: Some(selected.version.clone()),
@@ -463,7 +506,32 @@ impl<'a> Run<'a> {
         };
         let commit = selected.commit.clone();
         self.at_commit(dep, url, &commit)?;
-        Ok(resolved)
+        Ok(resolved.into())
+    }
+
+    fn frozen_replay(
+        &mut self,
+        dep: &Dependency,
+        row: &LockedDependency,
+        reference: Ref,
+        url: &str,
+        commit: &str,
+    ) -> Single<Selected> {
+        match self.replay(dep, row, reference)? {
+            Some(selected) => Ok(selected),
+            None => Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into()),
+        }
+    }
+}
+
+fn tagged(url: &str, commit: &str, version: Version, raw: Option<&str>) -> Ref {
+    Ref {
+        tag: Some(
+            raw.map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("v{version}")),
+        ),
+        version: Some(version),
+        ..git_ref(url, commit)
     }
 }
 

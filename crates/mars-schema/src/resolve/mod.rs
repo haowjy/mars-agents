@@ -410,7 +410,7 @@ pub enum Outcome {
 
 /// Resolve `request`, asking `answers`.
 pub fn resolve(request: &Request, answers: &dyn Answers) -> Outcome {
-    package::Run::new(request, answers).run()
+    package::Run::new(request, answers, package::Scope::Install).run()
 }
 
 #[cfg(test)]

@@ -1,0 +1,85 @@
+[
+  {
+    "needs": [
+      {
+        "kind": "tags",
+        "url": "https://example.test/mk"
+      },
+      {
+        "kind": "tree",
+        "url": "https://example.test/regular",
+        "commit": "114f26ba1217520c33f987307c5839f6b097b06a",
+        "path": null
+      }
+    ]
+  },
+  {
+    "needs": [
+      {
+        "kind": "tree",
+        "url": "https://example.test/mk",
+        "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658",
+        "path": null
+      }
+    ]
+  },
+  {
+    "resolved": {
+      "lock": {
+        "foo": {
+          "url": "example.test/mk",
+          "version": "v1.1.0",
+          "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658",
+          "plugin": "foo",
+          "content": {
+            "url": "example.test/mk",
+            "subpath": "entries/foo",
+            "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658"
+          }
+        },
+        "regular": {
+          "url": "example.test/regular",
+          "commit": "114f26ba1217520c33f987307c5839f6b097b06a"
+        }
+      },
+      "dependencies": {
+        "foo": {
+          "url": "example.test/mk",
+          "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658",
+          "subpath": null,
+          "version": "v1.1.0",
+          "content": {
+            "url": "example.test/mk",
+            "subpath": "entries/foo",
+            "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658"
+          },
+          "required_by": [
+            {
+              "by": "root",
+              "constraint": "^1"
+            }
+          ]
+        },
+        "regular": {
+          "url": "example.test/regular",
+          "commit": "114f26ba1217520c33f987307c5839f6b097b06a",
+          "subpath": null,
+          "version": null,
+          "required_by": [
+            {
+              "by": "root",
+              "constraint": null
+            }
+          ]
+        }
+      }
+    },
+    "diagnostics": [
+      {
+        "level": "warning",
+        "code": "plugin-source-moved",
+        "message": "plugin `foo` of `foo` moved: example.test/mk (path plugins/foo) -> example.test/mk (path entries/foo)"
+      }
+    ]
+  }
+]

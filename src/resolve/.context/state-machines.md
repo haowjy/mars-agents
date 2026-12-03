@@ -122,7 +122,7 @@ stateDiagram-v2
   LockConsulted --> FrozenReplay: --frozen
   LockConsulted --> LockedReplay: keeps_lock says the lock still applies
   LockConsulted --> TagScan: otherwise
-  LockedReplay --> Resolved
+  LockedReplay --> Resolved: the lock's tree exists (the content tree for a kept named plugin in the wire API)
   LockedReplay --> TagScan: unreachable, warned, not frozen
   TagScan --> TagSelected: select() picks an allowed version
   TagScan --> Untagged: no selectable tag
@@ -146,6 +146,13 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
   Mapping every git error to "unreachable" re-resolved to a new commit on a network blip, which is
   how a sync silently moved a package forward. A failure returns the `MarsError` the answer
   stored, so the text and exit code are the fetch's own.
+- **A kept named plugin can be rooted without its listing for graph resolution.** In the wire
+  API, the replay rungs check the locked `content` tree instead of the marketplace tree when
+  the row has a content URL and commit. The walk reads only that tree's `mars.toml`, if present.
+  A fresh selection goes through the listing, as does a lock without a content location. If an
+  external content commit is missing, read the listing at the kept marketplace commit to resolve
+  the plugin's ref again. The CLI always reads the listing: it needs the entry's component rules
+  to install the plugin.
 - **`locked_commit_unreachable` is in memory only.** It stops the second replay attempt in the same
   call; nothing remembers it across runs.
 - Four blocks do "try the locked thing, fall back, warn" with the same shape and the same warning

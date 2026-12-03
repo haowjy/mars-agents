@@ -41,32 +41,45 @@ pub struct LockedContent {
     pub commit: Option<String>,
 }
 
-/// A marketplace plugin as acquired: kept with the rooted package so that preparing it again
-/// (a restart pass) reads it through the same marketplace entry, never a fresh fetch.
+/// A plugin rooted at its content tree. Installation needs the listing entry; replaying the
+/// graph of a kept plugin only needs the content location.
 #[derive(Debug, Clone)]
-pub struct PluginRoot {
-    pub hint: PluginHint,
-    pub content: LockedContent,
-    /// The dependency named this plugin; otherwise its marketplace lists only this one.
-    pub named: bool,
+pub enum PluginRoot {
+    Listed {
+        hint: Box<PluginHint>,
+        content: LockedContent,
+        /// If not named, the dependency's marketplace lists only this plugin.
+        named: bool,
+    },
+    Kept {
+        name: String,
+        content: LockedContent,
+    },
 }
 
 impl PluginRoot {
     pub fn name(&self) -> &str {
-        &self.hint.entry.name
+        match self {
+            Self::Listed { hint, .. } => &hint.entry.name,
+            Self::Kept { name, .. } => name,
+        }
     }
 
-    /// The plugin the lock records: only one the dependency named, so a lock written for a
-    /// dependency that never named one (v0.19.0's) still describes it.
+    /// Only record a name the dependency asked for, not an implicit single plugin.
     pub fn locked_name(&self) -> Option<&str> {
-        self.named.then(|| self.name())
+        (!matches!(self, Self::Listed { named: false, .. })).then(|| self.name())
     }
 
-    /// Where the plugin's files came from, when the lock must say: for a plugin the dependency
-    /// named, or one in another repository, which a later sync fetches again by this record. An
-    /// only plugin in the marketplace's own tree is the marketplace's commit and needs none.
+    /// An implicit single plugin in the marketplace's own tree needs no separate content row.
     pub fn locked_content(&self) -> Option<&LockedContent> {
-        (self.named || matches!(self.hint.entry.source, PluginSource::Remote { .. }))
-            .then_some(&self.content)
+        match self {
+            Self::Listed {
+                hint,
+                content,
+                named,
+            } => (*named || matches!(hint.entry.source, PluginSource::Remote { .. }))
+                .then_some(content),
+            Self::Kept { content, .. } => Some(content),
+        }
     }
 }

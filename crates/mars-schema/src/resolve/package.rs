@@ -21,7 +21,7 @@ use crate::diagnostic::SchemaDiagnostic;
 use crate::inspect::{Hint, Kind, inspect};
 use crate::normalize::{NormalizeRequest, Selection, SourceInfo, normalize};
 use crate::prepare::Prepared;
-use crate::tree::TreeSource;
+use crate::tree::{FileTree, TreeSource};
 use crate::version::{Constraint, satisfies, settle};
 
 /// Why the walk left a branch.
@@ -88,7 +88,14 @@ impl Counter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Install,
+    Graph,
+}
+
 pub(super) struct Run<'a> {
+    pub(super) scope: Scope,
     pub(super) req: &'a Request,
     pub(super) answers: &'a dyn Answers,
     overrides: BTreeMap<SourceId, Chosen>,
@@ -143,8 +150,9 @@ impl TreeSource for Counted {
 }
 
 impl<'a> Run<'a> {
-    pub(super) fn new(req: &'a Request, answers: &'a dyn Answers) -> Self {
+    pub(super) fn new(req: &'a Request, answers: &'a dyn Answers, scope: Scope) -> Self {
         Self {
+            scope,
             req,
             answers,
             overrides: BTreeMap::new(),
@@ -598,9 +606,9 @@ impl<'a> Run<'a> {
                     (chosen.resolved, chosen.rooted, chosen.plugin)
                 }
                 None => match self.resolve_single_source(&pending) {
-                    Ok(resolved) => {
-                        let (rooted, plugin) = self.root_package(&pending, &resolved)?;
-                        (resolved, rooted, plugin)
+                    Ok(selected) => {
+                        let (rooted, plugin) = self.root_package(&pending, &selected)?;
+                        (selected.reference, rooted, plugin)
                     }
                     Err(super::version::SingleError::Conflict(conflict))
                         if !rejected.is_empty() =>
@@ -777,8 +785,8 @@ impl<'a> Run<'a> {
         }
         let pending = Pending { dep, id };
         let mark = self.pass.notes.len();
-        let resolved = match self.resolve_single_source(&pending) {
-            Ok(resolved) => resolved,
+        let selected = match self.resolve_single_source(&pending) {
+            Ok(selected) => selected,
             Err(super::version::SingleError::Conflict(conflict)) => {
                 let failure = self.engine_unsatisfiable(id, &dep.name, *conflict);
                 return self.fail(failure);
@@ -787,10 +795,11 @@ impl<'a> Run<'a> {
         };
         // Maximizing can select a different commit at the same version, or the same commit under
         // another selector, which the lock records and `--frozen` checks.
-        if resolved == existing {
+        if selected.reference == existing {
             return Ok(());
         }
-        let (rooted, plugin) = self.root_package(&pending, &resolved)?;
+        let (rooted, plugin) = self.root_package(&pending, &selected)?;
+        let resolved = selected.reference;
         self.prepare(dep, &rooted, plugin.as_ref())?;
         let notes = self.pass.notes[mark..].to_vec();
         Err(self.restart_with(
@@ -843,6 +852,26 @@ impl<'a> Run<'a> {
             return Ok((Arc::clone(supplied), BTreeMap::new()));
         }
         let tree = self.rooted_tree(dep, rooted)?;
+        if matches!(plugin, Some(PluginRoot::Kept { .. })) {
+            // Installation reads the listing's component rules. For the kept graph, only Mars's
+            // own manifest can add dependencies or engine requirements.
+            let manifest = FileTree::from_files(
+                tree.read("mars.toml")
+                    .map(|bytes| ("mars.toml".to_owned(), bytes)),
+            )
+            .expect("mars.toml is a valid path");
+            return self.normalize_tree(dep, rooted, &manifest, plugin);
+        }
+        self.normalize_tree(dep, rooted, &*tree, plugin)
+    }
+
+    fn normalize_tree(
+        &mut self,
+        dep: &Dependency,
+        rooted: &Rooted,
+        tree: &impl TreeSource,
+        plugin: Option<&PluginRoot>,
+    ) -> Flow<Preparation> {
         let hint = Hint {
             dialect: self
                 .req
@@ -850,11 +879,14 @@ impl<'a> Run<'a> {
                 .iter()
                 .find(|root| root.name == dep.name)
                 .and_then(|root| root.dialect),
-            plugin: plugin.map(|plugin| plugin.hint.clone()),
+            plugin: match plugin {
+                Some(PluginRoot::Listed { hint, .. }) => Some((**hint).clone()),
+                _ => None,
+            },
             ..Hint::default()
         };
         let request = NormalizeRequest {
-            tree: &*tree,
+            tree,
             source: SourceInfo {
                 name: Some(dep.name.clone()),
                 ..SourceInfo::default()
@@ -885,7 +917,7 @@ impl<'a> Run<'a> {
                     ),
                 },
                 None => {
-                    let inspection = inspect(&*tree, &request.hint);
+                    let inspection = inspect(tree, &request.hint);
                     Failure::Plugin {
                         name: dep.name.clone(),
                         detail: super::PluginDetail::ChoiceNeeded,

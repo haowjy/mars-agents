@@ -929,7 +929,7 @@ export interface LockedDependency {
   commit?: string;
   /** The marketplace plugin installed from this source; `url`, `version` and `commit` are then the marketplace's. */
   plugin?: string;
-  /** Where the plugin's files came from. */
+  /** Where the plugin's files came from. Keep this to replay a named plugin from its content tree alone. */
   content?: { url?: string; subpath?: string; commit?: string };
 }
 
@@ -951,7 +951,7 @@ export type Answer =
    * whole-repository answer serves every later need there. A need takes the answer for its own key
    * `(url, commit, path)`, else the one for the nearest folder above it, else the whole repository's;
    * of two answers with one key, the later in the list wins. Files only, a symlink as its target's
-   * content; binary files may be left out.
+   * content; binary files may be left out. An empty `files` map still answers its own tree key.
    */
   | { url: string; commit: string; path: string | null; files: { [path: string]: Uint8Array } | Map<string, Uint8Array> }
   /** The commit or ref doesn't exist. A locked commit that is missing is dropped with a warning; any other is `unavailable`. */
@@ -1029,7 +1029,10 @@ export interface ResolvedDependency {
  *
  * `refresh` ignores `locked` for the names it lists (`mars upgrade <name>`), or for every name
  * (`"all"`, `mars upgrade`). `engine.mars` judges `requires-mars`; `engine.meridian`, when given,
- * `requires-meridian`. `bounds.packages` caps the dependencies in the closure; `bounds.bytes` the
+ * `requires-meridian`. A kept named plugin with a locked `content.url` and `content.commit` needs
+ * only its content tree: answer with the local baseline (only `mars.toml` is read, if present).
+ * To locate a new or refreshed plugin, answer with the marketplace tree, not the baseline.
+ * `bounds.packages` caps the dependencies in the closure; `bounds.bytes` the
  * bytes of the files Mars reads, counted afresh at each restart and checked at the end of each
  * pass. A path dependency is never a need: it is the `path` failure. `supplied` (an edited
  * manifest over a fetched tree) is not supported yet and throws.

@@ -456,9 +456,11 @@ impl MapAnswers {
             return view.clone();
         }
         let prefix = format!("{path}/");
+        // A scoped answer asserts that its directory exists, even when it has no files.
+        let empty_at_scope = key.2.as_deref() == Some(path) && tree.files().is_empty();
         let view = if tree.is_file(path) {
             Err(SubpathDetail::NotADirectory)
-        } else if !tree.is_dir(path) {
+        } else if !tree.is_dir(path) && !empty_at_scope {
             Err(SubpathDetail::Missing)
         } else {
             let files = tree.files().iter().filter_map(|(file, bytes)| {
@@ -600,7 +602,8 @@ pub fn run(input: Input) -> Result<Output, InputError> {
             bytes: input.bounds.bytes,
         },
     };
-    Ok(match super::resolve(&request, &answers) {
+    let outcome = super::package::Run::new(&request, &answers, super::package::Scope::Graph).run();
+    Ok(match outcome {
         Outcome::Needs(needs) => Output::Needs {
             needs: needs.into_iter().map(NeedWire::from).collect(),
         },

@@ -1,0 +1,70 @@
+{
+  "input": {
+    "root": {
+      "manifest": "[dependencies.foo]\nurl = \"https://example.test/mk\"\nversion = \"^1\"\nplugin = \"foo\"\n\n[dependencies.regular]\nurl = \"https://example.test/regular\"\n"
+    },
+    "engine": {
+      "mars": "0.45.1"
+    },
+    "locked": {
+      "foo": {
+        "url": "example.test/mk",
+        "version": "v1.0.0",
+        "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe",
+        "plugin": "foo",
+        "content": {
+          "url": "example.test/mk",
+          "subpath": "plugins/foo",
+          "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe"
+        }
+      },
+      "regular": {
+        "url": "example.test/regular",
+        "commit": "114f26ba1217520c33f987307c5839f6b097b06a"
+      }
+    },
+    "refresh": [
+      "foo"
+    ]
+  },
+  "steps": [
+    {
+      "answers": []
+    },
+    {
+      "answers": [
+        {
+          "url": "https://example.test/regular",
+          "commit": "114f26ba1217520c33f987307c5839f6b097b06a",
+          "path": null,
+          "files": {}
+        },
+        {
+          "need": {
+            "kind": "tags",
+            "url": "https://example.test/mk"
+          },
+          "tags": [
+            {
+              "tag": "v1.1.0",
+              "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "answers": [
+        {
+          "url": "https://example.test/mk",
+          "commit": "b7c6714348bf4d6f893b356d32f1b8868f80c658",
+          "path": null,
+          "files": {
+            ".claude-plugin/marketplace.json": "{\"name\":\"mk\",\"plugins\":[{\"name\":\"foo\",\"source\":\"./entries/foo\"}]}",
+            "entries/foo/.claude-plugin/plugin.json": "{\"name\":\"foo\"}"
+          }
+        }
+      ]
+    }
+  ]
+}

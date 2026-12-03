@@ -1,0 +1,60 @@
+{
+  "input": {
+    "root": {
+      "manifest": "[dependencies.foo]\nurl = \"https://example.test/mk\"\nversion = \"^1\"\nplugin = \"foo\"\n\n[dependencies.regular]\nurl = \"https://example.test/regular\"\n"
+    },
+    "engine": {
+      "mars": "0.45.1"
+    },
+    "locked": {
+      "foo": {
+        "url": "example.test/mk",
+        "version": "v1.0.0",
+        "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe",
+        "plugin": "foo",
+        "content": {
+          "url": "example.test/mk",
+          "subpath": "plugins/foo",
+          "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe"
+        }
+      },
+      "regular": {
+        "url": "example.test/regular",
+        "commit": "114f26ba1217520c33f987307c5839f6b097b06a"
+      }
+    }
+  },
+  "steps": [
+    {
+      "answers": []
+    },
+    {
+      "answers": [
+        {
+          "url": "https://example.test/regular",
+          "commit": "114f26ba1217520c33f987307c5839f6b097b06a",
+          "path": null,
+          "files": {}
+        },
+        {
+          "url": "https://example.test/mk",
+          "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe",
+          "path": "plugins/foo",
+          "files": {}
+        }
+      ]
+    },
+    {
+      "answers": [
+        {
+          "url": "https://example.test/mk",
+          "commit": "01f02fafc0a2ea63ca8b196d0e7388cb828d7dbe",
+          "path": "plugins/foo",
+          "files": {
+            "plugins/foo/mars.toml": "[package]\nname = \"foo\"\nversion = \"1.0.0\"\nschema = 1\n\n[dependencies.regular]\nurl = \"https://example.test/regular\"\n"
+          }
+        }
+      ]
+    }
+  ]
+}

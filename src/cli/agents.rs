@@ -15,6 +15,7 @@ use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
 use mars_schema::tool_policy::{ToolAction, ToolRule};
 
+use super::agent_models::ConfigFile;
 use super::output::{self, shown_messages};
 
 #[derive(serde::Serialize)]
@@ -108,6 +109,19 @@ pub struct AgentsArgs {
     #[arg(long = "exclude-harness", value_parser = super::build::parse_harness, action = clap::ArgAction::Append, global = true)]
     pub excluded_harnesses: Vec<HarnessId>,
 
+    /// Print each agent's model list as the `[agents.NAME]` lines to paste into a config file:
+    /// `project` (`mars.toml`, the default), `user` (`config.toml`, read by every project) or
+    /// `local` (`mars.local.toml`).
+    #[arg(
+        long,
+        value_name = "FILE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "project",
+        global = true
+    )]
+    pub as_config: Option<ConfigFile>,
+
     #[command(subcommand)]
     pub command: Option<AgentsCommand>,
 }
@@ -138,6 +152,20 @@ pub enum AgentsCommand {
 
 /// Run `mars agents`.
 pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    if args.as_config.is_some() {
+        let refused = if json {
+            Some("--as-config prints TOML; leave out --json")
+        } else if matches!(args.command, Some(AgentsCommand::Set { .. })) {
+            Some("--as-config prints a line for `list` or `show`; `set` writes one")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            return Err(MarsError::InvalidRequest {
+                message: message.to_string(),
+            });
+        }
+    }
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
@@ -276,6 +304,25 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             })
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        let blocks: Vec<String> = agents
+            .iter()
+            .zip(&listed)
+            .map(|(agent, listed)| {
+                super::agent_models::as_config(
+                    &ctx.layout,
+                    &config,
+                    file,
+                    &agent.entry.name,
+                    &agent.profile,
+                    &listed.models,
+                )
+            })
+            .collect();
+        print!("{}", blocks.join("\n"));
+        return Ok(0);
+    }
     if json {
         output::print_json(&serde_json::json!({
             "agents": listed,
@@ -336,6 +383,21 @@ fn run_show(
         .map_or("", |entry| entry.token.as_str());
     let (selected, models) =
         views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        print!(
+            "{}",
+            super::agent_models::as_config(
+                &ctx.layout,
+                &config,
+                file,
+                &entry.name,
+                &profile,
+                &models
+            )
+        );
+        return Ok(0);
+    }
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);

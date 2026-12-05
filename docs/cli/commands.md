@@ -853,6 +853,7 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `f
 - `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
+- `default` and `models` (`--json` only): what the agent runs on, and every model in its list (`role` `default`, `backup` or `on-request`, with each alias's `description` and `note`), from cached data with no harness probe; see below.
 
 `show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
 

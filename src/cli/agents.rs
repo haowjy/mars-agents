@@ -43,6 +43,8 @@ struct ListedAgent<'a> {
     entry: &'a AgentEntry,
     /// The configured default as a launch would route it with no harness probe and no network.
     default: Selected,
+    /// The agent's list of models in `show`'s row shape, assessed with no harness probe.
+    models: Vec<Row>,
 }
 
 /// `show --json`: the list entry plus the launch-profile fields only `show` reports.
@@ -260,15 +262,17 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         .iter()
         .map(|agent| {
             let list = views.list(&agent.entry.name, &agent.profile);
-            let default = views.selected(
+            let (default, models) = views.assess(
                 &agent.entry.name,
                 &agent.profile,
                 &list,
                 &agent.entry.source_path,
+                false,
             )?;
             Ok(ListedAgent {
                 entry: &agent.entry,
                 default,
+                models,
             })
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
@@ -330,7 +334,8 @@ fn run_show(
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());
-    let (selected, models) = views.show(&entry.name, &profile, &list, &entry.source_path)?;
+    let (selected, models) =
+        views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);

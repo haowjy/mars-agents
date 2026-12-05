@@ -9,7 +9,7 @@ codes are in the [CLI reference](commands.md).
 
 Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
 
-- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default`. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
+- `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default` and `models`, the agent's whole list in `show`'s row shape. Its rows are assessed from the same cached data, so a row `show` marks `unverified` because a harness is not signed in reads as verified here. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
 - `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
 
 ```json
@@ -36,7 +36,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
-Each entry of `show`'s `models` carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
+Each entry of `models` (in `list` and `show`) carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
 
 - `model_id`, `harness`, `effort`: as above, for that entry alone.
 - `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.

@@ -1,11 +1,19 @@
-//! Edits to an `[agents.<name>]` overlay's `models` line, for `mars models alias --for` and
-//! `mars agents set`. They change the line as the file holds it; the config writer
-//! (`save.rs`) keeps everything else in the file as it was, and refuses a line the loader would.
+//! An `[agents.<name>]` overlay's `models` line: edits to it, for `mars models alias --for` and
+//! `mars agents set`, and the line printed from an agent's list, for `mars agents --as-config`.
+//! Edits change the line as the file holds it; the config writer (`save.rs`) keeps everything
+//! else in the file as it was, and refuses a line the loader would.
 
+use std::path::Path;
+
+use mars_schema::agent::AgentProfile;
 use mars_schema::config::AgentOverlay;
 use mars_schema::model_policy::{MODELS_SPLICE, ModelEntry, ModelsItem};
 
-use crate::build::policy::Role;
+use crate::build::policy::{ModelList, Role};
+use crate::build::view::AgentViews;
+use crate::config::{ConfigFile, EffectiveProjectConfig};
+use crate::error::MarsError;
+use crate::layout::{Layout, RootKind};
 
 /// Whether putting the model in `role` changes the agent's list, given the role it already has
 /// as the layers up to this file leave it (`None`: it is not in the list). A model already in the
@@ -60,6 +68,131 @@ pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) {
         }),
     });
     overlay.models = Some(items.collect());
+}
+
+/// The agent's `[agents.<name>]` table with its model list as `file` sees it: the profile and
+/// the model lines of `file` and the files below it, as one `models` line to put in place of
+/// `file`'s. The list is assessed as `file` sees it, so a model a higher file dropped still gets
+/// its note: one that can't run here keeps its entry, with the reason beside it, since the line
+/// is not per machine.
+pub(crate) fn as_config(
+    views: &mut AgentViews<'_>,
+    layout: &Layout,
+    config: &EffectiveProjectConfig,
+    file: ConfigFile,
+    name: &str,
+    profile: &AgentProfile,
+    source_path: &Path,
+) -> Result<String, MarsError> {
+    let layers = config.list_layers(name);
+    let through = &layers[..layers.partition_point(|layer| layer.tier <= file)];
+    let (below, own) = match through.split_last() {
+        Some((last, rest)) if last.tier == file => (rest, Some(last)),
+        _ => (through, None),
+    };
+    let items = ModelList::line_for(profile, below, own);
+    let seen = ModelList::build(profile, through, None);
+    let (_, rows) = views.assess(name, profile, &seen, source_path, false)?;
+
+    let label = |each: ConfigFile| match (each, layout.kind(), config.file(each)) {
+        (ConfigFile::User, _, Some(path)) | (_, RootKind::User, Some(path)) => {
+            path.display().to_string()
+        }
+        (ConfigFile::User, _, _) => "config.toml".to_string(),
+        (ConfigFile::Project, _, _) => crate::layout::CONFIG_FILE.to_string(),
+        (ConfigFile::Local, _, _) => crate::layout::LOCAL_CONFIG_FILE.to_string(),
+    };
+    let mut out = String::new();
+    let key = toml_key(name);
+    let replaces = !items.contains(&ModelsItem::Rest);
+    let (model, models) = own.map_or((false, false), |own| {
+        (own.model.is_some(), own.models.is_some())
+    });
+    // A line with no `...` leaves the file's `model` nothing to apply to, so it goes too.
+    let place = match (model, models) {
+        (true, _) if replaces => {
+            format!("put this in place of the model and models lines of [agents.{key}]")
+        }
+        (true, true) => {
+            format!("put this in place of the models line of [agents.{key}]; keep its model line")
+        }
+        (true, false) => format!("add this models line to [agents.{key}]; keep its model line"),
+        (false, true) => format!("put this in place of the models line of [agents.{key}]"),
+        (false, false) => format!("add this models line to [agents.{key}]"),
+    };
+    out.push_str(&format!("# {}: {place}\n", label(file)));
+    if replaces {
+        out.push_str(
+            "# this line replaces the list below it: models the package adds later won't show up\n",
+        );
+    }
+    for layer in layers.iter().filter(|layer| layer.tier > file) {
+        if layer.model.is_some() || layer.models.is_some() {
+            out.push_str(&format!("# {} also edits this list\n", label(layer.tier)));
+        }
+    }
+    out.push_str(&format!("[agents.{key}]\nmodels = [\n"));
+    let rendered: Vec<(String, Option<String>)> = items
+        .iter()
+        .map(|item| {
+            let mut value = String::new();
+            serde::Serialize::serialize(item, toml::ser::ValueSerializer::new(&mut value))
+                .expect("a models item is a TOML value");
+            let comment = match item {
+                ModelsItem::Rest => {
+                    Some("what the package adds later; delete it too to drop a model".to_string())
+                }
+                // The profile can name a model by alias and by model ID: the line's one entry
+                // can't run only when neither does.
+                ModelsItem::Entry(entry) => {
+                    let named = || rows.iter().filter(|row| row.model == entry.model);
+                    let failed = (!named().any(|row| row.runs)).then(|| named().next());
+                    failed.flatten().map(|row| {
+                        let why = row
+                            .reason
+                            .as_ref()
+                            .map_or("", |reason| reason.message.as_str());
+                        format!("can't run here: {why}")
+                    })
+                }
+            };
+            (format!("{value},"), comment)
+        })
+        .collect();
+    let width = rendered
+        .iter()
+        .filter(|(_, comment)| comment.is_some())
+        .map(|(value, _)| value.len())
+        .max()
+        .unwrap_or(0);
+    for (value, comment) in rendered {
+        let line = match comment {
+            Some(comment) => format!("  {value:<width$}  # {}", one_line(&comment)),
+            None => format!("  {value}"),
+        };
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out.push_str("]\n");
+    Ok(out)
+}
+
+/// A bare key when TOML takes one, else a quoted one.
+fn toml_key(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if bare {
+        name.to_string()
+    } else {
+        toml::Value::String(name.to_string()).to_string()
+    }
+}
+
+/// A comment ends at the line's end, so a reason with a newline would break the TOML.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

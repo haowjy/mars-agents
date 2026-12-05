@@ -165,21 +165,13 @@ impl ModelList {
         layers: &[ListLayer],
         config_default: Option<&str>,
     ) -> Self {
-        let mut drafts = profile_drafts(profile);
+        let mut drafts = drafts_through(profile, layers);
         let mut profile_rules: Vec<Rule> = Vec::new();
         if let Some(models) = &profile.models {
             profile_rules.extend(models.iter().map(Rule::of_entry));
         }
         profile_rules.extend(profile.model_policies.iter().map(Rule::of));
 
-        for layer in layers {
-            if let Some(model) = &layer.model {
-                drafts = put_first(model, layer, drafts);
-            }
-            if let Some(items) = &layer.models {
-                drafts = splice(items, layer, drafts);
-            }
-        }
         // A higher file's rule for a model decides what it sets; a lower file's sets the rest.
         let overlay_rules = layers
             .iter()
@@ -224,6 +216,87 @@ impl ModelList {
             overlay_rules,
             profile_rules,
         }
+    }
+
+    /// The `models` line that, put in place of `own`'s, leaves the list as `below` and `own`
+    /// make it. `below` are the files under `own`'s, lowest first; `own` is the file's
+    /// `ListLayer`, `None` when it has no model line for the agent. The line is built on the
+    /// list `own` leaves, its `model` applied: the `model` line stays when the printed line
+    /// keeps `...`, and has nothing to apply to when it does not. A model the profile names
+    /// twice (by alias and by model ID) is one entry, so the line passes the loader's checks.
+    ///
+    /// Every entry is spelled out, with what `own` itself wrote about it; what a lower file or
+    /// the profile set flows through a bare entry. `...` stays where the file follows the list
+    /// below (no `models` line, or one with `...`): at the harness's pick when the list keeps
+    /// it, else last; a line that replaces the list below gets none. The line opens with an item
+    /// that is not on request, since a line's first entry is its default: on-request entries in
+    /// front move just after it, which changes no launch.
+    pub(crate) fn line_for(
+        profile: &AgentProfile,
+        below: &[ListLayer],
+        own: Option<&ListLayer>,
+    ) -> Vec<ModelsItem> {
+        let list = drafts_through(profile, below.iter().chain(own));
+        let own_line = own.and_then(|own| own.models.as_deref());
+        let follows = own_line.is_none_or(|items| items.contains(&ModelsItem::Rest));
+        let own_entry = |token: &str| {
+            own_line
+                .into_iter()
+                .flatten()
+                .find_map(|item| item.entry().filter(|entry| entry.model == token))
+        };
+        let on_request = |item: &ModelsItem| {
+            item.entry()
+                .is_some_and(|entry| entry.no_fallback == Some(true))
+        };
+
+        let mut items: Vec<ModelsItem> = Vec::new();
+        for draft in &list {
+            if draft.harness_picks {
+                if follows {
+                    items.push(ModelsItem::Rest);
+                }
+                continue;
+            }
+            let token = draft.entry.token.as_str();
+            // The profile can name a model twice, by alias and by model ID; a line names it once,
+            // where the walk first meets it, unless only a later one is not on request.
+            if let Some(at) = items
+                .iter()
+                .position(|item| item.entry().is_some_and(|entry| entry.model == token))
+            {
+                if draft.no_fallback || !on_request(&items[at]) {
+                    continue;
+                }
+                items.remove(at);
+            }
+            let own = own_entry(token);
+            // A bare entry takes the mark the model has below, so only the file's own `false`
+            // needs saying beside the on-request ones.
+            let no_fallback = if draft.no_fallback {
+                Some(true)
+            } else {
+                own.and_then(|own| own.no_fallback)
+                    .filter(|on_request| !on_request)
+            };
+            items.push(ModelsItem::Entry(ModelEntry {
+                model: token.to_string(),
+                when: own.and_then(|own| own.when.clone()),
+                no_fallback,
+                overrides: own.map(|own| own.overrides.clone()).unwrap_or_default(),
+            }));
+        }
+        if follows && !items.contains(&ModelsItem::Rest) {
+            items.push(ModelsItem::Rest);
+        }
+        if let Some(lead) = items.iter().position(|item| !on_request(item)) {
+            let ahead: Vec<ModelsItem> = items.drain(..lead).collect();
+            items.splice(1..1, ahead);
+        }
+        if let Some(ModelsItem::Entry(first)) = items.first_mut() {
+            first.no_fallback = None;
+        }
+        items
     }
 
     /// Every entry in order.
@@ -426,6 +499,24 @@ fn profile_drafts(profile: &AgentProfile) -> Vec<Draft> {
     drafts
 }
 
+/// The profile's entries with each config file's model lines applied, lowest first: `model`,
+/// then the same file's `models`.
+fn drafts_through<'a>(
+    profile: &AgentProfile,
+    layers: impl IntoIterator<Item = &'a ListLayer>,
+) -> Vec<Draft> {
+    let mut drafts = profile_drafts(profile);
+    for layer in layers {
+        if let Some(model) = &layer.model {
+            drafts = put_first(model, layer, drafts);
+        }
+        if let Some(items) = &layer.models {
+            drafts = splice(items, layer, drafts);
+        }
+    }
+    drafts
+}
+
 /// A config file's `models` applied to the list below it.
 fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
     let named = |token: &str| {
@@ -490,7 +581,9 @@ mod tests {
     /// One config file's `[agents.a]` table.
     fn overlay(toml: &str) -> Vec<ListLayer> {
         let overlay: crate::config::AgentOverlay = toml::from_str(toml).expect("overlay");
-        ListLayer::of(None, &overlay).into_iter().collect()
+        ListLayer::of(crate::config::ConfigFile::Project, None, &overlay)
+            .into_iter()
+            .collect()
     }
 
     /// `token:role` and `(when)` where set.
@@ -763,5 +856,110 @@ mod tests {
         let over = overlay(r#"models = ["terra", { model = "fable", no-fallback = false }]"#);
         let list = ModelList::build(&own, &over, None);
         assert_eq!(shape(&list), ["terra:default", "fable:backup"]);
+    }
+
+    /// `shape` with the on-request entries taken out and listed after, sorted: their place in
+    /// the list changes no launch. A model named twice, by alias and by model ID, counts once.
+    fn launch_shape(list: &ModelList) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let (mut on_request, mut walked): (Vec<String>, Vec<String>) = shape(list)
+            .into_iter()
+            .filter(|entry| seen.insert(entry.split(':').next().unwrap_or_default().to_string()))
+            .partition(|entry| entry.contains(":on-request"));
+        on_request.sort();
+        walked.extend(on_request);
+        walked
+    }
+
+    /// Each file's printed line, through TOML, in place of the file's own `models` (its `model`
+    /// kept): the list, and the list every file above builds on it, launch the same.
+    fn assert_round_trips(frontmatter: &str, files: &[&str]) -> Vec<String> {
+        let own = profile(frontmatter);
+        let layers: Vec<Option<ListLayer>> = files
+            .iter()
+            .map(|toml| overlay(toml).into_iter().next())
+            .collect();
+        let present: Vec<ListLayer> = layers.iter().flatten().cloned().collect();
+        let expected = launch_shape(&ModelList::build(&own, &present, None));
+        let mut printed = Vec::new();
+        for (at, layer) in layers.iter().enumerate() {
+            let below: Vec<ListLayer> = layers[..at].iter().flatten().cloned().collect();
+            let line = ModelList::line_for(&own, &below, layer.as_ref());
+            let problems =
+                mars_schema::model_policy::list_problems(line.iter().map(ModelsItem::entry));
+            assert!(problems.is_empty(), "{problems:?} in {line:?}");
+            #[derive(serde::Serialize)]
+            struct Line<'a> {
+                models: &'a [ModelsItem],
+            }
+            let text = toml::to_string(&Line { models: &line }).expect("toml");
+            printed.push(text.trim().to_string());
+            let mut pasted = layer.clone().unwrap_or_default();
+            pasted.models = overlay(&text)[0].models.clone();
+            let mut stack = below;
+            stack.push(pasted);
+            stack.extend(layers[at + 1..].iter().flatten().cloned());
+            let list = ModelList::build(&own, &stack, None);
+            assert_eq!(launch_shape(&list), expected, "file {at}: {text}");
+        }
+        printed
+    }
+
+    #[test]
+    fn a_printed_line_in_place_of_its_files_line_launches_the_same() {
+        // A `model` line stays: the printed line is built on the list it leaves, so the old
+        // default does not come back through `...`.
+        let printed = assert_round_trips("models: [opus, sonnet]", &[r#"model = "luna""#]);
+        assert_eq!(printed, [r#"models = ["luna", "sonnet", "..."]"#]);
+        // A line with no `...` replaces the list below, and so does the printed one.
+        let printed = assert_round_trips("models: [opus, sonnet]", &[r#"models = ["a", "b"]"#]);
+        assert_eq!(printed, [r#"models = ["a", "b"]"#]);
+        // No default in the profile: `...` holds the harness's pick in front.
+        let printed = assert_round_trips(
+            "model-policies:\n  - {match: {alias: sonnet}}",
+            &["", r#"models = ["...", "x"]"#, ""],
+        );
+        assert_eq!(printed[0], r#"models = ["...", "sonnet"]"#);
+        assert_eq!(printed[1], r#"models = ["...", "sonnet", "x"]"#);
+        // An on-request entry in front moves after the default, and says it is on request.
+        let printed = assert_round_trips(
+            "models: [opus, sol, {model: fable, no-fallback: true}]",
+            &[r#"models = ["...", "opus", "sol"]"#, r#"model = "luna""#],
+        );
+        assert_eq!(
+            printed[0],
+            r#"models = ["opus", { model = "fable", no-fallback = true }, "sol", "..."]"#
+        );
+        assert_eq!(
+            printed[1],
+            r#"models = ["luna", { model = "fable", no-fallback = true }, "sol", "..."]"#
+        );
+        // What the file wrote about its entries stays; what is below flows through bare ones.
+        let printed = assert_round_trips(
+            "models: [terra, {model: fable, no-fallback: true}]\nmodel-policies:\n  - {match: {alias: terra}, when: proofs}",
+            &[
+                r#"models = [{ model = "sol", effort = "low", when = "math" }, "..."]"#,
+                r#"model = "fable""#,
+                r#"models = ["...", { model = "sol", no-fallback = false }, "luna"]"#,
+            ],
+        );
+        assert_eq!(
+            printed[0],
+            r#"models = [{ model = "sol", when = "math", effort = "low" }, "terra", { model = "fable", no-fallback = true }, "..."]"#
+        );
+        // The file's `model` replaced `sol`, the default below it.
+        assert_eq!(printed[1], r#"models = ["fable", "terra", "..."]"#);
+        assert_eq!(
+            printed[2],
+            r#"models = ["fable", "terra", { model = "sol", no-fallback = false }, "luna", "..."]"#
+        );
+        // REVIEWER: a profile rule's `when` and on-request mark flow through.
+        assert_round_trips(REVIEWER, &[r#"models = ["sonnet", "..."]"#, ""]);
+        // A model the profile names by alias and by model ID is one entry of the line.
+        let printed = assert_round_trips(
+            "model: opus\nmodel-policies:\n  - {match: {alias: sonnet}}\n  - {match: {model: sonnet}}",
+            &[""],
+        );
+        assert_eq!(printed, [r#"models = ["opus", "sonnet", "..."]"#]);
     }
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
-use crate::config::EffectiveProjectConfig;
+use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
@@ -108,6 +108,19 @@ pub struct AgentsArgs {
     #[arg(long = "exclude-harness", value_parser = super::build::parse_harness, action = clap::ArgAction::Append, global = true)]
     pub excluded_harnesses: Vec<HarnessId>,
 
+    /// Print each agent's model list as the `[agents.NAME]` lines to paste into a config file:
+    /// `project` (`mars.toml`, the default), `user` (`config.toml`, read by every project) or
+    /// `local` (`mars.local.toml`).
+    #[arg(
+        long,
+        value_name = "FILE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "project",
+        global = true
+    )]
+    pub as_config: Option<ConfigFile>,
+
     #[command(subcommand)]
     pub command: Option<AgentsCommand>,
 }
@@ -138,6 +151,20 @@ pub enum AgentsCommand {
 
 /// Run `mars agents`.
 pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    if args.as_config.is_some() {
+        let refused = if json {
+            Some("--as-config prints TOML; leave out --json")
+        } else if matches!(args.command, Some(AgentsCommand::Set { .. })) {
+            Some("--as-config prints a line for `list` or `show`; `set` writes one")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            return Err(MarsError::InvalidRequest {
+                message: message.to_string(),
+            });
+        }
+    }
     match &args.command {
         Some(AgentsCommand::List) => run_list(args, ctx, json),
         Some(AgentsCommand::Show { name }) => run_show(name, ctx, json, args),
@@ -258,6 +285,25 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
     let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        let blocks = agents
+            .iter()
+            .map(|agent| {
+                super::agent_models::as_config(
+                    &mut views,
+                    &ctx.layout,
+                    &config,
+                    file,
+                    &agent.entry.name,
+                    &agent.profile,
+                    &agent.entry.source_path,
+                )
+            })
+            .collect::<Result<Vec<_>, MarsError>>()?;
+        print!("{}", blocks.join("\n"));
+        return Ok(0);
+    }
     let listed = agents
         .iter()
         .map(|agent| {
@@ -330,6 +376,22 @@ fn run_show(
         crate::models::ModelsRefreshControl::background(),
         true,
     )?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        print!(
+            "{}",
+            super::agent_models::as_config(
+                &mut views,
+                &ctx.layout,
+                &config,
+                file,
+                &entry.name,
+                &profile,
+                &entry.source_path,
+            )?
+        );
+        return Ok(0);
+    }
     let list = views.list(&entry.name, &profile);
     let model = list
         .default_entry()

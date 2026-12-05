@@ -692,6 +692,9 @@ models = [
   the layers below produced. One table may set both: `model` applies first, then `models`
   edits the list. `"..."` in a profile is an error: there is no layer below it.
 - `-m X` on a spawn is unchanged: it runs `X` and nothing else.
+- `mars agents show NAME --as-config[=user|project|local]` prints the agent's whole list as this line,
+  ready to edit and paste in place of that file's (`--as-config` on `mars agents list` does every agent)
+  ([choosing models](choosing-models.md#start-from-the-list-the-agent-has)).
 - `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
   ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
   agent keeps the package's list. A model the agent's list already has, from this file or any layer below

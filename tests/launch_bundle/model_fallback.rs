@@ -273,6 +273,8 @@ fn agents_show_reports_the_launch_per_row_and_per_file() {
 
 /// `agents list` ranks as a launch does without starting an auth command: an entry whose route
 /// is unverified (OpenCode's ungated listing) loses to an eligible backup in both, for every agent.
+/// An on-request entry ahead of the default is shown but is no launch candidate: it neither makes
+/// the default a fallback nor stands in for it when nothing runs.
 #[test]
 fn agents_list_default_equals_the_launch_for_every_agent() {
     let temp = TempDir::new().unwrap();
@@ -304,8 +306,18 @@ name: nodef
 ---
 No model.",
         ),
+        (
+            "onreq",
+            "---
+name: onreq
+models:
+  - sonnet
+  - {model: gpt55, no-fallback: true}
+---
+On request first.",
+        ),
     ];
-    let config = "[settings]\ntargets = [\".claude\", \".opencode\"]\nharness_order = [\"opencode\", \"claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n";
+    let config = "[settings]\ntargets = [\".claude\", \".opencode\"]\nharness_order = [\"opencode\", \"claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n\n[agents.onreq]\nmodels = [\"...\", \"sonnet\"]\n";
     let (server, project_root) = super::common::setup_bundle_project_with_agents(
         &temp,
         "bundle-source",
@@ -330,5 +342,36 @@ No model.",
             .as_str()
             .filter(|id| !id.is_empty());
         assert_eq!(default["model_id"].as_str(), launched, "{name}");
+        assert_eq!(
+            default["fell_back_from"].as_str(),
+            bundle["provenance"]["model_fallback_from"].as_str(),
+            "{name}"
+        );
     }
+
+    let excluded = [
+        "--exclude-harness",
+        "claude",
+        "--exclude-harness",
+        "opencode",
+    ];
+    let exhausted = run(&[&["agents", "list", "--json"], &excluded[..]].concat());
+    let onreq = exhausted["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "onreq")
+        .unwrap();
+    assert_eq!(onreq["default"]["model"], "sonnet", "{onreq}");
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args(["build", "launch-bundle", "--agent", "onreq"])
+        .args(excluded)
+        .env("PATH", replace_path_with(&bin_dir));
+    let launch_error =
+        String::from_utf8(cmd.assert().failure().get_output().stderr.clone()).unwrap();
+    let error = onreq["default"]["error"].as_str().unwrap();
+    assert!(
+        launch_error.lines().next().unwrap().ends_with(error),
+        "{error}\n{launch_error}"
+    );
 }

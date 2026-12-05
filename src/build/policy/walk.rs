@@ -5,8 +5,8 @@
 //! answer in the same order: the default, then the backups, and the first of the best rank wins.
 //! A lower-ranked entry stands only when none reaches the best rank. On-request entries are
 //! never chosen for the caller; only `asked` runs one. The walk records what became of each
-//! entry, with the reason when it could not run, and can assess every entry (`assess_all`)
-//! for a view that shows them all.
+//! entry, with the reason when it could not run, and can also assess every entry (`assess_all`)
+//! for a view that shows them all, without changing what the launch sees.
 //!
 //! What each kind of candidate means is defined here and nowhere else: `Unset` is the agent
 //! with no default, where the harness picks the model and a native file names none. Callers
@@ -108,13 +108,26 @@ impl<T, D> Evaluation<T, D> {
     }
 }
 
+/// What became of a candidate in the launch's walk. Only `Evaluated` candidates are the launch's:
+/// its route report, choice and exhaustion reasons see them alone. With `assess_all` the others
+/// carry an evaluation too, for a view to show and nothing else.
 #[derive(Debug, Clone)]
 pub(crate) enum Outcome<T, D> {
     Evaluated(Evaluation<T, D>),
-    /// An entry used only when asked for, and not assessed.
-    OnRequest,
+    /// An entry used only when asked for; a launch skips it.
+    OnRequest(Option<Evaluation<T, D>>),
     /// An earlier candidate was chosen first.
-    NotReached,
+    NotReached(Option<Evaluation<T, D>>),
+}
+
+impl<T, D> Outcome<T, D> {
+    /// The evaluation, the launch's or a view's; `None` when the walk did not evaluate it.
+    pub(crate) fn into_evaluation(self) -> Option<Evaluation<T, D>> {
+        match self {
+            Self::Evaluated(evaluation) => Some(evaluation),
+            Self::OnRequest(evaluation) | Self::NotReached(evaluation) => evaluation,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -186,8 +199,8 @@ impl<'a, T, D> Walk<'a, T, D> {
 }
 
 /// Evaluates `asked`, or else the default (`Unset` when there is none) and each backup in
-/// order, stopping at the first of the best rank unless `assess_all`, which evaluates every
-/// entry, on-request ones included (they are still never chosen).
+/// order, stopping at the first of the best rank. `assess_all` also evaluates the rest, on-request
+/// entries included, for a view; the launch's walk is the same with or without it.
 pub(crate) fn walk<'a, T, D, E>(
     list: &'a ModelList,
     asked: Option<&'a str>,
@@ -209,14 +222,20 @@ pub(crate) fn walk<'a, T, D, E>(
     for candidate in candidates {
         let on_request =
             matches!(candidate, Candidate::Entry(entry) if entry.role == Role::OnRequest);
-        let outcome = if on_request && !assess_all {
-            Outcome::OnRequest
-        } else if !assess_all && chosen.is_some_and(|(_, rank)| rank == Rank::BEST) {
-            Outcome::NotReached
+        let outcome = if on_request || chosen.is_some_and(|(_, rank)| rank == Rank::BEST) {
+            let shown = if assess_all {
+                Some(evaluate(candidate)?)
+            } else {
+                None
+            };
+            if on_request {
+                Outcome::OnRequest(shown)
+            } else {
+                Outcome::NotReached(shown)
+            }
         } else {
             let evaluation = evaluate(candidate)?;
             if let Evaluation::Routable { rank, .. } = &evaluation
-                && !on_request
                 && chosen.is_none_or(|(_, best)| *rank > best)
             {
                 chosen = Some((assessments.len(), *rank));

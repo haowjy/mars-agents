@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.45.3] - 2026-12-05
+
+### Added
+- `mars agents list --json` gives each agent a `models` array: every model in its list (default, backups, on-request) with the same fields as `mars agents show NAME --json`, including each alias's `description` and `note`. A caller now gets every agent's backups in one call instead of running `show` once per agent. [See the fields](https://github.com/haowjy/mars-agents/blob/main/docs/cli/json-output.md#what-an-agent-runs-on).
+
+### Fixed
+- `mars agents show --json` (and the new `list --json` rows) no longer treat an on-request model listed ahead of the default as a launch candidate: `selected` stops reporting `fell_back_from` equal to the default, names the default rather than the on-request model when nothing can run, and its `error` matches `build launch-bundle`'s.
+
 ## [0.45.2] - 2026-12-03
 
 ### Fixed

@@ -1,9 +1,8 @@
 //! What an agent runs on, for `mars agents list` and `mars agents show`.
 //!
-//! Both views read the launch's own evaluation: `list` calls `resolve_policy_in` with cached data
-//! and no harness probe; `show` walks the list once with every entry assessed and reads the
-//! launch's policy and the rows from that one walk, with the probes a launch runs. Neither
-//! builds a list or picks a route of its own.
+//! Both views walk the agent's list once with every entry assessed, and read the launch's policy
+//! and the rows from that one walk: `list` with cached data and no harness probe, `show` with the
+//! probes a launch runs. Neither builds a list or picks a route of its own.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +12,7 @@ use serde::Serialize;
 use super::policy::walk::Reason;
 use super::policy::{
     EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
-    assess_entries, model_id_of_token, resolve_policy_in,
+    assess_entries, model_id_of_token,
 };
 use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
@@ -117,33 +116,21 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    /// The agent's list, as a launch builds it: what [`Self::selected`] and [`Self::rows`] read.
+    /// The agent's list, as a launch builds it: what [`Self::assess`] reads.
     pub(crate) fn list(&self, name: &str, profile: &AgentProfile) -> ModelList {
         ModelList::for_agent(self.config, Some(name), profile)
     }
 
-    /// What a launch with no `-m` runs on. `source_path` is the agent's file. An agent with no
-    /// default has no `model`, and still the harness its own default runs on.
-    pub(crate) fn selected(
+    /// What a launch with no `-m` runs on and every entry of the list, from one walk over the
+    /// list. `source_path` is the agent's file. An agent with no default has no `model`, and
+    /// still the harness its own default runs on. `with_route` keeps the launch's route report.
+    pub(crate) fn assess(
         &mut self,
         name: &str,
         profile: &AgentProfile,
         list: &ModelList,
         source_path: &Path,
-    ) -> Result<Selected, MarsError> {
-        let input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
-        let launch = resolve_policy_in(&mut self.env, self.config, input, list);
-        self.selected_of(launch, list, source_path, false)
-    }
-
-    /// What a launch runs on and every entry of the list, from one walk over the list, with the
-    /// route report of every entry.
-    pub(crate) fn show(
-        &mut self,
-        name: &str,
-        profile: &AgentProfile,
-        list: &ModelList,
-        source_path: &Path,
+        with_route: bool,
     ) -> Result<(Selected, Vec<Row>), MarsError> {
         let assessed = assess_entries(
             &mut self.env,
@@ -151,7 +138,7 @@ impl<'a> AgentViews<'a> {
             PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
             list,
         )?;
-        let selected = self.selected_of(assessed.launch, list, source_path, true)?;
+        let selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
         let rows = assessed
             .entries
             .into_iter()

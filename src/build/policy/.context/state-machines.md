@@ -47,6 +47,9 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
 - **A list entry that cannot resolve is skipped with `no_model`**; only a model the caller asked
   for (`-m`) fails the launch.
 - **Exhaustion is an error.** Nothing is substituted unassessed.
+- **A view's `assess_all` changes no transition.** It also evaluates the skipped and not-reached
+  entries so the views can show them, but they keep those states: an on-request entry never
+  enters the route report, the choice, the fallback or the exhaustion error.
 - Nothing persists. The outcome goes into the launch bundle as `routing` and `provenance`.
 - `PolicySource` (`mod.rs`) has a `From` impl for the routing layer's `RouteSource`; a new
   `RouteSource` variant needs its arm there. The harness preference keeps its `RouteSource` from

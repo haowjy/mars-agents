@@ -545,11 +545,7 @@ impl<'a> Routes<'a> {
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
-                let selected = resolution
-                    .route_trace
-                    .assessments
-                    .iter()
-                    .find(|assessment| assessment.harness == resolution.route_trace.harness);
+                let selected = resolution.route_trace.selected_assessment();
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
                 });
@@ -761,27 +757,29 @@ pub(crate) fn assess_entries(
     let chosen = walked.chosen_index();
     let mut launch = None;
     let mut entries = Vec::new();
-    for (position, assessment) in walked.assessments.into_iter().enumerate() {
-        let walk::Outcome::Evaluated(evaluation) = assessment.outcome else {
-            unreachable!("assessing every entry evaluates each")
-        };
+    // The candidate's index in the route report, which holds only what the launch evaluated.
+    let mut position = 0;
+    for (index, assessment) in walked.assessments.into_iter().enumerate() {
+        let launch_evaluated = matches!(assessment.outcome, walk::Outcome::Evaluated(_));
+        let evaluation = assessment
+            .outcome
+            .into_evaluation()
+            .expect("assessing every entry evaluates each");
         let route = match evaluation {
             Evaluation::Unroutable { reason, .. } => Err(reason),
             Evaluation::Routable { value: attempt, .. } => {
                 let note = attempt.note.clone();
-                let policy = if chosen == Some(position) {
+                let policy = if chosen == Some(index) {
                     routes.chosen(attempt, report.clone(), position, first_warnings.clone())
                 } else {
-                    let mut report = report.clone();
-                    report.select(position);
-                    routes.finish(attempt, report, Vec::new(), BTreeMap::new())
+                    routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
                 };
                 let route = EntryRoute {
                     harness: policy.routing.harness.clone(),
                     effort: policy.execution_policy.effort.clone(),
                     note,
                 };
-                if chosen == Some(position) {
+                if chosen == Some(index) {
                     launch = Some(policy);
                 }
                 Ok(route)
@@ -790,6 +788,7 @@ pub(crate) fn assess_entries(
         if let walk::Candidate::Entry(entry) = assessment.candidate {
             entries.push((entry.clone(), route));
         }
+        position += usize::from(launch_evaluated);
     }
     Ok(Assessed {
         launch: launch.ok_or_else(|| routes.exhausted(report, &reasons)),
@@ -1081,6 +1080,7 @@ impl Routes<'_> {
             effort: execution_resolution.effort.value,
             catalog: &cache.catalog,
             effort_standing,
+            selected: harness_resolution.route_trace.selected_assessment(),
             route_report: report,
         });
 

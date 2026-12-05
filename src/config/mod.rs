@@ -232,6 +232,8 @@ pub struct EffectiveProjectConfig {
     pub skills: IndexMap<String, SkillOverlay>,
     /// The config file that sets `[settings] default_model`: the highest layer that does.
     pub default_model_file: Option<PathBuf>,
+    /// Each layer's file as the loader read it, by [`ConfigFile`]; `None` for one with no file.
+    pub files: [Option<PathBuf>; 3],
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -241,6 +243,24 @@ impl EffectiveProjectConfig {
     pub(crate) fn list_layers(&self, agent: &str) -> &[ListLayer] {
         self.agent_list_layers.get(agent).map_or(&[], Vec::as_slice)
     }
+
+    /// The file the layer `tier` was read from.
+    pub(crate) fn file(&self, tier: ConfigFile) -> Option<&Path> {
+        self.files[tier as usize].as_deref()
+    }
+}
+
+/// Which config file of the stack a layer is, lowest first: what `mars agents --as-config`
+/// names, and what a [`ListLayer`] records so nothing has to match it back from a path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+pub enum ConfigFile {
+    /// The user's `config.toml`, which every project reads beneath its own.
+    User,
+    /// The root's `mars.toml`, as `mars agents set` writes.
+    #[default]
+    Project,
+    /// The root's `mars.local.toml`.
+    Local,
 }
 
 /// One config file's model lines for an agent: `model`, `models` and `model-policies` of its
@@ -248,6 +268,7 @@ impl EffectiveProjectConfig {
 /// first, so each file's lines edit the list the files below it left.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ListLayer {
+    pub tier: ConfigFile,
     pub file: Option<PathBuf>,
     pub model: Option<String>,
     pub models: Option<Vec<mars_schema::model_policy::ModelsItem>>,
@@ -255,8 +276,9 @@ pub struct ListLayer {
 }
 
 impl ListLayer {
-    pub fn of(file: Option<PathBuf>, overlay: &AgentOverlay) -> Option<Self> {
+    pub fn of(tier: ConfigFile, file: Option<PathBuf>, overlay: &AgentOverlay) -> Option<Self> {
         let layer = Self {
+            tier,
             file,
             model: overlay.model.clone(),
             models: overlay.models.clone(),

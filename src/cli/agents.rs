@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
-use crate::config::EffectiveProjectConfig;
+use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
@@ -15,7 +15,6 @@ use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
 use mars_schema::tool_policy::{ToolAction, ToolRule};
 
-use super::agent_models::ConfigFile;
 use super::output::{self, shown_messages};
 
 #[derive(serde::Serialize)]
@@ -286,6 +285,25 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     // Cached data only: a cold catalog leaves an alias with no model ID instead of fetching.
     let cached = crate::models::resolve_models_refresh_control(false, true)?;
     let mut views = AgentViews::new(ctx, &config, &args.excluded_harnesses, cached, false)?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        let blocks = agents
+            .iter()
+            .map(|agent| {
+                super::agent_models::as_config(
+                    &mut views,
+                    &ctx.layout,
+                    &config,
+                    file,
+                    &agent.entry.name,
+                    &agent.profile,
+                    &agent.entry.source_path,
+                )
+            })
+            .collect::<Result<Vec<_>, MarsError>>()?;
+        print!("{}", blocks.join("\n"));
+        return Ok(0);
+    }
     let listed = agents
         .iter()
         .map(|agent| {
@@ -304,25 +322,6 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             })
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
-    if let Some(file) = args.as_config {
-        output::print_diagnostics(&warnings, false);
-        let blocks: Vec<String> = agents
-            .iter()
-            .zip(&listed)
-            .map(|(agent, listed)| {
-                super::agent_models::as_config(
-                    &ctx.layout,
-                    &config,
-                    file,
-                    &agent.entry.name,
-                    &agent.profile,
-                    &listed.models,
-                )
-            })
-            .collect();
-        print!("{}", blocks.join("\n"));
-        return Ok(0);
-    }
     if json {
         output::print_json(&serde_json::json!({
             "agents": listed,
@@ -377,27 +376,28 @@ fn run_show(
         crate::models::ModelsRefreshControl::background(),
         true,
     )?;
+    if let Some(file) = args.as_config {
+        output::print_diagnostics(&warnings, false);
+        print!(
+            "{}",
+            super::agent_models::as_config(
+                &mut views,
+                &ctx.layout,
+                &config,
+                file,
+                &entry.name,
+                &profile,
+                &entry.source_path,
+            )?
+        );
+        return Ok(0);
+    }
     let list = views.list(&entry.name, &profile);
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());
     let (selected, models) =
         views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
-    if let Some(file) = args.as_config {
-        output::print_diagnostics(&warnings, false);
-        print!(
-            "{}",
-            super::agent_models::as_config(
-                &ctx.layout,
-                &config,
-                file,
-                &entry.name,
-                &profile,
-                &models
-            )
-        );
-        return Ok(0);
-    }
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);

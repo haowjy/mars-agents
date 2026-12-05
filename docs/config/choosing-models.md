@@ -63,18 +63,18 @@ mars agents show reviewer --as-config
 ```
 
 ```toml
-# mars.toml: put this in place of the model and models lines of [agents.reviewer]
+# mars.toml: put this in place of the models line of [agents.reviewer]
 [agents.reviewer]
 models = [
   "opus",
   "sonnet",
   "sol",
   { model = "claude-fable-5", when = "Rare full step-back review", no-fallback = true },
-  "...",  # the rest of the list below, and what the package adds later; delete this line too when you delete a model
+  "...",  # what the package adds later; delete it too to drop a model
 ]
 ```
 
-That is the list `mars.toml` leaves (here, the line from [the section above](#keep-following-the-package-and-add-to-it) on the package's list), every entry spelled out. Pasted unchanged in place of the table's `model` and `models` lines, nothing changes. Edit it, then paste it:
+That is the list `mars.toml` leaves (here, the line from [the section above](#keep-following-the-package-and-add-to-it) on the package's list), every entry spelled out, so `"..."` holds only what the package adds later. Pasted unchanged in place of the table's `models` line, nothing changes. Edit it, then paste it:
 
 ```toml
 [agents.reviewer]
@@ -87,7 +87,7 @@ models = [
 
 `agents show reviewer` then lists `sol` (default), `opus`, and `claude-fable-5` on request. `sonnet` is gone because the `"..."` line went with it: `"..."` brings back every model of the list below that the line does not name, so a model you delete returns through it. Keep `"..."` when you only reorder or add, and the agent keeps picking up what the package adds later; delete it when you delete a model.
 
-`--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. When the file already sets `model`, the comment says to keep that line and replace only `models`. `mars agents list --as-config` prints every agent at once.
+`--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. The first comment says what to replace: the file's `models` line, or add one when it has none. When the file also sets `model`, keep that line, unless the printed line has no `"..."`: it then replaces the list whole and leaves `model` nothing to apply to, so replace both. `mars agents list --as-config` prints every agent at once.
 
 ## Note a model for every agent
 

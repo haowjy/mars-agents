@@ -97,11 +97,7 @@ pub fn from_routing_trace(
     provider: &str,
     trace: &RoutingTrace,
 ) -> ModelAvailability {
-    let Some(assessment) = trace
-        .assessments
-        .iter()
-        .find(|item| item.harness == trace.harness)
-    else {
+    let Some(assessment) = trace.selected_assessment() else {
         return ModelAvailability {
             status: AvailabilityStatus::Unavailable,
             source: AvailabilitySource::RouteRejected,

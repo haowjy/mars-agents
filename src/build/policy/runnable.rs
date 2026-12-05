@@ -4,8 +4,8 @@ use crate::models::catalog::Catalog;
 use crate::models::harness_model::resolve_harness_model;
 use crate::models::reasoning;
 use crate::models::slug_tiers::{self, Listed};
-use crate::routing::MatchEvidence;
 use crate::routing::report::RouteDecisionReport;
+use crate::routing::{CandidateAssessment, MatchEvidence};
 use mars_schema::agent::{EffortLevel, EffortRequest};
 use mars_schema::effort::Levels;
 
@@ -24,6 +24,11 @@ pub(super) struct RoutingInput<'a> {
     /// How the effort ranks against the layer that named the model, for the tier a tiered `-m`
     /// slug carries.
     pub(super) effort_standing: EffortStanding,
+    /// The chosen harness's assessment in this candidate's own trace: its slug facts pick the
+    /// harness model and, on a tiered harness, the slug that carries the effort.
+    pub(super) selected: Option<&'a CandidateAssessment>,
+    /// Only moved into the bundle; routing reads nothing from it, since a view passes an empty
+    /// report for a row that wasn't chosen.
     pub(super) route_report: RouteDecisionReport,
 }
 
@@ -59,24 +64,20 @@ pub(super) fn resolve_routing(input: RoutingInput<'_>) -> RoutingResolution {
         effort,
         catalog,
         effort_standing,
+        selected,
         route_report,
     } = input;
 
-    let selected_assessment = route_report
-        .selected_attempt()
-        .into_iter()
-        .flat_map(|attempt| &attempt.assessments)
-        .find(|assessment| assessment.harness == harness);
     let harness_id = mars_schema::harness::parse(&harness).expect("selected harness is registered");
     let runnable = resolve_harness_model(
         harness_id,
         &model,
-        selected_assessment.and_then(|assessment| assessment.chosen_slug.as_deref()),
-        selected_assessment.and_then(|assessment| assessment.chosen_model.as_deref()),
+        selected.and_then(|assessment| assessment.chosen_slug.as_deref()),
+        selected.and_then(|assessment| assessment.chosen_model.as_deref()),
         provider_constraint,
         provider_for_order,
     );
-    let candidate_slugs = selected_assessment
+    let candidate_slugs = selected
         .map(|assessment| assessment.candidate_slugs.clone())
         .unwrap_or_default();
 

@@ -1,10 +1,9 @@
 use super::common::{selected_attempt, setup_bundle_project};
-use crate::test_common::{API_PATH, fresh_fetched_at, mars_cmd, write_cache};
+use crate::test_common::{API_PATH, fresh_fetched_at, mars_cmd, now_unix_secs, write_cache};
 use assert_fs::TempDir;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
 fn build_launch_bundle_cli_model_does_not_override_harness_precedence() {
@@ -2724,13 +2723,6 @@ fn write_opencode_probe_cache(cache_root: &Path, fetched_at: u64, result: Value)
         "result": result
     });
     fs::write(cache_path, serde_json::to_vec_pretty(&payload).unwrap()).unwrap();
-}
-
-fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 const AGY_SLUGS: [&str; 7] = [

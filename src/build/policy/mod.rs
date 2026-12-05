@@ -545,11 +545,7 @@ impl<'a> Routes<'a> {
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
-                let selected = resolution
-                    .route_trace
-                    .assessments
-                    .iter()
-                    .find(|assessment| assessment.harness == resolution.route_trace.harness);
+                let selected = resolution.route_trace.selected_assessment();
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
                 });
@@ -1084,6 +1080,7 @@ impl Routes<'_> {
             effort: execution_resolution.effort.value,
             catalog: &cache.catalog,
             effort_standing,
+            selected: harness_resolution.route_trace.selected_assessment(),
             route_report: report,
         });
 

@@ -1,10 +1,10 @@
 //! Profile fallback membership is independent of the active settings match.
 
 use assert_fs::TempDir;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::common::{install_fake_harnesses, replace_path_with, setup_bundle_project};
-use crate::test_common::{API_PATH, mars_cmd};
+use crate::test_common::{API_PATH, mars_cmd, now_unix_secs};
 
 fn assert_profile_falls_back(policies: &str, overrides: &str) {
     let temp = TempDir::new().unwrap();
@@ -278,7 +278,27 @@ fn agents_show_reports_the_launch_per_row_and_per_file() {
 #[test]
 fn agents_list_default_equals_the_launch_for_every_agent() {
     let temp = TempDir::new().unwrap();
-    let bin_dir = install_fake_harnesses(&temp, &["claude", "opencode"]);
+    let bin_dir = install_fake_harnesses(&temp, &["claude", "opencode", "agy"]);
+    let cache_root = temp.path().join("mars-cache");
+    std::fs::create_dir_all(cache_root.join("availability")).unwrap();
+    let now = now_unix_secs();
+    std::fs::write(
+        cache_root.join("availability/agy-probe.json"),
+        json!({
+            "schema_version": 1,
+            "harness": "agy",
+            "fetched_at": now,
+            "last_attempt_at": now,
+            "last_error": null,
+            "result": {
+                "slugs": ["gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low"],
+                "model_probe_success": true,
+                "error": null
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
     let agents = [
         (
             "prober",
@@ -316,8 +336,20 @@ models:
 ---
 On request first.",
         ),
+        (
+            "tiers",
+            "---
+name: tiers
+effort: medium
+models:
+  - sonnet
+  - gem
+  - {model: gemini-3.8-flash-high, no-fallback: true}
+---
+Rows not chosen on a tiered harness.",
+        ),
     ];
-    let config = "[settings]\ntargets = [\".claude\", \".opencode\"]\nharness_order = [\"opencode\", \"claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n\n[agents.onreq]\nmodels = [\"...\", \"sonnet\"]\n";
+    let config = "[settings]\ntargets = [\".claude\", \".opencode\", \".agy\"]\nharness_order = [\"opencode\", \"claude\"]\n\n[models.gpt55]\nmodel = \"gpt-5\"\n\n[models.sonnet]\nmodel = \"claude-opus-4-6\"\n\n[models.gem]\nmodel = \"gemini-3.8-flash\"\n\n[agents.onreq]\nmodels = [\"...\", \"sonnet\"]\n";
     let (server, project_root) = super::common::setup_bundle_project_with_agents(
         &temp,
         "bundle-source",
@@ -325,10 +357,16 @@ On request first.",
         &[],
         config,
     );
-    let run = |args: &[&str]| -> Value {
+    let mars = |args: &[&str]| {
         let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
-        cmd.args(args).env("PATH", replace_path_with(&bin_dir));
-        serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap()
+        cmd.args(args)
+            .env("PATH", replace_path_with(&bin_dir))
+            .env("MARS_CACHE_DIR", &cache_root)
+            .env("MARS_PROBE_CACHE_TTL_SECS", "600");
+        cmd
+    };
+    let run = |args: &[&str]| -> Value {
+        serde_json::from_slice(&mars(args).assert().success().get_output().stdout).unwrap()
     };
     let listed = run(&["agents", "list", "--json"]);
     let listed = listed["agents"].as_array().unwrap();
@@ -349,11 +387,55 @@ On request first.",
         );
     }
 
+    // Rows that weren't chosen route as a launch of that entry, a tiered harness's effort included.
+    let tiers = listed
+        .iter()
+        .find(|agent| agent["name"] == "tiers")
+        .unwrap();
+    let shown = run(&["agents", "show", "tiers", "--json"]);
+    let rows: Vec<_> = tiers["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(shown["models"].as_array().unwrap())
+        .map(|(row, shown)| {
+            assert_eq!(
+                (&row["model"], &row["harness"], &row["effort"]),
+                (&shown["model"], &shown["harness"], &shown["effort"])
+            );
+            let model = row["model"].as_str().unwrap();
+            let bundle = run(&[
+                "build",
+                "launch-bundle",
+                "--agent",
+                "tiers",
+                "--model",
+                model,
+            ]);
+            assert_eq!(row["harness"], bundle["routing"]["harness"], "{model}");
+            assert_eq!(
+                row["effort"], bundle["execution_policy"]["effort"],
+                "{model}"
+            );
+            (model, row["harness"].as_str(), row["effort"].as_str())
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("sonnet", Some("claude"), Some("medium")),
+            ("gem", Some("agy"), Some("medium")),
+            ("gemini-3.8-flash-high", Some("agy"), Some("high")),
+        ]
+    );
+
     let excluded = [
         "--exclude-harness",
         "claude",
         "--exclude-harness",
         "opencode",
+        "--exclude-harness",
+        "agy",
     ];
     let exhausted = run(&[&["agents", "list", "--json"], &excluded[..]].concat());
     let onreq = exhausted["agents"]
@@ -363,10 +445,13 @@ On request first.",
         .find(|agent| agent["name"] == "onreq")
         .unwrap();
     assert_eq!(onreq["default"]["model"], "sonnet", "{onreq}");
-    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
-    cmd.args(["build", "launch-bundle", "--agent", "onreq"])
-        .args(excluded)
-        .env("PATH", replace_path_with(&bin_dir));
+    let mut cmd = mars(
+        &[
+            &["build", "launch-bundle", "--agent", "onreq"],
+            &excluded[..],
+        ]
+        .concat(),
+    );
     let launch_error =
         String::from_utf8(cmd.assert().failure().get_output().stderr.clone()).unwrap();
     let error = onreq["default"]["error"].as_str().unwrap();

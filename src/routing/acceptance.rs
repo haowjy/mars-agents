@@ -59,11 +59,7 @@ pub fn accept_route(
         });
     }
 
-    if let Some(assessment) = trace
-        .assessments
-        .iter()
-        .find(|assessment| assessment.harness == trace.harness)
-    {
+    if let Some(assessment) = trace.selected_assessment() {
         accept_assessment(assessment)?;
     }
 

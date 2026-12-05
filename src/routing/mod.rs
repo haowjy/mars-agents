@@ -231,6 +231,14 @@ impl RoutingTrace {
     pub fn selected_harness_order_position(&self) -> Option<usize> {
         self.harness_order_position
     }
+
+    /// The assessment of `harness`, whatever its eligibility: a rejected CLI pin leaves `harness`
+    /// set on an exhausted trace, so `Some` does not mean runnable.
+    pub fn selected_assessment(&self) -> Option<&CandidateAssessment> {
+        self.assessments
+            .iter()
+            .find(|assessment| assessment.harness == self.harness)
+    }
 }
 
 /// Input to the routing engine.

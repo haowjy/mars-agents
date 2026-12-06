@@ -490,6 +490,9 @@ fn parse_local(
         &mars_schema::config::agent_overlay_refusals(&value.agents),
     )?;
     value.unknown_keys = unknown_keys;
+    value
+        .unknown_keys
+        .extend(mars_schema::config::agent_overlay_warnings(&value.agents));
     value.floor = floor;
     Ok(value)
 }

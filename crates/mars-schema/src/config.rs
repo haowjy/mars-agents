@@ -114,6 +114,46 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
     )
 }
 
+fn overlay_cross_family<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    struct CrossFamilyVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for CrossFamilyVisitor {
+        type Value = Option<Vec<String>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a category string or list of category strings")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            Ok(Some(vec![value.to_owned()]))
+        }
+
+        fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+            Ok(Some(vec![value]))
+        }
+
+        fn visit_bool<E: serde::de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+            // Treated as off; `cross_family_bool_notes` emits the warning for the file.
+            Ok(Some(Vec::new()))
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element::<String>()? {
+                out.push(item);
+            }
+            Ok(Some(out))
+        }
+    }
+
+    deserializer.deserialize_any(CrossFamilyVisitor)
+}
+
 /// Per-agent launch-bundle overlay policy in mars.toml `[agents.<name>]`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AgentOverlay {
@@ -127,6 +167,16 @@ pub struct AgentOverlay {
     /// the list the layer below produced. Without `Rest` it replaces that list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<ModelsItem>>,
+    /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `"lab"` or
+    /// `["lab"]`). Setting this key replaces the lower layer's list; `[]` turns it off.
+    #[serde(
+        default,
+        rename = "cross-family",
+        alias = "cross_family",
+        deserialize_with = "overlay_cross_family",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cross_family: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(
@@ -439,6 +489,7 @@ pub fn read<T: DeserializeOwned>(
     let mut unknown_keys = unknown_notes(ignored, &[]);
     let table = content.parse::<toml::Table>().ok();
     unknown_keys.extend(table.iter().flat_map(crate::retired::config_notes));
+    unknown_keys.extend(table.iter().flat_map(cross_family_bool_notes));
     let floor = table.and_then(|table| keys::floor(keys::used(&table, document)));
     Ok(Read {
         value,
@@ -499,6 +550,9 @@ pub fn read_consumer(content: &str) -> ConsumerRead {
             let mut config = read.value;
             config.unknown_keys = read.unknown_keys;
             config.unknown_keys.extend(config.dependency_unknown_keys());
+            config
+                .unknown_keys
+                .extend(agent_overlay_warnings(&config.agents));
             config.floor = read.floor;
             let mut issues = settings_refusals(
                 Some(&config.settings.tools),
@@ -546,6 +600,7 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     config.floor = keys::floor(keys::used(&table, keys::Document::Consumer));
     config.plugin = table.get("plugin").cloned();
     unknown.extend(crate::retired::config_notes(&table));
+    unknown.extend(cross_family_bool_notes(&table));
     if let Some(value) = table.get("settings") {
         match read_value::<Settings>(value, key_path(&["settings"]), &mut unknown) {
             Ok(settings) => {
@@ -566,6 +621,9 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     config.local_dependencies = read_dependency_entries(&table, "local-dependencies", &mut unknown);
     config.unknown_keys = unknown;
     config.unknown_keys.extend(config.dependency_unknown_keys());
+    config
+        .unknown_keys
+        .extend(agent_overlay_warnings(&config.agents));
     (config, issues)
 }
 
@@ -646,20 +704,80 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
     toml::from_str::<Models>(content).map(|parsed| parsed.models)
 }
 
-/// What an overlay's `models` line refuses: what a profile's list refuses
-/// ([`crate::model_policy::list_problems`]).
+/// What an overlay refuses: invalid `models` entries ([`crate::model_policy::list_problems`])
+/// and empty `cross-family` category strings.
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
-    agents
-        .iter()
-        .flat_map(|(name, overlay)| {
-            let problems =
-                (overlay.models.as_ref()).map_or_else(Vec::new, crate::model_policy::list_problems);
-            problems.into_iter().map(move |problem| ConfigIssue {
-                path: key_path(&["agents", name, "models"]),
-                message: format!("[agents.{name}] {}", problem.message),
-            })
-        })
-        .collect()
+    let mut issues = Vec::new();
+    for (name, overlay) in agents {
+        if let Some(models) = &overlay.models {
+            for problem in crate::model_policy::list_problems(models) {
+                issues.push(ConfigIssue {
+                    path: key_path(&["agents", name, "models"]),
+                    message: format!("[agents.{name}] {}", problem.message),
+                });
+            }
+        }
+        if let Some(categories) = &overlay.cross_family {
+            for (index, category) in categories.iter().enumerate() {
+                if category.trim().is_empty() {
+                    let mut path = key_path(&["agents", name, "cross-family"]);
+                    path.push(PathSegment::Index(index));
+                    issues.push(ConfigIssue {
+                        path,
+                        message: format!(
+                            "[agents.{name}] `cross-family` entry {} must be a non-empty string",
+                            index + 1
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    issues
+}
+
+/// Warnings for `[agents.<name>].cross-family = true/false`, which is treated as off rather than
+/// failing the file load.
+fn cross_family_bool_notes(table: &toml::Table) -> Vec<SchemaDiagnostic> {
+    let Some(toml::Value::Table(agents)) = table.get("agents") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, value) in agents {
+        let Some(agent_table) = value.as_table() else {
+            continue;
+        };
+        for key in ["cross-family", "cross_family"] {
+            if let Some(toml::Value::Boolean(_)) = agent_table.get(key) {
+                out.push(SchemaDiagnostic::new(
+                    "cross-family.invalid",
+                    crate::diagnostic::Severity::Warning,
+                    key_path(&["agents", name, key]),
+                    format!(
+                        "`agents.{name}.{key}` expects a category or list of categories (known: {}); treating as off",
+                        crate::agent::CrossFamilyCategory::KNOWN.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Warnings for `[agents.<name>]` overlays: unknown `cross-family` categories.
+pub fn agent_overlay_warnings(agents: &IndexMap<String, AgentOverlay>) -> Vec<SchemaDiagnostic> {
+    let mut out = Vec::new();
+    for (name, overlay) in agents {
+        if let Some(categories) = &overlay.cross_family {
+            let path = key_path(&["agents", name, "cross-family"]);
+            out.extend(crate::agent::cross_family_unknown_diagnostics(
+                categories,
+                &path,
+                Some(&format!("agents.{name}")),
+            ));
+        }
+    }
+    out
 }
 
 /// What a file's `[settings]` refuses. `[settings.tools]` takes no `*`: it would turn every agent

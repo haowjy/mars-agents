@@ -38,6 +38,10 @@ pub struct CachedModel {
     /// `None` when models.dev says nothing about reasoning (rows from older snapshots).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ModelReasoningRow>,
+    /// models.dev's `canonical_model_id` (e.g. `anthropic/claude-opus-5-5`). Its prefix before `/`
+    /// names the lab that made the model, regardless of which provider hosts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_model_id: Option<String>,
 }
 
 /// models.dev's `reasoning` and `reasoning_options` for one model, in its own shape.

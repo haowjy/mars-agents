@@ -45,6 +45,8 @@ pub struct LaunchBundleRequest {
     pub extra_skills: Vec<String>,
     /// Replaces the agent's profile and overlay tool rules; see `--agent-tool-rules`.
     pub agent_tool_rules: Option<Vec<mars_schema::tool_policy::ToolRule>>,
+    /// The spawning session's model ID, when known (from `--spawner-model`).
+    pub spawner_model: Option<String>,
     pub models_refresh: crate::models::ModelsRefreshControl,
 }
 
@@ -169,6 +171,7 @@ pub fn build_launch_bundle(
             network_override: request.network.as_ref(),
             network_allow: &request.network_allow,
             network_deny: &request.network_deny,
+            spawner_model: request.spawner_model.as_deref(),
         },
         request.models_refresh,
     )?;
@@ -242,6 +245,7 @@ pub(crate) fn empty_agent_profile() -> AgentProfile {
         tools: Default::default(),
         harness_overrides: Default::default(),
         models: None,
+        cross_family: Vec::new(),
         model_policies: Vec::new(),
     }
 }

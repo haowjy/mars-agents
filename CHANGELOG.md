@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.45.4] - 2026-12-06
+
+### Added
+- `mars agents show NAME --as-config[=user|project|local]` prints the agent's model list as the `[agents.NAME]` `models` line for that config file, and `mars agents list --as-config` does it for every agent. Paste it in place of the file's line and edit it to reorder or drop models; models that can't run on this machine keep their entry, with the reason as a comment. See [Start from the list the agent has](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#start-from-the-list-the-agent-has).
+- A config file's `models` line can drop a model: `models = [{ model = "neon", drop = true }, "..."]` removes `neon` from the package's list and keeps every model the package adds later. A drop of a model the list lacks does nothing, so one user-config line works in every project; a higher file that names the model adds it back. `mars validate` and `mars sync` warn about a dropped name that is neither an alias nor a catalog model. Needs `min_mars_version = "0.45.4"`: an older Mars ignores `drop` and adds the model. `mars agents set` keeps a line's drops while the new line has `...` (`kept_drops` in `--json`), and `mars models alias --for X` removes a drop of `X`. See [Drop a model and keep following the package](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#drop-a-model-and-keep-following-the-package).
+
+### Fixed
+- The alias examples in `docs/config/choosing-models.md` and `docs/config/mars-toml.md` used `match = ["opus"]`, which matches no model because a `match` glob must match the whole model ID; they now use `*opus*`, `*sonnet*` and `*thinking*`.
+
 ## [0.45.3] - 2026-12-05
 
 ### Added

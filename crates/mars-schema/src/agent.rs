@@ -246,14 +246,14 @@ impl<'de> serde::Deserialize<'de> for EffortRequest {
     }
 }
 
-/// Categories in `differ-from-spawner`: a respect in which a spawned agent's model should differ
-/// from its spawner's.
+/// Categories in `cross`: a respect in which a spawned agent's model should differ from its
+/// spawner's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DifferCategory {
+pub enum CrossCategory {
     Lab,
 }
 
-impl DifferCategory {
+impl CrossCategory {
     pub const KNOWN: &'static [&'static str] = &["lab"];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -271,16 +271,15 @@ impl DifferCategory {
 }
 
 /// Whether `categories` asks the spawned model to differ from the spawner's lab.
-pub fn differs_by_lab(categories: &[String]) -> bool {
+pub fn crosses_lab(categories: &[String]) -> bool {
     categories
         .iter()
-        .any(|category| DifferCategory::parse(category) == Some(DifferCategory::Lab))
+        .any(|category| CrossCategory::parse(category) == Some(CrossCategory::Lab))
 }
 
-/// One `Warning` for each distinct unknown category in a `differ-from-spawner` list. Unknown
-/// categories stay in the list and are ignored, so a profile or config written for a newer Mars
-/// still loads.
-pub fn differ_from_spawner_unknown_diagnostics(
+/// One `Warning` for each distinct unknown category in a `cross` list. Unknown categories stay in
+/// the list and are ignored, so a profile or config written for a newer Mars still loads.
+pub fn cross_unknown_diagnostics(
     values: &[String],
     base_path: &[crate::diagnostic::PathSegment],
     table_label: Option<&str>,
@@ -289,22 +288,22 @@ pub fn differ_from_spawner_unknown_diagnostics(
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (index, value) in values.iter().enumerate() {
-        if DifferCategory::parse(value).is_some() || !seen.insert(value.as_str()) {
+        if CrossCategory::parse(value).is_some() || !seen.insert(value.as_str()) {
             continue;
         }
         let mut path = base_path.to_vec();
         path.push(PathSegment::Index(index));
         let prefix = match table_label {
-            Some(table) => format!("`{table}.differ-from-spawner`"),
-            None => "`differ-from-spawner`".to_string(),
+            Some(table) => format!("`{table}.cross`"),
+            None => "`cross`".to_string(),
         };
         out.push(SchemaDiagnostic::new(
-            "differ-from-spawner.unknown",
+            "cross.unknown",
             Severity::Warning,
             path,
             format!(
                 "{prefix} has unknown category `{value}` (known: {}); ignoring it",
-                DifferCategory::KNOWN.join(", ")
+                CrossCategory::KNOWN.join(", ")
             ),
         ));
     }
@@ -336,7 +335,7 @@ pub struct AgentProfile {
     pub models: Option<Vec<ModelEntry>>,
     /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `["lab"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub differ_from_spawner: Vec<String>,
+    pub cross: Vec<String>,
 
     // --- Runtime policy fields ---
     pub mode: Option<AgentMode>,
@@ -820,7 +819,7 @@ pub(crate) fn read_fields(
         harness: None,
         model: None,
         models: None,
-        differ_from_spawner: Vec::new(),
+        cross: Vec::new(),
         mode: None,
         model_invocable: true,
         user_invocable: true,
@@ -966,13 +965,11 @@ pub(crate) fn read_fields(
             }
             "model-policies" => profile.model_policies = parse_model_policies(value, diags),
             "models" => profile.models = Some(parse_models(value, diags)),
-            "differ-from-spawner" => {
-                let path = key_path("differ-from-spawner");
+            "cross" => {
+                let path = key_path("cross");
                 let values = read_string_list(Some(value), path.clone(), diags);
-                diags.extend(differ_from_spawner_unknown_diagnostics(
-                    &values, &path, None,
-                ));
-                profile.differ_from_spawner = values;
+                diags.extend(cross_unknown_diagnostics(&values, &path, None));
+                profile.cross = values;
             }
             _ => diags.push(unrecognized_field(DefinitionKind::Agent, &key)),
         }

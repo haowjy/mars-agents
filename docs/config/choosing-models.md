@@ -22,11 +22,11 @@ model = "sonnet"
 
 ## Run an agent on a different lab from its spawner
 
-For a reviewer or second-opinion agent, you often want a model from another lab than the session that spawned it, without passing `-m` by hand. Set `differ-from-spawner` in the agent's profile or in an `[agents.<name>]` overlay:
+For a reviewer or second-opinion agent, you often want a model from another lab than the session that spawned it, without passing `-m` by hand. Set `cross` in the agent's profile or in an `[agents.<name>]` overlay:
 
 ```toml
 [agents.reviewer]
-differ-from-spawner = ["lab"]
+cross = ["lab"]
 ```
 
 When a caller launches the agent with `--spawner-model` (and no `-m`), Mars checks the lab of the spawner's model against the default model's lab. If they match, Mars skips to the first runnable backup from another lab (never an on-request `no-fallback` entry). If no other-lab backup can run, or the spawner's model is unknown, the default runs.
@@ -37,11 +37,11 @@ Check what a spawner would get with `--spawner-model`:
 mars agents show reviewer --spawner-model claude-opus-5-5
 ```
 
-To turn off a package profile's `differ-from-spawner` on your machine or project, set an empty list in `~/.mars/config.toml`, `mars.toml`, or `mars.local.toml`:
+To turn off a package profile's `cross` on your machine or project, set an empty list in `~/.mars/config.toml`, `mars.toml`, or `mars.local.toml`:
 
 ```toml
 [agents.reviewer]
-differ-from-spawner = []
+cross = []
 ```
 
 ## Keep following the package, and add to it

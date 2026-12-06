@@ -166,7 +166,7 @@ pub struct LaunchBundleArgs {
     #[arg(long, value_name = "PATH")]
     agent_tool_rules: Option<PathBuf>,
 
-    /// Spawning session's model ID, used when the agent sets `differ-from-spawner`.
+    /// Spawning session's model ID, used when the agent sets `cross`.
     #[arg(long, value_name = "MODEL")]
     pub spawner_model: Option<String>,
 

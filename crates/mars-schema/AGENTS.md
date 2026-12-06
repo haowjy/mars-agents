@@ -144,7 +144,7 @@ What a reader does with a key it has no field for depends on the table, nothing 
 - A table that refuses what it does not define (a model-policy `override`, a project's
   `hook.toml`): an error that lists the keys it takes.
 
-A value of a key Mars reads stays closed: an unknown value is an error listing what is allowed. The exception is `differ-from-spawner`: an unknown category warns once (`differ-from-spawner.unknown`) and is kept and ignored so a profile or overlay written for a newer Mars still loads.
+A value of a key Mars reads stays closed: an unknown value is an error listing what is allowed. The exception is `cross`: an unknown category warns once (`cross.unknown`) and is kept and ignored so a profile or overlay written for a newer Mars still loads.
 
 `retired.rs` is the one table of keys Mars moved off: (scope, key, anchor on
 `docs/config/retired-keys.md`). A reader that meets one emits `field.retired` as a Warning, because

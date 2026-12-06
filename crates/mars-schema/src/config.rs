@@ -129,13 +129,8 @@ pub struct AgentOverlay {
     pub models: Option<Vec<ModelsItem>>,
     /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `["lab"]`).
     /// Setting this key replaces the lower layer's list; `[]` turns it off.
-    #[serde(
-        default,
-        rename = "differ-from-spawner",
-        alias = "differ_from_spawner",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub differ_from_spawner: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(
@@ -662,7 +657,7 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
 }
 
 /// What an overlay refuses: invalid `models` entries ([`crate::model_policy::list_problems`])
-/// and empty `differ-from-spawner` category strings.
+/// and empty `cross` category strings.
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
     let mut issues = Vec::new();
     for (name, overlay) in agents {
@@ -674,15 +669,15 @@ pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<Co
                 });
             }
         }
-        if let Some(categories) = &overlay.differ_from_spawner {
+        if let Some(categories) = &overlay.cross {
             for (index, category) in categories.iter().enumerate() {
                 if category.trim().is_empty() {
-                    let mut path = key_path(&["agents", name, "differ-from-spawner"]);
+                    let mut path = key_path(&["agents", name, "cross"]);
                     path.push(PathSegment::Index(index));
                     issues.push(ConfigIssue {
                         path,
                         message: format!(
-                            "[agents.{name}] `differ-from-spawner` entry {} must be a non-empty string",
+                            "[agents.{name}] `cross` entry {} must be a non-empty string",
                             index + 1
                         ),
                     });
@@ -693,13 +688,13 @@ pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<Co
     issues
 }
 
-/// Warnings for `[agents.<name>]` overlays: unknown `differ-from-spawner` categories.
+/// Warnings for `[agents.<name>]` overlays: unknown `cross` categories.
 pub fn agent_overlay_warnings(agents: &IndexMap<String, AgentOverlay>) -> Vec<SchemaDiagnostic> {
     let mut out = Vec::new();
     for (name, overlay) in agents {
-        if let Some(categories) = &overlay.differ_from_spawner {
-            let path = key_path(&["agents", name, "differ-from-spawner"]);
-            out.extend(crate::agent::differ_from_spawner_unknown_diagnostics(
+        if let Some(categories) = &overlay.cross {
+            let path = key_path(&["agents", name, "cross"]);
+            out.extend(crate::agent::cross_unknown_diagnostics(
                 categories,
                 &path,
                 Some(&format!("agents.{name}")),

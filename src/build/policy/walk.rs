@@ -41,8 +41,8 @@ impl<'a> Candidate<'a> {
 pub(crate) enum Rank {
     /// Runs on weaker evidence.
     Unverified,
-    /// Runs, verified, but from the spawner's lab while the agent asked to differ.
-    SpawnerLab,
+    /// Runs, verified, but from the spawner's lab while the agent sets `cross: [lab]`.
+    CrossLab,
     /// Runs, verified.
     Eligible,
 }
@@ -91,9 +91,9 @@ impl<T, D> Evaluation<T, D> {
         }
     }
 
-    pub(crate) fn spawner_lab(value: T) -> Self {
+    pub(crate) fn cross_lab(value: T) -> Self {
         Self::Routable {
-            rank: Rank::SpawnerLab,
+            rank: Rank::CrossLab,
             value,
         }
     }

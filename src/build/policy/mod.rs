@@ -45,15 +45,15 @@ pub struct PolicyInput<'a> {
     pub spawner_model: Option<&'a str>,
 }
 
-/// The effective `differ-from-spawner` categories for an agent: the composed overlay replaces the
-/// profile's list when set (including `[]` to turn it off).
-pub(crate) fn effective_differ_from_spawner<'a>(
+/// The effective `cross` categories for an agent: the composed overlay replaces the profile's list
+/// when set (including `[]` to turn it off).
+pub(crate) fn effective_cross<'a>(
     profile: &'a AgentProfile,
     overlay: Option<&'a ComposedOverlay>,
 ) -> &'a [String] {
     overlay
-        .and_then(|o| o.differ_from_spawner.as_deref())
-        .unwrap_or(profile.differ_from_spawner.as_slice())
+        .and_then(|o| o.cross.as_deref())
+        .unwrap_or(profile.cross.as_slice())
 }
 
 impl<'a> PolicyInput<'a> {
@@ -316,7 +316,7 @@ pub struct RouteEnv {
     /// (a copy names a model ID, never a guess).
     sync: bool,
     /// The spawning session's model ID, when known. Its lab is resolved lazily on first need so
-    /// spawns of agents without `differ-from-spawner` never decode the full catalog.
+    /// spawns of agents without `cross` never decode the full catalog.
     spawner_model: Option<String>,
     spawner_lab: OnceLock<Option<String>>,
     /// What loading the catalog has to say, repeated in every route's warnings.
@@ -630,7 +630,7 @@ impl<'a> Routes<'a> {
                 };
                 let same_spawner_lab = verified
                     && matches!(named, walk::Candidate::Entry(_))
-                    && mars_schema::agent::differs_by_lab(effective_differ_from_spawner(
+                    && mars_schema::agent::crosses_lab(effective_cross(
                         self.input.profile,
                         self.overlay,
                     ))
@@ -647,7 +647,7 @@ impl<'a> Routes<'a> {
                 Ok(if !verified {
                     Evaluation::unverified(attempt)
                 } else if same_spawner_lab {
-                    Evaluation::spawner_lab(attempt)
+                    Evaluation::cross_lab(attempt)
                 } else {
                     Evaluation::eligible(attempt)
                 })
@@ -764,7 +764,7 @@ pub(crate) fn resolve_policy_in(
     })?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
-    let first_was_spawner_lab = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerLab);
+    let first_was_cross_lab = walked.first_evaluated_rank() == Some(walk::Rank::CrossLab);
     let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
         position,
@@ -779,7 +779,7 @@ pub(crate) fn resolve_policy_in(
         report,
         position,
         first_warnings,
-        first_was_spawner_lab,
+        first_was_cross_lab,
     ))
 }
 
@@ -818,7 +818,7 @@ pub(crate) fn assess_entries(
     let walked = walk::walk(list, None, true, |candidate| routes.evaluate(candidate))?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
-    let first_was_spawner_lab = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerLab);
+    let first_was_cross_lab = walked.first_evaluated_rank() == Some(walk::Rank::CrossLab);
     let reasons = exhaustion_reasons(&walked);
     let chosen = walked.chosen_index();
     let mut launch = None;
@@ -841,7 +841,7 @@ pub(crate) fn assess_entries(
                         report.clone(),
                         position,
                         first_warnings.clone(),
-                        first_was_spawner_lab,
+                        first_was_cross_lab,
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -927,7 +927,7 @@ impl Routes<'_> {
         mut report: routing::report::RouteDecisionReport,
         position: usize,
         first_warnings: Vec<String>,
-        first_was_spawner_lab: bool,
+        first_was_cross_lab: bool,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -937,8 +937,8 @@ impl Routes<'_> {
         if fallback {
             let from = self.primary_token();
             warnings.extend(attempt.model.warnings.iter().cloned());
-            let reason = if first_was_spawner_lab {
-                "spawner_lab"
+            let reason = if first_was_cross_lab {
+                "cross_lab"
             } else {
                 let primary_model = if from.is_empty() {
                     "the harness's default model (the agent sets none)".to_string()

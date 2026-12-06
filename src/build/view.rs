@@ -41,7 +41,7 @@ pub(crate) struct Selected {
     /// The list's default, when `model` is a backup that replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fell_back_from: Option<String>,
-    /// Why the list's default was replaced: `no_route` or `spawner_lab`.
+    /// Why the list's default was replaced: `no_route` or `cross_lab`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fell_back_reason: Option<String>,
     /// Why no route was found.

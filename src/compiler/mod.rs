@@ -463,8 +463,9 @@ fn agent_lists<'a>(
         .collect()
 }
 
-/// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:
-/// a typo that the walk would otherwise pass over without a word. `suffix` ends each line.
+/// Warns of each name in `agent`'s list, or dropped from it, that is neither an alias nor a model
+/// the catalog lists: a typo that the walk would otherwise pass over without a word, or a drop
+/// that misses the model it meant. `suffix` ends each line.
 pub(crate) fn warn_unknown_models(
     agent: &str,
     list: &crate::build::policy::ModelList,
@@ -485,25 +486,39 @@ pub(crate) fn warn_unknown_models(
             );
         }
     }
+    for model in list.dropped() {
+        if crate::models::names_no_model(model, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{agent}` drops `{model}`, but no alias or model is named that: check the spelling of its `drop` entry{suffix}"
+                ),
+            );
+        }
+    }
 }
 
-/// Warns of an agent whose layers left every model of its list on request: it had a default and
-/// now runs whatever its harness picks.
+/// Warns of an agent whose layers left its list with no default: it had one and now runs
+/// whatever its harness picks.
 fn warn_lists_left_without_default(
     lists: &[(&str, crate::build::policy::ModelList)],
     diag: &mut DiagnosticCollector,
 ) {
+    use crate::build::policy::LostDefault;
     for (agent, list) in lists {
-        if list.lost_default() {
-            diag.warn(
-                "models.no-default",
-                format!(
-                    "agent `{agent}`: every model in its list is on request (`no-fallback`), so it \
-                     has no default and runs the harness's own model; make one a backup, or set \
-                     `[agents.{agent}] model`"
-                ),
-            );
-        }
+        let cause = match list.lost_default() {
+            None => continue,
+            Some(LostDefault::OnRequest) => format!(
+                "every model in its list is on request (`no-fallback`), so it has no default and \
+                 runs the harness's own model; make one a backup, or set `[agents.{agent}] model`"
+            ),
+            Some(LostDefault::Emptied) => format!(
+                "its `models` lines drop every model in its list, so it has no default and runs \
+                 the harness's own model; name a model in its `models` line, or set \
+                 `[agents.{agent}] model`"
+            ),
+        };
+        diag.warn("models.no-default", format!("agent `{agent}`: {cause}"));
     }
 }
 

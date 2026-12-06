@@ -8,7 +8,7 @@ use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::harness_overrides::{HarnessOverrides, parse_harness_overrides};
 use crate::invocability::parse_invocability_axis;
 use crate::item::DefinitionKind;
-use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule};
+use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule, ModelsItem};
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::permission_set::PermissionSet;
 use crate::tool_policy::{self, EffectiveToolPolicy};
@@ -529,6 +529,20 @@ fn parse_models(
             ));
             continue;
         }
+        if entry
+            .as_mapping()
+            .is_some_and(|entry| entry.contains_key(crate::model_policy::DROP_KEY))
+        {
+            diags.push(crate::diagnostic::SchemaDiagnostic::new(
+                "models.drop",
+                crate::diagnostic::Severity::Error,
+                entry_path(),
+                format!(
+                    "`models[{index}]` has `drop`, which takes a model out of the list of the layer below; a profile has none, so leave the model out"
+                ),
+            ));
+            continue;
+        }
         let reading = crate::model_policy::read_model_entry(entry);
         for unknown in reading.unknown {
             let mut path = entry_path();
@@ -939,7 +953,8 @@ fn check_model_list(profile: &AgentProfile, diags: &mut Vec<crate::diagnostic::S
             ),
         ));
     }
-    for problem in crate::model_policy::list_problems(models.iter().map(Some)) {
+    let items: Vec<ModelsItem> = models.iter().cloned().map(ModelsItem::Entry).collect();
+    for problem in crate::model_policy::list_problems(&items) {
         let mut path = key_path("models");
         path.extend(problem.index.map(PathSegment::Index));
         diags.push(error(problem.code, path, problem.message));

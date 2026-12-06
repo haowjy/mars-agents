@@ -118,6 +118,13 @@ export interface ModelEntry {
   network?: Network;
 }
 
+/** In a config file's `models` line, takes `model` out of what `"..."` brings in; a model the
+ * list below lacks is dropped from nothing. A profile's `models` has no drops. */
+export interface ModelDrop {
+  model: string;
+  drop: true;
+}
+
 export interface AgentFields {
   name: string | null;
   description: string | null;
@@ -223,10 +230,11 @@ export interface ModelAlias {
 /** Launch overrides for one agent, `[agents.<name>]`. Omitted keys are unset. */
 export interface AgentOverlay {
   description?: string;
-  /** The short form of `models = [model, "..."]`; not valid beside `models`. */
+  /** Replaces the default (the first entry) of the list below and keeps the rest; beside
+   * `models` it applies first, then `models` edits the list. */
   model?: string;
-  /** An entry, or `"..."` for the list of the layer below. */
-  models?: (string | ModelEntry | "...")[];
+  /** An entry, `"..."` for the list of the layer below, or a model dropped from that list. */
+  models?: (string | ModelEntry | ModelDrop | "...")[];
   harness?: string;
   effort?: Effort | "auto";
   approval?: Approval;

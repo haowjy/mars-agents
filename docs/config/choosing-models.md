@@ -2,7 +2,7 @@
 
 An agent's package says which models it runs on: a default, and backups for when the default can't run. You change that for your own machine or project without editing the package, and the change survives package updates.
 
-You write it in one of three files, lowest first: `~/.mars/config.toml` (every project you open), `mars.toml` (this project, committed), `mars.local.toml` (this project, your machine only). Each layer edits the list the layers below produced. This page works in `mars.toml`; the same lines work in the other two. Every example below was loaded with `mars validate` and read back with `mars agents show` on Mars 0.42.1.
+You write it in one of three files, lowest first: `~/.mars/config.toml` (every project you open), `mars.toml` (this project, committed), `mars.local.toml` (this project, your machine only). Each layer edits the list the layers below produced. This page works in `mars.toml`; the same lines work in the other two. Every example below was loaded with `mars validate` and read back with `mars agents show`; the `min_mars_version` it carries is the oldest Mars that reads it.
 
 The examples use an agent `reviewer` whose package gives it `models: opus, sonnet, sol` (`sol` with the note "Proving invariants"). Aliases such as `opus` come from the package or from [`[models]`](mars-toml.md#models). This example package defines its own aliases, `sol` among them. A project that defines an alias of its own loses Mars's six built-in aliases (`opus`, `sonnet` and the rest), so [read that rule](#define-an-alias) before you add a `[models.<alias>]` table. Because `models` lines need Mars 0.42.0, each file that has one carries:
 
@@ -42,6 +42,27 @@ models = [
 
 To put a model in front instead, write it before `"..."`: `models = ["sol", "..."]` makes `sol` the default and `opus` and `sonnet` its backups.
 
+## Drop a model and keep following the package
+
+To take one model out of the package's list without freezing the rest, write a drop entry beside `"..."`:
+
+```toml
+[settings]
+min_mars_version = "0.45.4"
+
+[agents.reviewer]
+models = [{ model = "sonnet", drop = true }, "..."]
+```
+
+`agents show reviewer` lists `opus` (default) and `sol`: `"..."` brings in the package's list without `sonnet`, and a model the package adds later still shows up. Deleting `"..."` would drop `sonnet` too, but it would also stop those later additions.
+
+- Where the drop stands in the line doesn't matter, and it takes no other key.
+- Dropping the default makes the next model that is not on-request the default.
+- A drop of a model the package doesn't list does nothing, so one line in your user config (`--user-config`, or `mars agents show NAME --as-config=user`) works in every project, and still drops the model if a package adds it later.
+- A higher file that names the model brings it back: `models = ["...", "sonnet"]` in `mars.toml` over a user-config drop lists `sonnet` again.
+
+`mars validate` and `mars sync` warn when a dropped name is neither an alias nor a model the catalog lists, which is usually a typo. Mars before 0.45.4 doesn't read `drop`: it adds the model instead, as the default when the drop is the line's first entry. `min_mars_version = "0.45.4"` stops it; `mars agents set` and `mars models alias --for` write it for you when the line they write keeps a drop.
+
 ## Replace the list
 
 ```toml
@@ -53,6 +74,43 @@ models = ["sol", "sonnet"]
 ```
 
 The package's list no longer matters to this agent: it runs on `sol`, backed up by `sonnet`. Choose this when you want to be the only author of the list and not follow what the package adds later. `sol` keeps the package's `when` text for it, because an entry that sets no `when` inherits the lower layer's.
+
+## Start from the list the agent has
+
+To reorder the list, or drop a model from it, start from the list as it stands:
+
+```bash
+mars agents show reviewer --as-config
+```
+
+```toml
+# mars.toml: put this in place of the models line of [agents.reviewer]
+[agents.reviewer]
+models = [
+  "opus",
+  "sonnet",
+  "sol",
+  { model = "claude-fable-5", when = "Rare full step-back review", no-fallback = true },
+  "...",  # what the package adds later
+]
+```
+
+That is the list `mars.toml` leaves (here, the line from [the section above](#keep-following-the-package-and-add-to-it) on the package's list), every entry spelled out, so `"..."` holds only what the package adds later. Pasted unchanged in place of the table's `models` line, nothing changes. Edit it, then paste it:
+
+```toml
+[agents.reviewer]
+models = [
+  "sol",
+  "opus",
+  { model = "claude-fable-5", when = "Rare full step-back review", no-fallback = true },
+  { model = "sonnet", drop = true },
+  "...",
+]
+```
+
+`agents show reviewer` then lists `sol` (default), `opus`, and `claude-fable-5` on request. `sonnet` is gone because of its drop entry: deleting its line alone isn't enough, since `"..."` brings back every model of the list below that the line doesn't name. Keep `"..."` and the agent keeps picking up what the package adds later; [drop](#drop-a-model-and-keep-following-the-package) the models you don't want. The printed line keeps the drops the file already has.
+
+`--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. The first comment says what to replace: the file's `models` line, or add one when it has none. When the file also sets `model`, keep that line, unless the printed line has no `"..."`: it then replaces the list whole and leaves `model` nothing to apply to, so replace both. `mars agents list --as-config` prints every agent at once.
 
 ## Note a model for every agent
 
@@ -82,10 +140,10 @@ model = "gemini-3-pro"
 
 # Defining `gemini` removes the built-in aliases, so name the ones the agent's list uses again
 [models.opus]
-match = ["opus"]
+match = ["*opus*"]
 
 [models.sonnet]
-match = ["sonnet"]
+match = ["*sonnet*"]
 
 [agents.reviewer]
 models = ["...", { model = "gemini", no-fallback = true, when = "Second opinion from Gemini" }]
@@ -134,8 +192,8 @@ fast    pinned  claude-haiku-4-5  Cheap and quick [bulk reads only]
 
 `harness` is optional: without it the alias routes by what the installed harnesses list, as `-m
 NAME` does. `note` is one line of rules for this machine (quota, privacy) that shows beside the
-alias everywhere it is listed. Leave out `model` and give `match = ["sonnet"]` and `exclude =
-["thinking"]` globs, and Mars picks the best catalog match each time. Every key is in
+alias everywhere it is listed. Leave out `model` and give `match = ["*sonnet*"]` and `exclude =
+["*thinking*"]` globs, and Mars picks the best catalog match each time. Every key is in
 [`[models]`](mars-toml.md#models). `mars models alias fast claude-haiku-4-5 --harness claude`
 writes the same entry and refuses a model no installed harness can run.
 

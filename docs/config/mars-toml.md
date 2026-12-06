@@ -651,7 +651,8 @@ To do one of the common things with an agent's models (change its default, add a
 `models` is the agent's whole ordered list for this layer; the first entry is the default, and
 the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
 default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table
-with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`.
+with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`, or a
+drop: `{ model = "x", drop = true }` and no other key.
 An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
 beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
 for that model (`"sol"` alone keeps the profile's `effort` and `when` for `sol`).
@@ -682,6 +683,17 @@ models = [
   default_model` does, when set), and `mars sync` and `mars validate` warn (`models.no-default`). An
   empty `models = []` is an error (remove the line, or name a model), as is a line that names a
   model twice or holds `"..."` twice: the file does not load.
+- `{ model = "x", drop = true }` removes `x` from the list the line produces: since the line can't
+  also name `x`, that is `x` coming through `"..."`. Its place in the line means nothing (the line's
+  first entry that is not a drop is its default), and a drop of a model the list below lacks does
+  nothing, so a user-config drop works in every project and keeps working when a package adds the
+  model later. A drop counts as naming `x`: a line that also lists or drops `x` again does not load,
+  nor does `drop = false` or a drop with another key. A line of only drops with no `"..."` leaves
+  nothing and is an error, like an empty line. Dropping the default makes the next entry that is not
+  on-request the default. A higher layer that names `x` adds it back. A drop in a profile is an
+  error. A file with a drop needs `min_mars_version = "0.45.4"`: an older Mars ignores `drop` and
+  adds the model where the entry stands. `mars validate` and `mars sync` warn for a dropped name that
+  is neither an alias nor a model the catalog lists.
 - `model = "x"` replaces the list's default with `x`, puts it first, removes `x` from later in
   the list, and keeps the rest; the old default does not stay as a backup. It applies before the
   same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
@@ -692,13 +704,18 @@ models = [
   the layers below produced. One table may set both: `model` applies first, then `models`
   edits the list. `"..."` in a profile is an error: there is no layer below it.
 - `-m X` on a spawn is unchanged: it runs `X` and nothing else.
+- `mars agents show NAME --as-config[=user|project|local]` prints the agent's whole list as this line,
+  ready to edit and paste in place of that file's (`--as-config` on `mars agents list` does every agent)
+  ([choosing models](choosing-models.md#start-from-the-list-the-agent-has)).
 - `mars models alias NAME ID --for AGENTS` and `mars agents set NAME --models A,B` write this line for you
   ([commands](../cli/commands.md#mars-models-alias)): `--for` adds an on-request entry after `"..."`, so the
   agent keeps the package's list. A model the agent's list already has, from this file or any layer below
-  it, keeps its role: `--for` writes nothing for it, and only `--first` or `--backup` moves it.
+  it, keeps its role: `--for` writes nothing for it, and only `--first` or `--backup` moves it. A model
+  the file drops is asked for by name, so `--for` removes its drop and places it. `agents set` keeps the
+  line's drops while its new line has `"..."`.
   `--user-config` writes your user config, so the change reaches every project. Both commands add
   `min_mars_version = "0.42.0"` under `[settings]` of the file they write, since `models` needs that
-  Mars. `mars validate`, `mars sync` and `mars check` warn for a name in any `models` list that is
+  Mars (`"0.45.4"` when the line keeps a drop). `mars validate`, `mars sync` and `mars check` warn for a name in any `models` list that is
   neither an alias nor a model the catalog lists.
 
 ### `[skills.<name>]` (overlay)
@@ -809,8 +826,8 @@ model = "claude-opus-4-6"
 [models.sonnet]
 harness = "claude"
 provider = "Anthropic"
-match = ["sonnet"]
-exclude = ["thinking"]
+match = ["*sonnet*"]
+exclude = ["*thinking*"]
 ```
 
 | Field | Type | Required | Description |

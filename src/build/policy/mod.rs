@@ -22,7 +22,7 @@ mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
 use list::MatchedPolicies;
-pub(crate) use list::{ListEntry, Matcher, ModelList, Role};
+pub(crate) use list::{ListEntry, LostDefault, Matcher, ModelList, Role};
 use walk::Evaluation;
 
 pub struct PolicyInput<'a> {

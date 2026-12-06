@@ -24,6 +24,8 @@ pub enum Surface {
     AgentOverlay,
     /// `[models.<alias>]` in `mars.toml`.
     ModelAlias,
+    /// An entry table of an `[agents.<name>]` `models` line.
+    ModelsEntry,
 }
 
 /// A Mars release.
@@ -154,6 +156,14 @@ pub static GATED: &[Gated] = &[
         key: "models",
         surfaces: &[AgentProfile, AgentOverlay],
         since: Release(0, 42, 0),
+        gate: Gate::Present,
+    },
+    // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the
+    // list where the entry stands, as the default when it is the line's first.
+    Gated {
+        key: "drop",
+        surfaces: &[ModelsEntry],
+        since: Release(0, 45, 4),
         gate: Gate::Present,
     },
     // A model alias's `default_effort`. Mars before 0.35.0 refuses `none` and `minimal`.
@@ -332,6 +342,12 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                 if let Some(agent) = agent.as_table() {
                     scan(AgentOverlay, format!("agents.{name}"), agent);
                     scan_policies(AgentOverlay, &format!("agents.{name}"), agent, &mut scan);
+                    let models = agent.get("models").and_then(toml::Value::as_array);
+                    for (index, entry) in models.into_iter().flatten().enumerate() {
+                        if let Some(entry) = entry.as_table() {
+                            scan(ModelsEntry, format!("agents.{name}.models[{index}]"), entry);
+                        }
+                    }
                 }
             }
             if let Some(settings) = document.get("settings").and_then(toml::Value::as_table) {

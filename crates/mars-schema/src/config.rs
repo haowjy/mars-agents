@@ -652,9 +652,8 @@ pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<Co
     agents
         .iter()
         .flat_map(|(name, overlay)| {
-            let problems = overlay.models.as_ref().map_or_else(Vec::new, |items| {
-                crate::model_policy::list_problems(items.iter().map(ModelsItem::entry))
-            });
+            let problems =
+                (overlay.models.as_ref()).map_or_else(Vec::new, crate::model_policy::list_problems);
             problems.into_iter().map(move |problem| ConfigIssue {
                 path: key_path(&["agents", name, "models"]),
                 message: format!("[agents.{name}] {}", problem.message),

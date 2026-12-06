@@ -19,7 +19,7 @@ pub struct BuildArgs {
 #[derive(Debug, clap::Subcommand)]
 pub enum BuildCommand {
     /// Build a harness-targeted launch scaffold/bundle for an agent or ad-hoc launch.
-    LaunchBundle(LaunchBundleArgs),
+    LaunchBundle(Box<LaunchBundleArgs>),
 
     /// Build plugin trees from a package and its resolved dependency graph.
     Plugin(PluginArgs),
@@ -166,6 +166,10 @@ pub struct LaunchBundleArgs {
     #[arg(long, value_name = "PATH")]
     agent_tool_rules: Option<PathBuf>,
 
+    /// Spawning session's model ID, used when the agent sets `cross-family`.
+    #[arg(long, value_name = "MODEL")]
+    pub spawner_model: Option<String>,
+
     /// Refresh models.dev catalog and harness probes synchronously before building (blocks until complete).
     #[arg(long, conflicts_with = "no_refresh_models")]
     pub refresh_models: bool,
@@ -263,6 +267,7 @@ fn run_launch_bundle(args: &LaunchBundleArgs, ctx: &MarsContext) -> Result<i32, 
             network_deny: args.network_deny.clone(),
             extra_skills: args.extra_skills.clone(),
             agent_tool_rules,
+            spawner_model: args.spawner_model.clone(),
             models_refresh,
         },
     )?;

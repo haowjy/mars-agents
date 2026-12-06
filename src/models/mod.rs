@@ -89,6 +89,16 @@ pub fn names_no_model(
         && !cache.catalog.lists(&raw)
 }
 
+/// The lab that made `id`: from models.dev's `canonical_model_id` across every provider in
+/// `catalog`, falling back to [`infer_provider_from_model_id`] on what follows the last `/`.
+pub(crate) fn model_family(id: &str, catalog: &catalog::Catalog) -> Option<String> {
+    if let Some(lab) = catalog.lab_of(id) {
+        return Some(lab.to_string());
+    }
+    let bare = catalog::bare_model_id(id.trim());
+    infer_provider_from_model_id(bare).map(str::to_string)
+}
+
 /// What to say of a name that is neither an alias nor a model the catalog lists.
 pub fn no_such_model(token: &str) -> String {
     format!(

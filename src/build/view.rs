@@ -38,9 +38,12 @@ pub(crate) struct Selected {
     pub prompting: Option<String>,
     /// The file that wrote the entry `model` names.
     pub decided_by: Option<DecidedBy>,
-    /// The list's default, when it could not run and `model` is the backup that replaces it.
+    /// The list's default, when `model` is a backup that replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fell_back_from: Option<String>,
+    /// Why the list's default was replaced: `no_route` or `cross_family_lab`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fell_back_reason: Option<String>,
     /// Why no route was found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -102,6 +105,7 @@ impl<'a> AgentViews<'a> {
         ctx: &'a MarsContext,
         config: &'a EffectiveProjectConfig,
         excluded: &'a [HarnessId],
+        spawner_model: Option<&str>,
         refresh: ModelsRefreshControl,
         probe_auth: bool,
     ) -> Result<Self, MarsError> {
@@ -111,7 +115,8 @@ impl<'a> AgentViews<'a> {
         Ok(Self {
             config,
             aliases,
-            env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth),
+            env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth)
+                .with_spawner_model(spawner_model.map(str::to_owned)),
             excluded,
         })
     }
@@ -166,6 +171,7 @@ impl<'a> AgentViews<'a> {
                     effort: policy.execution_policy.effort.clone(),
                     decided_by: self.decided_by(&routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
+                    fell_back_reason: policy.provenance.get("model_fallback_reason").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
                     execution: Some(policy.execution_policy),

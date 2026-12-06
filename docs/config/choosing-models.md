@@ -42,6 +42,27 @@ models = [
 
 To put a model in front instead, write it before `"..."`: `models = ["sol", "..."]` makes `sol` the default and `opus` and `sonnet` its backups.
 
+## Drop a model and keep following the package
+
+To take one model out of the package's list without freezing the rest, write a drop entry beside `"..."`:
+
+```toml
+[settings]
+min_mars_version = "0.45.4"
+
+[agents.reviewer]
+models = [{ model = "sonnet", drop = true }, "..."]
+```
+
+`agents show reviewer` lists `opus` (default) and `sol`: `"..."` brings in the package's list without `sonnet`, and a model the package adds later still shows up. Deleting `"..."` would drop `sonnet` too, but it would also stop those later additions.
+
+- Where the drop stands in the line doesn't matter, and it takes no other key.
+- Dropping the default makes the next model that is not on-request the default.
+- A drop of a model the package doesn't list does nothing, so one line in your user config (`--user-config`, or `mars agents show NAME --as-config=user`) works in every project, and still drops the model if a package adds it later.
+- A higher file that names the model brings it back: `models = ["...", "sonnet"]` in `mars.toml` over a user-config drop lists `sonnet` again.
+
+`mars validate` and `mars sync` warn when a dropped name is neither an alias nor a model the catalog lists, which is usually a typo. Mars before 0.45.4 doesn't read `drop`: it adds the model instead, as the default when the drop is the line's first entry. `min_mars_version = "0.45.4"` stops it; `mars agents set` and `mars models alias --for` write it for you when the line they write keeps a drop.
+
 ## Replace the list
 
 ```toml
@@ -70,7 +91,7 @@ models = [
   "sonnet",
   "sol",
   { model = "claude-fable-5", when = "Rare full step-back review", no-fallback = true },
-  "...",  # what the package adds later; delete it too to drop a model
+  "...",  # what the package adds later
 ]
 ```
 
@@ -82,10 +103,12 @@ models = [
   "sol",
   "opus",
   { model = "claude-fable-5", when = "Rare full step-back review", no-fallback = true },
+  { model = "sonnet", drop = true },
+  "...",
 ]
 ```
 
-`agents show reviewer` then lists `sol` (default), `opus`, and `claude-fable-5` on request. `sonnet` is gone because the `"..."` line went with it: `"..."` brings back every model of the list below that the line does not name, so a model you delete returns through it. Keep `"..."` when you only reorder or add, and the agent keeps picking up what the package adds later; delete it when you delete a model.
+`agents show reviewer` then lists `sol` (default), `opus`, and `claude-fable-5` on request. `sonnet` is gone because of its drop entry: deleting its line alone isn't enough, since `"..."` brings back every model of the list below that the line doesn't name. Keep `"..."` and the agent keeps picking up what the package adds later; [drop](#drop-a-model-and-keep-following-the-package) the models you don't want. The printed line keeps the drops the file already has.
 
 `--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. The first comment says what to replace: the file's `models` line, or add one when it has none. When the file also sets `model`, keep that line, unless the printed line has no `"..."`: it then replaces the list whole and leaves `model` nothing to apply to, so replace both. `mars agents list --as-config` prints every agent at once.
 

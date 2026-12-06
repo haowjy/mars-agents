@@ -463,8 +463,9 @@ fn agent_lists<'a>(
         .collect()
 }
 
-/// Warns of each name in `agent`'s list that is neither an alias nor a model the catalog lists:
-/// a typo that the walk would otherwise pass over without a word. `suffix` ends each line.
+/// Warns of each name in `agent`'s list, or dropped from it, that is neither an alias nor a model
+/// the catalog lists: a typo that the walk would otherwise pass over without a word, or a drop
+/// that misses the model it meant. `suffix` ends each line.
 pub(crate) fn warn_unknown_models(
     agent: &str,
     list: &crate::build::policy::ModelList,
@@ -481,6 +482,16 @@ pub(crate) fn warn_unknown_models(
                     "agent `{agent}` lists `{}`: {}{suffix}",
                     entry.token,
                     crate::models::no_such_model(&entry.token)
+                ),
+            );
+        }
+    }
+    for model in list.dropped() {
+        if crate::models::names_no_model(model, aliases, cache) {
+            diag.warn(
+                "unknown-model",
+                format!(
+                    "agent `{agent}` drops `{model}`, but no alias or model is named that: check the spelling of its `drop` entry{suffix}"
                 ),
             );
         }

@@ -412,19 +412,32 @@ pub struct ModelEntry {
 /// The line of a config layer's `models` that stands for the list the layer below produced.
 pub const MODELS_SPLICE: &str = "...";
 
-/// One item of a config layer's `models`: an entry, or [`MODELS_SPLICE`].
+/// One item of a config layer's `models`: an entry, [`MODELS_SPLICE`], or a model the line
+/// drops from the list below (`{ model = "x", drop = true }`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelsItem {
     Rest,
     Entry(ModelEntry),
+    /// Takes the model out of what [`MODELS_SPLICE`] brings in; a model the list below doesn't
+    /// have is dropped from nothing. Where it stands in the line means nothing.
+    Drop(String),
 }
 
 impl ModelsItem {
-    /// The entry; `None` for [`MODELS_SPLICE`].
+    /// The entry; `None` for [`MODELS_SPLICE`] and a drop.
     pub fn entry(&self) -> Option<&ModelEntry> {
         match self {
-            Self::Rest => None,
             Self::Entry(entry) => Some(entry),
+            Self::Rest | Self::Drop(_) => None,
+        }
+    }
+
+    /// The model the item names, kept or dropped.
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            Self::Rest => None,
+            Self::Entry(entry) => Some(&entry.model),
+            Self::Drop(model) => Some(model),
         }
     }
 }
@@ -438,12 +451,10 @@ pub struct ListProblem {
     pub message: String,
 }
 
-/// What every reader of a `models` list refuses: an empty list, a model listed twice,
-/// [`MODELS_SPLICE`] more than once, and `no-fallback` on the first entry, which is the
-/// default. `items` are the list's entries in order, `None` standing for `...`.
-pub fn list_problems<'a>(
-    items: impl IntoIterator<Item = Option<&'a ModelEntry>>,
-) -> Vec<ListProblem> {
+/// What every reader of a `models` list refuses: a list that keeps nothing, a model named twice
+/// (kept or dropped), [`MODELS_SPLICE`] more than once, and `no-fallback` on the first entry,
+/// which is the default.
+pub fn list_problems<'a>(items: impl IntoIterator<Item = &'a ModelsItem>) -> Vec<ListProblem> {
     let mut problems = Vec::new();
     let mut problem = |code, index, message| {
         problems.push(ListProblem {
@@ -452,32 +463,58 @@ pub fn list_problems<'a>(
             message,
         })
     };
-    let mut seen = std::collections::HashSet::new();
-    let (mut splices, mut len) = (0, 0);
+    let mut seen: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    let (mut splices, mut entries, mut drops) = (0, 0, 0);
     for (index, item) in items.into_iter().enumerate() {
-        len += 1;
-        let Some(entry) = item else {
-            splices += 1;
-            if splices == 2 {
-                let message = format!("`{MODELS_SPLICE}` may appear once in `models`");
-                problem("models.splice-twice", Some(index), message);
+        let entry = match item {
+            ModelsItem::Rest => {
+                splices += 1;
+                if splices == 2 {
+                    let message = format!("`{MODELS_SPLICE}` may appear once in `models`");
+                    problem("models.splice-twice", Some(index), message);
+                }
+                continue;
             }
-            continue;
+            ModelsItem::Drop(_) => {
+                drops += 1;
+                None
+            }
+            ModelsItem::Entry(entry) => {
+                entries += 1;
+                Some(entry)
+            }
         };
-        if !seen.insert(entry.model.as_str()) {
-            let message = format!("`models` lists `{}` twice", entry.model);
+        let model = item.model().unwrap_or_default();
+        let dropped = entry.is_none();
+        if let Some(earlier) = seen.insert(model, dropped) {
+            let message = match (earlier, dropped) {
+                (false, false) => format!("`models` lists `{model}` twice"),
+                (true, true) => format!("`models` drops `{model}` twice"),
+                _ => format!("`models` both lists and drops `{model}`"),
+            };
             problem("models.duplicate", Some(index), message);
         }
-        if index == 0 && entry.no_fallback == Some(true) {
+        // A line's default is its first entry; a drop before it holds no place.
+        let first = splices == 0 && entries == 1;
+        if let Some(entry) = entry
+            && first
+            && entry.no_fallback == Some(true)
+        {
             let message = format!(
-                "`models[0]` (`{}`) is the default, and `no-fallback` marks a model used only when asked for",
+                "`{}` is the first entry of `models`, so the default, and `no-fallback` marks a model used only when asked for",
                 entry.model
             );
             problem("models.default-no-fallback", Some(index), message);
         }
     }
-    if len == 0 {
-        let message = "`models` is empty: remove the line, or name a model".to_string();
+    if entries == 0 && splices == 0 {
+        let message = if drops == 0 {
+            "`models` is empty: remove the line, or name a model".to_string()
+        } else {
+            format!(
+                "`models` only drops models and has no `{MODELS_SPLICE}`, so it drops from nothing and leaves the list empty: add `{MODELS_SPLICE}`, or name a model"
+            )
+        };
         problem("models.empty", None, message);
     }
     problems
@@ -571,6 +608,36 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
     EntryReading { entry, unknown }
 }
 
+/// The key that turns a config file's `models` entry into a drop. A profile has no list below
+/// to drop from, so its reader refuses the key.
+pub const DROP_KEY: &str = "drop";
+
+/// A drop entry: `model` and `drop = true`, nothing else. Settings or a `when` on a model the
+/// line takes out would apply to nothing, and `drop = false` would be an entry spelled as a drop.
+fn read_drop(
+    entry: &serde_yaml::Mapping,
+    drop: &serde_yaml::Value,
+    others: &[String],
+) -> Result<ModelsItem, String> {
+    if drop.as_bool() != Some(true) {
+        return Err(format!(
+            "`drop` takes only `true`, found `{}`: remove it to keep the model",
+            crate::ordered::plain(drop)
+        ));
+    }
+    let model = match entry.get(serde_yaml::Value::String("model".to_string())) {
+        Some(serde_yaml::Value::String(name)) if !name.trim().is_empty() => name.trim(),
+        _ => return Err("a `drop` entry needs `model`, a non-empty string".to_string()),
+    };
+    if !others.is_empty() {
+        return Err(format!(
+            "the `drop` entry for `{model}` takes only `model`, found `{}`: there is nothing to set on a model the line drops",
+            others.join("`, `")
+        ));
+    }
+    Ok(ModelsItem::Drop(model.to_string()))
+}
+
 fn entry_error(errors: &[ModelPolicyRuleParseError]) -> String {
     errors
         .iter()
@@ -602,12 +669,24 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut entry = serde_yaml::Mapping::new();
+        let mut drop = None;
+        let mut others = Vec::new();
         while let Some(key) = map.next_key::<String>()? {
+            if key == DROP_KEY {
+                drop = Some(map.next_value::<serde_yaml::Value>()?);
+                continue;
+            }
+            if key != "model" {
+                others.push(key.clone());
+            }
             if ENTRY_KEYS.contains(&key.as_str()) {
                 entry.insert(key.into(), map.next_value::<serde_yaml::Value>()?);
             } else {
                 map.next_value::<serde::de::IgnoredAny>()?;
             }
+        }
+        if let Some(drop) = drop {
+            return read_drop(&entry, &drop, &others).map_err(serde::de::Error::custom);
         }
         read_model_entry(&serde_yaml::Value::Mapping(entry))
             .entry
@@ -649,6 +728,12 @@ impl Serialize for ModelsItem {
         match self {
             Self::Rest => serializer.serialize_str(MODELS_SPLICE),
             Self::Entry(entry) => entry.serialize(serializer),
+            Self::Drop(model) => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("model", model)?;
+                map.serialize_entry(DROP_KEY, &true)?;
+                map.end()
+            }
         }
     }
 }

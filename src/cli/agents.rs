@@ -604,7 +604,7 @@ fn run_set(
         .expect("one name");
     refuse_unknown_models(ctx, &config, models)?;
     let overlay = file.agents().entry(agent.clone()).or_default();
-    super::agent_models::set_models(overlay, models);
+    let drops = super::agent_models::set_models(overlay, models);
     // A line with no `...` replaces the list below whole, so a `model` beside it applies to nothing.
     let inert_model = overlay
         .models
@@ -619,9 +619,16 @@ fn run_set(
             "agent": agent,
             "models": models,
             "removed_model": inert_model,
+            "kept_drops": drops,
         }));
     } else {
         println!("Set the models of `{agent}` to {}", models.join(", "));
+        if !drops.is_empty() {
+            println!(
+                "Kept the line's `drop` of {}: the new line keeps `...`, so the drop still applies",
+                drops.join(", ")
+            );
+        }
         if let Some(model) = inert_model {
             println!(
                 "Removed `model = \"{model}\"` from [agents.{agent}]: the new list replaces the list below, so `model` no longer applied"

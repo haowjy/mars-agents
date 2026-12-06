@@ -175,6 +175,13 @@
     "coder": {
       "description": "Writes code.",
       "model": "sonnet",
+      "models": [
+        "...",
+        {
+          "model": "gpt-5.5",
+          "drop": true
+        }
+      ],
       "harness": "claude",
       "effort": "medium",
       "approval": "auto",

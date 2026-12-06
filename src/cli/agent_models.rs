@@ -25,20 +25,16 @@ pub fn needs_placement(role: Role, current: Option<Role>) -> bool {
 /// Puts `model` in the overlay's list. An overlay with no `models` line gets
 /// `["...", model]` (`[model, "..."]` for the default), so the agent keeps the package's list; a
 /// line the user owns (no `...`) is edited in place. `model` is left as it is: it applies before
-/// `models`. A model already in the line moves, and keeps its `when` and settings.
+/// `models`. A model already in the line moves, and keeps its `when` and settings; one the line
+/// drops is asked for by name, so its drop goes.
 ///
 /// `current` is the role the model already has, as in [`needs_placement`].
 pub fn place_model(overlay: &mut AgentOverlay, model: &str, role: Role, current: Option<Role>) {
     let mut items = overlay.models.take().unwrap_or(vec![ModelsItem::Rest]);
-    let mut entry = match items
-        .iter()
-        .position(|item| matches!(item, ModelsItem::Entry(entry) if entry.model == model))
-    {
-        Some(at) => match items.remove(at) {
-            ModelsItem::Entry(entry) => entry,
-            ModelsItem::Rest => unreachable!("position matched an entry"),
-        },
-        None => ModelEntry {
+    let named = items.iter().position(|item| item.model() == Some(model));
+    let mut entry = match named.map(|at| items.remove(at)) {
+        Some(ModelsItem::Entry(entry)) => entry,
+        _ => ModelEntry {
             model: model.to_string(),
             ..ModelEntry::default()
         },
@@ -57,17 +53,35 @@ pub fn place_model(overlay: &mut AgentOverlay, model: &str, role: Role, current:
     overlay.models = Some(items);
 }
 
-/// Sets the overlay's `models` line to `tokens` (a token `...` is the list below). Saving the
-/// file refuses what the loader would: an empty line or entry, a model listed twice, two `...`.
-pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) {
-    let items = tokens.iter().map(|token| match token.trim() {
-        MODELS_SPLICE => ModelsItem::Rest,
-        model => ModelsItem::Entry(ModelEntry {
-            model: model.to_string(),
-            ..ModelEntry::default()
-        }),
-    });
-    overlay.models = Some(items.collect());
+/// Sets the overlay's `models` line to `tokens` (a token `...` is the list below), and returns
+/// the drops it keeps. A token can't say drop, so when `tokens` keep `...`, the line's drops of
+/// models they don't name stay; a line with no `...` has nothing to drop from. Saving the file refuses what the loader would: an empty line or entry, a model
+/// listed twice, two `...`.
+pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Vec<String> {
+    let mut items: Vec<ModelsItem> = tokens
+        .iter()
+        .map(|token| match token.trim() {
+            MODELS_SPLICE => ModelsItem::Rest,
+            model => ModelsItem::Entry(ModelEntry {
+                model: model.to_string(),
+                ..ModelEntry::default()
+            }),
+        })
+        .collect();
+    let follows = items.contains(&ModelsItem::Rest);
+    let kept: Vec<String> = (overlay.models.iter().flatten())
+        .filter(|_| follows)
+        .filter_map(|item| match item {
+            ModelsItem::Drop(model) if !items.iter().any(|item| item.model() == Some(model)) => {
+                Some(model.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let at = (items.iter().position(|item| *item == ModelsItem::Rest)).unwrap_or(items.len());
+    items.splice(at..at, kept.iter().cloned().map(ModelsItem::Drop));
+    overlay.models = Some(items);
+    kept
 }
 
 /// The agent's `[agents.<name>]` table with its model list as `file` sees it: the profile and
@@ -139,9 +153,8 @@ pub(crate) fn as_config(
             serde::Serialize::serialize(item, toml::ser::ValueSerializer::new(&mut value))
                 .expect("a models item is a TOML value");
             let comment = match item {
-                ModelsItem::Rest => {
-                    Some("what the package adds later; delete it too to drop a model".to_string())
-                }
+                ModelsItem::Rest => Some("what the package adds later".to_string()),
+                ModelsItem::Drop(_) => None,
                 // The profile can name a model by alias and by model ID: the line's one entry
                 // can't run only when neither does.
                 ModelsItem::Entry(entry) => {
@@ -210,6 +223,7 @@ mod tests {
                     format!("{}!", entry.model)
                 }
                 ModelsItem::Entry(entry) => entry.model.clone(),
+                ModelsItem::Drop(model) => format!("-{model}"),
             })
             .collect()
     }
@@ -240,6 +254,40 @@ mod tests {
         assert_eq!(names(&overlay), ["qwen", "a", "b"]);
         place_model(&mut overlay, "a", Role::Backup, Some(Role::Default));
         assert_eq!(names(&overlay), ["qwen", "b", "a"]);
+    }
+
+    #[test]
+    fn drops_survive_edits_unless_the_model_is_asked_for() {
+        let mut overlay = AgentOverlay {
+            models: Some(vec![
+                ModelsItem::Drop("neon".into()),
+                ModelsItem::Rest,
+                ModelsItem::Drop("x".into()),
+            ]),
+            ..AgentOverlay::default()
+        };
+        place_model(&mut overlay, "qwen", Role::Backup, None);
+        assert_eq!(names(&overlay), ["-neon", "...", "-x", "qwen"]);
+        // `--first neon` asks for the dropped model by name: its drop goes.
+        place_model(&mut overlay, "neon", Role::Default, None);
+        assert_eq!(names(&overlay), ["neon", "...", "-x", "qwen"]);
+        // `set` keeps the drops its tokens don't name while they keep `...`, else none.
+        let kept = set_models(&mut overlay, &["a".into(), "...".into()]);
+        assert_eq!(
+            (kept, names(&overlay)),
+            (
+                vec!["x".to_string()],
+                ["a", "-x", "..."].map(String::from).to_vec()
+            )
+        );
+        let kept = set_models(&mut overlay, &["x".into(), "...".into()]);
+        assert_eq!(
+            (kept.len(), names(&overlay)),
+            (0, vec!["x".to_string(), "...".to_string()])
+        );
+        overlay.models = Some(vec![ModelsItem::Drop("x".into()), ModelsItem::Rest]);
+        assert!(set_models(&mut overlay, &["a".into()]).is_empty());
+        assert_eq!(names(&overlay), ["a"]);
     }
 
     #[test]

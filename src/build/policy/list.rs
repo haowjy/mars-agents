@@ -131,6 +131,8 @@ pub(crate) struct ModelList {
     overlay_rules: Vec<Rule>,
     /// The profile's `models` entries when it has them, then its `model-policies`.
     profile_rules: Vec<Rule>,
+    /// The models the config files' lines drop, each once.
+    dropped: Vec<String>,
 }
 
 impl ModelList {
@@ -177,13 +179,23 @@ impl ModelList {
             .iter()
             .rev()
             .flat_map(|layer| {
-                let entries = layer.models.iter().flatten().filter_map(|item| match item {
-                    ModelsItem::Entry(entry) => Some(Rule::of_entry(entry)),
-                    ModelsItem::Rest => None,
-                });
+                let entries = (layer.models.iter().flatten())
+                    .filter_map(|item| item.entry().map(Rule::of_entry));
                 entries.chain(layer.model_policies.iter().map(Rule::of))
             })
             .collect();
+
+        let mut dropped: Vec<String> = Vec::new();
+        for item in layers
+            .iter()
+            .flat_map(|layer| layer.models.iter().flatten())
+        {
+            if let ModelsItem::Drop(model) = item
+                && !dropped.contains(model)
+            {
+                dropped.push(model.clone());
+            }
+        }
 
         if default_of(&drafts).is_none()
             && let Some(model) = config_default
@@ -215,6 +227,7 @@ impl ModelList {
             lost_default,
             overlay_rules,
             profile_rules,
+            dropped,
         }
     }
 
@@ -226,7 +239,7 @@ impl ModelList {
     /// twice (by alias and by model ID) is one entry, so the line passes the loader's checks.
     ///
     /// Every entry is spelled out, with what `own` itself wrote about it; what a lower file or
-    /// the profile set flows through a bare entry. `...` stays where the file follows the list
+    /// the profile set flows through a bare entry. `own`'s drops stay as they are. `...` stays where the file follows the list
     /// below (no `models` line, or one with `...`): at the harness's pick when the list keeps
     /// it, else last; a line that replaces the list below gets none. The line opens with an item
     /// that is not on request, since a line's first entry is its default: on-request entries in
@@ -296,12 +309,25 @@ impl ModelList {
         if let Some(ModelsItem::Entry(first)) = items.first_mut() {
             first.no_fallback = None;
         }
+        // The file's drops stay as written, in front of `...`: one of a model the list below
+        // lacks today still drops it when the package adds it later.
+        let drops = own_line
+            .into_iter()
+            .flatten()
+            .filter(|item| matches!(item, ModelsItem::Drop(_)));
+        let at = (items.iter().position(|item| *item == ModelsItem::Rest)).unwrap_or(items.len());
+        items.splice(at..at, drops.cloned());
         items
     }
 
     /// Every entry in order.
     pub(crate) fn entries(&self) -> &[ListEntry] {
         &self.entries
+    }
+
+    /// The models the config files drop from the list, whether or not it had them.
+    pub(crate) fn dropped(&self) -> &[String] {
+        &self.dropped
     }
 
     /// The entry an agent runs unless told otherwise; `None` when it has no default.
@@ -519,13 +545,12 @@ fn drafts_through<'a>(
 
 /// A config file's `models` applied to the list below it.
 fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
-    let named = |token: &str| {
-        items
-            .iter()
-            .any(|item| matches!(item, ModelsItem::Entry(entry) if entry.model == token))
-    };
-    // The line names each model once and holds `...` at most once (a load error otherwise), and
-    // `...` leaves out what the line names, so no model appears twice.
+    let named = |token: &str| items.iter().any(|item| item.model() == Some(token));
+    // The line names each model once, kept or dropped, and holds `...` at most once (a load
+    // error otherwise), and `...` leaves out what the line names, so no model appears twice and
+    // a dropped one not at all.
+    // A drop holds no place: the line's default is its first item that is not one.
+    let lead = (items.iter()).position(|item| !matches!(item, ModelsItem::Drop(_)));
     let mut out: Vec<Draft> = Vec::new();
     for (index, item) in items.iter().enumerate() {
         match item {
@@ -534,7 +559,7 @@ fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Dra
                 let mut added = draft(entry, PolicyLayer::Overlay, layer.file.clone(), same);
                 // A line's first entry is the default it names (`no-fallback` there is a load
                 // error), so it does not take up the on-request mark the model has below.
-                if index == 0 {
+                if Some(index) == lead {
                     added.no_fallback = false;
                 }
                 out.push(added);
@@ -545,6 +570,7 @@ fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Dra
                     .filter(|below| !named(&below.entry.token))
                     .cloned(),
             ),
+            ModelsItem::Drop(_) => {}
         }
     }
     out
@@ -683,6 +709,56 @@ mod tests {
                 "sonnet:backup"
             ]
         );
+        // A drop takes its model out of what `...` brings, wherever it stands in the line; a
+        // dropped default leaves the next entry the default, and a drop of a model the list
+        // lacks does nothing.
+        let line =
+            r#"models = [{ model = "terra", drop = true }, "...", { model = "x", drop = true }]"#;
+        let list = ModelList::build(&plain, &overlay(line), None);
+        assert_eq!(
+            shape(&list),
+            ["luna:default", "sol:backup", "sonnet:backup"]
+        );
+        assert_eq!(list.dropped(), ["terra", "x"]);
+        // A higher file that names the model adds it back.
+        let layers = [overlay(line), overlay(r#"models = ["...", "terra"]"#)].concat();
+        let list = ModelList::build(&plain, &layers, None);
+        assert_eq!(
+            shape(&list),
+            [
+                "luna:default",
+                "sol:backup",
+                "sonnet:backup",
+                "terra:backup"
+            ]
+        );
+        // A drop in front holds no place: the line's first entry is still its default.
+        let line = r#"models = [{ model = "terra", drop = true }, "sonnet", "..."]"#;
+        let list = ModelList::build(&plain, &overlay(line), None);
+        assert_eq!(shape(&list)[0], "sonnet:default");
+        // What a line may not hold with drops in it.
+        let problems = |line: &str| {
+            let items = overlay(line)[0].models.clone().unwrap_or_default();
+            mars_schema::model_policy::list_problems(&items)
+                .into_iter()
+                .map(|problem| problem.code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            problems(r#"models = [{ model = "a", drop = true }]"#),
+            ["models.empty"]
+        );
+        assert_eq!(
+            problems(r#"models = ["a", { model = "a", drop = true }, "..."]"#),
+            ["models.duplicate"]
+        );
+        assert_eq!(
+            problems(
+                r#"models = [{ model = "a", drop = true }, { model = "b", no-fallback = true }, "..."]"#
+            ),
+            ["models.default-no-fallback"]
+        );
+        assert!(problems(r#"models = [{ model = "a", drop = true }, "..."]"#).is_empty());
     }
 
     #[test]
@@ -885,8 +961,7 @@ mod tests {
         for (at, layer) in layers.iter().enumerate() {
             let below: Vec<ListLayer> = layers[..at].iter().flatten().cloned().collect();
             let line = ModelList::line_for(&own, &below, layer.as_ref());
-            let problems =
-                mars_schema::model_policy::list_problems(line.iter().map(ModelsItem::entry));
+            let problems = mars_schema::model_policy::list_problems(&line);
             assert!(problems.is_empty(), "{problems:?} in {line:?}");
             #[derive(serde::Serialize)]
             struct Line<'a> {
@@ -961,5 +1036,19 @@ mod tests {
             &[""],
         );
         assert_eq!(printed, [r#"models = ["opus", "sonnet", "..."]"#]);
+        // A file's drops stay as written, in front of `...`, its drop of a model the list lacks
+        // too; a higher file's line still builds on the list without the dropped model.
+        let printed = assert_round_trips(
+            "models: [opus, sonnet, neon]",
+            &[
+                r#"models = [{ model = "neon", drop = true }, "...", { model = "x", drop = true }]"#,
+                r#"models = ["...", "luna"]"#,
+            ],
+        );
+        assert_eq!(
+            printed[0],
+            r#"models = ["opus", "sonnet", { model = "neon", drop = true }, { model = "x", drop = true }, "..."]"#
+        );
+        assert_eq!(printed[1], r#"models = ["opus", "sonnet", "luna", "..."]"#);
     }
 }

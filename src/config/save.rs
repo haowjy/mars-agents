@@ -119,8 +119,11 @@ fn to_value(value: &toml::Value) -> EditValue {
             .collect::<toml_edit::Array>()
             .into(),
         toml::Value::Table(table) => {
+            // `toml::Table` sorts its keys, which would put `drop` and `effort` in front of the
+            // `model` a models entry is about; the entry's other keys stay sorted.
             let mut out = toml_edit::InlineTable::new();
-            for (key, value) in table {
+            let model = table.get_key_value("model");
+            for (key, value) in model.into_iter().chain(table.iter()) {
                 out.insert(key, to_value(value));
             }
             out.into()

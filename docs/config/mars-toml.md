@@ -826,8 +826,8 @@ model = "claude-opus-4-6"
 [models.sonnet]
 harness = "claude"
 provider = "Anthropic"
-match = ["sonnet"]
-exclude = ["thinking"]
+match = ["*sonnet*"]
+exclude = ["*thinking*"]
 ```
 
 | Field | Type | Required | Description |

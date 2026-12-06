@@ -121,12 +121,23 @@ struct Draft {
     harness_picks: bool,
 }
 
+/// How the config files' lines left an agent's list with no default, so the harness picks its
+/// model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostDefault {
+    /// Every entry left is on request.
+    OnRequest,
+    /// The lines dropped every model; a line of only drops and no `...` is a load error, so
+    /// nothing else empties a list.
+    Emptied,
+}
+
 /// The agent's list of models and the rules that set what runs with each.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModelList {
     entries: Vec<ListEntry>,
-    /// The layers gave the list a default and left every entry on request.
-    lost_default: bool,
+    /// How the layers left a list that had a default without one, `None` when they did not.
+    lost_default: Option<LostDefault>,
     /// Each config file's entries, then its `model-policies`, highest file first.
     overlay_rules: Vec<Rule>,
     /// The profile's `models` entries when it has them, then its `model-policies`.
@@ -206,7 +217,13 @@ impl ModelList {
             drafts.insert(0, bare_draft(model, PolicyLayer::Settings, None));
         }
         let default = default_of(&drafts);
-        let lost_default = drafts.iter().all(|draft| draft.no_fallback);
+        let lost_default = if drafts.is_empty() {
+            Some(LostDefault::Emptied)
+        } else if drafts.iter().all(|draft| draft.no_fallback) {
+            Some(LostDefault::OnRequest)
+        } else {
+            None
+        };
         let entries = drafts
             .into_iter()
             .enumerate()
@@ -337,9 +354,9 @@ impl ModelList {
             .find(|entry| entry.role == Role::Default)
     }
 
-    /// Whether the layers gave the agent a default and then left every entry on request, so it
-    /// has none and the harness picks its model.
-    pub(crate) fn lost_default(&self) -> bool {
+    /// How the layers left the agent, which had a default, with none, so the harness picks its
+    /// model.
+    pub(crate) fn lost_default(&self) -> Option<LostDefault> {
         self.lost_default
     }
 
@@ -660,7 +677,7 @@ mod tests {
         let project = overlay(r#"models = ["...", { model = "a", no-fallback = true }]"#);
         let list = ModelList::build(&own, &[user, project].concat(), None);
         assert_eq!(shape(&list), ["x:backup", "a:on-request"]);
-        assert!(list.default_entry().is_none() && !list.lost_default());
+        assert!(list.default_entry().is_none() && list.lost_default().is_none());
     }
 
     #[test]
@@ -884,7 +901,8 @@ mod tests {
         let own = profile("models: [opus, {model: fable, no-fallback: true}]");
         let list = ModelList::build(&own, &only, None);
         assert_eq!(shape(&list), ["fable:on-request", "opus:on-request"]);
-        assert!(list.default_entry().is_none() && list.lost_default());
+        assert!(list.default_entry().is_none());
+        assert_eq!(list.lost_default(), Some(LostDefault::OnRequest));
         let list = ModelList::build(&own, &only, Some("sonnet"));
         assert_eq!(
             list.default_entry().map(|entry| entry.token.as_str()),

@@ -2,7 +2,7 @@
 
 An agent's package says which models it runs on: a default, and backups for when the default can't run. You change that for your own machine or project without editing the package, and the change survives package updates.
 
-You write it in one of three files, lowest first: `~/.mars/config.toml` (every project you open), `mars.toml` (this project, committed), `mars.local.toml` (this project, your machine only). Each layer edits the list the layers below produced. This page works in `mars.toml`; the same lines work in the other two. Every example below was loaded with `mars validate` and read back with `mars agents show` on Mars 0.42.1.
+You write it in one of three files, lowest first: `~/.mars/config.toml` (every project you open), `mars.toml` (this project, committed), `mars.local.toml` (this project, your machine only). Each layer edits the list the layers below produced. This page works in `mars.toml`; the same lines work in the other two. Every example below was loaded with `mars validate` and read back with `mars agents show`; the `min_mars_version` it carries is the oldest Mars that reads it.
 
 The examples use an agent `reviewer` whose package gives it `models: opus, sonnet, sol` (`sol` with the note "Proving invariants"). Aliases such as `opus` come from the package or from [`[models]`](mars-toml.md#models). This example package defines its own aliases, `sol` among them. A project that defines an alias of its own loses Mars's six built-in aliases (`opus`, `sonnet` and the rest), so [read that rule](#define-an-alias) before you add a `[models.<alias>]` table. Because `models` lines need Mars 0.42.0, each file that has one carries:
 
@@ -140,10 +140,10 @@ model = "gemini-3-pro"
 
 # Defining `gemini` removes the built-in aliases, so name the ones the agent's list uses again
 [models.opus]
-match = ["opus"]
+match = ["*opus*"]
 
 [models.sonnet]
-match = ["sonnet"]
+match = ["*sonnet*"]
 
 [agents.reviewer]
 models = ["...", { model = "gemini", no-fallback = true, when = "Second opinion from Gemini" }]
@@ -192,8 +192,8 @@ fast    pinned  claude-haiku-4-5  Cheap and quick [bulk reads only]
 
 `harness` is optional: without it the alias routes by what the installed harnesses list, as `-m
 NAME` does. `note` is one line of rules for this machine (quota, privacy) that shows beside the
-alias everywhere it is listed. Leave out `model` and give `match = ["sonnet"]` and `exclude =
-["thinking"]` globs, and Mars picks the best catalog match each time. Every key is in
+alias everywhere it is listed. Leave out `model` and give `match = ["*sonnet*"]` and `exclude =
+["*thinking*"]` globs, and Mars picks the best catalog match each time. Every key is in
 [`[models]`](mars-toml.md#models). `mars models alias fast claude-haiku-4-5 --harness claude`
 writes the same entry and refuses a model no installed harness can run.
 

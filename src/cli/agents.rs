@@ -62,6 +62,7 @@ struct AgentDetail<'a> {
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
     /// Effective `differ-from-spawner` categories (profile with `[agents.<name>]` overlays applied).
+    #[serde(rename = "differ-from-spawner")]
     differ_from_spawner: Vec<String>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
@@ -535,7 +536,7 @@ fn print_selected(selected: &Selected) {
     }
     println!("{line}");
     if let Some(from) = &selected.fell_back_from {
-        if selected.fell_back_reason.as_deref() == Some("spawner_family") {
+        if selected.fell_back_reason.as_deref() == Some("spawner_lab") {
             println!("             replaces default `{from}` (same lab as the spawner's model)");
         } else {
             println!("             the default `{from}` did not route; this backup replaces it");

@@ -42,7 +42,7 @@ pub(crate) enum Rank {
     /// Runs on weaker evidence.
     Unverified,
     /// Runs, verified, but from the spawner's lab while the agent asked to differ.
-    SpawnerFamily,
+    SpawnerLab,
     /// Runs, verified.
     Eligible,
 }
@@ -91,9 +91,9 @@ impl<T, D> Evaluation<T, D> {
         }
     }
 
-    pub(crate) fn spawner_family(value: T) -> Self {
+    pub(crate) fn spawner_lab(value: T) -> Self {
         Self::Routable {
-            rank: Rank::SpawnerFamily,
+            rank: Rank::SpawnerLab,
             value,
         }
     }

@@ -318,7 +318,7 @@ pub struct RouteEnv {
     /// The spawning session's model ID, when known. Its lab is resolved lazily on first need so
     /// spawns of agents without `differ-from-spawner` never decode the full catalog.
     spawner_model: Option<String>,
-    spawner_family: OnceLock<Option<String>>,
+    spawner_lab: OnceLock<Option<String>>,
     /// What loading the catalog has to say, repeated in every route's warnings.
     warnings: Vec<String>,
 }
@@ -378,23 +378,23 @@ impl RouteEnv {
             },
             sync: false,
             spawner_model: None,
-            spawner_family: OnceLock::new(),
+            spawner_lab: OnceLock::new(),
             warnings,
         }
     }
 
     pub(crate) fn with_spawner_model(mut self, spawner_model: Option<String>) -> Self {
         self.spawner_model = spawner_model;
-        self.spawner_family = OnceLock::new();
+        self.spawner_lab = OnceLock::new();
         self
     }
 
-    fn spawner_family(&self) -> Option<&str> {
+    fn spawner_lab(&self) -> Option<&str> {
         let model = self.spawner_model.as_deref()?.trim();
         if model.is_empty() {
             return None;
         }
-        self.spawner_family
+        self.spawner_lab
             .get_or_init(|| models::model_family(model, &self.cache.catalog))
             .as_deref()
     }
@@ -421,7 +421,7 @@ impl RouteEnv {
             native_auth: crate::harness::host::NativeAuthCache::assumed(),
             sync: true,
             spawner_model: None,
-            spawner_family: OnceLock::new(),
+            spawner_lab: OnceLock::new(),
             warnings: Vec::new(),
         }
     }
@@ -634,7 +634,7 @@ impl<'a> Routes<'a> {
                         self.input.profile,
                         self.overlay,
                     ))
-                    && self.env.spawner_family().is_some_and(|spawner_lab| {
+                    && self.env.spawner_lab().is_some_and(|spawner_lab| {
                         let candidate_lab = (!attempt.model.unresolved_alias)
                             .then(|| {
                                 models::model_family(&attempt.model.model, &self.env.cache.catalog)
@@ -647,7 +647,7 @@ impl<'a> Routes<'a> {
                 Ok(if !verified {
                     Evaluation::unverified(attempt)
                 } else if same_spawner_lab {
-                    Evaluation::spawner_family(attempt)
+                    Evaluation::spawner_lab(attempt)
                 } else {
                     Evaluation::eligible(attempt)
                 })
@@ -764,7 +764,7 @@ pub(crate) fn resolve_policy_in(
     })?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
-    let first_was_spawner_family = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerFamily);
+    let first_was_spawner_lab = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerLab);
     let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
         position,
@@ -779,7 +779,7 @@ pub(crate) fn resolve_policy_in(
         report,
         position,
         first_warnings,
-        first_was_spawner_family,
+        first_was_spawner_lab,
     ))
 }
 
@@ -818,7 +818,7 @@ pub(crate) fn assess_entries(
     let walked = walk::walk(list, None, true, |candidate| routes.evaluate(candidate))?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
-    let first_was_spawner_family = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerFamily);
+    let first_was_spawner_lab = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerLab);
     let reasons = exhaustion_reasons(&walked);
     let chosen = walked.chosen_index();
     let mut launch = None;
@@ -841,7 +841,7 @@ pub(crate) fn assess_entries(
                         report.clone(),
                         position,
                         first_warnings.clone(),
-                        first_was_spawner_family,
+                        first_was_spawner_lab,
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -927,7 +927,7 @@ impl Routes<'_> {
         mut report: routing::report::RouteDecisionReport,
         position: usize,
         first_warnings: Vec<String>,
-        first_was_spawner_family: bool,
+        first_was_spawner_lab: bool,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -937,8 +937,8 @@ impl Routes<'_> {
         if fallback {
             let from = self.primary_token();
             warnings.extend(attempt.model.warnings.iter().cloned());
-            let reason = if first_was_spawner_family {
-                "spawner_family"
+            let reason = if first_was_spawner_lab {
+                "spawner_lab"
             } else {
                 let primary_model = if from.is_empty() {
                     "the harness's default model (the agent sets none)".to_string()

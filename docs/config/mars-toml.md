@@ -619,7 +619,7 @@ agent = "deny"
 | `description` | string | Override the description written to native agent files |
 | `model` | string | Model token or alias for this agent: it replaces the list's default, goes first, and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
-| `cross` | string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`). Replaces the lower layer's list; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored |
+| `cross` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
 | `approval` | string | Approval mode: `default`, `auto`, `confirm`, `never` |

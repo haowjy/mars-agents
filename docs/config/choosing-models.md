@@ -26,7 +26,7 @@ For a reviewer or second-opinion agent, you often want a model from another lab 
 
 ```toml
 [agents.reviewer]
-cross = ["lab"]
+cross = "lab"       # or cross = ["lab"]
 ```
 
 When a caller launches the agent with `--spawner-model` (and no `-m`), Mars checks the lab of the spawner's model against the default model's lab. If they match, Mars skips to the first runnable backup from another lab (never an on-request `no-fallback` entry). If no other-lab backup can run, or the spawner's model is unknown, the default runs.

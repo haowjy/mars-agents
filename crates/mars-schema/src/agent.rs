@@ -967,7 +967,43 @@ pub(crate) fn read_fields(
             "models" => profile.models = Some(parse_models(value, diags)),
             "cross" => {
                 let path = key_path("cross");
-                let values = read_string_list(Some(value), path.clone(), diags);
+                let values = match value {
+                    Value::String(text) => {
+                        if text.trim().is_empty() {
+                            diags.push(SchemaDiagnostic::new(
+                                "field.value",
+                                Severity::Error,
+                                path.clone(),
+                                "`cross` must be a non-empty category or list of categories",
+                            ));
+                            Vec::new()
+                        } else {
+                            vec![text.clone()]
+                        }
+                    }
+                    Value::Sequence(_) => read_string_list(Some(value), path.clone(), diags),
+                    Value::Null | Value::Bool(_) => {
+                        diags.push(SchemaDiagnostic::new(
+                            "cross.invalid",
+                            Severity::Warning,
+                            path.clone(),
+                            format!(
+                                "`cross` expects a category or list of categories (known: {}); treating as off",
+                                CrossCategory::KNOWN.join(", ")
+                            ),
+                        ));
+                        Vec::new()
+                    }
+                    _ => {
+                        diags.push(SchemaDiagnostic::new(
+                            "field.type",
+                            Severity::Error,
+                            path.clone(),
+                            "`cross` must be a category or list of categories",
+                        ));
+                        Vec::new()
+                    }
+                };
                 diags.extend(cross_unknown_diagnostics(&values, &path, None));
                 profile.cross = values;
             }

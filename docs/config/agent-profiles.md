@@ -136,7 +136,7 @@ A profile that sets `models` sets no `model`, and its `model-policies` holds onl
 
 | | |
 |---|---|
-| Type | list of strings |
+| Type | string or list of strings |
 | Required | no |
 | Allowed values | `lab` (unknown categories warn once and are ignored) |
 | Default | `[]` (off) |
@@ -145,7 +145,7 @@ Asks Mars to skip the agent's default model when the spawning session's model ma
 
 ```yaml
 models: [opus, neon, astra, sol]
-cross: [lab]
+cross: lab          # shorthand for cross: [lab]
 ```
 
 With `lab`, Mars compares the lab that made the spawner's model (passed via `--spawner-model`) against each list entry's resolved model ID, using models.dev's `canonical_model_id` prefix with Mars's model-ID prefix rule as fallback. When the default is from the same lab as the spawner, Mars picks the first runnable backup from another lab. On-request entries (`no-fallback: true`) are never chosen, an explicit `-m` always wins, and if no backup from another lab can run, the default runs.

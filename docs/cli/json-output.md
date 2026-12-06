@@ -7,7 +7,7 @@ codes are in the [CLI reference](commands.md).
 
 ## What an agent runs on
 
-Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness`), so what they say is what a launch would do. They differ in what they may read:
+Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness` and `--spawner-model`), so what they say is what a launch would do. They differ in what they may read:
 
 - `list --json` reads cached data only: no harness probe (an installed native harness counts as logged in, so the default is the one a launch picks when it is; nothing is checked), no network, so it stays fast for a project with dozens of agents. Each entry gains `default` and `models`, the agent's whole list in `show`'s row shape. Its rows are assessed from the same cached data, so where `show` blocks a row because its harness is not signed in, or marks it `unverified` because sign-in could not be confirmed, `list` shows it as running, verified. A cold catalog cache leaves an alias with `model_id: null` and routes without fetching.
 - `show` runs what a launch runs, probes included: `selected` is what a spawn started now would get, and `models` is the agent's whole list, each entry evaluated as `-m <entry>` would launch it.
@@ -32,9 +32,12 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
 - `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
 - `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
-- `fell_back_from`: only when the list's default had no eligible route and `model` is the backup that replaces it.
+- `fell_back_from`: set when `model` is a backup replacing the list's default, either because the default had no eligible route or because `cross-family: lab` moved off the spawner's lab.
+- `fell_back_reason`: present alongside `fell_back_from`; `no_route` (the default had no eligible route) or `cross_family_lab` (`cross-family: lab` picked a backup from a different lab than `--spawner-model`).
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
+
+`show --json` also carries top-level `cross-family`, an array of the agent's effective cross-family categories (for example `["lab"]`, or `[]` when off) after `[agents.NAME]` overlays.
 
 Each entry of `models` (in `list` and `show`) carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
 
@@ -134,7 +137,7 @@ Each entry is assessed by the same walk a launch makes, so a row's harness and e
   from the sandbox. Mars removes inert sets (`deny` removes both; `allow` removes `allow`) and
   turns an empty allowlist into `deny` with a warning. The field governs shell connections
   only; `tools: web` separately governs built-in web tools. See [Network](../config/schema-v1.md#network).
-- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched.
+- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch.
 
 **`tools.capability_natives`** is always present, independent of the profile's tool policy. It
 maps the `agent` (sub-agent) and `task` (task-list) capabilities to the resolved harness's

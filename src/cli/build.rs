@@ -19,7 +19,7 @@ pub struct BuildArgs {
 #[derive(Debug, clap::Subcommand)]
 pub enum BuildCommand {
     /// Build a harness-targeted launch scaffold/bundle for an agent or ad-hoc launch.
-    LaunchBundle(LaunchBundleArgs),
+    LaunchBundle(Box<LaunchBundleArgs>),
 
     /// Build plugin trees from a package and its resolved dependency graph.
     Plugin(PluginArgs),

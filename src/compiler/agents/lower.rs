@@ -575,6 +575,11 @@ impl<'a> AgentLoweringCtx<'a> {
                 .is_some_and(|models| models.len() > 1),
             Lossiness::MeridianOnly,
         );
+        self.record_if_present(
+            "cross-family",
+            !self.profile.cross_family.is_empty(),
+            Lossiness::MeridianOnly,
+        );
     }
 
     fn finish(mut self) -> LoweredOutput {
@@ -787,7 +792,7 @@ fn lower_markdown_agent(
 ///   (as developer_instructions)
 /// - Skills: designed body guidance (Codex has no native field)
 /// - Dropped: tools (no allowlist), disallowed-tools,
-///   mcp (approximate), network, mode, model-policies, fanout
+///   mcp (approximate), network, mode, model-policies, cross-family, fanout
 /// - harness-overrides.codex entries are added as TOML keys unless Mars lowers that key itself
 fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel) -> LoweredOutput {
     let eff = Effective::new(profile);
@@ -875,6 +880,13 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
     {
         lossy.push(LossyField {
             field: "models".into(),
+            target: target.into(),
+            classification: Lossiness::MeridianOnly,
+        });
+    }
+    if !profile.cross_family.is_empty() {
+        lossy.push(LossyField {
+            field: "cross-family".into(),
             target: target.into(),
             classification: Lossiness::MeridianOnly,
         });

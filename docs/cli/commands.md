@@ -811,6 +811,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
 | `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). `agy` can also be selected without a pin. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
 | `--exclude-harness <name>` | Leave a harness out of this invocation. Repeatable; cannot widen the project's targets. |
+| `--spawner-model <model>` | Spawning session's model ID; used when the agent sets `cross-family` ([Cross-family selection](../config/choosing-models.md#run-an-agent-on-a-different-lab-from-its-spawner)). |
 | `--refresh-models` / `--no-refresh-models` | Refresh the models catalog and harness probes now and wait, or read the disk caches only. |
 | `--effort <level>` | Override effort: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. `auto` sends no effort; `none` asks for reasoning off. The bundle carries the level the model and harness take, with a warning when it moved; see [Effort](../config/schema-v1.md#effort). |
 | `--config-effort <level>` | The caller's own configured effort (Meridian's `primary.effort`), same values as `--effort`. Below the Agent's and the model policies' effort, above the alias's `default_effort`; its source is `config`. |
@@ -831,8 +832,8 @@ The bundle is JSON, described field by field in [JSON output](json-output.md#the
 Inspect the installed agents or skills, after variants and overrides are applied.
 
 ```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--fallback-root PATH] [--provided-root DIR]
-mars agents show NAME [--exclude-harness HARNESS]...
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--spawner-model MODEL] [--fallback-root PATH] [--provided-root DIR]
+mars agents show NAME [--exclude-harness HARNESS]... [--spawner-model MODEL]
 mars agents [list | show NAME] --as-config[=user|project|local]
 mars agents set NAME --models A,B,C [--user-config]
 mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
@@ -846,6 +847,7 @@ mars skills show NAME
 | `--model-invocable` | Only items a model may pick for itself |
 | `--source NAME` | Filter by dependency name |
 | `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
+| `--spawner-model MODEL` | Agents only: spawning session's model ID, routed as `build launch-bundle --spawner-model` does when an agent sets `cross-family` |
 | `--as-config[=FILE]` | Agents only: print each agent's list of models as the `[agents.NAME]` lines to paste into `FILE`: `project` (`mars.toml`, the default), `user` (your user config, read by every project) or `local` (`mars.local.toml`). Write it with `=`. Not with `--json` |
 | `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
 | `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](json-output.md#provided-content) |

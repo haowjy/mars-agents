@@ -245,7 +245,7 @@ pub(crate) fn empty_agent_profile() -> AgentProfile {
         tools: Default::default(),
         harness_overrides: Default::default(),
         models: None,
-        cross: Vec::new(),
+        cross_family: Vec::new(),
         model_policies: Vec::new(),
     }
 }

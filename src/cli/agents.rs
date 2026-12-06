@@ -61,8 +61,9 @@ struct AgentDetail<'a> {
     selected: Selected,
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
-    /// Effective `cross` categories (profile with `[agents.<name>]` overlays applied).
-    cross: Vec<String>,
+    /// Effective `cross-family` categories (profile with `[agents.<name>]` overlays applied).
+    #[serde(rename = "cross-family")]
+    cross_family: Vec<String>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -110,7 +111,7 @@ pub struct AgentsArgs {
     #[arg(long = "exclude-harness", value_parser = super::build::parse_harness, action = clap::ArgAction::Append, global = true)]
     pub excluded_harnesses: Vec<HarnessId>,
 
-    /// Spawning session's model ID, used when an agent sets `cross`.
+    /// Spawning session's model ID, used when an agent sets `cross-family`.
     #[arg(long, value_name = "MODEL", global = true)]
     pub spawner_model: Option<String>,
 
@@ -455,7 +456,7 @@ fn run_show(
         effort.unwrap_or("").to_owned(),
     );
 
-    let cross = crate::build::policy::effective_cross(&profile, overlay).to_vec();
+    let cross_family = crate::build::policy::effective_cross_family(&profile, overlay).to_vec();
 
     if json {
         output::print_json(&AgentDetail {
@@ -465,7 +466,7 @@ fn run_show(
             model,
             selected,
             models,
-            cross,
+            cross_family,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
             approval: &approval,
@@ -488,8 +489,8 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
-        if !cross.is_empty() {
-            println!("cross:       {}", cross.join(", "));
+        if !cross_family.is_empty() {
+            println!("cross-family: {}", cross_family.join(", "));
         }
         print_selected(&selected);
         print_rows(&models);
@@ -534,7 +535,7 @@ fn print_selected(selected: &Selected) {
     }
     println!("{line}");
     if let Some(from) = &selected.fell_back_from {
-        if selected.fell_back_reason.as_deref() == Some("cross_lab") {
+        if selected.fell_back_reason.as_deref() == Some("cross_family_lab") {
             println!("             replaces default `{from}` (same lab as the spawner's model)");
         } else {
             println!("             the default `{from}` did not route; this backup replaces it");

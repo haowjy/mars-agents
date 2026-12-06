@@ -246,14 +246,14 @@ impl<'de> serde::Deserialize<'de> for EffortRequest {
     }
 }
 
-/// Categories in `cross`: a respect in which a spawned agent's model should differ from its
+/// Categories in `cross-family`: a respect in which a spawned agent's model should differ from its
 /// spawner's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CrossCategory {
+pub enum CrossFamilyCategory {
     Lab,
 }
 
-impl CrossCategory {
+impl CrossFamilyCategory {
     pub const KNOWN: &'static [&'static str] = &["lab"];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -274,12 +274,12 @@ impl CrossCategory {
 pub fn crosses_lab(categories: &[String]) -> bool {
     categories
         .iter()
-        .any(|category| CrossCategory::parse(category) == Some(CrossCategory::Lab))
+        .any(|category| CrossFamilyCategory::parse(category) == Some(CrossFamilyCategory::Lab))
 }
 
-/// One `Warning` for each distinct unknown category in a `cross` list. Unknown categories stay in
-/// the list and are ignored, so a profile or config written for a newer Mars still loads.
-pub fn cross_unknown_diagnostics(
+/// One `Warning` for each distinct unknown category in a `cross-family` list. Unknown categories
+/// stay in the list and are ignored, so a profile or config written for a newer Mars still loads.
+pub fn cross_family_unknown_diagnostics(
     values: &[String],
     base_path: &[crate::diagnostic::PathSegment],
     table_label: Option<&str>,
@@ -288,22 +288,22 @@ pub fn cross_unknown_diagnostics(
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (index, value) in values.iter().enumerate() {
-        if CrossCategory::parse(value).is_some() || !seen.insert(value.as_str()) {
+        if CrossFamilyCategory::parse(value).is_some() || !seen.insert(value.as_str()) {
             continue;
         }
         let mut path = base_path.to_vec();
         path.push(PathSegment::Index(index));
         let prefix = match table_label {
-            Some(table) => format!("`{table}.cross`"),
-            None => "`cross`".to_string(),
+            Some(table) => format!("`{table}.cross-family`"),
+            None => "`cross-family`".to_string(),
         };
         out.push(SchemaDiagnostic::new(
-            "cross.unknown",
+            "cross-family.unknown",
             Severity::Warning,
             path,
             format!(
                 "{prefix} has unknown category `{value}` (known: {}); ignoring it",
-                CrossCategory::KNOWN.join(", ")
+                CrossFamilyCategory::KNOWN.join(", ")
             ),
         ));
     }
@@ -335,7 +335,7 @@ pub struct AgentProfile {
     pub models: Option<Vec<ModelEntry>>,
     /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `["lab"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cross: Vec<String>,
+    pub cross_family: Vec<String>,
 
     // --- Runtime policy fields ---
     pub mode: Option<AgentMode>,
@@ -819,7 +819,7 @@ pub(crate) fn read_fields(
         harness: None,
         model: None,
         models: None,
-        cross: Vec::new(),
+        cross_family: Vec::new(),
         mode: None,
         model_invocable: true,
         user_invocable: true,
@@ -965,8 +965,8 @@ pub(crate) fn read_fields(
             }
             "model-policies" => profile.model_policies = parse_model_policies(value, diags),
             "models" => profile.models = Some(parse_models(value, diags)),
-            "cross" => {
-                let path = key_path("cross");
+            "cross-family" => {
+                let path = key_path("cross-family");
                 let values = match value {
                     Value::String(text) => {
                         if text.trim().is_empty() {
@@ -974,7 +974,7 @@ pub(crate) fn read_fields(
                                 "field.value",
                                 Severity::Error,
                                 path.clone(),
-                                "`cross` must be a non-empty category or list of categories",
+                                "`cross-family` must be a non-empty category or list of categories",
                             ));
                             Vec::new()
                         } else {
@@ -984,12 +984,12 @@ pub(crate) fn read_fields(
                     Value::Sequence(_) => read_string_list(Some(value), path.clone(), diags),
                     Value::Null | Value::Bool(_) => {
                         diags.push(SchemaDiagnostic::new(
-                            "cross.invalid",
+                            "cross-family.invalid",
                             Severity::Warning,
                             path.clone(),
                             format!(
-                                "`cross` expects a category or list of categories (known: {}); treating as off",
-                                CrossCategory::KNOWN.join(", ")
+                                "`cross-family` expects a category or list of categories (known: {}); treating as off",
+                                CrossFamilyCategory::KNOWN.join(", ")
                             ),
                         ));
                         Vec::new()
@@ -999,13 +999,13 @@ pub(crate) fn read_fields(
                             "field.type",
                             Severity::Error,
                             path.clone(),
-                            "`cross` must be a category or list of categories",
+                            "`cross-family` must be a category or list of categories",
                         ));
                         Vec::new()
                     }
                 };
-                diags.extend(cross_unknown_diagnostics(&values, &path, None));
-                profile.cross = values;
+                diags.extend(cross_family_unknown_diagnostics(&values, &path, None));
+                profile.cross_family = values;
             }
             _ => diags.push(unrecognized_field(DefinitionKind::Agent, &key)),
         }

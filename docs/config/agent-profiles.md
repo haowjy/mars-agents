@@ -132,7 +132,7 @@ A profile that sets `models` sets no `model`, and its `model-policies` holds onl
 
 ---
 
-### `cross`
+### `cross-family`
 
 | | |
 |---|---|
@@ -145,12 +145,12 @@ Asks Mars to skip the agent's default model when the spawning session's model ma
 
 ```yaml
 models: [opus, neon, astra, sol]
-cross: lab          # shorthand for cross: [lab]
+cross-family: lab          # shorthand for cross-family: [lab]
 ```
 
 With `lab`, Mars compares the lab that made the spawner's model (passed via `--spawner-model`) against each list entry's resolved model ID, using models.dev's `canonical_model_id` prefix with Mars's model-ID prefix rule as fallback. When the default is from the same lab as the spawner, Mars picks the first runnable backup from another lab. On-request entries (`no-fallback: true`) are never chosen, an explicit `-m` always wins, and if no backup from another lab can run, the default runs.
 
-An `[agents.<name>]` overlay in `mars.toml`, `mars.local.toml`, or `~/.mars/config.toml` replaces the list; set `cross = []` to turn it off for a project or machine. Unknown categories keep the profile loadable so a package written for a newer Mars still installs.
+An `[agents.<name>]` overlay in `mars.toml`, `mars.local.toml`, or `~/.mars/config.toml` replaces the list; set `cross-family = []` to turn it off for a project or machine. Unknown categories keep the profile loadable so a package written for a newer Mars still installs.
 
 ---
 

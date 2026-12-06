@@ -31,7 +31,7 @@ pub struct ComposedOverlay {
     pub network_deny: PermissionSet<NetworkHost>,
     pub model_invocable: Option<bool>,
     pub user_invocable: Option<bool>,
-    pub cross: Option<Vec<String>>,
+    pub cross_family: Option<Vec<String>>,
     pub tools: ToolRuleMap,
 }
 
@@ -53,7 +53,10 @@ impl ComposedOverlay {
             network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
             model_invocable: higher.model_invocable.or(self.model_invocable),
             user_invocable: higher.user_invocable.or(self.user_invocable),
-            cross: higher.cross.clone().or_else(|| self.cross.clone()),
+            cross_family: higher
+                .cross_family
+                .clone()
+                .or_else(|| self.cross_family.clone()),
             tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
         }
     }

@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-06
+
+### Added
+- Agent profiles and `[agents.<name>]` overlays now accept `cross-family: lab` / `cross-family: [lab]` (`cross-family = "lab"` / `cross-family = ["lab"]` in TOML, also accepting `cross_family`; `cross-family = []` turns it off). When a caller passes `--spawner-model` without `--model`, an agent with `lab` skips its default model if it comes from the same lab as the spawner's model and runs the first eligible backup from another lab instead, keeping the default when no other-lab backup can run.
+- `mars sync --verbose` lists `cross-family` among the fields a native agent copy can't carry.
+- `--spawner-model <MODEL>` flag on `mars build launch-bundle`, `mars agents list`, and `mars agents show`.
+- `selected.fell_back_reason` (`no_route` or `cross_family_lab`), `provenance.model_fallback_reason`, and top-level `cross-family` (always a list) on `mars agents show --json`.
+- `canonical_model_id` stored on `CachedModel` entries in `models-catalog-v2.json` (backwards-compatible with existing v2 snapshots) to identify a model's lab across providers.
+
 ## [0.45.4] - 2026-12-06
 
 ### Added

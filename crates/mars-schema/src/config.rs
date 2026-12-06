@@ -127,6 +127,15 @@ pub struct AgentOverlay {
     /// the list the layer below produced. Without `Rest` it replaces that list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<ModelsItem>>,
+    /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `["lab"]`).
+    /// Setting this key replaces the lower layer's list; `[]` turns it off.
+    #[serde(
+        default,
+        rename = "differ-from-spawner",
+        alias = "differ_from_spawner",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub differ_from_spawner: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(
@@ -499,6 +508,9 @@ pub fn read_consumer(content: &str) -> ConsumerRead {
             let mut config = read.value;
             config.unknown_keys = read.unknown_keys;
             config.unknown_keys.extend(config.dependency_unknown_keys());
+            config
+                .unknown_keys
+                .extend(agent_overlay_warnings(&config.agents));
             config.floor = read.floor;
             let mut issues = settings_refusals(
                 Some(&config.settings.tools),
@@ -566,6 +578,9 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     config.local_dependencies = read_dependency_entries(&table, "local-dependencies", &mut unknown);
     config.unknown_keys = unknown;
     config.unknown_keys.extend(config.dependency_unknown_keys());
+    config
+        .unknown_keys
+        .extend(agent_overlay_warnings(&config.agents));
     (config, issues)
 }
 
@@ -646,20 +661,52 @@ pub fn read_models(content: &str) -> Result<IndexMap<String, ModelAlias>, toml::
     toml::from_str::<Models>(content).map(|parsed| parsed.models)
 }
 
-/// What an overlay's `models` line refuses: what a profile's list refuses
-/// ([`crate::model_policy::list_problems`]).
+/// What an overlay refuses: invalid `models` entries ([`crate::model_policy::list_problems`])
+/// and empty `differ-from-spawner` category strings.
 pub fn agent_overlay_refusals(agents: &IndexMap<String, AgentOverlay>) -> Vec<ConfigIssue> {
-    agents
-        .iter()
-        .flat_map(|(name, overlay)| {
-            let problems =
-                (overlay.models.as_ref()).map_or_else(Vec::new, crate::model_policy::list_problems);
-            problems.into_iter().map(move |problem| ConfigIssue {
-                path: key_path(&["agents", name, "models"]),
-                message: format!("[agents.{name}] {}", problem.message),
-            })
-        })
-        .collect()
+    let mut issues = Vec::new();
+    for (name, overlay) in agents {
+        if let Some(models) = &overlay.models {
+            for problem in crate::model_policy::list_problems(models) {
+                issues.push(ConfigIssue {
+                    path: key_path(&["agents", name, "models"]),
+                    message: format!("[agents.{name}] {}", problem.message),
+                });
+            }
+        }
+        if let Some(categories) = &overlay.differ_from_spawner {
+            for (index, category) in categories.iter().enumerate() {
+                if category.trim().is_empty() {
+                    let mut path = key_path(&["agents", name, "differ-from-spawner"]);
+                    path.push(PathSegment::Index(index));
+                    issues.push(ConfigIssue {
+                        path,
+                        message: format!(
+                            "[agents.{name}] `differ-from-spawner` entry {} must be a non-empty string",
+                            index + 1
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    issues
+}
+
+/// Warnings for `[agents.<name>]` overlays: unknown `differ-from-spawner` categories.
+pub fn agent_overlay_warnings(agents: &IndexMap<String, AgentOverlay>) -> Vec<SchemaDiagnostic> {
+    let mut out = Vec::new();
+    for (name, overlay) in agents {
+        if let Some(categories) = &overlay.differ_from_spawner {
+            let path = key_path(&["agents", name, "differ-from-spawner"]);
+            out.extend(crate::agent::differ_from_spawner_unknown_diagnostics(
+                categories,
+                &path,
+                Some(&format!("agents.{name}")),
+            ));
+        }
+    }
+    out
 }
 
 /// What a file's `[settings]` refuses. `[settings.tools]` takes no `*`: it would turn every agent

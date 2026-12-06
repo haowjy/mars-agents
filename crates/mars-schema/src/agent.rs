@@ -246,6 +246,71 @@ impl<'de> serde::Deserialize<'de> for EffortRequest {
     }
 }
 
+/// Categories in `differ-from-spawner`: a respect in which a spawned agent's model should differ
+/// from its spawner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DifferCategory {
+    Lab,
+}
+
+impl DifferCategory {
+    pub const KNOWN: &'static [&'static str] = &["lab"];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "lab" => Some(Self::Lab),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lab => "lab",
+        }
+    }
+}
+
+/// Whether `categories` asks the spawned model to differ from the spawner's lab.
+pub fn differs_by_lab(categories: &[String]) -> bool {
+    categories
+        .iter()
+        .any(|category| DifferCategory::parse(category) == Some(DifferCategory::Lab))
+}
+
+/// One `Warning` for each distinct unknown category in a `differ-from-spawner` list. Unknown
+/// categories stay in the list and are ignored, so a profile or config written for a newer Mars
+/// still loads.
+pub fn differ_from_spawner_unknown_diagnostics(
+    values: &[String],
+    base_path: &[crate::diagnostic::PathSegment],
+    table_label: Option<&str>,
+) -> Vec<crate::diagnostic::SchemaDiagnostic> {
+    use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        if DifferCategory::parse(value).is_some() || !seen.insert(value.as_str()) {
+            continue;
+        }
+        let mut path = base_path.to_vec();
+        path.push(PathSegment::Index(index));
+        let prefix = match table_label {
+            Some(table) => format!("`{table}.differ-from-spawner`"),
+            None => "`differ-from-spawner`".to_string(),
+        };
+        out.push(SchemaDiagnostic::new(
+            "differ-from-spawner.unknown",
+            Severity::Warning,
+            path,
+            format!(
+                "{prefix} has unknown category `{value}` (known: {}); ignoring it",
+                DifferCategory::KNOWN.join(", ")
+            ),
+        ));
+    }
+    out
+}
+
 /// Strongly-typed representation of an agent profile's frontmatter.
 ///
 /// Parsed from YAML frontmatter by [`read`].
@@ -269,6 +334,9 @@ pub struct AgentProfile {
     /// profile uses the older `model` and `model-policies` spelling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<ModelEntry>>,
+    /// Respects in which a spawned agent's model should differ from its spawner's (e.g. `["lab"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub differ_from_spawner: Vec<String>,
 
     // --- Runtime policy fields ---
     pub mode: Option<AgentMode>,
@@ -752,6 +820,7 @@ pub(crate) fn read_fields(
         harness: None,
         model: None,
         models: None,
+        differ_from_spawner: Vec::new(),
         mode: None,
         model_invocable: true,
         user_invocable: true,
@@ -897,6 +966,14 @@ pub(crate) fn read_fields(
             }
             "model-policies" => profile.model_policies = parse_model_policies(value, diags),
             "models" => profile.models = Some(parse_models(value, diags)),
+            "differ-from-spawner" => {
+                let path = key_path("differ-from-spawner");
+                let values = read_string_list(Some(value), path.clone(), diags);
+                diags.extend(differ_from_spawner_unknown_diagnostics(
+                    &values, &path, None,
+                ));
+                profile.differ_from_spawner = values;
+            }
             _ => diags.push(unrecognized_field(DefinitionKind::Agent, &key)),
         }
     }

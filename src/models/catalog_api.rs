@@ -106,6 +106,10 @@ fn parse_models_dev_catalog(raw: &serde_json::Value) -> Result<Vec<CachedModel>,
             let cost_reasoning = cost
                 .and_then(|v| v.get("reasoning"))
                 .and_then(|v| v.as_f64());
+            let canonical_model_id = model_obj
+                .get("canonical_model_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
 
             models.push(CachedModel {
                 id: model_id.to_string(),
@@ -121,6 +125,7 @@ fn parse_models_dev_catalog(raw: &serde_json::Value) -> Result<Vec<CachedModel>,
                 cost_cache_write,
                 cost_reasoning,
                 reasoning: ModelReasoningRow::from_models_dev(model_obj),
+                canonical_model_id,
             });
         }
     }

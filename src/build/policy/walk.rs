@@ -41,6 +41,8 @@ impl<'a> Candidate<'a> {
 pub(crate) enum Rank {
     /// Runs on weaker evidence.
     Unverified,
+    /// Runs, verified, but from the spawner's lab while the agent asked to differ.
+    SpawnerFamily,
     /// Runs, verified.
     Eligible,
 }
@@ -85,6 +87,13 @@ impl<T, D> Evaluation<T, D> {
     pub(crate) fn eligible(value: T) -> Self {
         Self::Routable {
             rank: Rank::Eligible,
+            value,
+        }
+    }
+
+    pub(crate) fn spawner_family(value: T) -> Self {
+        Self::Routable {
+            rank: Rank::SpawnerFamily,
             value,
         }
     }
@@ -176,6 +185,14 @@ impl<'a, T, D> Walk<'a, T, D> {
     /// Index into `assessments` of the candidate chosen.
     pub(crate) fn chosen_index(&self) -> Option<usize> {
         self.chosen
+    }
+
+    /// The rank of the first candidate evaluated by the launch, if it was routable.
+    pub(crate) fn first_evaluated_rank(&self) -> Option<Rank> {
+        match self.evaluations().next()? {
+            Evaluation::Routable { rank, .. } => Some(*rank),
+            Evaluation::Unroutable { .. } => None,
+        }
     }
 
     pub(crate) fn into_selected(mut self) -> Option<Selected<'a, T>> {

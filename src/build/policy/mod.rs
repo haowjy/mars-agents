@@ -1,5 +1,6 @@
 use mars_schema::model_policy::ModelPolicyRule;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use indexmap::IndexMap;
 
@@ -40,6 +41,19 @@ pub struct PolicyInput<'a> {
     pub network_override: Option<&'a NetworkPolicy>,
     pub network_allow: &'a [NetworkHost],
     pub network_deny: &'a [NetworkHost],
+    /// The spawning session's model ID, when known (from `--spawner-model`).
+    pub spawner_model: Option<&'a str>,
+}
+
+/// The effective `differ-from-spawner` categories for an agent: the composed overlay replaces the
+/// profile's list when set (including `[]` to turn it off).
+pub(crate) fn effective_differ_from_spawner<'a>(
+    profile: &'a AgentProfile,
+    overlay: Option<&'a ComposedOverlay>,
+) -> &'a [String] {
+    overlay
+        .and_then(|o| o.differ_from_spawner.as_deref())
+        .unwrap_or(profile.differ_from_spawner.as_slice())
 }
 
 impl<'a> PolicyInput<'a> {
@@ -63,6 +77,7 @@ impl<'a> PolicyInput<'a> {
             network_override: None,
             network_allow: &[],
             network_deny: &[],
+            spawner_model: None,
         }
     }
 
@@ -300,6 +315,10 @@ pub struct RouteEnv {
     /// Routing for a native copy at sync: an alias that names no model of the catalog is no model
     /// (a copy names a model ID, never a guess).
     sync: bool,
+    /// The spawning session's model ID, when known. Its lab is resolved lazily on first need so
+    /// spawns of agents without `differ-from-spawner` never decode the full catalog.
+    spawner_model: Option<String>,
+    spawner_family: OnceLock<Option<String>>,
     /// What loading the catalog has to say, repeated in every route's warnings.
     warnings: Vec<String>,
 }
@@ -358,8 +377,26 @@ impl RouteEnv {
                 crate::harness::host::NativeAuthCache::assumed()
             },
             sync: false,
+            spawner_model: None,
+            spawner_family: OnceLock::new(),
             warnings,
         }
+    }
+
+    pub(crate) fn with_spawner_model(mut self, spawner_model: Option<String>) -> Self {
+        self.spawner_model = spawner_model;
+        self.spawner_family = OnceLock::new();
+        self
+    }
+
+    fn spawner_family(&self) -> Option<&str> {
+        let model = self.spawner_model.as_deref()?.trim();
+        if model.is_empty() {
+            return None;
+        }
+        self.spawner_family
+            .get_or_init(|| models::model_family(model, &self.cache.catalog))
+            .as_deref()
     }
 
     /// What sync routes against: it cannot see which harnesses the machine has, so every one
@@ -383,6 +420,8 @@ impl RouteEnv {
             session,
             native_auth: crate::harness::host::NativeAuthCache::assumed(),
             sync: true,
+            spawner_model: None,
+            spawner_family: OnceLock::new(),
             warnings: Vec::new(),
         }
     }
@@ -589,10 +628,28 @@ impl<'a> Routes<'a> {
                     resolution,
                     note,
                 };
-                Ok(if verified {
-                    Evaluation::eligible(attempt)
-                } else {
+                let same_spawner_lab = verified
+                    && matches!(named, walk::Candidate::Entry(_))
+                    && mars_schema::agent::differs_by_lab(effective_differ_from_spawner(
+                        self.input.profile,
+                        self.overlay,
+                    ))
+                    && self.env.spawner_family().is_some_and(|spawner_lab| {
+                        let candidate_lab = (!attempt.model.unresolved_alias)
+                            .then(|| {
+                                models::model_family(&attempt.model.model, &self.env.cache.catalog)
+                            })
+                            .flatten();
+                        candidate_lab
+                            .as_deref()
+                            .is_none_or(|lab| lab == spawner_lab)
+                    });
+                Ok(if !verified {
                     Evaluation::unverified(attempt)
+                } else if same_spawner_lab {
+                    Evaluation::spawner_family(attempt)
+                } else {
+                    Evaluation::eligible(attempt)
                 })
             }
             Ok(harness::HarnessAttempt::Exhausted(trace)) => {
@@ -683,7 +740,8 @@ pub fn resolve_policy(
     input: PolicyInput<'_>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<ResolvedPolicy, MarsError> {
-    let mut env = RouteEnv::load(effective_config, layout, refresh, true);
+    let mut env = RouteEnv::load(effective_config, layout, refresh, true)
+        .with_spawner_model(input.spawner_model.map(str::to_owned));
     let list = ModelList::for_agent(effective_config, input.agent, input.profile);
     resolve_policy_in(&mut env, effective_config, input, &list)
 }
@@ -706,6 +764,7 @@ pub(crate) fn resolve_policy_in(
     })?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
+    let first_was_spawner_family = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerFamily);
     let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
         position,
@@ -715,7 +774,13 @@ pub(crate) fn resolve_policy_in(
     else {
         return Err(routes.exhausted(report, &reasons));
     };
-    Ok(routes.chosen(attempt, report, position, first_warnings))
+    Ok(routes.chosen(
+        attempt,
+        report,
+        position,
+        first_warnings,
+        first_was_spawner_family,
+    ))
 }
 
 fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
@@ -753,6 +818,7 @@ pub(crate) fn assess_entries(
     let walked = walk::walk(list, None, true, |candidate| routes.evaluate(candidate))?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
+    let first_was_spawner_family = walked.first_evaluated_rank() == Some(walk::Rank::SpawnerFamily);
     let reasons = exhaustion_reasons(&walked);
     let chosen = walked.chosen_index();
     let mut launch = None;
@@ -770,7 +836,13 @@ pub(crate) fn assess_entries(
             Evaluation::Routable { value: attempt, .. } => {
                 let note = attempt.note.clone();
                 let policy = if chosen == Some(index) {
-                    routes.chosen(attempt, report.clone(), position, first_warnings.clone())
+                    routes.chosen(
+                        attempt,
+                        report.clone(),
+                        position,
+                        first_warnings.clone(),
+                        first_was_spawner_family,
+                    )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
                 };
@@ -855,6 +927,7 @@ impl Routes<'_> {
         mut report: routing::report::RouteDecisionReport,
         position: usize,
         first_warnings: Vec<String>,
+        first_was_spawner_family: bool,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -863,27 +936,33 @@ impl Routes<'_> {
         let fallback = position != 0;
         if fallback {
             let from = self.primary_token();
-            let primary_model = if from.is_empty() {
-                "the harness's default model (the agent sets none)".to_string()
-            } else {
-                format!("model `{from}`")
-            };
             warnings.extend(attempt.model.warnings.iter().cloned());
-            warnings.push(format!(
-                "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
-                if self.linked_exhaustion() {
-                    " on linked harnesses"
+            let reason = if first_was_spawner_family {
+                "spawner_family"
+            } else {
+                let primary_model = if from.is_empty() {
+                    "the harness's default model (the agent sets none)".to_string()
                 } else {
-                    ""
-                },
-                attempt.model.model_token,
-                attempt.resolution.harness.value
-            ));
+                    format!("model `{from}`")
+                };
+                warnings.push(format!(
+                    "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
+                    if self.linked_exhaustion() {
+                        " on linked harnesses"
+                    } else {
+                        ""
+                    },
+                    attempt.model.model_token,
+                    attempt.resolution.harness.value
+                ));
+                "no_route"
+            };
             provenance.insert("model_fallback_from".to_string(), from);
             provenance.insert(
                 "model_fallback_to".to_string(),
                 attempt.model.model_token.clone(),
             );
+            provenance.insert("model_fallback_reason".to_string(), reason.to_string());
         }
         provenance.insert("model_fallback_applied".to_string(), fallback.to_string());
         self.finish(attempt, report, warnings, provenance)

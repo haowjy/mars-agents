@@ -32,13 +32,16 @@ pub struct ComposedOverlay {
     pub model_invocable: Option<bool>,
     pub user_invocable: Option<bool>,
     pub cross_family: Option<Vec<String>>,
+    /// The file whose overlay set `cross_family`.
+    pub cross_family_file: Option<PathBuf>,
     pub tools: ToolRuleMap,
 }
 
 impl ComposedOverlay {
     /// This overlay with a higher layer's on top, field by field: a field the higher layer leaves
     /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
-    fn under(&self, higher: &AgentOverlay) -> Self {
+    /// `file` is the higher layer's.
+    fn under(&self, higher: &AgentOverlay, file: Option<&PathBuf>) -> Self {
         Self {
             description: higher
                 .description
@@ -57,6 +60,10 @@ impl ComposedOverlay {
                 .cross_family
                 .clone()
                 .or_else(|| self.cross_family.clone()),
+            cross_family_file: match higher.cross_family {
+                Some(_) => file.cloned(),
+                None => self.cross_family_file.clone(),
+            },
             tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
         }
     }
@@ -65,7 +72,7 @@ impl ComposedOverlay {
 impl From<&AgentOverlay> for ComposedOverlay {
     /// One file's overlay alone.
     fn from(overlay: &AgentOverlay) -> Self {
-        Self::default().under(overlay)
+        Self::default().under(overlay, None)
     }
 }
 
@@ -118,8 +125,8 @@ pub(crate) fn stack<'a>(
 }
 
 /// The layers composed bottom to top, once: settings, aliases, each agent's overlay and model
-/// lines, skills, and the file that set `default_model`. A prefix of the stack composes what the
-/// layers up to it leave for the ones above. `target_source.path` and `diagnostics` are left for
+/// lines, skills, and the files that set `default_model` and `cross-family`. A prefix of the
+/// stack composes what the layers up to it leave for the ones above. `target_source.path` and `diagnostics` are left for
 /// the caller, which knows the project.
 pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
     let mut composed = EffectiveProjectConfig::default();
@@ -130,10 +137,13 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         if layer.settings.default_model.is_some() && layer.file.is_some() {
             composed.default_model_file = layer.file.clone();
         }
+        if layer.settings.cross_family.is_some() && layer.file.is_some() {
+            composed.cross_family_file = layer.file.clone();
+        }
         composed.models = overlay_aliases(&composed.models, layer.models);
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
-            *entry = entry.under(overlay);
+            *entry = entry.under(overlay, layer.file.as_ref());
             if let Some(list) = ListLayer::of(layer.tier, layer.file.clone(), overlay) {
                 composed
                     .agent_list_layers
@@ -170,6 +180,7 @@ impl From<&Settings> for LocalSettings {
             agent_emission,
             meridian,
             model_policies,
+            cross_family,
         } = project.clone();
         LocalSettings {
             managed_root,
@@ -188,6 +199,7 @@ impl From<&Settings> for LocalSettings {
             agent_emission,
             meridian,
             model_policies,
+            cross_family,
         }
     }
 }
@@ -210,6 +222,7 @@ impl LocalSettings {
             && self.agent_emission.is_none()
             && self.meridian.is_empty()
             && self.model_policies.is_none()
+            && self.cross_family.is_none()
     }
 
     pub(crate) fn overlay_settings(&self, base: &Settings) -> (Settings, TargetSource) {
@@ -287,6 +300,9 @@ impl LocalSettings {
         }
         if let Some(value) = &self.model_policies {
             merged.model_policies = Some(value.clone());
+        }
+        if let Some(value) = &self.cross_family {
+            merged.cross_family = Some(value.clone());
         }
 
         (merged, target_source)

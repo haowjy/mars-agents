@@ -246,6 +246,8 @@ export interface AgentOverlay {
   "user-invocable"?: boolean;
   tools?: Record<string, "allow" | "deny" | "ask">;
   "model-policies"?: ModelPolicyRule[];
+  /** Categories (`lab`); replaces the profile's list and `[settings]`'s. `[]` turns it off. */
+  "cross-family"?: string[];
 }
 
 /** `[skills.<name>]`. */
@@ -275,6 +277,8 @@ export interface Settings {
     fanout?: { agents: string[] };
   };
   "model-policies"?: ModelPolicyRule[];
+  /** Categories (`lab`) for every agent, replacing each profile's list. `[]` turns it off. */
+  "cross-family"?: string[];
 }
 
 /**

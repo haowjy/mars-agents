@@ -61,9 +61,12 @@ struct AgentDetail<'a> {
     selected: Selected,
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
-    /// Effective `cross-family` categories (profile with `[agents.<name>]` overlays applied).
+    /// Effective `cross-family` categories: `[agents.<name>]`, else `[settings]`, else the profile.
     #[serde(rename = "cross-family")]
     cross_family: Vec<String>,
+    /// The layer and file that set `cross-family`; `null` when nothing does.
+    #[serde(rename = "cross-family-decided-by")]
+    cross_family_decided_by: Option<DecidedBy>,
     skills: Vec<String>,
     skills_structured: &'a SkillsSpec,
     approval: &'a str,
@@ -456,7 +459,12 @@ fn run_show(
         effort.unwrap_or("").to_owned(),
     );
 
-    let cross_family = crate::build::policy::effective_cross_family(&profile, overlay).to_vec();
+    let effective = crate::build::policy::effective_cross_family(&profile, overlay, &config);
+    let cross_family = effective.categories.to_vec();
+    let cross_family_decided_by = effective.layer.map(|layer| DecidedBy {
+        layer: layer.label(),
+        path: Some(effective.file.unwrap_or(&entry.source_path).to_path_buf()),
+    });
 
     if json {
         output::print_json(&AgentDetail {
@@ -467,6 +475,7 @@ fn run_show(
             selected,
             models,
             cross_family,
+            cross_family_decided_by,
             skills: profile.skills.all(),
             skills_structured: &profile.skills,
             approval: &approval,
@@ -489,8 +498,16 @@ fn run_show(
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
-        if !cross_family.is_empty() {
-            println!("cross-family: {}", cross_family.join(", "));
+        if let Some(DecidedBy { layer, path }) = &cross_family_decided_by {
+            let categories = if cross_family.is_empty() {
+                "off".to_string()
+            } else {
+                cross_family.join(", ")
+            };
+            let from = path.as_deref().map_or(String::new(), |path| {
+                format!("   [{layer}: {}]", path.display())
+            });
+            println!("cross-family: {categories}{from}");
         }
         print_selected(&selected);
         print_rows(&models);

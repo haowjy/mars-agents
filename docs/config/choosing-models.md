@@ -25,9 +25,14 @@ model = "sonnet"
 For a reviewer or second-opinion agent, you often want a model from another lab than the session that spawned it, without passing `-m` by hand. Set `cross-family` in the agent's profile, in an `[agents.<name>]` overlay, or [for every agent](#turn-it-off-for-every-agent) under `[settings]`:
 
 ```toml
+[settings]
+min_mars_version = "0.46.0"
+
 [agents.reviewer]
 cross-family = "lab"       # or cross-family = ["lab"]
 ```
+
+Mars before 0.46.0 ignores an overlay's `cross-family`, so the file says it needs 0.46.0; without that line `mars sync` warns `min-mars-version-low`.
 
 When a caller launches the agent with `--spawner-model` (and no `-m`), Mars checks the lab of the spawner's model against the default model's lab. If they match, Mars skips to the first runnable backup from another lab (never an on-request `no-fallback` entry). If no other-lab backup can run, or the spawner's model is unknown, the default runs.
 
@@ -43,10 +48,11 @@ Some package agents ship with `cross-family: lab`. To stop every agent from swit
 
 ```toml
 [settings]
+min_mars_version = "0.46.1"
 cross-family = []
 ```
 
-It replaces every agent's profile value, including agents a package adds later, so you don't need a table per agent. `[settings] cross-family = "lab"` does the opposite and turns it on for every agent. A higher file's `[settings] cross-family` replaces a lower one's (`config.toml` < `mars.toml` < `mars.local.toml`).
+Mars before 0.46.1 ignores `[settings] cross-family` and keeps each profile's value, so the file says it needs 0.46.1. It replaces every agent's profile value, including agents a package adds later, so you don't need a table per agent. `[settings] cross-family = "lab"` does the opposite and turns it on for every agent. A higher file's `[settings] cross-family` replaces a lower one's (`config.toml` < `mars.toml` < `mars.local.toml`).
 
 An `[agents.<name>]` `cross-family` in any of the three files still wins for that one agent. Keep the reviewer crossing labs while everything else is off:
 
@@ -58,7 +64,7 @@ cross-family = []
 cross-family = "lab"
 ```
 
-`mars agents show reviewer` prints which file decided, for example `cross-family: off   [settings: /home/you/.mars/config.toml]`; `--json` carries it as `cross-family-decided-by`.
+`mars agents show reviewer` prints which file decided, for example `cross-family: off   [settings: /home/you/.mars/config.toml]`; `--json` carries it as `cross-family-decided-by`. Only categories this Mars knows are shown: an unknown one loads with a `cross-family.unknown` warning and is ignored.
 
 ## Keep following the package, and add to it
 

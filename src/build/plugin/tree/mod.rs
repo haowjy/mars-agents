@@ -12,7 +12,6 @@ use crate::target::McpServerEntry;
 use crate::types::SourceName;
 use mars_schema::item::ItemKind;
 use mars_schema::mcp_server::McpTransport;
-use mars_schema::tool_rule_map::ToolRuleMap;
 
 use super::PluginComponents;
 use super::metadata::PackageMetadata;
@@ -479,8 +478,11 @@ fn lower_agent(
     let body_refs = body_reference_map(item, input, installed_skills);
     // A plugin is the package author's, built from its `mars.toml` as published: the
     // author's own project-wide rules are not part of it.
-    let mut effective =
-        crate::compiler::effective_native_profile(&profile, overlay, &ToolRuleMap::default());
+    let mut effective = crate::compiler::effective_native_profile(
+        &profile,
+        overlay,
+        &crate::config::EffectiveProjectConfig::default(),
+    );
     effective
         .name
         .get_or_insert_with(|| item.id.name.to_string());

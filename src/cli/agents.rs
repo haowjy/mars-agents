@@ -1,7 +1,8 @@
 //! `mars agents` — list and inspect agents from the .mars/ canonical store.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::build::policy::PolicyLayer;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
@@ -460,11 +461,14 @@ fn run_show(
     );
 
     let effective = crate::build::policy::effective_cross_family(&profile, overlay, &config);
-    let cross_family = effective.categories.to_vec();
     let cross_family_decided_by = effective.layer.map(|layer| DecidedBy {
         layer: layer.label(),
-        path: Some(effective.file.unwrap_or(&entry.source_path).to_path_buf()),
+        path: match layer {
+            PolicyLayer::Profile => Some(entry.source_path.clone()),
+            PolicyLayer::Overlay | PolicyLayer::Settings => effective.file.map(Path::to_path_buf),
+        },
     });
+    let cross_family = effective.categories;
 
     if json {
         output::print_json(&AgentDetail {

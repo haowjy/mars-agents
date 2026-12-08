@@ -1,3 +1,4 @@
+use mars_schema::agent::CrossFamilyCategory;
 use mars_schema::model_policy::ModelPolicyRule;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -47,7 +48,9 @@ pub struct PolicyInput<'a> {
 
 /// An agent's effective `cross-family`, and which layer set it.
 pub(crate) struct CrossFamily<'a> {
-    pub categories: &'a [String],
+    /// The categories that apply: the layer's list without the unknown ones, which load with a
+    /// warning and are ignored.
+    pub categories: Vec<String>,
     /// `None` when nothing did: the profile has none and no config file sets one.
     pub layer: Option<PolicyLayer>,
     /// The config file that set it, for `Overlay` and `Settings`.
@@ -61,26 +64,36 @@ pub(crate) fn effective_cross_family<'a>(
     overlay: Option<&'a ComposedOverlay>,
     config: &'a EffectiveProjectConfig,
 ) -> CrossFamily<'a> {
-    if let Some(overlay) = overlay
+    let (categories, layer, file) = if let Some(overlay) = overlay
         && let Some(categories) = &overlay.cross_family
     {
-        return CrossFamily {
+        (
             categories,
-            layer: Some(PolicyLayer::Overlay),
-            file: overlay.cross_family_file.as_deref(),
-        };
-    }
-    if let Some(categories) = &config.settings.cross_family {
-        return CrossFamily {
+            Some(PolicyLayer::Overlay),
+            overlay.cross_family_file.as_deref(),
+        )
+    } else if let Some(categories) = &config.settings.cross_family {
+        (
             categories,
-            layer: Some(PolicyLayer::Settings),
-            file: config.cross_family_file.as_deref(),
-        };
-    }
+            Some(PolicyLayer::Settings),
+            config.cross_family_file.as_deref(),
+        )
+    } else {
+        let profile_set = !profile.cross_family.is_empty();
+        (
+            &profile.cross_family,
+            profile_set.then_some(PolicyLayer::Profile),
+            None,
+        )
+    };
     CrossFamily {
-        categories: &profile.cross_family,
-        layer: (!profile.cross_family.is_empty()).then_some(PolicyLayer::Profile),
-        file: None,
+        categories: categories
+            .iter()
+            .filter(|category| CrossFamilyCategory::parse(category).is_some())
+            .cloned()
+            .collect(),
+        layer,
+        file,
     }
 }
 
@@ -661,7 +674,7 @@ impl<'a> Routes<'a> {
                 let same_spawner_lab = verified
                     && matches!(named, walk::Candidate::Entry(_))
                     && mars_schema::agent::crosses_lab(
-                        effective_cross_family(self.input.profile, self.overlay, self.config)
+                        &effective_cross_family(self.input.profile, self.overlay, self.config)
                             .categories,
                     )
                     && self.env.spawner_lab().is_some_and(|spawner_lab| {

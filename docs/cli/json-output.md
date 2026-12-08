@@ -37,7 +37,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
-`show --json` also carries top-level `cross-family`, an array of the agent's effective cross-family categories (for example `["lab"]`, or `[]` when off): an `[agents.NAME]` overlay's, else `[settings] cross-family`, else the profile's. `cross-family-decided-by` says which, in `decided_by`'s shape: `layer` is `overlay`, `settings` or `profile`, and `path` the highest config file that set it (the agent's file for `profile`). It is `null` when nothing sets `cross-family`.
+`show --json` also carries top-level `cross-family`, an array of the agent's effective cross-family categories (for example `["lab"]`, or `[]` when off; a category this Mars doesn't know is ignored and left out): an `[agents.NAME]` overlay's, else `[settings] cross-family`, else the profile's. `cross-family-decided-by` says which, in `decided_by`'s shape: `layer` is `overlay`, `settings` or `profile`, and `path` the highest config file that set it (the agent's file for `profile`). It is `null` when nothing sets `cross-family`.
 
 Each entry of `models` (in `list` and `show`) carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
 

@@ -46,9 +46,7 @@ pub(crate) fn warn_unknown_visibility(
 
 pub use native_agent_manifest::persist_lock_then_native_agent_manifest;
 pub use native_agents::native_agent_orphan_preserve_paths;
-pub(crate) use native_agents::{
-    NativeRemovals, ToolConfig, effective_native_profile, installed_agent_tools,
-};
+pub(crate) use native_agents::{NativeRemovals, effective_native_profile, installed_agent_tools};
 
 use crate::config::AgentEmission;
 use crate::diagnostic::DiagnosticCollector;
@@ -277,10 +275,7 @@ fn compile_inner(
             &native_reconcile_ctx,
             &agent_surface_policy,
             &mars_agent_scan,
-            native_agents::ToolConfig {
-                agent_overlays: &loaded.effective.project.agents,
-                project_tools: &loaded.effective.project.settings.tools,
-            },
+            &loaded.effective.project,
             &native_compile_ctx,
             &mut native_model_router,
             diag,

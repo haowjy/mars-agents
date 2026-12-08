@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::compiler::{ToolConfig, installed_agent_tools};
+use crate::compiler::installed_agent_tools;
 use crate::config::LoadedProjectConfig;
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCollector, DiagnosticLevel};
 use mars_schema::tool_cover::covered;
@@ -16,14 +16,7 @@ pub(crate) fn tool_rule_notices(
 ) -> Vec<Diagnostic> {
     let mut notes = Vec::new();
     let mut scan_diag = DiagnosticCollector::new();
-    let agents = installed_agent_tools(
-        layout.store(),
-        ToolConfig {
-            agent_overlays: &loaded.effective.agents,
-            project_tools: &loaded.effective.settings.tools,
-        },
-        &mut scan_diag,
-    );
+    let agents = installed_agent_tools(layout.store(), &loaded.effective, &mut scan_diag);
     // One line per covered rule and covering rule, naming the agents it applies to.
     let mut covered_rules: BTreeMap<(String, String), Vec<&str>> = BTreeMap::new();
     for (name, tools) in &agents {

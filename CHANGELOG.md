@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-08
+
+### Added
+- `--exclude-provided NAME` leaves an item of a host's `--provided-root` bundle out, by name (`explorer`) or by path in the bundle (`agents/explorer.md`, `skills/<name>`); repeatable. On a sync it removes what Mars had installed of those items and records the list on the bundle's row in `.mars/machine.lock`, so a later plain `mars sync` keeps them out; `--provided-root` without it installs them again. On `mars agents`, `mars skills` and `mars build launch-bundle` it hides the same items from lookups. A package's, the user level's or the project's own item of the same name is not affected. On Windows a path may be written with `\`. See [`mars sync`](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-sync).
+
+### Fixed
+- When a sync leaves out a host's skill that an agent references, because of `--exclude-provided` or a host release that no longer ships it, that sync now warns `missing-skill` once. Before, the warning showed only under `--verbose` and in `mars validate`.
+
 ## [0.46.1] - 2026-12-08
 
 ### Added

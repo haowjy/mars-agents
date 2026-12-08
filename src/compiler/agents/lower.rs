@@ -24,7 +24,7 @@
 //! carries `sandbox_mode`, so a natively run Codex agent keeps Codex's own network default.
 
 use crate::compiler::agents::opencode_permission;
-use crate::compiler::agents::tool_loss::{self, Allowlist, Carries, DenyCarry};
+use crate::compiler::agents::tool_loss::{self, Carries, DenyCarry};
 pub use crate::compiler::lossiness::{Lossiness, LossyField, Lost, LoweredOutput, ProjectLoss};
 use crate::compiler::lowering::{AgentFormat, lowering};
 use mars_schema::HarnessId;
@@ -201,7 +201,7 @@ pub(crate) const CLAUDE_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolicy 
         AgentLossinessStep::ToolRules(Carries {
             deny: DenyCarry::Unscoped,
             ask: false,
-            allowlist: Allowlist::NonEmpty,
+            allowlist: true,
             writes_covered: false,
             mcp_remainder: None,
         }),
@@ -222,7 +222,7 @@ pub(crate) const OPENCODE_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolic
         AgentLossinessStep::ToolRules(Carries {
             deny: DenyCarry::All,
             ask: true,
-            allowlist: Allowlist::Any,
+            allowlist: true,
             writes_covered: false,
             mcp_remainder: Some(Lossiness::Approximate {
                 note: "MCP grants on subprocess errors; streaming uses session payload",
@@ -247,7 +247,7 @@ pub(crate) const PI_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolicy {
         AgentLossinessStep::ToolRules(Carries {
             deny: DenyCarry::Nothing,
             ask: false,
-            allowlist: Allowlist::Nothing,
+            allowlist: false,
             writes_covered: false,
             mcp_remainder: Some(Lossiness::Quiet {
                 why: "an MCP grant restricts nothing",
@@ -268,7 +268,7 @@ pub(crate) const AGY_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolicy {
         AgentLossinessStep::ToolRules(Carries {
             deny: DenyCarry::Omission,
             ask: false,
-            allowlist: Allowlist::NonEmpty,
+            allowlist: true,
             writes_covered: false,
             mcp_remainder: Some(Lossiness::Quiet {
                 why: "agy gives every agent every MCP server, so an MCP grant restricts nothing",
@@ -428,8 +428,9 @@ impl<'a> AgentLoweringCtx<'a> {
         // An agent file's `tools:` restricts the agent to the tools it lists, and leaving it out
         // inherits every tool. So only an allowlist can lower to it: a map-form grant
         // (`tools: {bash: allow}`) says "allow this", not "only this", and emitting it would
-        // strip the agent of every tool the map did not name.
-        if self.eff.tools.is_allowlist() && !allowed.is_empty() {
+        // strip the agent of every tool the map did not name. An allowlist that allows nothing
+        // here (its names are retired or unknown) is still written: `tools: []` is no tool.
+        if self.eff.tools.is_allowlist() {
             self.yaml.insert(
                 yk("tools"),
                 serde_yaml::Value::Sequence(allowed.iter().map(|tool| yv(tool)).collect()),
@@ -449,7 +450,8 @@ impl<'a> AgentLoweringCtx<'a> {
     /// `agy` gives an agent with no `tools` key no write or shell, has no deny list and no
     /// wildcard: the key is the allowlist, or every tool name Mars knows when the policy does
     /// not restrict, less the tools the policy denies whole (a scoped deny has no native name).
-    /// An empty list writes no key.
+    /// An empty list is still written: without the key `agy` gives the agent its read and web
+    /// tools, and `tools: []` gives it none.
     fn insert_allowlist_or_all(&mut self) {
         let projection = project(self.eff.tools, self.harness);
         let mut tools: Vec<String> = if self.eff.tools.is_allowlist() {
@@ -465,12 +467,10 @@ impl<'a> AgentLoweringCtx<'a> {
         };
         let denied = projection.natives(ToolAction::Deny, RuleKind::All);
         tools.retain(|tool| !denied.contains(tool));
-        if !tools.is_empty() {
-            self.yaml.insert(
-                yk("tools"),
-                serde_yaml::Value::Sequence(tools.iter().map(|tool| yv(tool)).collect()),
-            );
-        }
+        self.yaml.insert(
+            yk("tools"),
+            serde_yaml::Value::Sequence(tools.iter().map(|tool| yv(tool)).collect()),
+        );
     }
 
     fn insert_claude_effort(&mut self) {
@@ -825,7 +825,7 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
         Carries {
             deny: DenyCarry::Nothing,
             ask: false,
-            allowlist: Allowlist::Nothing,
+            allowlist: false,
             writes_covered: eff.sandbox() == Some(&mars_schema::agent::SandboxMode::ReadOnly),
             mcp_remainder: Some(Lossiness::Approximate {
                 note: "Codex per-tool MCP gating lives in server config, not the tool list",

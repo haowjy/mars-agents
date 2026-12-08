@@ -26,24 +26,15 @@ pub(super) enum DenyCarry {
     Omission,
 }
 
-/// How much of an allowlist (`'*': deny` plus allows) a target's file can write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Allowlist {
-    Nothing,
-    /// A tool list that restricts the agent to what it names (Claude `tools:`); it cannot
-    /// say "no tool", so an allowlist that allows nothing is lost.
-    NonEmpty,
-    /// A default rule plus exceptions (OpenCode `permission`), empty allowlist included.
-    Any,
-}
-
 /// What one target's native agent file can say about tool rules.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Carries {
     pub deny: DenyCarry,
     /// The file can say `ask`.
     pub ask: bool,
-    pub allowlist: Allowlist,
+    /// The file can write an allowlist (`'*': deny` plus allows), one that allows nothing
+    /// included: Claude and agy read `tools: []` as no tool, OpenCode a `'*': deny` default.
+    pub allowlist: bool,
     /// A deny of file writes is quiet: the file's read-only sandbox already blocks them.
     pub writes_covered: bool,
     /// How an MCP rule that loses nothing is classed; `None` records nothing for it.
@@ -141,9 +132,7 @@ pub(super) fn losses(
             ToolAction::Ask => lose(rule, label(), target, &mut lost, &mut project),
             // The allowlist's default denies this tool, which the profile allows.
             ToolAction::Allow
-                if carries.allowlist != Allowlist::Nothing
-                    && tools.is_allowlist()
-                    && projected.gap().is_some() =>
+                if carries.allowlist && tools.is_allowlist() && projected.gap().is_some() =>
             {
                 lose(rule, label(), target, &mut lost, &mut project)
             }
@@ -151,12 +140,7 @@ pub(super) fn losses(
         }
     }
 
-    let allowlist_carried = match carries.allowlist {
-        Allowlist::Nothing => false,
-        Allowlist::NonEmpty => !projection.available().is_empty(),
-        Allowlist::Any => true,
-    };
-    if tools.is_allowlist() && !allowlist_carried {
+    if tools.is_allowlist() && !carries.allowlist {
         record_allowlist_loss(tools, &mut lost);
     }
     let mut fields: Vec<LossyField> = [Lost::Shell, Lost::Tool, Lost::Mcp]

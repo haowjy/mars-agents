@@ -172,7 +172,7 @@ fn sync_materializes_bootstrap_docs_only_to_mars_store_and_removes_cleanly() {
 }
 
 #[test]
-fn sync_repairs_diverged_native_skill_projection_when_canonical_is_skipped() {
+fn sync_keeps_edited_native_skill_projection_when_canonical_is_skipped() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "base", &[], &[("planning", "# Base")]);
     let variant_dir = source.join("skills/planning/variants/claude");
@@ -219,15 +219,18 @@ fn sync_repairs_diverged_native_skill_projection_when_canonical_is_skipped() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "warning: repaired diverged native projection: .claude/skills/planning/SKILL.md",
+            "warning: target `.claude` has 1 item edited after Mars installed it: `skills/planning`",
         ));
 
-    assert_eq!(fs::read_to_string(native_skill.path()).unwrap(), "# Claude");
+    assert_eq!(
+        fs::read_to_string(native_skill.path()).unwrap(),
+        "# Locally edited native projection"
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn sync_replaces_symlinked_native_skill_projection() {
+fn sync_keeps_symlinked_native_skill_projection() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "base", &[], &[("planning", "# Planning")]);
     let project = dir.child("project");
@@ -264,16 +267,19 @@ fn sync_replaces_symlinked_native_skill_projection() {
             project.path().to_str().unwrap(),
         ])
         .assert()
-        .success();
+        .success()
+        .stderr(predicate::str::contains(
+            "warning: target `.claude` has 1 item edited after Mars installed it: `skills/planning`",
+        ));
 
+    // A directory the user swapped for a link is theirs: Mars neither writes through it nor
+    // replaces it while the package leaves the skill alone.
     assert!(
-        !fs::symlink_metadata(&native_skill)
+        fs::symlink_metadata(&native_skill)
             .unwrap()
             .file_type()
-            .is_symlink(),
-        "managed copied projection must replace user-controlled indirection"
+            .is_symlink()
     );
-    assert!(native_skill.is_dir());
 }
 
 #[test]
@@ -808,7 +814,7 @@ path = "{}"
 }
 
 #[test]
-fn sync_detects_and_repairs_diverged_native_agent_output() {
+fn sync_keeps_edited_native_agent_output() {
     let dir = TempDir::new().unwrap();
     let source = create_source(
         &dir,
@@ -840,7 +846,6 @@ fn sync_detects_and_repairs_diverged_native_agent_output() {
         .success();
 
     let native_agent = project.child(".codex/agents/explorer.toml");
-    let expected = fs::read(native_agent.path()).unwrap();
     fs::write(native_agent.path(), "user edit").unwrap();
 
     mars()
@@ -853,10 +858,10 @@ fn sync_detects_and_repairs_diverged_native_agent_output() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "warning: repaired diverged native agent: .codex/agents/explorer.toml",
+            "warning: target `.codex` has 1 item edited after Mars installed it: `agents/explorer.toml`",
         ));
 
-    assert_eq!(fs::read(native_agent.path()).unwrap(), expected);
+    assert_eq!(fs::read(native_agent.path()).unwrap(), b"user edit");
 }
 
 #[test]

@@ -38,65 +38,24 @@ pub(crate) enum SkillAction {
     Write,
     /// No claim: `surface_ownership::resolve_copy` decides whether to adopt it.
     Adopt { matches: bool },
-    /// Replace an edited shipped file. `Update` is a package change (`conflict-overwrite`);
-    /// `Repair` is a harness projection rewritten while its source is unchanged
-    /// (`target-native-projection-repaired`). This is the one place that knows a user's edit is
-    /// about to be lost.
-    ReplaceEdit(EditReplaced),
-    /// An edited plain copy whose source is unchanged stays as it is (`target-divergent`).
+    /// Replace a shipped file the user edited, because the package changed the skill
+    /// (`conflict-overwrite`). This is the one place that knows a user's edit is about to be
+    /// lost: a step that saves the edit first belongs here.
+    ReplaceEdit,
+    /// An edited copy whose package did not change it stays as it is (`target-divergent`).
     KeepEdit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EditReplaced {
-    Update,
-    Repair,
-}
-
-impl EditReplaced {
-    /// Tell the user which edit a sync replaces (`dry_run`: would replace). A step that saves the
-    /// edit before it is lost belongs here.
-    pub(crate) fn report(
-        self,
-        target_name: &str,
-        dest_rel: &str,
-        dry_run: bool,
-        diag: &mut crate::diagnostic::DiagnosticCollector,
-    ) {
-        match self {
-            Self::Update => {
-                crate::surface_ownership::warn_update_overwrites(target_name, dest_rel, diag)
-            }
-            Self::Repair => diag.warn(
-                "target-native-projection-repaired",
-                if dry_run {
-                    format!(
-                        "diverged native projection would be repaired: {target_name}/{dest_rel}/SKILL.md"
-                    )
-                } else {
-                    format!("repaired diverged native projection: {target_name}/{dest_rel}/SKILL.md")
-                },
-            ),
-        }
-    }
-}
-
 impl SkillDest {
-    pub(crate) fn action(
-        self,
-        outcome: &ActionOutcome,
-        projects: bool,
-        force: bool,
-    ) -> SkillAction {
+    pub(crate) fn action(self, outcome: &ActionOutcome, force: bool) -> SkillAction {
         match self {
             Self::Current => SkillAction::Record,
             Self::Absent | Self::Stale => SkillAction::Write,
             Self::Unclaimed { matches } => SkillAction::Adopt { matches },
             Self::Edited if force => SkillAction::Write,
             Self::Edited if !matches!(outcome.action, ActionTaken::Skipped) => {
-                SkillAction::ReplaceEdit(EditReplaced::Update)
+                SkillAction::ReplaceEdit
             }
-            Self::Edited if projects => SkillAction::ReplaceEdit(EditReplaced::Repair),
             Self::Edited => SkillAction::KeepEdit,
         }
     }

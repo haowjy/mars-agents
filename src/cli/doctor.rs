@@ -283,17 +283,17 @@ struct TargetDivergence {
 
 impl TargetDivergence {
     /// The closing line: one next step per kind, each one that works for that kind.
-    /// Plain sync overwrites an edited native agent or skill, so that step is a warning, not a
-    /// command; only an edited hook needs `--force` (which is project-wide). A plain sync also
+    /// A package update replaces an edited native agent or skill, so that step is a warning, not
+    /// a command; only an edited hook needs `--force` (which is project-wide). A plain sync also
     /// restores a missing item, and an unreadable or wrong-kind one needs its cause removed
     /// first, not an overwrite.
     fn summary(&self) -> Option<String> {
         let mut steps = Vec::new();
         if self.overwritten > 0 {
-            steps.push(format!(
-                "`{}` overwrites edited agents and skills, so copy any edit you want to keep into its source first",
-                crate::layout::root_cmd("sync")
-            ));
+            steps.push(
+                "a package update replaces edited agents and skills, so move any edit you want to keep into `.mars-src/`"
+                    .to_string(),
+            );
         }
         if self.kept > 0 {
             steps.push(format!(
@@ -363,7 +363,7 @@ fn check_target_divergence(
                         diag.warn(
                             "target-divergent",
                             format!(
-                                "divergent in target: {shown} (local modifications; the next sync overwrites them)"
+                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
                             ),
                         );
                         divergence.overwritten += 1;
@@ -567,7 +567,7 @@ mod tests {
             warnings
                 .iter()
                 .any(|w| w
-                    == "divergent in target: .agents/agents/modified.md (local modifications; the next sync overwrites them)")
+                    == "divergent in target: .agents/agents/modified.md (local modifications; kept until the package changes them)")
         );
     }
 

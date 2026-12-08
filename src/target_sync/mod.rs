@@ -150,9 +150,8 @@ fn update_replaces_local_changes(
     actual.as_ref() != Some(recorded) && actual.as_ref() != outcome.installed_checksum.as_ref()
 }
 
-/// What a dry run shows of `sync_one_target`'s overwrites of local changes: an edited copy a
-/// source update replaces, and a harness skill projection a sync repairs, are named here as they
-/// are there.
+/// What a dry run shows of what `sync_one_target` does to local edits: an edited copy a source
+/// update replaces, and an edited skill a sync keeps, are named here as they are there.
 pub fn preview_target_overwrites(
     layout: &Layout,
     old_lock: &LockFile,
@@ -200,12 +199,14 @@ pub fn preview_target_overwrites(
             let shipped =
                 skill::shipped_paths(&outcome.shipped_before, &copy, variant_key.is_some());
             let recorded = old_lock.installed_checksum_for_output(target_name, &dest_rel);
-            if let skill::SkillAction::ReplaceEdit(replaced) = skill::classify(
-                &dest, &copy, &shipped, recorded,
-            )
-            .action(outcome, variant_key.is_some(), force)
-            {
-                replaced.report(target_name, &dest_rel, true, diag);
+            match skill::classify(&dest, &copy, &shipped, recorded).action(outcome, force) {
+                skill::SkillAction::ReplaceEdit => {
+                    surface_ownership::warn_update_overwrites(target_name, &dest_rel, diag);
+                }
+                skill::SkillAction::KeepEdit => {
+                    surface_ownership::warn_diverged(target_name, &dest_rel, diag);
+                }
+                _ => {}
             }
         }
     }
@@ -504,7 +505,7 @@ fn sync_skill(
         .old_lock
         .installed_checksum_for_output(target_name, dest_rel);
     let state = skill::classify(dest, &copy, &shipped, recorded);
-    let wrote = match state.action(outcome, variant_key.is_some(), ctx.force) {
+    let wrote = match state.action(outcome, ctx.force) {
         skill::SkillAction::Record => false,
         skill::SkillAction::Write => skill::write(source, dest, &copy, &shipped)?,
         skill::SkillAction::Adopt { matches } => {
@@ -520,8 +521,8 @@ fn sync_skill(
             }
             skill::write(source, dest, &copy, &shipped)?
         }
-        skill::SkillAction::ReplaceEdit(replaced) => {
-            replaced.report(target_name, dest_rel, false, diag);
+        skill::SkillAction::ReplaceEdit => {
+            surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
             skill::write(source, dest, &copy, &shipped)?
         }
         skill::SkillAction::KeepEdit => {

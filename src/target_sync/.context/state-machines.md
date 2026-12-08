@@ -81,8 +81,7 @@ stateDiagram-v2
  Stale --> Current: write changed files, remove dropped ones, silently
  Current --> Edited: a shipped file differs from the record
  Edited --> Current: source changed, warn conflict-overwrite
- Edited --> Current: harness projection, source unchanged, warn target-native-projection-repaired
- Edited --> Edited: plain copy, source unchanged, keep, warn target-divergent
+ Edited --> Edited: source unchanged, keep, warn target-divergent
  Edited --> Current: --force, silently
  Current --> Removed: skill dropped or target unlinked; shipped files go, the user's stay
  Edited --> Kept: removal, warn output-kept
@@ -91,11 +90,13 @@ stateDiagram-v2
 - **A file the user added is no state.** Every comparison hashes the shipped files only, so an
   added file never makes a copy `Edited`, and a write or removal goes around it. A file the package
   starts shipping under the name of one the user added counts as an edit of a shipped file.
-- **`ReplaceEdit` is the one place an edit is lost** (both `Edited --> Current` arms without
-  `--force`); a step that saves the edit first belongs there.
+- **`ReplaceEdit` is the one place an edit is lost** (`Edited --> Current` on a source change,
+  without `--force`); a step that saves the edit first belongs there. `Stale` and `Edited` differ
+  only by the record: a copy that still matches it is Mars's older rendering (a Mars upgrade that
+  renders the projection differently), rewritten silently; one that does not was edited.
 - **Writes are per file.** `skill::write` writes each changed file atomically and then removes
-  the dropped ones, so a killed write leaves a mix the next run classifies as `Stale` or `Edited`
-  against the old record. A file or symlink where the directory belongs is replaced.
+  the dropped ones, so a killed write leaves a mix the next run classifies as `Edited` against the
+  old record (kept until the package changes it, or `--force`). A file or symlink where the directory belongs is replaced.
 - **The previous file list is not durable.** Apply reads it from `.mars` just before replacing
   the copy; killed between that and the target write, the next run has only the new list, so a
   dropped file stays as the user's, and a plain target reads the old copy as `Edited`.

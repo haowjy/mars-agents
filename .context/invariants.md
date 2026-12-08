@@ -18,9 +18,11 @@ directory and never warns about them, and the target record's checksum covers th
 files only (`src/target_sync/skill.rs`). Which files an older version shipped comes from the
 `.mars` copy, read just before apply replaces or removes it (`ActionOutcome::shipped_before`).
 An installed file you edited is a current
-choice, not covered by the invariant: the edit is kept until the package changes that
-file, then the package's version wins with a `conflict-overwrite` warning (`--force`
-replaces it at once). Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`
+choice, not covered by the invariant: the edit is kept, with a `target-divergent` warning, until
+the package changes that item, then the package's version wins with a `conflict-overwrite`
+warning (`--force` replaces it at once). That holds in `.mars/`, for target skills and for native
+agent files; a copy that still matches its record is Mars's own older rendering and is rewritten
+silently. Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`
 (Canonical Ownership) and `docs/internals/conflicts.md`.
 
 **Checked by** `tests/self_conflicts.rs`, `tests/config_entries/` (ownership, MCP and

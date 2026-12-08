@@ -260,10 +260,23 @@ fn compile_inner(
         old_lock,
         dry_run: request.options.dry_run,
     };
+    let changed_canonical: std::collections::HashSet<String> = outcomes
+        .iter()
+        .filter(|outcome| {
+            outcome.item_id.kind == mars_schema::item::ItemKind::Agent
+                && !matches!(
+                    outcome.action,
+                    crate::sync::apply::ActionTaken::Skipped
+                        | crate::sync::apply::ActionTaken::Removed
+                )
+        })
+        .map(|outcome| outcome.dest_path.to_string())
+        .collect();
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
         configured_emit_harnesses: &configured_emit_harnesses,
+        changed_canonical: &changed_canonical,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
             dry_run: request.options.dry_run,

@@ -139,10 +139,18 @@ nothing about it. An update writes the files the package ships and removes the o
 version no longer ships; when the package drops the skill or you unlink the target, Mars removes
 its own files and leaves yours (the directory stays while it holds them). The exception is a file
 the package starts shipping under the same name as yours: the package's file replaces it, with
-this warning. `mars sync --diff` prints the warning before anything is written. An edited target copy whose
-source did not change follows that target's own rule: a plain copy is kept with a
-`target-divergent` warning, while a harness target's skill projection is rewritten with a
-`target-native-projection-repaired` warning.
+this warning. `mars sync --diff` prints the warning before anything is written. 
+
+An edited target copy whose package did not change it is kept, with a warning on each sync that
+it no longer follows Mars:
+
+```
+warning: target `.claude` has 1 item edited after Mars installed it: `skills/planning`. Mars keeps your copy, so it gets none of Mars's rendering fixes until you drop the edit, and a package update to an agent or skill replaces the edit (an edited hook stays). Run `mars sync --force` or `mars repair` to drop it; to keep the change, move it into `.mars-src/`
+```
+
+This holds for skills and native agent files alike (`.claude/agents/coder.md`,
+`.codex/agents/coder.toml`). A copy Mars rendered with an older version, still byte-for-byte what
+it recorded, is not an edit: the next sync rewrites it without a word.
 
 ### Force Flag
 

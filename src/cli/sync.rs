@@ -58,6 +58,17 @@ pub struct HostArg {
     /// directory exists.
     #[arg(long, value_name = "HOST@VERSION=DIR")]
     pub provided_root: Option<String>,
+
+    /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
+    /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable. Recorded with the bundle, so a
+    /// later plain sync keeps it out; `--provided-root` without it installs everything again.
+    #[arg(
+        long = "exclude-provided",
+        value_name = "NAME",
+        action = clap::ArgAction::Append,
+        requires = "provided_root"
+    )]
+    pub exclude_provided: Vec<String>,
 }
 
 impl HostArg {
@@ -80,6 +91,7 @@ impl HostArg {
                     provider: spec.provider,
                     version: spec.version,
                     dir: spec.package_dir,
+                    exclude: crate::provided::excluded_items(&self.exclude_provided)?,
                 })
             })
             .transpose()

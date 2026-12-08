@@ -32,6 +32,18 @@ pub struct SkillsArgs {
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 
+    /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
+    /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable. Needs `--provided-root`,
+    /// checked by the lookup: clap's `requires` on a global flag refuses valid orders such as
+    /// `skills --provided-root DIR list --exclude-provided NAME`.
+    #[arg(
+        long = "exclude-provided",
+        value_name = "NAME",
+        action = clap::ArgAction::Append,
+        global = true
+    )]
+    pub exclude_provided: Vec<String>,
+
     /// Filter by skill type (e.g. guardrail, reference, principle).
     ///
     /// Global so it is accepted both as `mars skills --type ...` and on the
@@ -158,6 +170,7 @@ fn run_list(args: &SkillsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let mut entries: Vec<SkillEntry> = visible_skills(&roots, args.source.as_deref())?
         .iter()
@@ -200,6 +213,7 @@ fn run_show(
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let found = visible_skills(&roots, None)?.into_iter().find(|skill| {
         skill.name.eq_ignore_ascii_case(name) || skill.dir.eq_ignore_ascii_case(name)

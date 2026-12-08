@@ -186,10 +186,20 @@ mars sync [--force] [--diff] [--frozen]
 | `--ignore-requires-meridian` | Ignore packages' `requires-meridian` version constraints |
 | `--verbose` | Also print `info` notes, such as a key in a dependency that Mars does not read, and every lossy field per item and target |
 | `--provided-root HOST@VERSION=DIR` | A host's bundle, installed as the host layer into plugin-hosted targets (`.agy`); see below |
+| `--exclude-provided NAME` | Repeatable, with `--provided-root`: leave a bundle item out, by name or by path in the bundle; see below |
 
 A project's sync also installs the [user level](user-level.md#in-a-project): its pinned dependencies as `_user-<name>`, its `.mars-src` as `_user-self`, recorded in `.mars/machine.lock` and kept out of commits. `mars --user sync` resolves the user level and says that projects install the change on their next sync.
 
 `--provided-root HOST@VERSION=DIR` installs a host's bundle (the directory it gives lookups as `--provided-root DIR`; skills, agents, hooks and MCP servers) as the dependency `_provided-<HOST>`, only into plugin-hosted targets (`.agy` today). Its name, version and directory are recorded in `.mars/machine.lock`, and a later sync without the flag keeps it while that directory exists. Every command that syncs takes the flag: `sync`, `add`, `remove`, `upgrade`, `repair`, `rename`, `override`, `adopt` and `link`, and `validate`, which runs the sync without writing. A package's or the user level's item of the same name wins over the host's. To see why a host item was skipped, run `mars validate` (look for `info[provided-shadowed]`) or `mars sync --verbose`. If the project holds the destination file itself, the sync still warns. The bundle's skills count as provided here for every agent's `skills` refs whatever the targets, since the host supplies them where it delivers the agent: a `.claude`-only project given the flag is not warned about `work__meridian`, and nothing is written for it. Such a project records no bundle, so it needs the flag on every sync, as Meridian passes it. A `DIR` that is not a directory fails the command. Launch lookups never read a host's copies in a store; they read the bundle in place ([Provided content](json-output.md#provided-content)).
+
+A host that does not want some of its bundle here leaves those items out with `--exclude-provided NAME`, once per item, instead of copying the bundle without them. Meridian does this when its built-in agents are turned off:
+
+```bash
+mars sync --provided-root meridian@0.70.0=/path/to/meridian/mars \
+  --exclude-provided explorer --exclude-provided session-miner --exclude-provided web-researcher
+```
+
+`NAME` is an item's name (`explorer`) or its path in the bundle (`agents/explorer.md`, `skills/<name>`), the rule a dependency's `exclude` follows. The sync removes what it had installed of those items from `.mars/` and `.agy/`, and records the list, sorted, as `exclude` on the bundle's `[dependencies._provided-<HOST>]` row in `.mars/machine.lock`, so a later sync without the flags keeps them out; the order and repeats of the flags change nothing. A sync with `--provided-root` and no `--exclude-provided` clears the list and installs them again. A package's, the user level's or the project's own item of the same name is not affected: it installs and resolves as before. An excluded skill no longer counts as provided here for agents' `skills` refs: the sync that excludes one an agent references warns `missing-skill`. On Windows a path may be written with `\`; the lock records it with `/`. `--exclude-provided` without `--provided-root` fails the command. Give the same flags to lookups so they hide the same items ([Provided content](json-output.md#provided-content)). Mars before 0.47 ignores the recorded list: its sync installs the excluded items again, until the host's next sync with the flags.
 
 This is the core operation. It runs the full sync pipeline: resolve → prepare → target → diff → apply. A project whose `min_mars_version` the running Mars does not meet fails with `[compat-version]` and exit 2 before anything is resolved or written. Mars reads every dependency's and the project's own definitions as [schema v1](../config/schema-v1.md) before it writes any installed content. An error (`field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*` and `frontmatter.*`) fails the sync with exit 2 and changes no installed content, target file or `mars.lock` (a fresh project still gains `.mars/sync.lock`, created before the gate). A dependency's `hook.toml` that fails validation (a removed `fragment` key, say) does not fail the sync: Mars warns, naming the package, and keeps the hook as the last sync installed it. Warnings (a restriction a translation could not keep, the lossiness a target cannot express) are printed and the sync goes on. A key or table Mars does not read in the project's own `mars.toml` or `mars.local.toml` (`field.unknown`) is a warning that names the closest key it does read (`target` → `targets`, `[setting]` → `[settings]`), because a misspelt `targets` leaves no targets and the sync removes what Mars installed in them. In a dependency or the user config it is an `info` note: `--verbose` prints it, a default sync does not. A dependency whose `[package]` has no `schema` is refused (`manifest.schema-missing`). A key Mars no longer reads is a `field.retired` warning that links to [Retired keys](../config/retired-keys.md). Native agent materialization follows `settings.agent_emission`; `[settings.meridian.agent_copy]` can selectively emit qualifying harness-native agent copies even when emission is otherwise suppressed.
 
@@ -807,6 +817,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--agent <name>` | Agent name from `.mars/agents/<name>.md`. Omit for ad-hoc mode. |
 | `--fallback-root <path>` | A secondary Mars project consulted for agents and skills the project lacks. |
 | `--provided-root <dir>` | A host's bundle directory, the last layer for agents and skills; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
+| `--exclude-provided <name>` | Repeatable, with `--provided-root`: the bundle's agent or skill with this name or path is not found, unless the project or fallback has its own. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
 | `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). `agy` can also be selected without a pin. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
@@ -832,11 +843,11 @@ The bundle is JSON, described field by field in [JSON output](json-output.md#the
 Inspect the installed agents or skills, after variants and overrides are applied.
 
 ```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--spawner-model MODEL] [--fallback-root PATH] [--provided-root DIR]
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--spawner-model MODEL] [--fallback-root PATH] [--provided-root DIR [--exclude-provided NAME]...]
 mars agents show NAME [--exclude-harness HARNESS]... [--spawner-model MODEL]
 mars agents [list | show NAME] --as-config[=user|project|local]
 mars agents set NAME --models A,B,C [--user-config]
-mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR]
+mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR [--exclude-provided NAME]...]
 mars skills show NAME
 ```
 
@@ -851,6 +862,7 @@ mars skills show NAME
 | `--as-config[=FILE]` | Agents only: print each agent's list of models as the `[agents.NAME]` lines to paste into `FILE`: `project` (`mars.toml`, the default), `user` (your user config, read by every project) or `local` (`mars.local.toml`). Write it with `=`. Not with `--json` |
 | `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
 | `--provided-root DIR` | A host's bundle directory, read in place for items neither the project nor the fallback has; see [Provided content](json-output.md#provided-content) |
+| `--exclude-provided NAME` | Repeatable: hide the `--provided-root` bundle's item with this name or path from `list` and `show`. Accepted before or after `list`/`show`; without `--provided-root` the command fails |
 
 The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add these fields:
 

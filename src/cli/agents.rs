@@ -95,6 +95,18 @@ pub struct AgentsArgs {
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 
+    /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
+    /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable. Needs `--provided-root`,
+    /// checked by the lookup: clap's `requires` on a global flag refuses valid orders such as
+    /// `agents --provided-root DIR list --exclude-provided NAME`.
+    #[arg(
+        long = "exclude-provided",
+        value_name = "NAME",
+        action = clap::ArgAction::Append,
+        global = true
+    )]
+    pub exclude_provided: Vec<String>,
+
     /// Filter by mode (primary or subagent).
     ///
     /// Global so it is accepted both as `mars agents --mode ...` and on the
@@ -278,6 +290,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let mut warnings = Vec::new();
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
@@ -375,6 +388,7 @@ fn run_show(
         &ctx.layout,
         args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
+        &args.exclude_provided,
     )?;
     let mut warnings = Vec::new();
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
@@ -616,7 +630,7 @@ pub(super) fn installed_agents(
     config: &EffectiveProjectConfig,
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
-    let roots = ContentRoots::new(&ctx.layout, None, None)?;
+    let roots = ContentRoots::new(&ctx.layout, None, None, &[])?;
     let mut warnings = Vec::new();
     let visible = visible_agents(&roots, config, None, &mut warnings)?;
     output::print_diagnostics(&warnings, false);

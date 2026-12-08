@@ -346,6 +346,7 @@ pub fn locked_dependency(
         commit: commit.map(str::to_owned),
         plugin: plugin.and_then(|plugin| plugin.locked_name().map(str::to_owned)),
         content: plugin.and_then(|plugin| plugin.locked_content().cloned()),
+        exclude: Vec::new(),
     }
 }
 

@@ -26,6 +26,10 @@ pub struct LockedDependency {
     /// Where `plugin`'s files came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<LockedContent>,
+    /// The items a host's bundle is installed without (`--exclude-provided`), by slug or path.
+    /// Only a `_provided-<host>` row in `.mars/machine.lock` has any; a plain sync replays them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<crate::names::ItemName>,
 }
 
 /// The tree a marketplace plugin was read from. A plugin in the marketplace's own repository

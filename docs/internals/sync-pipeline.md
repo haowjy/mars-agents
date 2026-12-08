@@ -325,7 +325,7 @@ Writes lock and constructs the final `SyncReport`.
 
 - **Lock write**: constructs new `mars.lock` from resolved graph + apply outcomes (checksums). Keys sorted deterministically for clean git diffs. Lock is written **regardless of target sync outcome** — this ensures the lock always reflects what's in `.mars/`, even if a target sync failed.
 - **Model aliases**: persists dependency-only alias winners to committed `mars.lock` (`dependency_model_aliases`). Consumer aliases are not baked into lock state, so `mars models aliases` overlays current consumer config at read time.
-- **Validation warnings**: emits diagnostics for missing skill references in agents, the one judgement of a ref in a sync: a `missing-skill` Warning whoever wrote the Agent (the project, a dependency, the user level), never a failed sync. A dependency's is held until a sync installs or updates that source's items: `finalize` compares the old lock with the new one (`DiagnosticCollector::settle`).
+- **Validation warnings**: emits diagnostics for missing skill references in agents, the one judgement of a ref in a sync: a `missing-skill` Warning whoever wrote the Agent (the project, a dependency, the user level), never a failed sync. A dependency's is held until a sync installs or updates that source's items, and a ref to a provider's skill (`<skill>__<provider>`) also until a sync changes the host's `_provided-<provider>` row, as one that excludes the skill or takes a host release without it does: `finalize` compares the old lock with the new one (`DiagnosticCollector::settle`).
 - **Report**: assembles `SyncReport` with apply outcomes, target sync outcomes, diagnostics, and dry-run flag.
 
 ## Project-Local Items (`_self`)

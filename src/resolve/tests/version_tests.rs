@@ -26,6 +26,7 @@ fn frozen_mode_errors_when_lock_entry_identity_url_mismatches_source() {
             commit: Some("stale-lock-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -60,6 +61,7 @@ fn frozen_ref_pin_replays_locked_commit_exactly() {
             commit: Some(locked_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -123,6 +125,7 @@ fn frozen_ref_pin_errors_when_locked_commit_missing() {
             commit: None,
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -159,6 +162,7 @@ fn frozen_ref_pin_errors_when_locked_commit_unreachable() {
             commit: Some(unreachable_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -196,6 +200,7 @@ fn ref_pin_selector_mismatch_ignores_locked_commit_in_normal_sync() {
             commit: Some("stale-main-sha".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -242,6 +247,7 @@ fn ref_pin_selector_missing_ignores_locked_commit_in_normal_sync() {
             commit: Some("stale-main-sha".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -290,6 +296,7 @@ fn frozen_ref_pin_errors_when_selector_mismatches_requested_ref() {
             commit: Some("stale-main-sha".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -323,6 +330,7 @@ fn frozen_ref_pin_errors_when_selector_missing() {
             commit: Some("stale-main-sha".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -361,6 +369,7 @@ fn maximize_with_specific_targets_replays_non_target_lock_entry() {
             commit: Some("b-locked-sha".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -443,6 +452,7 @@ fn frozen_mode_errors_for_untagged_locked_commit_unreachable() {
             commit: Some(unreachable_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -480,6 +490,7 @@ fn frozen_mode_replays_unversioned_locked_commit_even_when_tags_now_exist() {
             commit: Some(locked_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -530,6 +541,7 @@ fn frozen_mode_errors_when_locked_semver_is_incompatible() {
             commit: Some("old-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -561,6 +573,7 @@ fn frozen_semver_malformed_lock_fails_before_listing_versions() {
             commit: Some("a-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -595,6 +608,7 @@ fn frozen_semver_replays_locked_commit_even_when_tag_missing_from_remote() {
             commit: Some(locked_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -651,6 +665,7 @@ fn frozen_mode_errors_when_transitive_lock_entry_is_missing() {
             commit: Some("a-locked".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -699,6 +714,7 @@ fn r2_frozen_transitive_locked_commit_unreachable_errors() {
             commit: Some("a-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
     lock.dependencies.insert(
@@ -711,6 +727,7 @@ fn r2_frozen_transitive_locked_commit_unreachable_errors() {
             commit: Some(unreachable.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -759,6 +776,7 @@ fn r5_frozen_replays_transitive_from_lock() {
             commit: Some("a-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
     lock.dependencies.insert(
@@ -771,6 +789,7 @@ fn r5_frozen_replays_transitive_from_lock() {
             commit: Some(locked_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -898,6 +917,7 @@ fn stale_lock_entry_with_mismatched_url_is_ignored_in_normal_sync() {
             commit: Some("stale-lock-commit".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 

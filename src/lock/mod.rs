@@ -877,10 +877,11 @@ pub(crate) fn build(
         let mut locked = to_locked_source(node);
         if crate::layer::is_host(name.as_ref()) {
             // A host's path dependency has no version of its own: the lock records the host's,
-            // or the digest of what `mars provide` staged.
-            locked.version = provided
-                .host_version(&crate::layer::source_label(name.as_ref()))
-                .map(str::to_owned);
+            // or the digest of what `mars provide` staged, and what the host is installed without.
+            if let Some(host) = provided.host(&crate::layer::source_label(name.as_ref())) {
+                locked.version = Some(host.version.clone());
+                locked.exclude = host.exclude.clone();
+            }
         }
         dependencies.insert(name.clone(), locked);
     }
@@ -1035,6 +1036,7 @@ fn record_local_dependency(
                 commit: None,
                 plugin: None,
                 content: None,
+                exclude: Vec::new(),
             },
         );
     }
@@ -1691,6 +1693,7 @@ mod tests {
                 commit: Some("abc123".into()),
                 plugin: None,
                 content: None,
+                exclude: Vec::new(),
             },
         );
 
@@ -2604,6 +2607,7 @@ installed_checksum = "sha256:bbb"
                 commit: Some("deadbeef".into()),
                 plugin: None,
                 content: None,
+                exclude: Vec::new(),
             },
         );
         let old_lock = LockFile {
@@ -2725,6 +2729,7 @@ installed_checksum = "sha256:bbb"
                     commit: None,
                     plugin: None,
                     content: None,
+                    exclude: Vec::new(),
                 },
             )]),
             items: IndexMap::from([(

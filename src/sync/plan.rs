@@ -1,4 +1,3 @@
-use crate::diagnostic::DiagnosticCollector;
 use crate::lock::{ItemId, LockedItem};
 use crate::sync::diff::{DiffEntry, SyncDiff};
 use crate::sync::target::TargetItem;
@@ -18,8 +17,9 @@ pub struct SyncPlan {
 pub enum PlannedAction {
     /// Copy source content to destination.
     Install { target: TargetItem },
-    /// Overwrite existing file with new source content.
-    Overwrite { target: TargetItem },
+    /// Overwrite existing file with new source content. `edited` when it replaces the user's
+    /// edit, which `apply_plan` saves first.
+    Overwrite { target: TargetItem, edited: bool },
     /// Skip — no changes needed.
     Skip {
         item_id: ItemId,
@@ -27,8 +27,8 @@ pub enum PlannedAction {
         source_name: SourceName,
         installed_checksum: Option<ContentHash>,
     },
-    /// Remove an orphaned item.
-    Remove { locked: LockedItem },
+    /// Remove an orphaned item. `edited` as for `Overwrite`.
+    Remove { locked: LockedItem, edited: bool },
     /// Keep the local modification.
     KeepLocal {
         item_id: ItemId,
@@ -40,14 +40,14 @@ pub enum PlannedAction {
 impl PlannedAction {
     pub fn source_name(&self) -> &SourceName {
         match self {
-            Self::Install { target } | Self::Overwrite { target } => &target.source_name,
+            Self::Install { target } | Self::Overwrite { target, .. } => &target.source_name,
             Self::Skip { source_name, .. } | Self::KeepLocal { source_name, .. } => source_name,
-            Self::Remove { locked } => &locked.source,
+            Self::Remove { locked, .. } => &locked.source,
         }
     }
 }
 
-pub fn create(diff: &SyncDiff, options: &SyncOptions, diag: &mut DiagnosticCollector) -> SyncPlan {
+pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
     let mut actions = Vec::new();
 
     for entry in &diff.items {
@@ -61,6 +61,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions, diag: &mut DiagnosticColle
             DiffEntry::Update { target } => {
                 actions.push(PlannedAction::Overwrite {
                     target: target.clone(),
+                    edited: false,
                 });
             }
 
@@ -74,24 +75,16 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions, diag: &mut DiagnosticColle
             }
 
             DiffEntry::Conflict { target } => {
-                if !options.force {
-                    diag.warn(
-                        "conflict-overwrite",
-                        format!(
-                            "{} `{}` has local modifications — overwriting with upstream",
-                            target.id.kind, target.id.name
-                        ),
-                    );
-                }
-
                 actions.push(PlannedAction::Overwrite {
                     target: target.clone(),
+                    edited: true,
                 });
             }
 
-            DiffEntry::Orphan { locked } => {
+            DiffEntry::Orphan { locked, edited } => {
                 actions.push(PlannedAction::Remove {
                     locked: locked.clone(),
+                    edited: *edited,
                 });
             }
 
@@ -99,6 +92,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions, diag: &mut DiagnosticColle
                 if options.force {
                     actions.push(PlannedAction::Overwrite {
                         target: target.clone(),
+                        edited: true,
                     });
                 } else {
                     actions.push(PlannedAction::KeepLocal {

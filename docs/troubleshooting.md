@@ -80,7 +80,8 @@ A generated hook file (`mars-<name>.ts` or `mars-<name>.hooks.ts` under `.pi/ext
 
 When `mars sync` can't fix the state, `mars repair` runs one forced sync that rebuilds the managed
 files from config and dependencies, and replaces a corrupt `mars.lock`. It overwrites local
-modifications to managed files and fixes no config error. Details are in
+modifications to managed files, saving each first ([Getting an edit back](#getting-an-edit-back)),
+and fixes no config error. Details are in
 [`mars repair`](cli/commands.md#mars-repair).
 
 ## Common Problems
@@ -123,7 +124,27 @@ leaves the original evidence on disk.
 A managed item would overwrite a file that Mars doesn't own: your own copy, or a file Mars wrote and lost track of (a reset lock, an older Mars). One line per source lists the paths. Options:
 - Move the unmanaged file out of `.mars/` and sync again; an agent, skill or bootstrap doc you want to keep goes in `.mars-src/`, where it shadows the package's
 - Rename the managed item: `mars rename agents/conflict.md agents/other-name.md`
-- `mars sync --force` replaces every colliding path in the project and discards local edits to managed items, so preview it with `mars sync --force --diff` (it cannot replace a directory where a file goes, and does not apply to a local hook). Use `--force` only for deliberate adoption; repair does not run a special collision-removal retry loop
+- `mars sync --force` replaces every colliding path in the project and replaces local edits to managed items (saving them, see [Getting an edit back](#getting-an-edit-back)), so preview it with `mars sync --force --diff` (it cannot replace a directory where a file goes, and does not apply to a local hook). Use `--force` only for deliberate adoption; repair does not run a special collision-removal retry loop
+
+### Getting an edit back
+
+A sync that replaces a file you edited, because its package changed it or you ran
+`mars sync --force` or `mars repair`, saves your version first and names the folder:
+
+```
+warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Your edited copy is saved in .mars/conflicts/20261208T101500Z/.claude/; lasting changes belong in `.mars-src/`
+```
+
+The folder mirrors the target, so compare the two copies and carry over what you want:
+
+```bash
+diff -r .mars/conflicts/20261208T101500Z/.claude/skills/planning .claude/skills/planning
+```
+
+A change you edit into an installed copy lasts only until the package changes it. To keep it,
+put your version in `.mars-src/` (for example `.mars-src/skills/planning/`), where it shadows the
+package's. Mars keeps the newest 10 folders in `.mars/conflicts/` (`~/.mars/conflicts/` at the
+user level) and deletes older ones as it saves new ones. Details: [Saved copies](internals/conflicts.md#saved-copies).
 
 ### Missing files on disk
 

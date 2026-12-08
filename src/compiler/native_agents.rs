@@ -65,6 +65,8 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
+    /// Where an edited file is saved before it is replaced.
+    pub saves: &'a crate::conflict_saves::ConflictSaves,
     pub options: NativeAgentSurfaceCompileOptions,
 }
 
@@ -83,6 +85,7 @@ struct NativeAgentEmitCtx<'a> {
     layout: &'a Layout,
     old_lock: &'a crate::lock::LockFile,
     changed_canonical: &'a HashSet<String>,
+    saves: &'a crate::conflict_saves::ConflictSaves,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
 
@@ -618,6 +621,7 @@ pub(crate) fn compile_native_agents(
         layout: ctx.layout,
         old_lock: ctx.old_lock,
         changed_canonical: ctx.changed_canonical,
+        saves: ctx.saves,
         options: &ctx.options,
     };
     let mut records = Vec::new();
@@ -1008,8 +1012,8 @@ fn emit_lowered_native_agent(
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
     use crate::target_sync::classify::TargetAction;
-    match state.action(package_changed, ctx.options.force) {
-        TargetAction::Record | TargetAction::Write => {}
+    let keeps_edit = match state.action(package_changed, ctx.options.force) {
+        TargetAction::Record | TargetAction::Write => false,
         TargetAction::Adopt { matches } => {
             if !surface_ownership::resolve_copy(
                 ctx.old_lock,
@@ -1021,28 +1025,33 @@ fn emit_lowered_native_agent(
             ) {
                 return None;
             }
+            false
         }
-        TargetAction::ReplaceEdit { forced } => {
-            if !forced && reports {
-                surface_ownership::warn_update_overwrites(target_dir, &dest_rel, diag);
-            }
+        TargetAction::ReplaceEdit => {
+            reports
+                && !ctx
+                    .saves
+                    .save_or_keep(target_dir, &dest_rel, &native_path, diag)
         }
         TargetAction::KeepEdit => {
             if reports {
                 surface_ownership::warn_diverged(target_dir, &dest_rel, diag);
             }
-            if !ctx.options.dry_run
-                && let Some(recorded) = recorded
-            {
-                records.push(CompiledNativeOutput {
-                    owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
-                    target_root: target_dir.to_string(),
-                    dest_path: dest_rel,
-                    installed_checksum: recorded.clone(),
-                });
-            }
-            return None;
+            true
         }
+    };
+    if keeps_edit {
+        if !ctx.options.dry_run
+            && let Some(recorded) = recorded
+        {
+            records.push(CompiledNativeOutput {
+                owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
+                target_root: target_dir.to_string(),
+                dest_path: dest_rel,
+                installed_checksum: recorded.clone(),
+            });
+        }
+        return None;
     }
 
     // Reported only for a file Mars writes: a preserved user file has no loss to report. A

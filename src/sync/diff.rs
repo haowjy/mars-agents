@@ -5,6 +5,7 @@ use crate::hash;
 use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItem};
 use crate::sync::target::{TargetItem, TargetState};
 use crate::types::ContentHash;
+use mars_schema::item::ItemKind;
 
 #[derive(Debug, Clone)]
 pub struct SyncDiff {
@@ -24,18 +25,14 @@ pub enum DiffEntry {
     },
     /// Source changed AND local changed → needs merge.
     Conflict { target: TargetItem },
-    /// In lock but not in target → should be removed.
-    Orphan { locked: LockedItem },
+    /// In lock but not in target → should be removed. `edited` when the copy on disk differs
+    /// from what Mars installed.
+    Orphan { locked: LockedItem, edited: bool },
     /// Local modification, source unchanged → keep local.
     LocalModified { target: TargetItem },
 }
 
-pub fn compute(
-    root: &Path,
-    lock: &LockFile,
-    target: &TargetState,
-    force: bool,
-) -> Result<SyncDiff, MarsError> {
+pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<SyncDiff, MarsError> {
     let mut items = Vec::new();
     let lock_index = LockIndex::new(lock);
 
@@ -47,31 +44,18 @@ pub fn compute(
             let source_changed = target_item.source_hash != locked_item.source_checksum
                 || effective_installed != locked_item.installed_checksum;
 
-            // In --force mode, baseline is source_checksum so conflicted files
-            // are treated as local modifications and get overwritten.
-            let expected_disk_checksum = if force {
-                &locked_item.source_checksum
-            } else {
-                &locked_item.installed_checksum
-            };
-
             let disk_path = target_item.dest_path.resolve(root);
-            let local_changed = if disk_path.exists() {
-                let disk_hash = hash::compute_hash(&disk_path, target_item.id.kind)?;
-                let disk_hash = ContentHash::from(disk_hash);
-                // Already the planned bytes is not a local edit: a sync killed after it wrote
-                // `.mars`, before its lock write, leaves exactly that.
-                if disk_hash != *expected_disk_checksum && disk_hash != effective_installed {
-                    Some(disk_hash)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            // Already the planned bytes is not a local edit: a sync killed after it wrote `.mars`,
+            // before its lock write, leaves exactly that.
+            let local_changed = edited(
+                &disk_path,
+                target_item.id.kind,
+                &locked_item,
+                Some(&effective_installed),
+            )?;
 
-            match (source_changed, &local_changed) {
-                (false, None) => {
+            match (source_changed, local_changed) {
+                (false, false) => {
                     if disk_path.exists() && target_item.source_name != locked_item.source {
                         // Identical bytes can still transfer ownership. A write outcome
                         // records the selected source and carries native claims forward.
@@ -90,17 +74,17 @@ pub fn compute(
                         });
                     }
                 }
-                (true, None) => {
+                (true, false) => {
                     items.push(DiffEntry::Update {
                         target: target_item.clone(),
                     });
                 }
-                (false, Some(_local_hash)) => {
+                (false, true) => {
                     items.push(DiffEntry::LocalModified {
                         target: target_item.clone(),
                     });
                 }
-                (true, Some(_local_hash)) => {
+                (true, true) => {
                     items.push(DiffEntry::Conflict {
                         target: target_item.clone(),
                     });
@@ -134,11 +118,28 @@ pub fn compute(
 
     for (dest_path, locked_item) in lock.canonical_flat_items() {
         if !target.items.contains_key(&dest_path) && !kept.contains(&dest_path) {
+            let disk_path = dest_path.resolve(root);
             items.push(DiffEntry::Orphan {
+                edited: edited(&disk_path, locked_item.kind, &locked_item, None)?,
                 locked: locked_item,
             });
         }
     }
 
     Ok(SyncDiff { items })
+}
+
+/// Whether the copy at `disk_path` differs from what the lock records Mars installing, and from
+/// `planned` when given: the user's edit. A missing copy is not one.
+fn edited(
+    disk_path: &Path,
+    kind: ItemKind,
+    locked: &LockedItem,
+    planned: Option<&ContentHash>,
+) -> Result<bool, MarsError> {
+    if !disk_path.exists() {
+        return Ok(false);
+    }
+    let disk_hash = ContentHash::from(hash::compute_hash(disk_path, kind)?);
+    Ok(disk_hash != locked.installed_checksum && Some(&disk_hash) != planned)
 }

@@ -112,6 +112,10 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
             old_lock: &lock,
             configured_emit_harnesses: &[HarnessId::Claude],
             changed_canonical: &HashSet::new(),
+            saves: &crate::conflict_saves::ConflictSaves::new(
+                &crate::layout::Layout::project(dir.path()),
+                false,
+            ),
             options: NativeAgentSurfaceCompileOptions {
                 force: false,
                 dry_run: false,
@@ -196,6 +200,7 @@ fn compile_with_policy(
         old_lock: &LockFile::empty(),
         configured_emit_harnesses: configured_harnesses,
         changed_canonical: &HashSet::new(),
+        saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),
         options: NativeAgentSurfaceCompileOptions {
             force: false,
             dry_run: false,

@@ -131,7 +131,8 @@ fn compile_inner(
     if !request.options.dry_run {
         crate::sync::exclude::protect(&ctx.layout, exclude)?;
     }
-    let mut applied = apply_plan(ctx, planned, request)?;
+    let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
+    let mut applied = apply_plan(ctx, planned, request, &saves, diag)?;
     if !request.options.dry_run {
         let pending = applied
             .planned
@@ -221,7 +222,14 @@ fn compile_inner(
     }
 
     // Install canonical content before emitting config that refers to it.
-    let mut synced = sync_targets(ctx, applied, request, agent_surface_policy.clone(), diag);
+    let mut synced = sync_targets(
+        ctx,
+        applied,
+        request,
+        agent_surface_policy.clone(),
+        &saves,
+        diag,
+    );
     let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
     let outcomes = &synced.applied.applied.outcomes;
     let mut ownership_lock = crate::lock::ownership_lock_for_native_emission(
@@ -273,6 +281,7 @@ fn compile_inner(
         old_lock: native_ownership_lock,
         configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
+        saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
             dry_run: request.options.dry_run,
@@ -394,6 +403,7 @@ pub(crate) fn sync_targets_under_policy(
     policy: &AgentSurfacePolicy,
     old_lock: &crate::lock::LockFile,
     force: bool,
+    saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> (
     Vec<crate::target_sync::TargetSyncOutcome>,
@@ -414,6 +424,7 @@ pub(crate) fn sync_targets_under_policy(
     let ctx = crate::target_sync::TargetSyncContext {
         old_lock,
         force,
+        saves,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
     };
     let target_outcomes = targets

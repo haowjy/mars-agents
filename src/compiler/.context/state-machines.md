@@ -47,7 +47,8 @@ stateDiagram-v2
   owned_same --> recorded
   owned_written --> recorded
   owned_stale --> owned_written: rewritten silently
-  owned_edited --> owned_written: canonical changed this sync, or --force; warn conflict-overwrite unless forced
+  owned_edited --> owned_written: canonical changed this sync, or --force; saved, warn conflict-overwrite
+  owned_edited --> kept: the save failed; warn conflict-save-failed
   owned_edited --> kept: canonical unchanged; warn target-divergent, record keeps its checksum
   user_file --> [*]: skipped, warned, not overwritten
   recorded --> [*]: lock written in finalize

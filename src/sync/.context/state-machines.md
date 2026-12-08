@@ -140,11 +140,11 @@ stateDiagram-v2
   [*] --> Orphan: in the lock, not in the target
   Add --> Install
   Update --> Install: recorded as Updated
-  Conflict --> Overwrite: source wins, warning
+  Conflict --> Overwrite: source wins, edit saved first
   LocalModified --> Kept: preserved
-  LocalModified --> Overwrite: --force
+  LocalModified --> Overwrite: --force, edit saved first
   Unchanged --> Skipped
-  Orphan --> Removed
+  Orphan --> Removed: an edited copy saved first
   Install --> Written
   Overwrite --> Written
   Removed --> Written
@@ -152,19 +152,25 @@ stateDiagram-v2
   Skipped --> Written: nothing written
 ```
 
-- **`--force` is a baseline change, not an extra overwrite.** `expected_disk_checksum` becomes
-  `source_checksum`, so an edited file reads as "local changed" and is overwritten rather than
-  merged. Changing that silently discards or resurrects user edits.
+- **"Local changed" is always against `installed_checksum`,** with or without `--force`
+  (`diff::edited`): `--force` only turns `LocalModified` into an `Overwrite`. A baseline of
+  `source_checksum` would read every item whose installed bytes differ from its source (a
+  rewritten frontmatter) as an edit, and save it on each forced sync.
+- **An edit is saved before the plan writes anything.** `Overwrite { edited: true }` (from
+  `Conflict`, or `LocalModified` under `--force`) and `Remove { edited: true }` are saved by
+  `apply_plan` into `<store>/conflicts/` (`conflict_saves`) before the journal and `execute`; a
+  failed save stops the sync with nothing written.
 - **An identical-bytes `Update` still happens when the source changed.** Bytes can match while
   ownership moves to another source; skipping it drops the claim.
-- **`Conflict` is not a merge.** Source wins with a `conflict-overwrite` warning, and nothing
-  reads the conflicting local bytes.
-- **Disk already at the planned bytes is not a local change** (`compute`: `disk_hash !=
-  effective_installed`). A sync killed after it replaced a `.mars` copy, before its lock write,
+- **`Conflict` is not a merge.** Source wins, after `apply_plan` saves the local copy, with a
+  `conflict-overwrite` warning naming the folder that holds it; nothing merges it.
+- **Disk already at the planned bytes is not a local change** (`diff::edited`'s `planned`, the
+  item's `effective_installed`). A sync killed after it replaced a `.mars` copy, before its lock write,
   leaves exactly that; the retry plans an `Update` (no `.mars` `conflict-overwrite`) and the targets
   still see a package change. Folding the new bytes into the lock instead would make it
   `Unchanged`, and a target that missed the update would keep an edit it should have replaced. A
-  second package change before the retry still reads as a `Conflict`.
+  second package change before the retry still reads as a `Conflict`, and saves Mars's own
+  earlier copy as if it were an edit.
 - **A `Kept` hook directory must not be an `Orphan`.** The kept set excludes those paths from the
   orphan sweep, so an invalid dependency hook keeps its install.
 - In a dry run `installed_checksum` is `None` ("Can't know without actually installing"), so

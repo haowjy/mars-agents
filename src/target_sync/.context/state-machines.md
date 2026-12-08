@@ -27,16 +27,17 @@ stateDiagram-v2
  Stale --> Current: Write, silently
  Current --> Edited: differs from what the lock records
  Edited --> Edited: KeepEdit (package unchanged), warn target-divergent
- Edited --> Current: ReplaceEdit (package changed), warn conflict-overwrite
- Edited --> Current: ReplaceEdit with --force, silently
+ Edited --> Current: ReplaceEdit (package changed, or --force); saved, warn conflict-overwrite
+ Edited --> Edited: ReplaceEdit whose save failed, warn conflict-save-failed
  Current --> Removed: the record allows deletion
  Edited --> Kept: removal, warn output-kept
 ```
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
-- **`ReplaceEdit` is the one place a user's edit is lost**; a step that saves the edit first
-  belongs there. A forced `Adopt { matches: false }` replaces the user's file too.
+- **`ReplaceEdit` is the one place a user's edit is replaced**, and `approve` saves it first
+  (`ConflictSaves::save_or_keep`); a failed save keeps the copy and its record. A forced
+  `Adopt { matches: false }` replaces a file Mars has no claim on, unsaved.
 - **A kept `.mars` edit is not a package change.** `ActionTaken::Kept` keeps an edited target copy
   (`target-divergent`), as `Skipped` does; only `Installed` and `Updated` replace it.
 - **`Stale` and `Edited` differ only by the record**: a copy that still matches it is Mars's own
@@ -100,7 +101,9 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
 - **`BeforeApply` authorizes nothing.** It is the file list `.mars` stops knowing once apply
   replaces it. An active entry is never overwritten by a later plan: the target still holds what
   that entry names.
-- **`InFlight` is journaled once per target before any write** (`sync_one_target`) and once per
+- **`InFlight` is journaled once per target before any write** (`sync_one_target`), after every
+  `ReplaceEdit` of that target is saved: its `before` is the user's edit, so a retry after a crash
+  reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder and once per
   removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
   one: a first install is recognized file by file as `Unclaimed { matches }`.
 - **Removal of a skill** (`removal::judge`): an active `InFlight` entry decides first (every

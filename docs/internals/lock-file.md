@@ -283,7 +283,7 @@ write intent, not an installed ownership claim; `mars.lock` remains version 3.
 
 An apply error or process interruption can leave completed outputs without a
 final lock. On retry, Mars recovers only journaled regular outputs matching the
-recorded bytes and the corresponding old lock. It rejects changed outputs and
+recorded bytes and the corresponding old lock (repair skips the lock check, below). It rejects changed outputs and
 symlinks, including ancestor links. Existing published lock claims take precedence
 when interruption happened after lock publication but before journal cleanup.
 
@@ -299,7 +299,11 @@ removes the journal after writing the lock. Dry-run does not publish recovery; `
 until an ordinary sync publishes it. No-op sync creates no journal.
 
 Keep the journal when retrying. If bytes have changed, inspect and relocate the
-conflicting output rather than forcing adoption. A corrupt journal or changed
-lock requires preserving and inspecting the recovery evidence; do not delete
-the ownership registry. This does not retroactively recover pre-journal crashes
+conflicting output rather than forcing adoption. A sync refuses the journal when
+`mars.lock` changed since it was written (a `git pull`, a merge, a hand edit), because
+it extends the lock the journal was written under. `mars repair` is the way out: it
+rebuilds ownership instead of extending it, so it skips that check, still claims an
+output only when its bytes match the journal, and also works when the changed lock is
+corrupt. A corrupt journal requires preserving and inspecting the recovery evidence;
+do not delete the ownership registry. This does not retroactively recover pre-journal crashes
 or journal native/config writes; those remain separate recovery boundaries.

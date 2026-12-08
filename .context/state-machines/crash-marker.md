@@ -25,7 +25,8 @@ The rules that go wrong in practice:
 - **Recovery runs at startup, under the lock**, and either finishes, deletes or refuses. It does not
   resume work from a half-built tree: a leftover `.staging.pending` is deleted, not reused.
 - **Recovery fails closed.** Changed bytes, a changed lock or an unsafe path stop the run with the
-  marker left in place.
+  marker left in place, and the error names the command that gets past it. A changed lock binds a
+  sync, which extends that lock, and not `mars repair`, which rebuilds it.
 - **A marker records what the dead run intended and could touch**, so recovery has authority over
   exactly that and nothing else (the provided lock's pre-record lists planned and previous names).
 

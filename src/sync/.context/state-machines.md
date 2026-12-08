@@ -80,7 +80,7 @@ stateDiagram-v2
   Journaled --> Journaled: apply writes some or all canonical bytes, then dies
   Journaled --> Published: the lock writer records ownership
   Published --> Absent: complete removes the journal
-  Journaled --> Recovered: next sync, bytes and lock checksum match
+  Journaled --> Recovered: next sync, bytes and lock checksum match; under repair, bytes match
   Recovered --> Journaled: prepare re-journals that output and applies again
   Journaled --> Refused: bytes differ, lock checksum changed, symlink or unsafe path
   Refused --> [*]: exit, journal left in place as evidence
@@ -93,9 +93,17 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   unowned installed file or a lost claim. `finalize` removes the journal after the lock write.
 - **Recovery fails closed.** A mismatched checksum, a changed `mars.lock` (`lock_checksum`), a
   symlink anywhere on the path (`output_exists`) or a non-regular entry are errors, not "no
-  output". The error text tells the user to relocate the conflicting file. It is
-  `LockError::PendingWrite`, not `Corrupt`, so the CLI doesn't suggest `mars repair`, which
-  would hit the same refusal.
+  output". It is `LockError::PendingWrite`, not `Corrupt`, so the CLI adds no generic
+  `mars repair` hint: each message names its own way out. Changed bytes or an unsafe path say to
+  relocate the file, because repair hits the same refusal. A changed lock says to run
+  `mars repair`.
+- **Repair skips the lock binding** (`RecoveryPolicy::Repair`), and only that check. A sync extends
+  the lock the journal was written under, so a lock changed since (a `git pull`, a merge, a
+  corrupt file) refuses. Repair rebuilds ownership and `--force`-adopts unowned canonical outputs
+  anyway, so the binding protects nothing there, and enforcing it wedged a corrupt lock: the
+  rebuilt lock never matched. `prepare` keeps a previous entry only where `old_lock` claims its
+  bytes, so it needs no binding check of its own, and a repair that dies after `prepare` keeps
+  the evidence it recovered.
 - **Published ownership wins over stale intent**: `index.contains_installed_output` skips the
   entry. Without that, the run that already wrote the lock is read as unfinished.
 - **`--force` adoption is not journaled.** A path that already existed and is not in the journal

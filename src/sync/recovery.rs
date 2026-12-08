@@ -16,6 +16,7 @@ use crate::layout::Layout;
 
 use serde::{Deserialize, Serialize};
 
+use super::RecoveryPolicy;
 use super::plan::{PlannedAction, SyncPlan};
 use mars_schema::item::ItemKind;
 
@@ -271,7 +272,7 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
 /// any interrupted write's ownership folded in. Publish the result with [`publish`].
 pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
     let mut lock = lock::load(layout)?;
-    recover(layout, &mut lock)?;
+    recover(layout, &mut lock, RecoveryPolicy::Strict)?;
     Ok(lock)
 }
 
@@ -302,13 +303,19 @@ pub(crate) fn publish(
     Ok(warnings)
 }
 
-/// Recover only outputs whose pre-write intent still belongs to this lock and
-/// whose bytes match. The caller keeps all changes in memory until preflight.
-pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize, MarsError> {
+/// Recover only outputs whose bytes match their pre-write intent. A sync extends the lock the
+/// intent was written under, so a changed lock refuses; repair rebuilds ownership instead and
+/// would `--force`-adopt the output anyway, so it skips that binding. The caller keeps all
+/// changes in memory until preflight.
+pub(super) fn recover(
+    layout: &Layout,
+    old_lock: &mut LockFile,
+    policy: RecoveryPolicy,
+) -> Result<usize, MarsError> {
     let Some(intent) = read(layout)? else {
         return Ok(0);
     };
-    let same_lock = intent.lock_checksum == lock_checksum(layout)?;
+    let bound = policy == RecoveryPolicy::Repair || intent.lock_checksum == lock_checksum(layout)?;
     let index = LockIndex::new(old_lock);
     let mut recovered = Vec::new();
     for versions in intent.outputs.into_values() {
@@ -322,11 +329,14 @@ pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize,
         if !output_exists(layout, &path)? {
             continue;
         }
-        if !same_lock {
-            return Err(invalid(format!(
-                "mars.lock changed since the pending write to {}",
-                path.display()
-            )));
+        if !bound {
+            return Err(LockError::PendingWrite {
+                message: format!(
+                    "{CANONICAL_TARGET_ROOT}/{INTENT_FILE}: mars.lock changed since the pending write to {}; run `mars repair` to rebuild ownership, which keeps the output if its bytes match the pending write",
+                    path.display()
+                ),
+            }
+            .into());
         }
         let metadata = fs::symlink_metadata(&path)?;
         let expects_file = item.kind == ItemKind::Agent;
@@ -383,7 +393,9 @@ pub(super) fn prepare(
     let checksum = lock_checksum(layout)?;
     let index = LockIndex::new(old_lock);
     let mut outputs = BTreeMap::new();
-    if let Some(previous) = previous.filter(|intent| intent.lock_checksum == checksum) {
+    // Keeps only outputs `old_lock` claims at a recorded checksum, so the lock binding
+    // `recover` enforced needs no second check here.
+    if let Some(previous) = previous {
         for (dest, versions) in previous.outputs {
             if output_exists(layout, &output_path(layout, &versions[0]))? {
                 // Keep the exact provenance of this verified physical output,

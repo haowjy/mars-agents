@@ -173,7 +173,7 @@ fn pending_intent_is_preserved_on_dry_run_and_removed_only_after_commit() {
 }
 
 #[test]
-fn stale_or_corrupt_intent_does_not_claim_unowned_outputs() {
+fn stale_or_corrupt_intent_does_not_claim_unowned_outputs_in_sync() {
     for corruption in [false, true] {
         let dir = interrupted_package();
         fs::remove_file(dir.path().join(".mars/skills")).unwrap();
@@ -191,16 +191,29 @@ fn stale_or_corrupt_intent_does_not_claim_unowned_outputs() {
         let lock_before = fs::read(dir.path().join("mars.lock")).ok();
         let intent_before = fs::read(dir.path().join(INTENT)).unwrap();
         sync(dir.path()).assert().failure();
-        offline_mars(dir.path())
-            .args(["repair", "--root", dir.path().to_str().unwrap()])
-            .assert()
-            .failure();
         assert_eq!(fs::read(dir.path().join("mars.lock")).ok(), lock_before);
         assert_eq!(fs::read(dir.path().join(INTENT)).unwrap(), intent_before);
         assert_eq!(
             fs::read_to_string(dir.path().join(".mars/agents/muse.md")).unwrap(),
             "---\n---\n# Muse\n"
         );
+        let repair = offline_mars(dir.path())
+            .args(["repair", "--root", dir.path().to_str().unwrap()])
+            .assert();
+        if corruption {
+            repair.failure();
+            assert_eq!(fs::read(dir.path().join("mars.lock")).ok(), lock_before);
+            assert_eq!(fs::read(dir.path().join(INTENT)).unwrap(), intent_before);
+        } else {
+            // Repair rebuilds ownership, so a replaced lock does not bind it.
+            repair.success();
+            assert!(!dir.path().join(INTENT).exists());
+            assert!(
+                lock::load(&mars_agents::layout::Layout::project(dir.path()))
+                    .unwrap()
+                    .contains_output(".mars", "agents/muse.md")
+            );
+        }
     }
 }
 

@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-08
+
+### Added
+- `[settings] cross-family` sets `cross-family` for every agent from `~/.mars/config.toml`, `mars.toml` or `mars.local.toml`: `cross-family = []` turns it off everywhere, including agents a package adds later, and `"lab"` turns it on. It replaces each profile's value; an `[agents.<name>]` `cross-family` still wins for that agent. `mars agents show` names the layer and file that set it (`cross-family-decided-by` in `--json`), and `build launch-bundle` adds `provenance.cross_family_source` and `provenance.cross_family_file`. The key needs Mars 0.46.1: a file that sets it without `min_mars_version = "0.46.1"` gets a `min-mars-version-low` warning.
+- An `[agents.<name>]` `cross-family` now counts toward the file's version floor (0.46.0), so a file that sets one without `min_mars_version = "0.46.0"` gets a `min-mars-version-low` warning.
+
+### Fixed
+- `mars agents show` (text and `--json` `cross-family`) lists only the `cross-family` categories this Mars knows; an unknown one, which already warned that it was ignored, is left out.
+- `mars sync --verbose` lists `cross-family` among a native agent's Meridian-only fields from the agent's effective value (overlay, `[settings]`, profile), not from the profile alone. See [Turn it off for every agent](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#turn-it-off-for-every-agent).
+
 ## [0.46.0] - 2026-12-06
 
 ### Added

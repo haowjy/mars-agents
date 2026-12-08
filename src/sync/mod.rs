@@ -345,7 +345,7 @@ pub(crate) fn load_config(
         Err(err) => return Err(err),
     };
     diag.extend(lock_diagnostics);
-    let recovered = recovery::recover(layout, &mut old_lock, request.recovery)?;
+    let recovered = recovery::recover(layout, &mut old_lock)?;
     if recovered > 0 && request.options.frozen {
         return Err(MarsError::FrozenViolation {
             message: "interrupted canonical writes require ownership recovery; run sync without --frozen first".into(),

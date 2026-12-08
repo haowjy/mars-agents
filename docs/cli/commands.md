@@ -563,11 +563,12 @@ are replaced only when the full pipeline finalizes successfully. If recovery
 encounters unreadable removed-schema hooks, it halts before materialization
 and leaves the corrupt lock untouched.
 
-Repair is also the way out when a sync was interrupted and `mars.lock` changed
-afterwards (a `git pull`, a merge, or the corruption itself): sync refuses the
-pending write journal, `.mars/pending-canonical.json`, because it no longer matches
-the lock. Repair claims each pending output whose bytes match what the interrupted
-sync recorded, and still refuses one you edited since, so you can move it aside first.
+This also works when an interrupted sync left its write journal,
+`.mars/pending-canonical.json`, behind the corrupt lock: repair claims each pending
+output whose bytes match what the interrupted sync recorded, and refuses one you
+edited since, so you can move it aside first. A lock that changed after the
+interruption but still parses (a `git pull`, a merge) needs no repair: a plain
+`mars sync` recovers the same way.
 
 ---
 

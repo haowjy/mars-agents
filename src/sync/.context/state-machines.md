@@ -69,8 +69,8 @@ and then deletes the journal. All are in `recovery.rs`.
 
 Every writer of `mars.lock` opens with `recovery::load_lock` (or `load_config` for sync) and
 closes with `recovery::publish`: `sync` (in `finalize`), `link`, `unlink` and `resolve`. A
-writer that skips either step leaves a journal bound to a lock it has since replaced, and
-every later sync is refused.
+writer that skips `load_lock` publishes a lock without the recovered claims and then deletes the
+journal, leaving those outputs unowned; one that skips `publish` leaves the journal behind.
 
 ```mermaid
 stateDiagram-v2
@@ -80,9 +80,9 @@ stateDiagram-v2
   Journaled --> Journaled: apply writes some or all canonical bytes, then dies
   Journaled --> Published: the lock writer records ownership
   Published --> Absent: complete removes the journal
-  Journaled --> Recovered: next sync, bytes and lock checksum match; under repair, bytes match
+  Journaled --> Recovered: next lock writer, bytes match
   Recovered --> Journaled: prepare re-journals that output and applies again
-  Journaled --> Refused: bytes differ, lock checksum changed, symlink or unsafe path
+  Journaled --> Refused: bytes differ, symlink or unsafe path
   Refused --> [*]: exit, journal left in place as evidence
   Absent --> Absent: nothing to recover
 ```
@@ -91,19 +91,20 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
 
 - **Journal before bytes, ownership before journal removal.** Swap either and a kill leaves an
   unowned installed file or a lost claim. `finalize` removes the journal after the lock write.
-- **Recovery fails closed.** A mismatched checksum, a changed `mars.lock` (`lock_checksum`), a
-  symlink anywhere on the path (`output_exists`) or a non-regular entry are errors, not "no
-  output". It is `LockError::PendingWrite`, not `Corrupt`, so the CLI adds no generic
-  `mars repair` hint: each message names its own way out. Changed bytes or an unsafe path say to
-  relocate the file, because repair hits the same refusal. A changed lock says to run
-  `mars repair`.
-- **Repair skips the lock binding** (`RecoveryPolicy::Repair`), and only that check. A sync extends
-  the lock the journal was written under, so a lock changed since (a `git pull`, a merge, a
-  corrupt file) refuses. Repair rebuilds ownership and `--force`-adopts unowned canonical outputs
-  anyway, so the binding protects nothing there, and enforcing it wedged a corrupt lock: the
-  rebuilt lock never matched. `prepare` keeps a previous entry only where `old_lock` claims its
-  bytes, so it needs no binding check of its own, and a repair that dies after `prepare` keeps
-  the evidence it recovered.
+- **Recovery fails closed.** A mismatched checksum, a symlink anywhere on the path
+  (`output_exists`) or a non-regular entry are errors, not "no output". The error text tells the
+  user to relocate the conflicting file. It is `LockError::PendingWrite`, not `Corrupt`, so the
+  CLI doesn't suggest `mars repair`, which hits the same refusal.
+- **Recovery is not bound to the lock.** The journal still records `lock_checksum`, because older
+  builds refuse without it, but no command compares it: a `mars.lock` changed since the
+  interrupted run (a `git pull`, a merge, a corrupt file rebuilt by repair) recovers like an
+  unchanged one. A recovered output holds exactly the bytes Mars recorded before writing them,
+  and the binding's only way out was a forced sync, which adopts the same file and also resets
+  the user's edits elsewhere under `.mars/`. Recovery adds ownership only; the run then treats a
+  recovered output like any owned one, so it is removed as an orphan when the config no longer
+  targets it. `prepare` keeps a previous entry where `old_lock`, which includes what `recover`
+  folded in, claims its bytes; filtering on `lock_checksum` there would drop outputs recovered
+  under a changed lock, and a run that dies after `prepare` would leave them unowned.
 - **Published ownership wins over stale intent**: `index.contains_installed_output` skips the
   entry. Without that, the run that already wrote the lock is read as unfinished.
 - **`--force` adoption is not journaled.** A path that already existed and is not in the journal

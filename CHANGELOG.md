@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-08
+
+### Fixed
+- An agent whose tool allowlist names only tools a harness doesn't have (such as `tools: NotebookRead`, retired in Claude) no longer gets every tool in its `.claude` or `.agy` agent file. The file now gets `tools: []`, which both harnesses read as no tool, matching what Claude does with the source file. Sync stops reporting that allowlist as lost for those targets.
+
 ## [0.47.0] - 2026-12-08
 
 ### Added

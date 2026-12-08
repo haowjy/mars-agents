@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.2] - 2026-12-08
+
+### Fixed
+- An interrupted `mars sync` no longer blocks the project when `mars.lock` changes afterwards. Before, a sync killed between writing files under `.mars/` and writing `mars.lock` left `.mars/pending-canonical.json`, and any later change to `mars.lock` (a `git pull`, a merge, a corrupt file) made every sync, and `mars repair` too, refuse with "mars.lock changed since the pending write". Now a plain `mars sync` recovers after a pull or merge, and `mars repair` rebuilds a corrupt lock. Recovery still claims a pending output only when its bytes match what the interrupted sync recorded, and still refuses an output you edited since or one that is a symlink. See [interrupted canonical installs](https://github.com/haowjy/mars-agents/blob/main/docs/internals/lock-file.md#interrupted-canonical-installs).
+
 ## [0.47.1] - 2026-12-08
 
 ### Fixed

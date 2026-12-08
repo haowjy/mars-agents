@@ -32,6 +32,7 @@ pub(crate) use requires::check_consumer_package_requirements;
 pub(crate) use select::portable_facts;
 #[cfg(test)]
 pub(crate) use select::select_for_test;
+pub(crate) use select::slashed;
 pub use types::*;
 pub(crate) use upgrade::upgrade_candidate;
 

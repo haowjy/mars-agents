@@ -586,6 +586,24 @@ impl DiagnosticCollector {
         self.hold(owner.record(), diagnostic);
     }
 
+    /// [`Self::hold_until_written`] for an agent's ref to `skill_name`. A ref to a provider's
+    /// skill also breaks when only the host's record changes, as a sync that excludes the skill
+    /// or takes a host release without it does.
+    pub(crate) fn hold_skill_ref(
+        &mut self,
+        owner: Owner<'_>,
+        skill_name: &str,
+        diagnostic: Diagnostic,
+    ) {
+        let mut records = vec![owner.record()];
+        if let Some(provider) = mars_schema::provider::provider_of(skill_name) {
+            records.push(RecordRef::Dependency(crate::provided::source_name(
+                provider,
+            )));
+        }
+        self.hold_any(records, diagnostic);
+    }
+
     /// The one rule for when a held loss is news: the sync wrote `new` over `old`, and the
     /// record the loss concerns is new or different in `new`. What does not pass is dropped by
     /// `drain`, so a sync that fails before this reports nothing held.

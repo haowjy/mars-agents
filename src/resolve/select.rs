@@ -117,7 +117,7 @@ fn portable_filter(filter: &FilterMode) -> FilterMode {
     }
 }
 
-fn slashed(path: &str) -> String {
+pub(crate) fn slashed(path: &str) -> String {
     if cfg!(windows) {
         path.replace('\\', "/")
     } else {

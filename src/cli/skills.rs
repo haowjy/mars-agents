@@ -35,7 +35,7 @@ pub struct SkillsArgs {
     /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
     /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable. Needs `--provided-root`,
     /// checked by the lookup: clap's `requires` on a global flag refuses valid orders such as
-    /// `agents --provided-root DIR list --exclude-provided NAME`.
+    /// `skills --provided-root DIR list --exclude-provided NAME`.
     #[arg(
         long = "exclude-provided",
         value_name = "NAME",

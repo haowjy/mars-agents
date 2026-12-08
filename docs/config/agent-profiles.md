@@ -452,9 +452,11 @@ deny it listed is **not applied**, so the tool stays allowed ([Retired keys](ret
 `[agents.<name>.tools]` overlay, and a profile has no lower package policy to replace. See
 [Adding to or replacing a permission list](mars-toml.md#adding-to-or-replacing-a-permission-list).
 
-`ask` asks before the call. Native agent files (`.claude/agents/`) have no field for it, or
-for an allowlist with nothing allowed; Mars reports both as dropped lossiness. Meridian
-enforces them from the launch bundle.
+`ask` asks before the call. Native agent files (`.claude/agents/`) have no field for it; Mars
+reports it as dropped lossiness, and Meridian enforces it from the launch bundle. An allowlist
+whose every entry names no tool on a harness (`tools: NotebookRead` from a Claude plugin, a
+retired name) still restricts: the native file gets `tools: []`, which gives the agent no
+tools, as the source file did in Claude.
 
 A scope written with the legacy prefix suffix, `bash(git revert:*)`, is normalized to
 `bash(git revert *)`, the one spelling every harness reads.

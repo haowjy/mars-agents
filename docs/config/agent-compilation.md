@@ -160,9 +160,9 @@ YAML frontmatter + markdown body. Claude Code reads this directly.
 | `model` | `model:` | exact |
 | `skills.load` | `skills:` plus the end-of-body reminder used by `claude --agent` | exact for subagents; approximate for `--agent` |
 | `skills.available` | end-of-body `/name` guidance; never put in `skills:` | approximate |
-| `tools` allowlist (`'*': deny`) | `tools:` (+ projected `mcp__…` MCP tokens) | Claude's `tools:` restricts the agent to what it lists, so only an allowlist lowers to it. Map-form grants write no `tools:` (an omitted `tools:` inherits every tool, so nothing is lost) |
+| `tools` allowlist (`'*': deny`) | `tools:` (+ projected `mcp__…` MCP tokens) | Claude's `tools:` restricts the agent to what it lists, so only an allowlist lowers to it. An allowlist with nothing Claude can name is `tools: []`, which Claude reads as no tool. Map-form grants write no `tools:` (an omitted `tools:` inherits every tool, so nothing is lost) |
 | `tools` denials | `disallowedTools:` (+ projected `mcp__…` MCP tokens) | deny rules projected to Claude's tool names. Claude reads `disallowedTools` in an agent file and ignores `disallowed-tools` (a skill's key); a scoped entry such as `Bash(git push *)` would remove the whole tool there, so only whole-tool denies are written and each scoped deny is a lost shell or tool restriction, shown by default (one line for the project, one per agent with `--verbose`) |
-| `tools` `ask` rules, an allowlist with nothing allowed | dropped | Claude agent files have no field for them (a `tools:` list would also strip every tool the map does not name); Mars records each as dropped lossiness |
+| `tools` `ask` rules | dropped | Claude agent files have no field for them (a `tools:` list would also strip every tool the map does not name); Mars records each as dropped lossiness |
 | `effort` | `effort:` | exact: the level the model and Claude Code both take (`low` to `max`). A level outside that, `none` included, moves to the nearest one with an `agent.effort-moved` warning |
 | `approval` | dropped | dropped |
 | `sandbox` | dropped | dropped |
@@ -287,13 +287,13 @@ one tool for two capabilities (Codex and OpenCode for `write` and `edit`) the sa
 it, so the deny wins there too. The bundle's `native` and `native_tools` lists, the flat lists
 and Claude agent files all carry the resolved names.
 
-**Native agent files cannot hold everything.** An `ask` rule has no field in an agent file,
-and neither does an allowlist with nothing allowed (an omitted `tools:` inherits every tool).
-A map-form `allow` is a grant, not an allowlist, so it writes no `tools:` field: Claude
+**Native agent files cannot hold everything.** An `ask` rule has no field in an agent file.
+An allowlist with nothing allowed does: it is written as `tools: []`, because an omitted
+`tools:` inherits every tool. A map-form `allow` is a grant, not an allowlist, so it writes no `tools:` field: Claude
 would read `tools: [Bash]` as "only Bash". Omitting `tools:` inherits every tool, so the
 grant loses nothing and Mars records no lossiness for it.
-Mars records an `ask` rule and an empty allowlist as dropped lossiness on a file that cannot
-hold them and never drops them silently; Meridian enforces them from the launch bundle. Codex and Pi agent files carry no tool list at
+Mars records an `ask` rule as dropped lossiness on a file that cannot
+hold it and never drops it silently; Meridian enforces them from the launch bundle. Codex and Pi agent files carry no tool list at
 all, so any allow, ask or deny rule is recorded as dropped there too; OpenCode's file carries
 them all in its `permission` map (below).
 
@@ -508,7 +508,8 @@ that tool's names out of the list. Two capabilities that share a native name (`w
 deny (`bash(rm *)`), an `ask` and an MCP deny stay out of the file and sync reports each as a lost restriction, and so
 is an allow the file cannot name or scope (`bash(npx test *)`, which would otherwise need the whole shell): the agent
 has less than the profile grants. The native agent file does not enforce those lost restrictions. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; launch-time scoped permissions are described below. An allowlist that names no tool Mars
-can spell writes no `tools` key and is reported.
+can spell writes `tools: []`: `agy` then gives the agent no tool but its MCP servers, where
+leaving the key out would give it the read and web tools.
 
 **Scoped denies and asks on `agy`.** `agy --settings` takes `permissions.deny` and `permissions.ask` for one
 launch, so the launch bundle (`mars build launch-bundle --harness agy`) carries a scoped rule there as

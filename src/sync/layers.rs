@@ -13,12 +13,16 @@
 //! A host enters as `_provided-<host>`, a path dependency on its bundle directory, offered only
 //! to the targets that take a host's content. The bundle comes from `--provided-root`, else from
 //! the lock row an earlier sync recorded while that directory exists, else from what
-//! `mars provide` staged (`.mars/provided/<host>/`, hooks and MCP servers only).
+//! `mars provide` staged (`.mars/provided/<host>/`, hooks and MCP servers only). A bundle is
+//! installed without the items the host excluded (`--exclude-provided`); the lock row records
+//! them, so a plain sync keeps them out, and `--provided-root` without any brings them back.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use mars_schema::dependency::Entry;
+use mars_schema::filter::FilterMode;
+use mars_schema::names::ItemName;
 
 use crate::config::{EffectiveDependency, EntrySource, SourceSpec};
 use crate::diagnostic::DiagnosticCollector;
@@ -26,6 +30,7 @@ use crate::error::MarsError;
 use crate::layer::{HOST_PREFIX, USER_PREFIX, USER_SELF};
 use crate::layout::Layout;
 use crate::lock::LockFile;
+use crate::provided::HostRecord;
 use crate::types::SourceName;
 
 /// A host's bundle named on the command line: `<host>@<version>=<directory>`.
@@ -35,14 +40,22 @@ pub struct HostRoot {
     /// Opaque: recorded so a host upgrade is news, never compared.
     pub version: String,
     pub dir: PathBuf,
+    /// The bundle's items left out here, as `crate::provided::excluded_items` lists them.
+    pub exclude: Vec<ItemName>,
+}
+
+/// A host's bundle as this sync installs it.
+struct HostBundle {
+    dir: PathBuf,
+    record: HostRecord,
 }
 
 #[derive(Default)]
 pub(crate) struct Layers {
     pub dependencies: Vec<(SourceName, EffectiveDependency)>,
     pub user_layer: crate::resolve::UserLayer,
-    /// The version the lock records for each host read from a bundle directory, by host.
-    pub host_versions: BTreeMap<String, String>,
+    /// What the lock records for each host read from a bundle directory, by host.
+    pub hosts: BTreeMap<String, HostRecord>,
 }
 
 /// The skills a host makes available here, whatever the managed targets take: what each bundle
@@ -62,7 +75,15 @@ impl HostSkills {
     ) -> Self {
         let mut names: HashSet<String> = host_bundles(layout, lock, host)
             .values()
-            .flat_map(|(dir, _)| bundle_skills(dir))
+            .flat_map(|bundle| {
+                bundle_skills(&bundle.dir).into_iter().filter(|name| {
+                    !mars_schema::selection::excludes(
+                        &bundle.record.exclude,
+                        name,
+                        &format!("skills/{name}"),
+                    )
+                })
+            })
             .collect();
         names.extend(provided.installed().map(str::to_owned));
         Self(names)
@@ -215,15 +236,16 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
     Ok(())
 }
 
-/// The bundle of each host this sync knows, by provider: `--provided-root`, else the lock row an
-/// earlier sync recorded while that directory exists. `mars provide`'s staging is not a bundle.
+/// The bundle of each host this sync knows, by provider: `--provided-root` with its exclusions,
+/// else the lock row an earlier sync recorded while that directory exists. `mars provide`'s
+/// staging is not a bundle.
 fn host_bundles(
     layout: &Layout,
     old_lock: &LockFile,
     host: Option<&HostRoot>,
-) -> BTreeMap<String, (PathBuf, String)> {
+) -> BTreeMap<String, HostBundle> {
     let staging = layout.store().join("provided");
-    let mut bundles: BTreeMap<String, (PathBuf, String)> = BTreeMap::new();
+    let mut bundles = BTreeMap::new();
     for (name, row) in &old_lock.dependencies {
         let (Some(provider), Some(path), Some(version)) = (
             name.as_str().strip_prefix(HOST_PREFIX),
@@ -234,13 +256,21 @@ fn host_bundles(
         };
         let dir = layout.root().join(path);
         if !dir.starts_with(&staging) && dir.is_dir() {
-            bundles.insert(provider.to_string(), (dir, version.to_string()));
+            let record = HostRecord {
+                version: version.to_string(),
+                exclude: row.exclude.clone(),
+            };
+            bundles.insert(provider.to_string(), HostBundle { dir, record });
         }
     }
     if let Some(host) = host {
         let dir = std::path::absolute(&host.dir).unwrap_or_else(|_| host.dir.clone());
         let dir = dunce::canonicalize(&dir).unwrap_or(dir);
-        bundles.insert(host.provider.clone(), (dir, host.version.clone()));
+        let record = HostRecord {
+            version: host.version.clone(),
+            exclude: host.exclude.clone(),
+        };
+        bundles.insert(host.provider.clone(), HostBundle { dir, record });
     }
     bundles
 }
@@ -248,14 +278,18 @@ fn host_bundles(
 fn host_layer(
     layers: &mut Layers,
     layout: &Layout,
-    bundles: BTreeMap<String, (PathBuf, String)>,
+    bundles: BTreeMap<String, HostBundle>,
 ) -> Result<(), MarsError> {
-    for (provider, (dir, version)) in bundles {
+    for (provider, HostBundle { dir, record }) in bundles {
+        let mut dependency = path_dependency(&dir, layout.root());
+        if !record.exclude.is_empty() {
+            dependency.filter = FilterMode::Exclude(record.exclude.clone());
+        }
         layers.dependencies.push((
             SourceName::from(crate::provided::source_name(&provider)),
-            path_dependency(&dir, layout.root()),
+            dependency,
         ));
-        layers.host_versions.insert(provider, version);
+        layers.hosts.insert(provider, record);
     }
     for (name, dependency) in crate::provided::staged_dependencies(layout)? {
         if !layers.dependencies.iter().any(|(held, _)| *held == name) {

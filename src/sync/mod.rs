@@ -377,7 +377,7 @@ pub(crate) fn load_config(
     let named = crate::config::targets::named_targets(&config, &local);
     let (carried, dropped) = unmanaged.split_targets(|target| named.contains(target));
     let mut provided = crate::provided::ProvidedNames::load(layout, diag)?;
-    provided.record_host_versions(layers.host_versions);
+    provided.record_hosts(layers.hosts);
     let host_skills =
         layers::HostSkills::new(layout, &old_lock, request.options.host.as_ref(), &provided);
 

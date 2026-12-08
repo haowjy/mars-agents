@@ -552,11 +552,17 @@ fn seed_accepts(filter: &FilterMode, item: &Item) -> bool {
     }
 }
 
-/// An exclude entry names an item by slug or by path, whatever the item's kind.
 fn names_item(excluded: &[ItemName], item: &Item) -> bool {
+    excludes(excluded, &item.slug, &item.path)
+}
+
+/// Whether an exclude list names the item with this slug and package-relative path: an entry
+/// names an item by slug or by path, whatever the item's kind. Sync's `FilterMode::Exclude` and
+/// launch lookup's `--exclude-provided` both read a list by this rule.
+pub fn excludes(excluded: &[ItemName], slug: &str, path: &str) -> bool {
     excluded
         .iter()
-        .any(|name| name.as_str() == item.slug || name.as_str() == item.path)
+        .any(|name| name.as_str() == slug || name.as_str() == path)
 }
 
 fn is_excluded(excluded: &HashMap<&str, Vec<&FilterMode>>, package: &str, item: &Item) -> bool {

@@ -111,6 +111,16 @@ pub struct LaunchBundleArgs {
     #[arg(long, value_name = "DIR")]
     pub provided_root: Option<PathBuf>,
 
+    /// Leave an item of the `--provided-root` bundle out, by name (`explorer`) or by path in the
+    /// bundle (`agents/explorer.md`, `skills/<name>`); repeatable.
+    #[arg(
+        long = "exclude-provided",
+        value_name = "NAME",
+        action = clap::ArgAction::Append,
+        requires = "provided_root"
+    )]
+    pub exclude_provided: Vec<String>,
+
     /// Override model token or canonical model id.
     #[arg(long)]
     pub model: Option<String>,
@@ -254,6 +264,7 @@ fn run_launch_bundle(args: &LaunchBundleArgs, ctx: &MarsContext) -> Result<i32, 
             agent: args.agent.clone(),
             fallback_root: args.fallback_root.clone(),
             provided_root: args.provided_root.clone(),
+            provided_exclude: args.exclude_provided.clone(),
             model: args.model.clone(),
             literal_model: args.literal_model,
             harness: args.harness.as_ref().map(|h| h.as_str().to_string()),

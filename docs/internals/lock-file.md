@@ -48,6 +48,10 @@ never sees those records, so their sync neither warns about nor removes them.
   content wrote (the name predates the user level), because
   a local-only target's entries sit in the same file and must follow their target when it moves.
   Mars 0.38.0 wrote `machine.lock` without the list; there every config entry is provided.
+- **A host's `exclude`.** A `[dependencies._provided-<host>]` row lists the bundle items the host
+  left out (`mars sync --exclude-provided`), sorted, so a plain sync replays them; the key is absent
+  when the list is empty, and never appears in `mars.lock`. Mars before 0.47 ignores it and drops
+  it when it rewrites the file.
 - **`yielded`.** `machine.lock` lists each user-level or host item the sync did not install
   because the project claims its name or path, or did not write because its entry would go in a
   file that can be committed: `kind`, `target`, `name`, `source` and `why`. `mars list` and

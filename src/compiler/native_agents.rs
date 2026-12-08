@@ -24,7 +24,6 @@ use crate::routing::MatchEvidence;
 use crate::routing::acceptance::MatchPolicy;
 use crate::target_sync::removal::Removal;
 use mars_schema::HarnessId;
-use mars_schema::tool_rule_map::ToolRuleMap;
 
 /// What native agent reconcile did to the outputs of agents no longer wanted, as
 /// `(target_root, dest_path)`. Both lose their lock record.
@@ -91,14 +90,6 @@ pub(crate) struct MarsCanonicalAgent {
     /// the scalar layers that outrank model policies.
     pub overlay: Option<crate::config::ComposedOverlay>,
     pub body: String,
-}
-
-/// The configured layers that shape an agent's native profile: its `[agents.<name>]`
-/// overlay and the project-wide tool rules.
-#[derive(Clone, Copy)]
-pub(crate) struct ToolConfig<'a> {
-    pub agent_overlays: &'a indexmap::IndexMap<String, crate::config::ComposedOverlay>,
-    pub project_tools: &'a ToolRuleMap,
 }
 
 pub(crate) struct MarsAgentScan {
@@ -766,18 +757,21 @@ impl UncheckedModel {
 /// file's model lines.
 ///
 /// Content/policy: optional overlay fields replace the corresponding profile values;
-/// absent/`None`/empty overlay slots leave the profile unchanged.
+/// absent/`None`/empty overlay slots leave the profile unchanged. `config` adds the project-wide
+/// tool rules and `[settings] cross-family`.
 pub(crate) fn effective_native_profile(
     profile: &mars_schema::agent::AgentProfile,
     overlay: Option<&crate::config::ComposedOverlay>,
-    project_tools: &ToolRuleMap,
+    config: &crate::config::EffectiveProjectConfig,
 ) -> mars_schema::agent::AgentProfile {
     let mut effective = profile.clone();
     effective.tools = effective_tools(
-        project_tools,
+        &config.settings.tools,
         &profile.tools,
         overlay.map(|overlay| &overlay.tools),
     );
+    effective.cross_family =
+        crate::build::policy::effective_cross_family(profile, overlay, config).categories;
     let Some(overlay) = overlay else {
         return effective;
     };
@@ -1164,7 +1158,7 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     reconcile_ctx: &NativeAgentReconcileCtx<'_>,
     policy: &AgentSurfacePolicy,
     scan: &MarsAgentScan,
-    tool_config: ToolConfig<'_>,
+    config: &crate::config::EffectiveProjectConfig,
     compile_ctx: &NativeAgentCompileCtx<'_>,
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
@@ -1172,7 +1166,7 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     // Resolve per-agent overlays into effective profiles ONCE here, so reconcile and
     // compile qualify against identical state without each re-deriving it (and without
     // threading the overlay map through their contexts).
-    let resolved = resolve_native_agent_profiles(&scan.agents, tool_config);
+    let resolved = resolve_native_agent_profiles(&scan.agents, config);
     let emitting = agent_emissions(
         resolved.iter().filter(|agent| {
             compile_ctx.old_lock.contains_output(
@@ -1199,7 +1193,7 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
 /// Each installed agent's name and effective tool rules, for `mars validate`.
 pub(crate) fn installed_agent_tools(
     mars_dir: &Path,
-    config: ToolConfig<'_>,
+    config: &crate::config::EffectiveProjectConfig,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, mars_schema::tool_policy::EffectiveToolPolicy)> {
     let scan = scan_mars_agents(mars_dir, diag);
@@ -1216,25 +1210,18 @@ pub(crate) fn installed_agent_tools(
 /// for the native lifecycle (routing, description, invocation axes, tool policy).
 fn resolve_native_agent_profiles(
     mars_agents: &[MarsCanonicalAgent],
-    config: ToolConfig<'_>,
+    config: &crate::config::EffectiveProjectConfig,
 ) -> Vec<MarsCanonicalAgent> {
-    let ToolConfig {
-        agent_overlays,
-        project_tools,
-    } = config;
     mars_agents
         .iter()
         .map(|agent| {
-            let profile = effective_native_profile(
-                &agent.profile,
-                agent_overlays.get(&agent.agent_name),
-                project_tools,
-            );
+            let overlay = config.agents.get(&agent.agent_name);
+            let profile = effective_native_profile(&agent.profile, overlay, config);
             MarsCanonicalAgent {
                 agent_name: agent.agent_name.clone(),
                 canonical_dest_path: agent.canonical_dest_path.clone(),
                 profile,
-                overlay: agent_overlays.get(&agent.agent_name).cloned(),
+                overlay: overlay.cloned(),
                 body: agent.body.clone(),
             }
         })

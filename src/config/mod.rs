@@ -186,6 +186,14 @@ pub struct LocalSettings {
     pub meridian: MeridianSettings,
     #[serde(default, rename = "model-policies")]
     pub model_policies: Option<Vec<ModelPolicyRule>>,
+    #[serde(
+        default,
+        rename = "cross-family",
+        alias = "cross_family",
+        deserialize_with = "mars_schema::config::cross_family_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cross_family: Option<Vec<String>>,
 }
 
 /// Dev override — local path swap for a git source.
@@ -232,6 +240,8 @@ pub struct EffectiveProjectConfig {
     pub skills: IndexMap<String, SkillOverlay>,
     /// The config file that sets `[settings] default_model`: the highest layer that does.
     pub default_model_file: Option<PathBuf>,
+    /// The config file that sets `[settings] cross-family`: the highest layer that does.
+    pub cross_family_file: Option<PathBuf>,
     /// Each layer's file as the loader read it, by [`ConfigFile`]; `None` for one with no file.
     pub files: [Option<PathBuf>; 3],
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
@@ -483,6 +493,7 @@ fn parse_local(
         &mars_schema::config::settings_refusals(
             value.settings.tools.as_ref(),
             value.settings.min_mars_version.as_deref(),
+            value.settings.cross_family.as_deref(),
         ),
     )?;
     refuse(
@@ -492,7 +503,10 @@ fn parse_local(
     value.unknown_keys = unknown_keys;
     value
         .unknown_keys
-        .extend(mars_schema::config::agent_overlay_warnings(&value.agents));
+        .extend(mars_schema::config::cross_family_warnings(
+            value.settings.cross_family.as_deref(),
+            &value.agents,
+        ));
     value.floor = floor;
     Ok(value)
 }

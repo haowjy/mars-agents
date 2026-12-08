@@ -394,6 +394,7 @@ harnesses = ["claude"]
 | `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection, including `agy`; defaults to `claude, codex, pi, opencode, agy`. Verified candidates beat unverified ones, so agy can beat OpenCode for a model both list. A harness not listed is still tried after the listed ones; target scope and caller exclusions still apply |
 | `provider_order` | string[] | unset | Provider preference for model-first routing tie-breaks, used after model-name matching. Entries are kept as written. `mars models list` warns once for an entry Mars has not seen in its model catalog, a harness probe listing, or a harness's native provider; it only reads probes the listing already loaded. `models resolve`, sync and launch bundles do not check |
 | `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. See [Model policies](schema-v1.md#model-policies) |
+| `cross-family` | string \| string[] | unset | `cross-family` for every agent (known: `lab`; `"lab"` is shorthand for `["lab"]`; `cross_family` is also read). Replaces each agent's profile value; an `[agents.<name>]` `cross-family` replaces it for that agent. `[]` turns it off everywhere. A higher file replaces a lower one's. Unknown categories warn once and are ignored; `true`/`false` warns and is read as off. Needs Mars 0.46.1 (an older one ignores it). See [Turn it off for every agent](choosing-models.md#turn-it-off-for-every-agent) |
 
 `.mars/` is always the canonical compiled store. Target sync is opt-in: if `targets` is not set, Mars creates no target-sync targets by default. `managed_root`, the older spelling of a single target, is [retired](retired-keys.md#managed_root): Mars no longer reads it.
 
@@ -619,7 +620,7 @@ agent = "deny"
 | `description` | string | Override the description written to native agent files |
 | `model` | string | Model token or alias for this agent: it replaces the list's default, goes first, and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
-| `cross-family` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored |
+| `cross-family` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list and `[settings] cross-family`; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored. Needs Mars 0.46.0 (an older one ignores it) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
 | `effort` | string | Effort level: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. See [Effort](schema-v1.md#effort) |
 | `approval` | string | Approval mode: `default`, `auto`, `confirm`, `never` |

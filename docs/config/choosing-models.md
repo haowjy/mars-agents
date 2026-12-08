@@ -22,12 +22,17 @@ model = "sonnet"
 
 ## Run an agent on a different lab from its spawner
 
-For a reviewer or second-opinion agent, you often want a model from another lab than the session that spawned it, without passing `-m` by hand. Set `cross-family` in the agent's profile or in an `[agents.<name>]` overlay:
+For a reviewer or second-opinion agent, you often want a model from another lab than the session that spawned it, without passing `-m` by hand. Set `cross-family` in the agent's profile, in an `[agents.<name>]` overlay, or [for every agent](#turn-it-off-for-every-agent) under `[settings]`:
 
 ```toml
+[settings]
+min_mars_version = "0.46.0"
+
 [agents.reviewer]
 cross-family = "lab"       # or cross-family = ["lab"]
 ```
+
+Mars before 0.46.0 ignores an overlay's `cross-family`, so the file says it needs 0.46.0; without that line `mars sync` warns `min-mars-version-low`.
 
 When a caller launches the agent with `--spawner-model` (and no `-m`), Mars checks the lab of the spawner's model against the default model's lab. If they match, Mars skips to the first runnable backup from another lab (never an on-request `no-fallback` entry). If no other-lab backup can run, or the spawner's model is unknown, the default runs.
 
@@ -37,12 +42,29 @@ Check what a spawner would get with `--spawner-model`:
 mars agents show reviewer --spawner-model claude-opus-5-5
 ```
 
-To turn off a package profile's `cross-family` on your machine or project, set an empty list in `~/.mars/config.toml`, `mars.toml`, or `mars.local.toml`:
+### Turn it off for every agent
+
+Some package agents ship with `cross-family: lab`. To stop every agent from switching labs, put an empty list under `[settings]` in `~/.mars/config.toml` (every project on your machine), `mars.toml` (everyone on the project) or `mars.local.toml` (this checkout only):
 
 ```toml
-[agents.reviewer]
+[settings]
+min_mars_version = "0.46.1"
 cross-family = []
 ```
+
+Mars before 0.46.1 ignores `[settings] cross-family` and keeps each profile's value, so the file says it needs 0.46.1. It replaces every agent's profile value, including agents a package adds later, so you don't need a table per agent. `[settings] cross-family = "lab"` does the opposite and turns it on for every agent. A higher file's `[settings] cross-family` replaces a lower one's (`config.toml` < `mars.toml` < `mars.local.toml`).
+
+An `[agents.<name>]` `cross-family` in any of the three files still wins for that one agent. Keep the reviewer crossing labs while everything else is off:
+
+```toml
+[settings]
+cross-family = []
+
+[agents.reviewer]
+cross-family = "lab"
+```
+
+`mars agents show reviewer` prints which file decided, for example `cross-family: off   [settings: /home/you/.mars/config.toml]`; `--json` carries it as `cross-family-decided-by`. Only categories this Mars knows are shown: an unknown one loads with a `cross-family.unknown` warning and is ignored.
 
 ## Keep following the package, and add to it
 

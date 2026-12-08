@@ -158,6 +158,34 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 42, 0),
         gate: Gate::Present,
     },
+    // An overlay's `cross-family`, in both spellings Mars reads. Mars before 0.46.0 ignores the
+    // key, so the profile's `cross-family` decides: `[]` would not turn it off, nor `"lab"` on.
+    Gated {
+        key: "cross-family",
+        surfaces: &[AgentOverlay],
+        since: Release(0, 46, 0),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "cross_family",
+        surfaces: &[AgentOverlay],
+        since: Release(0, 46, 0),
+        gate: Gate::Present,
+    },
+    // `[settings] cross-family`, in both spellings. Mars before 0.46.1 ignores it (a note only in
+    // the user config), so each agent keeps its profile's or overlay's `cross-family`.
+    Gated {
+        key: "cross-family",
+        surfaces: &[Settings],
+        since: Release(0, 46, 1),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "cross_family",
+        surfaces: &[Settings],
+        since: Release(0, 46, 1),
+        gate: Gate::Present,
+    },
     // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the
     // list where the entry stands, as the default when it is the line's first.
     Gated {

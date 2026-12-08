@@ -1,3 +1,4 @@
+use mars_schema::agent::CrossFamilyCategory;
 use mars_schema::model_policy::ModelPolicyRule;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -45,15 +46,55 @@ pub struct PolicyInput<'a> {
     pub spawner_model: Option<&'a str>,
 }
 
-/// The effective `cross-family` categories for an agent: the composed overlay replaces the
-/// profile's list when set (including `[]` to turn it off).
+/// An agent's effective `cross-family`, and which layer set it.
+pub(crate) struct CrossFamily<'a> {
+    /// The categories that apply: the layer's list without the unknown ones, which load with a
+    /// warning and are ignored.
+    pub categories: Vec<String>,
+    /// `None` when nothing did: the profile has none and no config file sets one.
+    pub layer: Option<PolicyLayer>,
+    /// The config file that set it, for `Overlay` and `Settings`.
+    pub file: Option<&'a std::path::Path>,
+}
+
+/// The agent's `[agents.<name>]` `cross-family` (composed across the config files) when set,
+/// else `[settings] cross-family`, else the profile's. `[]` at a layer turns it off.
 pub(crate) fn effective_cross_family<'a>(
     profile: &'a AgentProfile,
     overlay: Option<&'a ComposedOverlay>,
-) -> &'a [String] {
-    overlay
-        .and_then(|o| o.cross_family.as_deref())
-        .unwrap_or(profile.cross_family.as_slice())
+    config: &'a EffectiveProjectConfig,
+) -> CrossFamily<'a> {
+    let (categories, layer, file) = if let Some(overlay) = overlay
+        && let Some(categories) = &overlay.cross_family
+    {
+        (
+            categories,
+            Some(PolicyLayer::Overlay),
+            overlay.cross_family_file.as_deref(),
+        )
+    } else if let Some(categories) = &config.settings.cross_family {
+        (
+            categories,
+            Some(PolicyLayer::Settings),
+            config.cross_family_file.as_deref(),
+        )
+    } else {
+        let profile_set = !profile.cross_family.is_empty();
+        (
+            &profile.cross_family,
+            profile_set.then_some(PolicyLayer::Profile),
+            None,
+        )
+    };
+    CrossFamily {
+        categories: categories
+            .iter()
+            .filter(|category| CrossFamilyCategory::parse(category).is_some())
+            .cloned()
+            .collect(),
+        layer,
+        file,
+    }
 }
 
 impl<'a> PolicyInput<'a> {
@@ -167,7 +208,9 @@ pub(crate) enum PolicyLayer {
 }
 
 impl PolicyLayer {
-    fn matched_rule_layer_label(self) -> &'static str {
+    /// `overlay`, `profile` or `settings`: how `matched_policy_rule`, `cross_family_source` and
+    /// `mars agents show` name the layer.
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Overlay => "overlay",
             Self::Profile => "profile",
@@ -192,7 +235,7 @@ pub(super) struct MatchedPolicyRuleRef {
 
 impl MatchedPolicyRuleRef {
     pub(super) fn label(self) -> String {
-        format!("{}:{}", self.layer.matched_rule_layer_label(), self.index)
+        format!("{}:{}", self.layer.label(), self.index)
     }
 }
 
@@ -630,10 +673,10 @@ impl<'a> Routes<'a> {
                 };
                 let same_spawner_lab = verified
                     && matches!(named, walk::Candidate::Entry(_))
-                    && mars_schema::agent::crosses_lab(effective_cross_family(
-                        self.input.profile,
-                        self.overlay,
-                    ))
+                    && mars_schema::agent::crosses_lab(
+                        &effective_cross_family(self.input.profile, self.overlay, self.config)
+                            .categories,
+                    )
                     && self.env.spawner_lab().is_some_and(|spawner_lab| {
                         let candidate_lab = (!attempt.model.unresolved_alias)
                             .then(|| {
@@ -1029,6 +1072,13 @@ impl Routes<'_> {
             "model_source".to_string(),
             resolved_model.model_source.label().to_string(),
         );
+        let cross_family = effective_cross_family(input.profile, overlay, effective_config);
+        if let Some(layer) = cross_family.layer {
+            provenance.insert("cross_family_source".to_string(), layer.label().to_string());
+        }
+        if let Some(file) = cross_family.file {
+            provenance.insert("cross_family_file".to_string(), file.display().to_string());
+        }
 
         warnings.extend(harness_resolution.warnings);
         provenance.insert(

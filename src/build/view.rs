@@ -59,9 +59,9 @@ pub(crate) struct Selected {
 #[derive(Debug, Serialize)]
 pub(crate) struct DecidedBy {
     /// `overlay` (a `[agents.NAME]` table in a config file), `profile` (the agent's file) or
-    /// `settings` (`default_model`, for an agent whose list has none).
+    /// `settings` (a `[settings]` key: `default_model`, for an agent whose list has none).
     pub layer: &'static str,
-    /// The file that wrote the entry: for `settings`, the one that sets `default_model`.
+    /// The file that wrote the value: for `settings`, the one that sets the key.
     pub path: Option<PathBuf>,
 }
 
@@ -211,19 +211,14 @@ impl<'a> AgentViews<'a> {
     /// The file that wrote the list entry `token`, the model the view names.
     fn decided_by(&self, token: &str, list: &ModelList, source_path: &Path) -> Option<DecidedBy> {
         let entry = list.entries().iter().find(|entry| entry.token == token)?;
-        Some(match entry.layer {
-            PolicyLayer::Overlay => DecidedBy {
-                layer: "overlay",
-                path: entry.file.clone(),
-            },
-            PolicyLayer::Profile => DecidedBy {
-                layer: "profile",
-                path: Some(source_path.to_path_buf()),
-            },
-            PolicyLayer::Settings => DecidedBy {
-                layer: "settings",
-                path: self.config.default_model_file.clone(),
-            },
+        let path = match entry.layer {
+            PolicyLayer::Overlay => entry.file.clone(),
+            PolicyLayer::Profile => Some(source_path.to_path_buf()),
+            PolicyLayer::Settings => self.config.default_model_file.clone(),
+        };
+        Some(DecidedBy {
+            layer: entry.layer.label(),
+            path,
         })
     }
 

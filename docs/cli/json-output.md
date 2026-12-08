@@ -37,7 +37,7 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
-`show --json` also carries top-level `cross-family`, an array of the agent's effective cross-family categories (for example `["lab"]`, or `[]` when off) after `[agents.NAME]` overlays.
+`show --json` also carries top-level `cross-family`, an array of the agent's effective cross-family categories (for example `["lab"]`, or `[]` when off; a category this Mars doesn't know is ignored and left out): an `[agents.NAME]` overlay's, else `[settings] cross-family`, else the profile's. `cross-family-decided-by` says which, in `decided_by`'s shape: `layer` is `overlay`, `settings` or `profile`, and `path` the highest config file that set it (the agent's file for `profile`). It is `null` when nothing sets `cross-family`.
 
 Each entry of `models` (in `list` and `show`) carries the existing `model`, `role` (`default`, `backup` or `on-request`) and `when`, plus:
 
@@ -137,7 +137,7 @@ Each entry is assessed by the same walk a launch makes, so a row's harness and e
   from the sandbox. Mars removes inert sets (`deny` removes both; `allow` removes `allow`) and
   turns an empty allowlist into `deny` with a warning. The field governs shell connections
   only; `tools: web` separately governs built-in web tools. See [Network](../config/schema-v1.md#network).
-- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch.
+- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch. `provenance.cross_family_source` (`overlay`, `settings` or `profile`) names the layer that set the agent's `cross-family`, and `provenance.cross_family_file` the config file for `overlay` and `settings`; both are absent when nothing sets it.
 
 **`tools.capability_natives`** is always present, independent of the profile's tool policy. It
 maps the `agent` (sub-agent) and `task` (task-list) capabilities to the resolved harness's

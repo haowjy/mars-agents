@@ -61,9 +61,11 @@ stateDiagram-v2
 
 A canonical write that may have happened but is not in `mars.lock` yet:
 `.mars/pending-canonical.json`. The state is the file's existence and contents. `WriteIntent`
-holds `version`, `lock_checksum`, and `outputs` mapping each destination to one or two
+holds `version`, `lock_checksum`, `outputs` mapping each destination to one or two
 `PendingWrite`s (decoded from `LockedItemV2`, accepting only a single canonical `Installed`
-output). `prepare` writes or extends it, `recover` reads it and folds matches into `old_lock`
+output), and `shipped_before`: the files each skill's `.mars` copy held before the transaction
+replaced or removed it, which target sync needs to remove the files a new version drops
+(`recovery::shipped_before`, handed to apply as `ActionOutcome::shipped_before`). `prepare` writes or extends it, `recover` reads it and folds matches into `old_lock`
 in memory (in `load_config`, or `load_lock` for the commands below). `publish` writes the lock
 and then deletes the journal. All are in `recovery.rs`.
 
@@ -75,7 +77,7 @@ journal, leaving those outputs unowned; one that skips `publish` leaves the jour
 ```mermaid
 stateDiagram-v2
   [*] --> Absent
-  Absent --> Journaled: prepare writes intent for every Install/Overwrite
+  Absent --> Journaled: prepare writes intent for every Install/Overwrite, and skill file lists
   Journaled --> Journaled: a retried sync keeps the verified current version beside the planned one
   Journaled --> Journaled: apply writes some or all canonical bytes, then dies
   Journaled --> Published: the lock writer records ownership
@@ -114,7 +116,14 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   change the lock.
 - Only canonical `.mars/` outputs are journaled. Native target outputs and config entries are
   not, so an interrupted target copy has no recovery.
-- The journal is JSON with `deny_unknown_fields` and `version: 1`, re-encoded from
+- **A skill's file list outlives its write.** `shipped_before` keeps the list a journal already
+  holds, whatever the lock says (like recovered outputs), so a retry after `.mars` was replaced
+  still has the old version's files; a list is dropped only with the journal, after the lock that records the
+  targets is published. Overwrite and Remove of a skill both list it, so a plan with no write
+  still journals when it removes a skill.
+- The journal is JSON with `deny_unknown_fields` and `version: 1`; `shipped_before` is omitted when
+  empty, so a journal without skill lists stays readable by a Mars that predates it (one with
+  lists is refused by such a Mars as unreadable), re-encoded from
   `LockedItemV2` so the encoding stays compatible while multi-output records are rejected.
   `recover` takes the version whose bytes are on disk (`versions.iter().rev().find`).
 

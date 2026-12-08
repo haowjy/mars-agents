@@ -279,7 +279,11 @@ same identity validation runs before writing and after reading intent. A custom
 output cannot equal, contain, or fall beneath the journal path, including its
 case and trailing-dot/space aliases on case-insensitive or Win32 filesystems.
 These spellings are reserved on every platform for checkout portability. The journal is
-write intent, not an installed ownership claim; `mars.lock` remains version 3.
+write intent, not an installed ownership claim; `mars.lock` remains version 3. It also lists the
+files each skill's `.mars` copy held before the sync replaced or removed it (`shipped_before`,
+omitted when empty), so a retried sync still removes from targets the files a new version
+dropped, while keeping the files you added there. A Mars older than that field refuses a
+journal that has it; finish the interrupted sync with the newer Mars first.
 
 An apply error or process interruption can leave completed outputs without a
 final lock. On retry, Mars recovers only journaled regular outputs matching the

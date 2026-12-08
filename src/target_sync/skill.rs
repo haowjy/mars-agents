@@ -16,8 +16,8 @@ use crate::types::ContentHash;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillDest {
     Absent,
-    /// No installed claim. `matches` when every shipped file is already what Mars would write,
-    /// as a sync killed before its lock write leaves it.
+    /// No installed claim. `matches` when no shipped file there differs from what Mars would
+    /// write, as a sync killed before its lock write leaves it.
     Unclaimed {
         matches: bool,
     },
@@ -196,7 +196,15 @@ pub(crate) fn classify(
             .all(|(path, hash)| file_hash(&dest.join(path)).as_deref() == Some(hash.as_str()))
         && dropped_gone();
     match recorded {
-        None => SkillDest::Unclaimed { matches: current },
+        // Nothing Mars would write differs: a write killed before the lock recorded it leaves
+        // some shipped files in place and others missing, and the user's own files are not ours
+        // to compare.
+        None => SkillDest::Unclaimed {
+            matches: is_real_dir(dest)
+                && files.iter().all(|(path, hash)| {
+                    file_hash(&dest.join(path)).is_none_or(|actual| &actual == hash)
+                }),
+        },
         Some(_) if current => SkillDest::Current,
         Some(recorded) if shipped_hash(dest, shipped).as_ref() == Some(recorded) => {
             SkillDest::Stale
@@ -234,6 +242,9 @@ pub(crate) fn write(
         crate::platform::fs::safe_remove(dest)?;
         wrote = true;
     }
+    if is_real_dir(dest) {
+        remove_killed_writes(dest)?;
+    }
     let files = copy.files();
     for (path, hash) in &files {
         let target = dest.join(path);
@@ -251,7 +262,9 @@ pub(crate) fn write(
             if target.exists() {
                 crate::fs::clear_readonly(&target)?;
             }
-            crate::fs::atomic_write(&target, &bytes)?;
+            // Named so a write killed before its rename leaves a file the next write recognizes
+            // as its own leftover, not as one the user added.
+            crate::fs::atomic_write_sweeping(&target, &bytes)?;
             wrote = true;
         }
         wrote |= set_mode(&target, mode)?;
@@ -269,6 +282,27 @@ pub(crate) fn write(
         }
     }
     Ok(wrote)
+}
+
+/// Remove the temp files writes into `dir` left when they were killed before their rename.
+fn remove_killed_writes(dir: &Path) -> Result<(), MarsError> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|error| MarsError::io("read directory", dir, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| MarsError::io("read directory", dir, error))?;
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| MarsError::io("inspect", &path, error))?;
+        if file_type.is_dir() {
+            remove_killed_writes(&path)?;
+        } else if file_type.is_file()
+            && crate::fs::is_sweeping_temp(&entry.file_name().to_string_lossy())
+        {
+            crate::platform::fs::safe_remove(&path)?;
+        }
+    }
+    Ok(())
 }
 
 fn is_real_dir(path: &Path) -> bool {

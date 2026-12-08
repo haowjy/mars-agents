@@ -24,9 +24,10 @@ pub struct ActionOutcome {
     pub source_name: SourceName,
     pub source_checksum: Option<ContentHash>,
     pub installed_checksum: Option<ContentHash>,
-    /// The files of the skill's `.mars` copy this action replaced or removed, read just before:
-    /// what the previous version shipped, so a target copy can drop those files and keep the ones
-    /// the user added beside them. Empty for every other action and kind.
+    /// The files the skill's `.mars` copy held before this transaction replaced or removed it
+    /// (`recovery::shipped_before`, journaled until the lock is written): what the previous
+    /// version shipped, so a target copy can drop those files and keep the ones the user added
+    /// beside them. Empty for every other kind, and for a skill no transaction touched.
     pub shipped_before: Vec<String>,
 }
 
@@ -45,15 +46,19 @@ pub fn execute(
     root: &Path,
     plan: &SyncPlan,
     options: &SyncOptions,
+    shipped_before: &std::collections::BTreeMap<crate::types::DestPath, Vec<String>>,
 ) -> Result<ApplyResult, MarsError> {
     let mut outcomes = Vec::new();
 
     for action in &plan.actions {
-        let outcome = if options.dry_run {
-            dry_run_action(root, action)
+        let mut outcome = if options.dry_run {
+            dry_run_action(action)
         } else {
             execute_action(root, action)?
         };
+        if let Some(files) = shipped_before.get(&outcome.dest_path) {
+            outcome.shipped_before = files.clone();
+        }
         outcomes.push(outcome);
     }
 
@@ -80,7 +85,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
 
         PlannedAction::Overwrite { target } => {
             let dest = target.dest_path.resolve(root);
-            let shipped_before = shipped_files(target.id.kind, &dest);
 
             let installed_checksum = install_item(target, &dest)?;
 
@@ -91,13 +95,12 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: target.source_name.clone(),
                 source_checksum: Some(target.source_hash.clone()),
                 installed_checksum: Some(installed_checksum),
-                shipped_before,
+                shipped_before: Vec::new(),
             })
         }
 
         PlannedAction::Remove { locked } => {
             let dest = removal_path(root, &locked.dest_path, locked.kind);
-            let shipped_before = shipped_files(locked.kind, &dest);
             if dest.exists() {
                 fs_ops::safe_remove(&dest)?;
                 crate::target_sync::removal::remove_emptied_parents(
@@ -118,7 +121,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
-                shipped_before,
+                shipped_before: Vec::new(),
             })
         }
 
@@ -153,7 +156,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
     }
 }
 
-fn dry_run_action(root: &Path, action: &PlannedAction) -> ActionOutcome {
+fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
     match action {
         PlannedAction::Install { target } => ActionOutcome {
             item_id: target.id.clone(),
@@ -171,7 +174,7 @@ fn dry_run_action(root: &Path, action: &PlannedAction) -> ActionOutcome {
             source_name: target.source_name.clone(),
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None,
-            shipped_before: shipped_files(target.id.kind, &target.dest_path.resolve(root)),
+            shipped_before: Vec::new(),
         },
         PlannedAction::Remove { locked } => {
             let item_id = ItemId {
@@ -185,10 +188,7 @@ fn dry_run_action(root: &Path, action: &PlannedAction) -> ActionOutcome {
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
-                shipped_before: shipped_files(
-                    locked.kind,
-                    &removal_path(root, &locked.dest_path, locked.kind),
-                ),
+                shipped_before: Vec::new(),
             }
         }
         PlannedAction::Skip {
@@ -219,20 +219,6 @@ fn dry_run_action(root: &Path, action: &PlannedAction) -> ActionOutcome {
             installed_checksum: None,
             shipped_before: Vec::new(),
         },
-    }
-}
-
-/// The files of the skill copy at `dir`. A copy Mars cannot read lists nothing, so a target
-/// keeps every file it holds beside the new version rather than guess which were shipped.
-fn shipped_files(kind: ItemKind, dir: &Path) -> Vec<String> {
-    if kind != ItemKind::Skill {
-        return Vec::new();
-    }
-    match crate::platform::fs::directory_tree_snapshot_filtered(dir, &[]) {
-        Ok(crate::platform::fs::DirectoryTreeSnapshotResult::Snapshot(snapshot)) => {
-            snapshot.file_hash_states().into_keys().collect()
-        }
-        _ => Vec::new(),
     }
 }
 
@@ -383,7 +369,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert_eq!(result.outcomes.len(), 1);
 
         let outcome = &result.outcomes[0];
@@ -419,7 +405,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Updated));
 
         let installed = fs::read(root.path().join("agents/coder.md")).unwrap();
@@ -440,7 +426,7 @@ mod tests {
         };
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
 
         assert!(matches!(result.outcomes[0].action, ActionTaken::Installed));
         assert_eq!(
@@ -472,7 +458,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!root.path().join("agents/orphan.md").exists());
     }
@@ -500,7 +486,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!root.path().join("skills/old-skill").exists());
     }
@@ -526,7 +512,7 @@ mod tests {
         };
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!bootstrap_dir.exists());
     }
@@ -553,7 +539,7 @@ mod tests {
         };
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!bootstrap_dir.join("BOOTSTRAP.md").exists());
         assert!(bootstrap_dir.join("keep.md").exists());
@@ -577,7 +563,7 @@ mod tests {
             ..SyncOptions::default()
         };
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert_eq!(result.outcomes.len(), 1);
         assert!(matches!(result.outcomes[0].action, ActionTaken::Installed));
 
@@ -602,7 +588,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Skipped));
         assert_eq!(
             result.outcomes[0].dest_path,
@@ -632,7 +618,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Kept));
         assert_eq!(
             result.outcomes[0].dest_path,
@@ -672,7 +658,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        let result = execute(root.path(), &plan, &options).unwrap();
+        let result = execute(root.path(), &plan, &options, &Default::default()).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Installed));
 
         let installed_dir = root.path().join("skills/planning");
@@ -724,7 +710,7 @@ mod tests {
 
         let options = SyncOptions::default();
 
-        execute(root.path(), &plan, &options).unwrap();
+        execute(root.path(), &plan, &options, &Default::default()).unwrap();
 
         let installed = root.path().join("skills/flat-skill");
         assert!(installed.join("SKILL.md").exists());

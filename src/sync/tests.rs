@@ -495,7 +495,13 @@ fn local_modification_preserved() {
     let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, false).unwrap();
     let options = SyncOptions::default();
     let sync_plan = create_sync_plan(&sync_diff, &options);
-    let result = apply::execute(fixture.mars_dir(), &sync_plan, &options).unwrap();
+    let result = apply::execute(
+        fixture.mars_dir(),
+        &sync_plan,
+        &options,
+        &Default::default(),
+    )
+    .unwrap();
     let first_lock = crate::lock::build(
         &graph,
         &result,
@@ -561,7 +567,13 @@ fn dry_run_produces_plan_without_changes() {
     let sync_plan = create_sync_plan(&sync_diff, &dry_options);
     assert!(!sync_plan.actions.is_empty());
 
-    let result = apply::execute(fixture.mars_dir(), &sync_plan, &dry_options).unwrap();
+    let result = apply::execute(
+        fixture.mars_dir(),
+        &sync_plan,
+        &dry_options,
+        &Default::default(),
+    )
+    .unwrap();
     assert!(!result.outcomes.is_empty());
 
     assert!(!fixture.mars_dir().join("agents/coder.md").exists());

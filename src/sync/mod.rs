@@ -827,15 +827,22 @@ pub(crate) fn apply_plan(
     // Persist config/local only after validation gate and before apply.
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
 
+    let shipped_before = recovery::shipped_before(&ctx.layout, &planned.plan)?;
     if !request.options.dry_run {
         recovery::prepare(
             &ctx.layout,
             &planned.plan,
             &planned.targeted.resolved.graph,
             &planned.targeted.resolved.loaded.old_lock,
+            &shipped_before,
         )?;
     }
-    let applied = apply::execute(ctx.layout.store(), &planned.plan, &request.options)?;
+    let applied = apply::execute(
+        ctx.layout.store(),
+        &planned.plan,
+        &request.options,
+        &shipped_before,
+    )?;
 
     Ok(AppliedState { planned, applied })
 }

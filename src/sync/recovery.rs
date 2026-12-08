@@ -50,6 +50,12 @@ struct WriteIntent {
     // version and the planned version until finalization, covering death on either
     // side of that write without prematurely replacing mars.lock.
     outputs: BTreeMap<DestPath, Vec<PendingWrite>>,
+    /// The files each skill's `.mars` copy held before this transaction replaced or removed it:
+    /// what its target copies were installed from, so a target sync can remove the files a new
+    /// version drops even after a crash left `.mars` already replaced. Omitted when empty, so a
+    /// journal without skills stays readable by a Mars that predates the field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    shipped_before: BTreeMap<DestPath, Vec<String>>,
 }
 
 /// One expected canonical write, not an installed ownership claim. Keep the
@@ -366,13 +372,57 @@ pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize,
     Ok(count)
 }
 
+/// The files each skill `plan` replaces or removes held in `.mars` before this transaction
+/// touched it, by canonical destination. A list an unfinished earlier transaction recorded is
+/// kept, whatever `mars.lock` now says, as [`recover`] keeps its outputs: `.mars` may already
+/// hold the new version, but the targets still hold the files the list names. Read-only, so a
+/// dry run asks too.
+pub(crate) fn shipped_before(
+    layout: &Layout,
+    plan: &SyncPlan,
+) -> Result<BTreeMap<DestPath, Vec<String>>, MarsError> {
+    let mut lists = read(layout)?
+        .map(|intent| intent.shipped_before)
+        .unwrap_or_default();
+    for action in &plan.actions {
+        let dest = match action {
+            PlannedAction::Overwrite { target } if target.id.kind == ItemKind::Skill => {
+                &target.dest_path
+            }
+            PlannedAction::Remove { locked } if locked.kind == ItemKind::Skill => &locked.dest_path,
+            _ => continue,
+        };
+        if lists.contains_key(dest) {
+            continue;
+        }
+        let files = skill_files(&dest.resolve(layout.store()));
+        if !files.is_empty() {
+            lists.insert(dest.clone(), files);
+        }
+    }
+    Ok(lists)
+}
+
+/// The files of the skill copy at `dir`. A copy Mars cannot read lists nothing, so a target
+/// keeps every file it holds beside the new version rather than guess which were shipped.
+fn skill_files(dir: &Path) -> Vec<String> {
+    match crate::platform::fs::directory_tree_snapshot_filtered(dir, &[]) {
+        Ok(crate::platform::fs::DirectoryTreeSnapshotResult::Snapshot(snapshot)) => {
+            snapshot.file_hash_states().into_keys().collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Publish intent before apply, retaining the verified current version of any
-/// previously recovered write. The lock stays untouched until finalization.
+/// previously recovered write and the skill file lists of [`shipped_before`]. The lock stays
+/// untouched until finalization.
 pub(super) fn prepare(
     layout: &Layout,
     plan: &SyncPlan,
     graph: &ResolvedGraph,
     old_lock: &LockFile,
+    shipped_before: &BTreeMap<DestPath, Vec<String>>,
 ) -> Result<(), MarsError> {
     let previous = read(layout)?;
     let checksum = lock_checksum(layout)?;
@@ -432,11 +482,12 @@ pub(super) fn prepare(
             versions.push(item);
         }
     }
-    if !outputs.is_empty() {
+    if !outputs.is_empty() || !shipped_before.is_empty() {
         let intent = WriteIntent {
             version: 1,
             lock_checksum: checksum,
             outputs,
+            shipped_before: shipped_before.clone(),
         };
         validate(&intent)?;
         let bytes = serde_json::to_vec_pretty(&intent).map_err(invalid)?;

@@ -94,11 +94,17 @@ stateDiagram-v2
   without `--force`); a step that saves the edit first belongs there. `Stale` and `Edited` differ
   only by the record: a copy that still matches it is Mars's older rendering (a Mars upgrade that
   renders the projection differently), rewritten silently; one that does not was edited.
-- **Writes are per file.** `skill::write` writes each changed file atomically and then removes
-  the dropped ones, so a killed write leaves a mix the next run classifies as `Edited` against the
-  old record (kept until the package changes it, or `--force`). A file or symlink where the directory belongs is replaced.
-- **The previous file list is not durable.** Apply reads it from `.mars` just before replacing
-  the copy; killed between that and the target write, the next run has only the new list, so a
-  dropped file stays as the user's, and a plain target reads the old copy as `Edited`.
+- **Writes are per file.** `skill::write` writes each changed file atomically (temp names
+  `.<file>.*.mars-tmp`, which the next write into the skill sweeps) and then removes the dropped
+  ones. A killed first install leaves shipped files with no claim: `Unclaimed { matches }` holds
+  while no shipped file there differs from the copy, so it is adopted silently. A killed update
+  leaves a mix of old and new files the next run reads as `Edited` against the old record; the
+  `.mars` copy is replaced too, so that run sees a source change and replaces the mix with
+  `conflict-overwrite`. A file or symlink where the directory belongs is replaced.
+- **The previous file list lives in the journal** (`recovery::shipped_before`) until the lock is
+  written, so a crash after `.mars` changed still removes the dropped files. A command that
+  publishes the lock without a target sync (`unlink`, `resolve`) after such a crash, or a target
+  write that fails without one, drops the list: a dropped file then stays as the user's, and a
+  plain target reads the old copy as `Edited`.
 - **A projection that cannot be prepared only pushes to `errors`.** The item is not installed for
   that target and nothing else is marked.

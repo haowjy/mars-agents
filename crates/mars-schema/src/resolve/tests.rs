@@ -456,6 +456,7 @@ fn a_restart_does_not_repeat_the_warnings_of_the_discarded_pass() {
             commit: Some("b-1.0.0".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
     // `a` takes b 1.2.0; `c` then asks for =1.1.0, which restarts the walk.

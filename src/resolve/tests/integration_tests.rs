@@ -307,6 +307,7 @@ fn frozen_mode_errors_when_locked_commit_unreachable() {
             commit: Some(unreachable_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -650,6 +651,7 @@ fn latest_keeps_the_locked_commit_when_the_newest_version_is_the_locked_one() {
             commit: Some(locked_commit.into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
 
@@ -692,6 +694,7 @@ fn frozen_rejects_engine_incompatible_lock() {
             commit: Some("locked".into()),
             plugin: None,
             content: None,
+            exclude: Vec::new(),
         },
     );
     let options = ResolveOptions {

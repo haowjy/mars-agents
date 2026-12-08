@@ -31,6 +31,8 @@ pub struct LaunchBundleRequest {
     pub fallback_root: Option<PathBuf>,
     /// A host's bundle directory, the last content layer; see `ContentRoots`.
     pub provided_root: Option<PathBuf>,
+    /// The provided root's items the host left out (`--exclude-provided`).
+    pub provided_exclude: Vec<String>,
     pub model: Option<String>,
     pub literal_model: bool,
     pub harness: Option<String>,
@@ -68,6 +70,7 @@ pub fn build_launch_bundle(
         &ctx.layout,
         request.fallback_root.as_deref(),
         request.provided_root.as_deref(),
+        &request.provided_exclude,
     )?;
     diagnostics.extend(content_roots.warnings().iter().cloned());
 

@@ -37,10 +37,18 @@ pub(crate) struct ProvidedNames {
     recorded: HashSet<String>,
     /// Recorded names whose `.mars/skills/<name>` is a directory: what an agent can use here.
     installed: HashSet<String>,
-    /// What the lock records as each host dependency's version, by provider: the digest of the
-    /// hooks and MCP servers `mars provide` staged, or the host's own version for a bundle read
-    /// in place (`sync --provided-root`). A provider with neither has no entry.
-    versions: BTreeMap<String, String>,
+    /// What the lock records on each host dependency's row, by provider: for a bundle read in
+    /// place (`sync --provided-root`), the host's own version and what it is installed without;
+    /// else the digest of the hooks and MCP servers `mars provide` staged. A provider with
+    /// neither has no entry.
+    hosts: BTreeMap<String, HostRecord>,
+}
+
+/// What the lock records on a `_provided-<host>` row beyond where the bundle is.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HostRecord {
+    pub version: String,
+    pub exclude: Vec<mars_schema::names::ItemName>,
 }
 
 impl ProvidedNames {
@@ -62,29 +70,36 @@ impl ProvidedNames {
             .filter(|name| skills_dir.join(name).is_dir())
             .cloned()
             .collect();
-        let mut versions = BTreeMap::new();
+        let mut hosts = BTreeMap::new();
         for (provider, _) in record.providers() {
             let dir = super::reconcile::staged_dir(layout, provider);
             if dir.is_dir() {
-                versions.insert(provider.to_string(), super::entries::tree_digest(&dir)?);
+                let version = super::entries::tree_digest(&dir)?;
+                hosts.insert(
+                    provider.to_string(),
+                    HostRecord {
+                        version,
+                        exclude: Vec::new(),
+                    },
+                );
             }
         }
         Ok(Self {
             recorded,
             installed,
-            versions,
+            hosts,
         })
     }
 
-    /// What the lock records as a host dependency's version, so a sync that sees the host
-    /// arrive or change has a record that moved, and one that changes nothing leaves it alone.
-    pub(crate) fn host_version(&self, provider: &str) -> Option<&str> {
-        self.versions.get(provider).map(String::as_str)
+    /// What the lock records on a host dependency's row, so a sync that sees the host arrive or
+    /// change has a record that moved, and one that changes nothing leaves it alone.
+    pub(crate) fn host(&self, provider: &str) -> Option<&HostRecord> {
+        self.hosts.get(provider)
     }
 
-    /// The versions of the hosts read from a bundle directory, which replace a staged digest.
-    pub(crate) fn record_host_versions(&mut self, versions: BTreeMap<String, String>) {
-        self.versions.extend(versions);
+    /// The records of the hosts read from a bundle directory, which replace a staged digest.
+    pub(crate) fn record_hosts(&mut self, hosts: BTreeMap<String, HostRecord>) {
+        self.hosts.extend(hosts);
     }
 
     /// The names a provider installed here. A recorded name whose directory is gone — a package

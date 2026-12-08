@@ -1,6 +1,10 @@
-//! The `mars provide` spec: `<provider>@<version>=<directory>`.
+//! The `mars provide` spec: `<provider>@<version>=<directory>`, and the `--exclude-provided`
+//! names that go with a bundle.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+use mars_schema::names::ItemName;
 
 use crate::error::MarsError;
 
@@ -47,4 +51,22 @@ impl ProvideSpec {
             package_dir: PathBuf::from(package_dir),
         })
     }
+}
+
+/// `--exclude-provided`'s values as one canonical list: sorted and without repeats, so the order
+/// a host passes them in never changes the lock. Each names a bundle item by slug (`explorer`) or
+/// by path (`agents/explorer.md`, `skills/<name>`), the rule `mars_schema::selection::excludes`
+/// reads.
+pub(crate) fn excluded_items(values: &[String]) -> Result<Vec<ItemName>, MarsError> {
+    if values.iter().any(|value| value.trim().is_empty()) {
+        return Err(crate::error::ConfigError::Invalid {
+            message: "--exclude-provided needs an item name or path".to_string(),
+        }
+        .into());
+    }
+    let names: BTreeSet<ItemName> = values
+        .iter()
+        .map(|value| ItemName::from(value.as_str()))
+        .collect();
+    Ok(names.into_iter().collect())
 }

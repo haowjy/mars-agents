@@ -26,7 +26,9 @@
 //! A provided root is a host's bundle directory, read in place in the layout `mars provide`
 //! reads (`agents/<name>.md`, `skills/<name>/SKILL.md`), under its entry rule
 //! ([`crate::provided::is_entry_name`]) and refusing what it refuses: a symlink anywhere in the
-//! entry. Nothing from it is installed or recorded. A rename is read from the layer's lock,
+//! entry, and leaving out what the host excluded (`--exclude-provided`, by slug or path as sync's
+//! exclusion reads it), so an excluded item is missing unless an installed layer has its own.
+//! Nothing from it is installed or recorded. A rename is read from the layer's lock,
 //! never from the file name: `mars provide`'s `<skill>__<provider>` and a package's own `a__b`
 //! look the same on disk.
 
@@ -37,6 +39,7 @@ use std::path::{Path, PathBuf};
 use crate::diagnostic::Diagnostic;
 use crate::error::{ConfigError, MarsError};
 use mars_schema::item::ItemKind;
+use mars_schema::names::ItemName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentScope {
@@ -78,6 +81,8 @@ pub(crate) struct ContentRoots {
     /// The primary root's store, whether or not its lock loaded.
     primary_store: PathBuf,
     provided_root: Option<PathBuf>,
+    /// The provided root's items the host left out.
+    provided_exclude: Vec<ItemName>,
     /// The installed layers skipped because their lock did not load.
     warnings: Vec<Diagnostic>,
 }
@@ -177,12 +182,21 @@ pub(crate) fn not_found_message(kind: ItemKind, name: &str, renamed: &[String]) 
 
 impl ContentRoots {
     /// Fails when `provided_root` is not a directory: the host named its own bundle, so a
-    /// missing one is the host's bug, not an empty layer.
+    /// missing one is the host's bug, not an empty layer. Fails too on exclusions without a
+    /// provided root, which the global lookup flags cannot leave to clap.
     pub(crate) fn new(
         primary: &Layout,
         fallback_root: Option<&Path>,
         provided_root: Option<&Path>,
+        provided_exclude: &[String],
     ) -> Result<Self, MarsError> {
+        if provided_root.is_none() && !provided_exclude.is_empty() {
+            return Err(ConfigError::Invalid {
+                message: "--exclude-provided needs --provided-root".to_string(),
+            }
+            .into());
+        }
+        let provided_exclude = crate::provided::excluded_items(provided_exclude)?;
         let mut layers = vec![ContentRoot {
             layout: primary.clone(),
             scope: ContentScope::Root,
@@ -232,6 +246,7 @@ impl ContentRoots {
             roots,
             primary_store: primary.store().to_path_buf(),
             provided_root,
+            provided_exclude,
             warnings,
         })
     }
@@ -280,11 +295,19 @@ impl ContentRoots {
         }
     }
 
-    /// The provided root's entry for `name`: an entry name, and a regular agent file or a skill
-    /// directory holding only directories and regular files, as `provide` would accept it.
+    /// The provided root's entry for `name`: an entry name the host did not exclude, and a
+    /// regular agent file or a skill directory holding only directories and regular files, as
+    /// `provide` would accept it.
     fn provided_entry(&self, kind: ItemKind, name: &str) -> Option<PathBuf> {
         let root = self.provided_root.as_deref()?;
         if !crate::provided::is_entry_name(name) {
+            return None;
+        }
+        let item_path = match kind {
+            ItemKind::Agent => format!("agents/{name}.md"),
+            _ => format!("skills/{name}"),
+        };
+        if mars_schema::selection::excludes(&self.provided_exclude, name, &item_path) {
             return None;
         }
         let path = root.join(entry_path(kind, name));
@@ -511,7 +534,8 @@ mod tests {
         let primary_skill = write_skill(&primary, "planning");
         write_skill(&fallback, "planning");
 
-        let roots = ContentRoots::new(&Layout::project(&primary), Some(&fallback), None).unwrap();
+        let roots =
+            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
 
         assert_eq!(roots.agent("reviewer"), Lookup::Found(primary_agent));
         assert_eq!(roots.skill("planning"), Lookup::Found(primary_skill));
@@ -528,7 +552,8 @@ mod tests {
         let fallback_agent = write_agent(&fallback, "reviewer");
         let fallback_skill = write_skill(&fallback, "planning");
 
-        let roots = ContentRoots::new(&Layout::project(&primary), Some(&fallback), None).unwrap();
+        let roots =
+            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
 
         assert_eq!(roots.agent("reviewer"), Lookup::Found(fallback_agent));
         assert_eq!(roots.skill("planning"), Lookup::Found(fallback_skill));
@@ -545,7 +570,7 @@ mod tests {
 
         for fallback in [&absent, &manifestless] {
             let roots =
-                ContentRoots::new(&Layout::project(&primary), Some(fallback), None).unwrap();
+                ContentRoots::new(&Layout::project(&primary), Some(fallback), None, &[]).unwrap();
             assert_eq!(roots.roots.len(), 1);
             assert_eq!(roots.agent("reviewer"), Lookup::Missing);
         }
@@ -591,7 +616,7 @@ mod tests {
         let provided_root = provided.join(".mars");
 
         let roots =
-            ContentRoots::new(&Layout::project(&primary), None, Some(&provided_root)).unwrap();
+            ContentRoots::new(&Layout::project(&primary), None, Some(&provided_root), &[]).unwrap();
 
         assert_eq!(
             roots.agent("dup"),

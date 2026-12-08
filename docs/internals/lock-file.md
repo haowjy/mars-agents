@@ -283,9 +283,14 @@ write intent, not an installed ownership claim; `mars.lock` remains version 3.
 
 An apply error or process interruption can leave completed outputs without a
 final lock. On retry, Mars recovers only journaled regular outputs matching the
-recorded bytes and the corresponding old lock. It rejects changed outputs and
-symlinks, including ancestor links. Existing published lock claims take precedence
-when interruption happened after lock publication but before journal cleanup.
+recorded bytes. It rejects changed outputs and symlinks, including ancestor links.
+Recovery doesn't require `mars.lock` to be the one the journal was written under:
+a lock that changed since (a `git pull`, a merge, or a corrupt lock that `mars repair`
+rebuilds) recovers the same way. The journal still records that lock's checksum
+for older builds, which refuse when it differs. A recovered output is owned like
+any other, so the same run removes it if the config no longer targets it. Existing
+published lock claims take precedence when interruption happened after lock
+publication but before journal cleanup.
 
 Recovery stays in memory until finalization. On retry, the journal retains the
 verified current version alongside any planned replacement, so another failure
@@ -299,7 +304,7 @@ removes the journal after writing the lock. Dry-run does not publish recovery; `
 until an ordinary sync publishes it. No-op sync creates no journal.
 
 Keep the journal when retrying. If bytes have changed, inspect and relocate the
-conflicting output rather than forcing adoption. A corrupt journal or changed
-lock requires preserving and inspecting the recovery evidence; do not delete
-the ownership registry. This does not retroactively recover pre-journal crashes
-or journal native/config writes; those remain separate recovery boundaries.
+conflicting output rather than forcing adoption. A corrupt journal requires
+preserving and inspecting the recovery evidence; do not delete the ownership
+registry. This does not retroactively recover pre-journal crashes or journal
+native/config writes; those remain separate recovery boundaries.

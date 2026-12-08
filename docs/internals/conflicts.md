@@ -153,6 +153,6 @@ If conflict markers are still present, `mars resolve` reports the file as still 
 
 Valid `.mars/pending-canonical.json` intent lets sync recover matching regular
 canonical outputs before checking self collisions. This is not byte-equality
-adoption: the path must have been recorded before Mars wrote it, and recovery
-must match the old lock. Without that evidence, identical unowned self bytes
-remain protected. See [lock write recovery](lock-file.md#interrupted-canonical-installs).
+adoption: the path must have been recorded before Mars wrote it. Without that
+evidence, identical unowned self bytes remain protected. See
+[lock write recovery](lock-file.md#interrupted-canonical-installs).

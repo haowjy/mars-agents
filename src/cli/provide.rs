@@ -75,11 +75,10 @@ fn print_report(report: &ProvideReport) {
         Status::SyncPending => output::warn(
             "provide-sync-pending",
             format!(
-                "an interrupted `{}` left `.mars/pending-canonical.json`; run `{}` to recover before refreshing {}@{}",
-                crate::layout::root_cmd("sync"),
-                crate::layout::root_cmd("repair"),
+                "an interrupted `{sync}` left `.mars/pending-canonical.json`; run `{sync}` to recover before refreshing {}@{}",
                 report.provider,
-                report.version
+                report.version,
+                sync = crate::layout::root_cmd("sync"),
             ),
         ),
         Status::Applied => output::print_info(&applied_summary(report)),

@@ -102,9 +102,20 @@ pub fn sync_managed_targets(
     results
 }
 
-/// Where `outcome` lands inside `target_name`; `None` when it belongs to another target.
+/// Where `outcome`'s copy lands inside `target_name`; `None` when it belongs to another target
+/// or this target takes no copy of it (a bootstrap doc, or an agent a target only gets as a
+/// native agent).
 pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Option<String> {
-    if !crate::layer::offered_to(outcome.source_name.as_ref(), target_name) {
+    use mars_schema::item::ItemKind;
+    let takes_copy = match outcome.item_id.kind {
+        ItemKind::BootstrapDoc => false,
+        ItemKind::Agent => crate::target::spec(target_name).is_none_or(|spec| {
+            spec.default_dest_path(ItemKind::Agent, "__mars_probe__")
+                .is_some()
+        }),
+        _ => true,
+    };
+    if !takes_copy || !crate::layer::offered_to(outcome.source_name.as_ref(), target_name) {
         return None;
     }
     match crate::sync::package_dir::PackageDir::parse_canonical(
@@ -138,32 +149,72 @@ fn edited_since_written(
         })
 }
 
-/// What a dry run shows of `sync_one_target`'s skill refresh: a native skill projection that
-/// differs from what a real sync would write is repaired, so it is named here as it is there.
-pub fn preview_native_skill_repairs(
+/// Whether copying `outcome` over `dest` replaces local changes: what is there differs both from
+/// what the lock records Mars writing and from what Mars is about to write (a sync interrupted
+/// before its lock write leaves the latter).
+fn update_replaces_local_changes(
+    dest: &Path,
+    outcome: &ActionOutcome,
+    target_name: &str,
+    dest_rel: &str,
+    old_lock: &LockFile,
+) -> bool {
+    let Some(recorded) = old_lock.installed_checksum_for_output(target_name, dest_rel) else {
+        return false;
+    };
+    if !surface_ownership::target_dest_exists(dest) {
+        return false;
+    }
+    let actual = crate::hash::compute_hash(dest, outcome.item_id.kind)
+        .map(ContentHash::from)
+        .ok();
+    actual.as_ref() != Some(recorded) && actual.as_ref() != outcome.installed_checksum.as_ref()
+}
+
+/// What a dry run shows of `sync_one_target`'s overwrites of local changes: an edited copy a
+/// source update replaces, and a native skill projection that differs from what a real sync
+/// would write, are named here as they are there.
+pub fn preview_target_overwrites(
     layout: &Layout,
     old_lock: &LockFile,
     targets: &[String],
     outcomes: &[ActionOutcome],
+    force: bool,
     diag: &mut DiagnosticCollector,
 ) {
     for target_name in targets {
-        let Some(variant_key) =
-            crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
-        else {
-            continue;
-        };
+        let variant_key =
+            crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key());
         for outcome in outcomes {
-            if outcome.item_id.kind != mars_schema::item::ItemKind::Skill
-                || !matches!(outcome.action, ActionTaken::Skipped)
-            {
-                continue;
-            }
             let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
                 continue;
             };
-            let source = layout.store().join(outcome.dest_path.as_str());
             let dest = layout.in_target(target_name, &dest_rel);
+            match outcome.action {
+                ActionTaken::Removed => continue,
+                ActionTaken::Skipped => {}
+                _ => {
+                    if !force
+                        && update_replaces_local_changes(
+                            &dest,
+                            outcome,
+                            target_name,
+                            &dest_rel,
+                            old_lock,
+                        )
+                    {
+                        surface_ownership::warn_update_overwrites(target_name, &dest_rel, diag);
+                    }
+                    continue;
+                }
+            }
+            let Some(variant_key) = variant_key else {
+                continue;
+            };
+            if outcome.item_id.kind != mars_schema::item::ItemKind::Skill {
+                continue;
+            }
+            let source = layout.store().join(outcome.dest_path.as_str());
             if !source.exists() || !surface_ownership::target_dest_exists(&dest) {
                 continue;
             }
@@ -223,27 +274,13 @@ fn sync_one_target(
     let native_skill_variant_key = target_spec
         .and_then(|spec| spec.skill_variant_key())
         .map(str::to_owned);
-    let target_accepts_canonical_agents = target_spec
-        .map(|spec| {
-            spec.default_dest_path(mars_schema::item::ItemKind::Agent, "__mars_probe__")
-                .is_some()
-        })
-        .unwrap_or(true);
 
     for outcome in outcomes {
-        if outcome.item_id.kind == mars_schema::item::ItemKind::BootstrapDoc {
-            continue;
-        }
         let canonical_dest_rel = outcome.dest_path.as_str();
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
         };
         let dest_rel = dest_rel.as_str();
-        if outcome.item_id.kind == mars_schema::item::ItemKind::Agent
-            && !target_accepts_canonical_agents
-        {
-            continue;
-        }
         match &outcome.action {
             // The orphan pass below removes what a dropped item recorded.
             ActionTaken::Removed => {}
@@ -458,6 +495,17 @@ fn sync_one_target(
                 if source_exists
                     && should_copy_to_target(&dest, target_name, dest_rel, identical, ctx, diag)
                 {
+                    if !force
+                        && update_replaces_local_changes(
+                            &dest,
+                            outcome,
+                            target_name,
+                            dest_rel,
+                            old_lock,
+                        )
+                    {
+                        surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
+                    }
                     match copy_item_to_target(
                         &source,
                         &dest,

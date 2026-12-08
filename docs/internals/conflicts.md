@@ -124,9 +124,25 @@ warning: agent `coder` has local modifications — overwriting with upstream
 
 Both agents and skills use the same strategy: source wins, no merge attempted.
 
+A linked target such as `.claude` follows the same matrix for the copy Mars installed there:
+"local changed" compares that copy with the `installed_checksum` its own record holds. When a
+package update replaces an edited target copy, the warning names the target and the path, one
+line per target:
+
+```
+warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Local changes, files added inside a skill included, are replaced; lasting changes belong in `.mars-src/`
+```
+
+A file you added inside an installed skill directory counts as a local change: the update replaces
+the whole directory, so the file is gone after the sync, and this warning is your notice.
+`mars sync --diff` prints the same warning before anything is written. An edited target copy whose
+source did not change follows that target's own rule: a plain copy is kept with a
+`target-divergent` warning, while a harness target's skill projection is rewritten with a
+`target-native-projection-repaired` warning.
+
 ### Force Flag
 
-`--force` suppresses the `conflict-overwrite` warning. Since source already wins by default, `--force` primarily signals intent — it also causes `LocalModified` entries (only local changed) to be overwritten rather than preserved.
+`--force` suppresses the `conflict-overwrite` warning, for the `.mars/` copy and for target copies alike. Since source already wins by default, `--force` primarily signals intent — it also causes `LocalModified` entries (only local changed) to be overwritten rather than preserved.
 
 ### Resolving Conflict Markers
 

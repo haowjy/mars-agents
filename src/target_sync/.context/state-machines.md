@@ -28,7 +28,7 @@ stateDiagram-v2
  Diverged --> Diverged: skip, warn target-divergent
  Diverged --> Current: mars sync --force or mars repair
  Current --> Current: source changed, overwritten
- Diverged --> Current: source changed, overwritten silently
+ Diverged --> Current: source changed, overwritten, warn conflict-overwrite
  Current --> Removed: outcome is Removed and the record allows deletion
  Diverged --> Removed: the record allows deletion, edit is lost
 ```
@@ -38,9 +38,11 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - `wants_copy` and `managed_dest_is_current_or_stale` (locals of `sync_one_target`) and
   `should_copy_to_target` are three parts of the same decision, evaluated in sequence.
 - **A diverged destination is not protected from a source change.** If the canonical `.mars` copy
-  changed, the default arm copies over the edit with no ownership check beyond
-  `should_copy_to_target`. The edit is preserved only in the `ActionTaken::Skipped` arm, when the
-  source did not change. So "sync keeps your edit" means "until upstream changes". `doctor`
+  changed, the default arm copies over the edit once `should_copy_to_target` allows it, and warns
+  `conflict-overwrite` first (`update_replaces_local_changes`, which also counts a file added
+  inside a skill directory; `--force` silences it, as it does the `.mars` copy's). The edit is
+  preserved only in the `ActionTaken::Skipped` arm, when the source did not change. So "sync keeps
+  your edit" means "until upstream changes". `doctor`
   describes this by item kind (agents and skills overwritten, hooks kept); the code's rule is by
   whether the source changed, and hooks go through the merge path, not this one.
 - **Removal checks content.** `remove_recorded` deletes an output only while its hash equals the
@@ -64,7 +66,8 @@ the target's copy is generated from the canonical skill plus `variants/<key>/` a
 a byte copy. It follows the same loop as above with a different test: "matches the lock" is not
 enough. `sync_one_target` and `copy_item_to_target` choose the projection by
 `kind == Skill && native_skill_variant_key.is_some()`; the dry-run preview
-(`preview_native_skill_repairs`) computes the same state without writing.
+(`preview_target_overwrites`) computes the same state without writing. A changed source takes
+the managed-output machine's default arm instead, with its `conflict-overwrite` warning.
 
 ```mermaid
 stateDiagram-v2

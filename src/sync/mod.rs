@@ -849,7 +849,7 @@ pub(crate) fn sync_targets(
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
     if request.options.dry_run {
-        crate::target_sync::preview_native_skill_repairs(
+        crate::target_sync::preview_target_overwrites(
             &ctx.layout,
             &applied.planned.targeted.resolved.loaded.old_lock,
             &crate::config::targets::managed_targets(
@@ -863,6 +863,7 @@ pub(crate) fn sync_targets(
                     .settings,
             ),
             &applied.applied.outcomes,
+            request.options.force,
             diag,
         );
         return SyncedState {

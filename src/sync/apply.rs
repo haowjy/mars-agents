@@ -24,6 +24,10 @@ pub struct ActionOutcome {
     pub source_name: SourceName,
     pub source_checksum: Option<ContentHash>,
     pub installed_checksum: Option<ContentHash>,
+    /// The files of the skill's `.mars` copy this action replaced or removed, read just before:
+    /// what the previous version shipped, so a target copy can drop those files and keep the ones
+    /// the user added beside them. Empty for every other action and kind.
+    pub shipped_before: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,7 +50,7 @@ pub fn execute(
 
     for action in &plan.actions {
         let outcome = if options.dry_run {
-            dry_run_action(action)
+            dry_run_action(root, action)
         } else {
             execute_action(root, action)?
         };
@@ -70,11 +74,13 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: target.source_name.clone(),
                 source_checksum: Some(target.source_hash.clone()),
                 installed_checksum: Some(installed_checksum),
+                shipped_before: Vec::new(),
             })
         }
 
         PlannedAction::Overwrite { target } => {
             let dest = target.dest_path.resolve(root);
+            let shipped_before = shipped_files(target.id.kind, &dest);
 
             let installed_checksum = install_item(target, &dest)?;
 
@@ -85,11 +91,13 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: target.source_name.clone(),
                 source_checksum: Some(target.source_hash.clone()),
                 installed_checksum: Some(installed_checksum),
+                shipped_before,
             })
         }
 
         PlannedAction::Remove { locked } => {
             let dest = removal_path(root, &locked.dest_path, locked.kind);
+            let shipped_before = shipped_files(locked.kind, &dest);
             if dest.exists() {
                 fs_ops::safe_remove(&dest)?;
                 crate::target_sync::removal::remove_emptied_parents(
@@ -110,6 +118,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
+                shipped_before,
             })
         }
 
@@ -125,6 +134,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: installed_checksum.clone(),
+            shipped_before: Vec::new(),
         }),
 
         PlannedAction::KeepLocal {
@@ -138,11 +148,12 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: None,
+            shipped_before: Vec::new(),
         }),
     }
 }
 
-fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
+fn dry_run_action(root: &Path, action: &PlannedAction) -> ActionOutcome {
     match action {
         PlannedAction::Install { target } => ActionOutcome {
             item_id: target.id.clone(),
@@ -151,6 +162,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: target.source_name.clone(),
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None, // Can't know without actually installing
+            shipped_before: Vec::new(),
         },
         PlannedAction::Overwrite { target } => ActionOutcome {
             item_id: target.id.clone(),
@@ -159,6 +171,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: target.source_name.clone(),
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None,
+            shipped_before: shipped_files(target.id.kind, &target.dest_path.resolve(root)),
         },
         PlannedAction::Remove { locked } => {
             let item_id = ItemId {
@@ -172,6 +185,10 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
+                shipped_before: shipped_files(
+                    locked.kind,
+                    &removal_path(root, &locked.dest_path, locked.kind),
+                ),
             }
         }
         PlannedAction::Skip {
@@ -187,6 +204,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: installed_checksum.clone(),
+            shipped_before: Vec::new(),
         },
         PlannedAction::KeepLocal {
             item_id,
@@ -199,7 +217,22 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: None,
+            shipped_before: Vec::new(),
         },
+    }
+}
+
+/// The files of the skill copy at `dir`. A copy Mars cannot read lists nothing, so a target
+/// keeps every file it holds beside the new version rather than guess which were shipped.
+fn shipped_files(kind: ItemKind, dir: &Path) -> Vec<String> {
+    if kind != ItemKind::Skill {
+        return Vec::new();
+    }
+    match crate::platform::fs::directory_tree_snapshot_filtered(dir, &[]) {
+        Ok(crate::platform::fs::DirectoryTreeSnapshotResult::Snapshot(snapshot)) => {
+            snapshot.file_hash_states().into_keys().collect()
+        }
+        _ => Vec::new(),
     }
 }
 

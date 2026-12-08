@@ -130,12 +130,16 @@ package update replaces an edited target copy, the warning names the target and 
 line per target:
 
 ```
-warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Local changes, files added inside a skill included, are replaced; lasting changes belong in `.mars-src/`
+warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Your edits to installed files are replaced (files you added beside them stay); lasting changes belong in `.mars-src/`
 ```
 
-A file you added inside an installed skill directory counts as a local change: the update replaces
-the whole directory, so the file is gone after the sync, and this warning is your notice.
-`mars sync --diff` prints the same warning before anything is written. An edited target copy whose
+A file you added inside an installed skill directory, such as `.claude/skills/planning/notes.md`,
+is not a local change: Mars never installed it, so every sync leaves it where it is and says
+nothing about it. An update writes the files the package ships and removes the ones a newer
+version no longer ships; when the package drops the skill or you unlink the target, Mars removes
+its own files and leaves yours (the directory stays while it holds them). The exception is a file
+the package starts shipping under the same name as yours: the package's file replaces it, with
+this warning. `mars sync --diff` prints the warning before anything is written. An edited target copy whose
 source did not change follows that target's own rule: a plain copy is kept with a
 `target-divergent` warning, while a harness target's skill projection is rewritten with a
 `target-native-projection-repaired` warning.

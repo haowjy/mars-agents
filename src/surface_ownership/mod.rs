@@ -162,7 +162,8 @@ fn describe_diverged(target: &str, count: usize, names: &str) -> String {
     )
 }
 
-/// An item of `target` edited after Mars installed it, which a package update now replaces:
+/// An item of `target` whose installed files were edited after Mars installed them, which a
+/// package update now replaces:
 /// the `.mars` copy's `conflict-overwrite`, named by target and path. One line per target.
 pub fn warn_update_overwrites(target_name: &str, dest_rel: &str, diag: &mut DiagnosticCollector) {
     diag.warn_each(
@@ -179,8 +180,8 @@ fn describe_update_overwrites(target: &str, count: usize, names: &str) -> String
     let plural = if count == 1 { "item" } else { "items" };
     format!(
         "target `{target}` has {count} {plural} with local modifications — overwriting with \
-         upstream: {names}. Local changes, files added inside a skill included, are replaced; \
-         lasting changes belong in `.mars-src/`"
+         upstream: {names}. Your edits to installed files are replaced (files you added beside them \
+         stay); lasting changes belong in `.mars-src/`"
     )
 }
 

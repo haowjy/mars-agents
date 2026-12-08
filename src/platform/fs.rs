@@ -356,13 +356,6 @@ enum TreeEntryKind {
     Unsupported,
 }
 
-pub(crate) fn directory_tree_matches_snapshot(
-    path: &Path,
-    expected: &DirectoryTreeSnapshot,
-) -> Result<bool, MarsError> {
-    Ok(strict_directory_tree_snapshot(path)?.as_ref() == Some(expected))
-}
-
 fn strict_directory_tree_snapshot(root: &Path) -> Result<Option<DirectoryTreeSnapshot>, MarsError> {
     strict_directory_tree_snapshot_filtered(root, &[])
 }

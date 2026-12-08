@@ -226,6 +226,7 @@ pub(crate) fn skill_outcomes(
             source_name: super::source::source_name(provider).into(),
             source_checksum: Some(hash.clone()),
             installed_checksum: Some(hash),
+            shipped_before: Vec::new(),
         });
     }
     outcomes

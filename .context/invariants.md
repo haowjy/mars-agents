@@ -12,7 +12,12 @@ targets, a copy proceeds only with an installed checksum claim or `--force`, and
 delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook entries
 are removed or replaced only when recorded and unchanged (`src/target/keyed_entries.rs`,
 `hook_file.rs`). A pre-write journal (`.mars/pending-canonical.json`) publishes
-ownership to the lock before it is removed. An installed file you edited is a current
+ownership to the lock before it is removed. In a linked target a skill is the files its
+package ships: a sync writes and removes those around files the user added in the skill's
+directory and never warns about them, and the target record's checksum covers the shipped
+files only (`src/target_sync/skill.rs`). Which files an older version shipped comes from the
+`.mars` copy, read just before apply replaces or removes it (`ActionOutcome::shipped_before`).
+An installed file you edited is a current
 choice, not covered by the invariant: the edit is kept until the package changes that
 file, then the package's version wins with a `conflict-overwrite` warning (`--force`
 replaces it at once). Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`
@@ -25,7 +30,11 @@ installed checksum.
 
 **Gaps.** Nothing tests the `.mars/provided.lock` half or
 `mars provide`. The journal doesn't cover native and config outputs, so an
-interrupted write there has no recovery. Three ownership predicates exist on purpose
+interrupted write there has no recovery. Nor does it record which files a skill's `.mars` copy
+held before an update: a sync killed after `.mars` changed and before the target was written
+reads the new copy as the old one, so a file the package dropped stays in the target as if the
+user had added it (and a plain target's copy then reads as edited). Closing it needs that list
+in the journal (or in the lock). Three ownership predicates exist on purpose
 (`LockIndex`, `Ownership`, `surface_ownership`); don't merge them.
 
 ## Only what it was given

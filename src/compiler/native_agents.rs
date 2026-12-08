@@ -530,7 +530,12 @@ pub(crate) fn reconcile_native_agent_surfaces(
             if ctx.dry_run && native_path.symlink_metadata().is_ok() {
                 continue;
             }
-            match crate::target_sync::removal::remove_recorded(&native_path, item.kind, output) {
+            match crate::target_sync::removal::remove_recorded(
+                &native_path,
+                item.kind,
+                output,
+                None,
+            ) {
                 Removal::Absent | Removal::Removed => {
                     removed.deleted.push((output.target_root.clone(), dest_rel));
                 }

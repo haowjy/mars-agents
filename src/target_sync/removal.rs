@@ -29,13 +29,19 @@ pub(crate) enum Removal {
     Failed(MarsError),
 }
 
-/// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the whole
-/// output as the lock computes it: a file for an agent, the tree for a skill, hook or MCP
-/// server. A file the user added inside a recorded directory changes the tree hash, and so does
-/// a tree that cannot be hashed (a dangling symlink, a FIFO): Mars cannot show it is its own
-/// copy, so it is `Changed`. A pending-deletion record has no checksum and is `Own`: it exists
-/// to retry a removal Mars had already decided on.
-fn check(path: &Path, kind: ItemKind, record: &OutputRecord) -> Result<Check, MarsError> {
+/// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the output
+/// as the lock computes it: a file for an agent, the tree for a hook or MCP server, and for a
+/// skill whose `shipped` files are known, those files alone (`skill::shipped_hash`), so a file
+/// the user added beside them does not count. Without that list a skill is hashed whole, and an
+/// added file makes it `Changed`, as does a tree that cannot be hashed (a dangling symlink, a
+/// FIFO): Mars cannot show it is its own copy. A pending-deletion record has no checksum and is
+/// `Own`: it exists to retry a removal Mars had already decided on.
+fn check(
+    path: &Path,
+    kind: ItemKind,
+    record: &OutputRecord,
+    shipped: Option<&BTreeSet<String>>,
+) -> Result<Check, MarsError> {
     match path.symlink_metadata() {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Check::Absent),
@@ -44,23 +50,39 @@ fn check(path: &Path, kind: ItemKind, record: &OutputRecord) -> Result<Check, Ma
     let Some(recorded) = record.installed_checksum() else {
         return Ok(Check::Own);
     };
-    let current = crate::hash::compute_output_hash(path, kind, record.dest_path.as_str());
-    Ok(if current.ok().as_deref() == Some(recorded.as_ref()) {
+    let current = match shipped {
+        Some(shipped) => crate::target_sync::skill::shipped_hash(path, shipped),
+        None => crate::hash::compute_output_hash(path, kind, record.dest_path.as_str())
+            .ok()
+            .map(crate::types::ContentHash::from),
+    };
+    Ok(if current.as_ref() == Some(recorded) {
         Check::Own
     } else {
         Check::Changed
     })
 }
 
-/// Remove the output `record` names at `path`, unless it is no longer what Mars wrote.
-pub(crate) fn remove_recorded(path: &Path, kind: ItemKind, record: &OutputRecord) -> Removal {
-    match check(path, kind, record) {
-        Ok(Check::Absent) => Removal::Absent,
-        Ok(Check::Changed) => Removal::Kept,
-        Ok(Check::Own) => match crate::platform::fs::safe_remove(path) {
-            Ok(()) => Removal::Removed,
-            Err(error) => Removal::Failed(error),
+/// Remove the output `record` names at `path`, unless it is no longer what Mars wrote. With
+/// `shipped` (a skill), only those files go, and the directory with them once nothing else is
+/// left in it.
+pub(crate) fn remove_recorded(
+    path: &Path,
+    kind: ItemKind,
+    record: &OutputRecord,
+    shipped: Option<&BTreeSet<String>>,
+) -> Removal {
+    let removed = match check(path, kind, record, shipped) {
+        Ok(Check::Absent) => return Removal::Absent,
+        Ok(Check::Changed) => return Removal::Kept,
+        Ok(Check::Own) => match shipped {
+            Some(shipped) => crate::target_sync::skill::remove_shipped(path, shipped),
+            None => crate::platform::fs::safe_remove(path),
         },
+        Err(error) => Err(error),
+    };
+    match removed {
+        Ok(()) => Removal::Removed,
         Err(error) => Removal::Failed(error),
     }
 }
@@ -104,7 +126,14 @@ pub(crate) fn preview_removal(layout: &Layout, served: &LockFile) -> RemovalPrev
         for record in &item.outputs {
             let path = layout.in_target(&record.target_root, record.dest_path.as_str());
             let pair = (record.target_root.clone(), record.dest_path.to_string());
-            match check(&path, item.kind, record) {
+            let shipped = crate::target_sync::skill::shipped_for_removal(
+                layout.store(),
+                item.kind,
+                &record.target_root,
+                record.dest_path.as_str(),
+                &[],
+            );
+            match check(&path, item.kind, record, shipped.as_ref()) {
                 Ok(Check::Own) => removed.insert(pair),
                 Ok(Check::Changed) => kept.insert(pair),
                 _ => false,
@@ -154,7 +183,14 @@ pub(crate) fn remove_served(
         let root_dir = layout.target(&root);
         let dest_path = record.dest_path.as_str();
         let path = root_dir.join(dest_path);
-        match remove_recorded(&path, kind, &record) {
+        let shipped = crate::target_sync::skill::shipped_for_removal(
+            layout.store(),
+            kind,
+            &root,
+            dest_path,
+            &[],
+        );
+        match remove_recorded(&path, kind, &record, shipped.as_ref()) {
             Removal::Absent => {}
             Removal::Removed => {
                 removed.insert((root.clone(), dest_path.to_string()));

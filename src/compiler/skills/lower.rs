@@ -154,6 +154,12 @@ fn record_claude_only_losses(
     }
 }
 
+/// Every file a lowering may generate beside `SKILL.md`. A target copy holding one counts it as
+/// shipped even after the skill stops generating it, so the next sync removes it.
+pub const GENERATED_SIBLINGS: &[&str] = &[CODEX_OPENAI_YAML];
+
+const CODEX_OPENAI_YAML: &str = "openai.yaml";
+
 fn codex_openai_yaml_sibling() -> LoweredSibling {
     #[derive(serde::Serialize)]
     struct Policy {
@@ -169,7 +175,7 @@ fn codex_openai_yaml_sibling() -> LoweredSibling {
         },
     };
     LoweredSibling {
-        rel_path: "openai.yaml".into(),
+        rel_path: CODEX_OPENAI_YAML.into(),
         bytes: serde_yaml::to_string(&doc)
             .expect("Codex openai.yaml policy should serialize")
             .into_bytes(),

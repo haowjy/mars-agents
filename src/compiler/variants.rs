@@ -199,37 +199,11 @@ pub fn harness_skill_variant_path(skill_dir: &Path, harness_key: &str) -> Option
     path.is_file().then_some(path)
 }
 
-/// Atomically project one canonical skill tree to a target skill directory.
-///
-/// Native harness projections copy the whole skill tree except the top-level
-/// `variants/` subtree, then optionally replace only `SKILL.md` with the
-/// harness-level variant. Passing `None` keeps the full tree and is intended
-/// for full-fidelity targets such as `.agents`.
-/// Project a canonical skill tree to a target directory.
-///
-/// Returns `true` when bytes were written to `dest`, `false` when an existing
-/// tree was already byte-identical and left untouched.
-pub fn project_skill_for_target(
-    source: &Path,
-    dest: &Path,
-    harness_variant_key: Option<&str>,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    skill_name: &str,
-    concerns: &[crate::lock::RecordRef],
-) -> Result<bool, MarsError> {
-    project_skill_for_target_impl(
-        source,
-        dest,
-        harness_variant_key,
-        diag,
-        skill_name,
-        concerns,
-        true,
-    )
-}
-
-/// Project after the caller has emitted the base skill's schema diagnostics once.
-/// Harness-specific variant and lossiness diagnostics still come from this projection.
+/// Project a canonical skill tree into a fresh directory (a plugin build), after the caller has
+/// emitted the base skill's schema diagnostics once. A harness projection copies the tree except
+/// the top-level `variants/` subtree and renders `SKILL.md` for the harness; `None` keeps the full
+/// tree. Returns `true` when bytes were written to `dest`, `false` when an existing tree was
+/// already byte-identical and left untouched.
 pub(crate) fn project_skill_for_target_with_checked_schema(
     source: &Path,
     dest: &Path,
@@ -237,52 +211,67 @@ pub(crate) fn project_skill_for_target_with_checked_schema(
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
 ) -> Result<bool, MarsError> {
-    project_skill_for_target_impl(
-        source,
-        dest,
-        harness_variant_key,
-        diag,
-        skill_name,
-        &[],
-        false,
-    )
-}
-
-fn project_skill_for_target_impl(
-    source: &Path,
-    dest: &Path,
-    harness_variant_key: Option<&str>,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    skill_name: &str,
-    concerns: &[crate::lock::RecordRef],
-    emit_schema_diags: bool,
-) -> Result<bool, MarsError> {
     let native_projection = match harness_variant_key {
         Some(key) => Some(prepare_native_skill_projection_impl(
-            source,
-            key,
-            diag,
-            skill_name,
-            emit_schema_diags,
+            source, key, diag, skill_name, false,
         )?),
         None => None,
     };
     let wrote = project_prepared_skill_for_target(source, dest, native_projection.as_ref())?;
     if let Some(projection) = &native_projection {
-        projection.record_lossiness(skill_name, concerns, diag);
+        projection.record_lossiness(skill_name, &[], diag);
     }
     Ok(wrote)
 }
 
 #[derive(Debug)]
-pub(crate) struct NativeSkillProjection {
+pub(crate) struct SkillProjection {
     overrides: std::collections::BTreeMap<String, Vec<u8>>,
     expected_tree: crate::platform::fs::DirectoryTreeSnapshot,
     pub(crate) installed_checksum: crate::types::ContentHash,
     lossy_fields: Vec<crate::compiler::lossiness::LossyField>,
 }
 
-impl NativeSkillProjection {
+impl SkillProjection {
+    /// What a target with no skill variants gets: every file of the canonical tree, `variants/`
+    /// included, byte for byte.
+    pub(crate) fn plain(source: &Path) -> Result<Self, MarsError> {
+        let mut expected_tree = crate::platform::fs::DirectoryTreeSnapshot::new();
+        collect_native_projection_hashes(source, source, &mut expected_tree, false)?;
+        let installed_checksum = crate::types::ContentHash::from(crate::hash::hash_file_manifest(
+            expected_tree.file_hash_manifest_entries(),
+        ));
+        Ok(Self {
+            overrides: BTreeMap::new(),
+            expected_tree,
+            installed_checksum,
+            lossy_fields: Vec::new(),
+        })
+    }
+
+    /// A copy with no files, for a skill whose `.mars` copy is gone.
+    pub(crate) fn empty() -> Self {
+        Self {
+            overrides: BTreeMap::new(),
+            expected_tree: crate::platform::fs::DirectoryTreeSnapshot::new(),
+            installed_checksum: crate::types::ContentHash::from(crate::hash::hash_file_manifest(
+                Vec::new(),
+            )),
+            lossy_fields: Vec::new(),
+        }
+    }
+
+    /// Each file the target copy consists of, by path relative to the skill, with its content
+    /// hash.
+    pub(crate) fn files(&self) -> Vec<(String, String)> {
+        self.expected_tree.file_hash_manifest_entries()
+    }
+
+    /// The bytes the projection writes at `rel_path` in place of the canonical file, if any.
+    pub(crate) fn rendered(&self, rel_path: &str) -> Option<&[u8]> {
+        self.overrides.get(rel_path).map(Vec::as_slice)
+    }
+
     /// Record what the projection leaves out. `concerns` are the lock records of the native
     /// copy: a projection the sync leaves as it was is news only under `--verbose`.
     pub(crate) fn record_lossiness(
@@ -300,7 +289,7 @@ pub(crate) fn prepare_native_skill_projection(
     harness_key: &str,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
-) -> Result<NativeSkillProjection, MarsError> {
+) -> Result<SkillProjection, MarsError> {
     prepare_native_skill_projection_impl(source, harness_key, diag, skill_name, true)
 }
 
@@ -310,7 +299,7 @@ fn prepare_native_skill_projection_impl(
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
     emit_schema_diags: bool,
-) -> Result<NativeSkillProjection, MarsError> {
+) -> Result<SkillProjection, MarsError> {
     let selected_skill =
         harness_skill_variant_path(source, harness_key).unwrap_or_else(|| source.join("SKILL.md"));
     let selected_content = fs::read_to_string(&selected_skill)?;
@@ -337,7 +326,7 @@ fn prepare_native_skill_projection_impl(
     }
 
     let mut expected_tree = crate::platform::fs::DirectoryTreeSnapshot::new();
-    collect_native_projection_hashes(source, source, &mut expected_tree)?;
+    collect_native_projection_hashes(source, source, &mut expected_tree, true)?;
     for (rel_path, bytes) in &overrides {
         expected_tree.insert_file_hash(rel_path.clone(), crate::hash::hash_bytes(bytes));
     }
@@ -345,7 +334,7 @@ fn prepare_native_skill_projection_impl(
         expected_tree.file_hash_manifest_entries(),
     ));
 
-    Ok(NativeSkillProjection {
+    Ok(SkillProjection {
         overrides,
         expected_tree,
         installed_checksum,
@@ -353,17 +342,10 @@ fn prepare_native_skill_projection_impl(
     })
 }
 
-pub(crate) fn prepared_native_skill_projection_matches(
-    dest: &Path,
-    projection: &NativeSkillProjection,
-) -> Result<bool, MarsError> {
-    crate::platform::fs::directory_tree_matches_snapshot(dest, &projection.expected_tree)
-}
-
-pub(crate) fn project_prepared_skill_for_target(
+fn project_prepared_skill_for_target(
     source: &Path,
     dest: &Path,
-    native_projection: Option<&NativeSkillProjection>,
+    native_projection: Option<&SkillProjection>,
 ) -> Result<bool, MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
@@ -489,15 +471,17 @@ fn collect_native_projection_hashes(
     root: &Path,
     current: &Path,
     snapshot: &mut crate::platform::fs::DirectoryTreeSnapshot,
+    skip_variants: bool,
 ) -> Result<(), MarsError> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
         let rel = path.strip_prefix(root).expect("path is always under root");
-        if rel
-            .components()
-            .next()
-            .is_some_and(|component| component.as_os_str() == std::ffi::OsStr::new("variants"))
+        if skip_variants
+            && rel
+                .components()
+                .next()
+                .is_some_and(|component| component.as_os_str() == std::ffi::OsStr::new("variants"))
         {
             continue;
         }
@@ -509,7 +493,7 @@ fn collect_native_projection_hashes(
             .join("/");
         if metadata.is_dir() {
             snapshot.insert_directory(rel_path);
-            collect_native_projection_hashes(root, &path, snapshot)?;
+            collect_native_projection_hashes(root, &path, snapshot, skip_variants)?;
         } else if metadata.is_file() {
             snapshot.insert_file_hash(rel_path, crate::hash::hash_bytes(&fs::read(path)?));
         } else {

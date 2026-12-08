@@ -337,7 +337,21 @@ fn check_target_divergence(
             let target_path = layout.in_target(target_name, dest_path.as_str());
             let shown = format!("{target_name}/{}", dest_path.as_str());
 
-            match hash::compute_output_hash(&target_path, item.kind, dest_path.as_str()) {
+            // A skill's record covers the files its package ships there, not files the user
+            // added beside them.
+            let installed = (item.kind == mars_schema::item::ItemKind::Skill)
+                .then(|| {
+                    crate::target_sync::skill::installed_hash(
+                        &layout.store().join(dest_path.as_str()),
+                        &target_path,
+                        target_name,
+                    )
+                })
+                .flatten()
+                .map(|hash| Ok(hash.to_string()));
+            match installed.unwrap_or_else(|| {
+                hash::compute_output_hash(&target_path, item.kind, dest_path.as_str())
+            }) {
                 Ok(target_hash) if target_hash == item.installed_checksum => {}
                 Ok(_) => {
                     // What plain sync does with the edit, by kind (see `target_sync` for

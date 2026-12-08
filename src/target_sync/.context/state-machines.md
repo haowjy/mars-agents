@@ -5,8 +5,8 @@ The ownership rules this page leans on are in [CONTEXT.md](CONTEXT.md).
 
 ## Managed target output
 
-What is at one destination inside a managed target (`.claude/skills/x`, `.codex/agents/y.md`), and
-whether Mars may write it. `sync_one_target` walks every outcome and decides per destination. The
+What is at one destination inside a managed target (`.agents/agents/y.md`, a hook or MCP directory),
+and whether Mars may write it. A skill has its own machine below. `sync_one_target` walks every outcome and decides per destination. The
 five states are read off three inputs and not stored: whether the destination exists
 (`surface_ownership::target_dest_exists`), whether the lock holds an installed checksum for
 `(target, dest)` (`resolve_copy`, where `PendingDeletion` does not count), and whether the
@@ -39,8 +39,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   `should_copy_to_target` are three parts of the same decision, evaluated in sequence.
 - **A diverged destination is not protected from a source change.** If the canonical `.mars` copy
   changed, the default arm copies over the edit once `should_copy_to_target` allows it, and warns
-  `conflict-overwrite` first (`update_replaces_local_changes`, which also counts a file added
-  inside a skill directory; `--force` silences it, as it does the `.mars` copy's). The edit is
+  `conflict-overwrite` first (`update_replaces_local_changes`; `--force` silences it, as it does
+  the `.mars` copy's). The edit is
   preserved only in the `ActionTaken::Skipped` arm, when the source did not change. So "sync keeps
   your edit" means "until upstream changes". `doctor`
   describes this by item kind (agents and skills overwritten, hooks kept); the code's rule is by
@@ -49,8 +49,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   record's checksum; an edited one stays, loses its record and is reported (`output-kept`). Empty
   directories the removal leaves are pruned best-effort (`remove_empty_ancestors`): no record
   depends on one, so a directory Mars cannot remove never fails the command.
-- **Crash window.** `sync_one_target` writes files (`atomic_copy_file`, `atomic_copy_dir`, skill
-  projection) and only reports `synced_outputs`; the caller writes the lock afterwards. Killed
+- **Crash window.** `sync_one_target` writes files (`atomic_copy_file`, `atomic_copy_dir`,
+  `skill::write`) and only reports `synced_outputs`; the caller writes the lock afterwards. Killed
   between, the target holds files with no record. A file whose content is what the run would write
   is adopted without a word (`resolve_copy`'s `identical`, computed by `unclaimed_dest_is_desired`);
   one that differs is `UnownedPresent`: a collision warning and a skipped copy. `cleanup_orphans` treats an
@@ -59,31 +59,45 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
   failure leaves the others' writes in place with a single lock write at the end.
 
-## Native skill projection
+## Target skill
 
-A skill copied into a target that projects skill variants (`.claude`, `.codex` and others), where
-the target's copy is generated from the canonical skill plus `variants/<key>/` and can differ from
-a byte copy. It follows the same loop as above with a different test: "matches the lock" is not
-enough. `sync_one_target` and `copy_item_to_target` choose the projection by
-`kind == Skill && native_skill_variant_key.is_some()`; the dry-run preview
-(`preview_target_overwrites`) computes the same state without writing. A changed source takes
-the managed-output machine's default arm instead, with its `conflict-overwrite` warning.
+A skill in a target is the files its package ships (`skill.rs`); anything else in its directory is
+the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a
+target with skill variants (`.claude`, `.codex` and others) a projection: the tree without
+`variants/`, with `SKILL.md` rendered for the harness and any generated sibling (`openai.yaml`).
+`skill::classify` reads the state off the shipped files (the copy's, plus what the previous version
+shipped, `shipped_before`) and the record, which covers those files only; `SkillDest::action` picks
+what `sync_skill` does, and `preview_target_overwrites` runs the same two for `--diff`.
 
 ```mermaid
 stateDiagram-v2
- [*] --> NoVariant: spec.skill_variant_key - is None
  [*] --> Absent
- Absent --> Projected: project and read back its installed checksum
- Projected --> Projected: projection still matches, no bytes moved
- Projected --> Projected: projection differs, rewritten; warned only when disk differs from the lock's record
- Projected --> Failed: variant validation or projection error
- Failed --> Failed: error recorded for the target, other items continue
+ Absent --> Current: write shipped files, record their checksum
+ [*] --> Unclaimed: no installed claim
+ Unclaimed --> Current: matches, or --force (warn target-unmanaged-adopted)
+ Unclaimed --> Unclaimed: differs, skip, warn target-unmanaged-collision
+ Current --> Current: shipped files match, dropped ones gone; record only
+ Current --> Stale: source changed, or Mars renders it differently
+ Stale --> Current: write changed files, remove dropped ones, silently
+ Current --> Edited: a shipped file differs from the record
+ Edited --> Current: source changed, warn conflict-overwrite
+ Edited --> Current: harness projection, source unchanged, warn target-native-projection-repaired
+ Edited --> Edited: plain copy, source unchanged, keep, warn target-divergent
+ Edited --> Current: --force, silently
+ Current --> Removed: skill dropped or target unlinked; shipped files go, the user's stay
+ Edited --> Kept: removal, warn output-kept
 ```
 
-- **A projection that cannot be prepared only pushes to `errors`.** The canonical item is not
-  installed for that target and nothing else is marked.
-- **"Diverged" means disk differs from the lock's `installed_checksum`.** A projection that
-  differs from what this Mars renders, with the recorded bytes still on disk, is Mars's own format
-  change: rewritten without a warning.
-- **The repair is unconditional and idempotent.** `SKILL.md` is written atomically and the record
-  follows, so a killed run leaves a projection the next run recomputes rather than trusts.
+- **A file the user added is no state.** Every comparison hashes the shipped files only, so an
+  added file never makes a copy `Edited`, and a write or removal goes around it. A file the package
+  starts shipping under the name of one the user added counts as an edit of a shipped file.
+- **`ReplaceEdit` is the one place an edit is lost** (both `Edited --> Current` arms without
+  `--force`); a step that saves the edit first belongs there.
+- **Writes are per file.** `skill::write` writes each changed file atomically and then removes
+  the dropped ones, so a killed write leaves a mix the next run classifies as `Stale` or `Edited`
+  against the old record. A file or symlink where the directory belongs is replaced.
+- **The previous file list is not durable.** Apply reads it from `.mars` just before replacing
+  the copy; killed between that and the target write, the next run has only the new list, so a
+  dropped file stays as the user's, and a plain target reads the old copy as `Edited`.
+- **A projection that cannot be prepared only pushes to `errors`.** The item is not installed for
+  that target and nothing else is marked.

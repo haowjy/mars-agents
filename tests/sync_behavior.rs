@@ -277,52 +277,6 @@ fn sync_replaces_symlinked_native_skill_projection() {
 }
 
 #[test]
-fn sync_removes_extra_empty_directory_from_native_skill_projection() {
-    let dir = TempDir::new().unwrap();
-    let source = create_source(&dir, "base", &[], &[("planning", "# Planning")]);
-    let project = dir.child("project");
-
-    mars()
-        .args([
-            "init",
-            ".claude",
-            "--root",
-            project.path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-    mars()
-        .args([
-            "add",
-            source.to_str().unwrap(),
-            "--root",
-            project.path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
-    let unexpected = project
-        .path()
-        .join(".claude/skills/planning/unexpected-empty");
-    fs::create_dir(&unexpected).unwrap();
-
-    mars()
-        .args([
-            "sync",
-            "--no-upgrade-hint",
-            "--root",
-            project.path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
-    assert!(
-        !unexpected.exists(),
-        "complete projection structure must be restored, including empty directories"
-    );
-}
-
-#[test]
 fn conflict_flow_with_resolve() {
     let dir = TempDir::new().unwrap();
     let source = create_source(

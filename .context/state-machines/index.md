@@ -80,8 +80,8 @@ it:
 | Item conflict | One canonical item: ok, modified, conflicted or missing | [cli](../../src/cli/.context/state-machines.md) |
 | Release | One `mars version` run, from bump to tag and push | [cli](../../src/cli/.context/state-machines.md) |
 | Project scaffold | One directory becoming a Mars project (`mars init`) | [cli](../../src/cli/.context/state-machines.md) |
-| Managed target output | What is at one destination in a managed target, and whether Mars may write it | [target_sync](../../src/target_sync/.context/state-machines.md) |
-| Native skill projection | A skill generated into a target from the canonical skill and its variants | [target_sync](../../src/target_sync/.context/state-machines.md) |
+| Managed target output | What is at one non-skill destination in a managed target (an agent file, a hook or MCP directory), and whether Mars may write it | [target_sync](../../src/target_sync/.context/state-machines.md) |
+| Target skill | The files a skill ships into a target, written and removed around the files the user added there | [target_sync](../../src/target_sync/.context/state-machines.md) |
 | MCP server entry | One server entry in a target's MCP file | [target](../../src/target/.context/state-machines.md) |
 | Hook entry | One entry in a hook config file | [target](../../src/target/.context/state-machines.md) |
 | Codex hook trust | Whether Codex will run a hook handler | [target](../../src/target/.context/state-machines.md) |

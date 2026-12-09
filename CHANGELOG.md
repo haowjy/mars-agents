@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.4] - 2026-12-09
+
+### Fixed
+- Before `mars sync` replaces a file you edited (its package changed it, or you ran `--force` or `mars repair`), or removes a `.mars/` copy you edited because its package dropped it, it now saves your version in `.mars/conflicts/<YYYYMMDDTHHMMSSZ>/<target>/<path>` (`~/.mars/conflicts/` at the user level). The `conflict-overwrite` warning names that folder, and a removal warns `conflict-removed`. This covers `.mars/` and linked targets: skills, native agent files and plain copies. Before, the edit was lost, and a dropped item's edited `.mars/` copy was deleted without a word. Mars keeps the newest 10 folders. If the save fails, your copy stays where it is (`conflict-save-failed` in a target; a `.mars/` save failure stops the sync before it writes anything). `--force` no longer silences `conflict-overwrite`: it saves each edited copy it replaces and warns, as an update does. See [Getting an edit back](https://github.com/haowjy/mars-agents/blob/main/docs/troubleshooting.md#getting-an-edit-back).
+
 ## [0.47.3] - 2026-12-09
 
 ### Fixed

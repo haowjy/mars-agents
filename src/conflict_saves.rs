@@ -144,7 +144,7 @@ impl ConflictSaves {
         match stash(path, &folder, &rel) {
             Ok(()) => {
                 if !self.saved.replace(true) {
-                    prune(&self.root);
+                    prune(&self.root, &folder);
                 }
                 Ok(format!("{}{name}/{}/", self.label, folder_name(target)))
             }
@@ -262,15 +262,20 @@ fn copy_symlink(_source: &Path, _dest: &Path) -> Result<bool, MarsError> {
     Ok(false)
 }
 
-/// Remove all but the newest [`KEPT_FOLDERS`] saved folders. Best-effort: a folder that will not
-/// go stays until the next save tries again.
-fn prune(root: &Path) {
+/// Remove all but `current` and the newest [`KEPT_FOLDERS`]` - 1` other saved folders.
+/// `current` is never a candidate: folders named by a clock that ran ahead would otherwise sort
+/// after it and delete the copy this sync just saved. Best-effort: a folder that will not go
+/// stays until the next save tries again.
+fn prune(root: &Path, current: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     let mut folders: Vec<((String, u32), PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
+            if entry.path() == current {
+                return None;
+            }
             let name = entry.file_name().into_string().ok()?;
             let key = folder_order(&name)?;
             entry
@@ -281,7 +286,7 @@ fn prune(root: &Path) {
         })
         .collect();
     folders.sort();
-    let surplus = folders.len().saturating_sub(KEPT_FOLDERS);
+    let surplus = folders.len().saturating_sub(KEPT_FOLDERS - 1);
     for (_, path) in folders.into_iter().take(surplus) {
         let _ = std::fs::remove_dir_all(path);
     }

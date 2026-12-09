@@ -15,9 +15,12 @@ are removed or replaced only when recorded and unchanged (`src/target/keyed_entr
 ownership to the lock before it is removed. In a linked target a skill is the files its
 package ships: a sync writes and removes those around files the user added in the skill's
 directory and never warns about them, and the target record's checksum covers the shipped
-files only (`src/target_sync/skill.rs`). Which files an older version shipped comes from the
-`.mars` copy, listed in the pre-write journal before apply replaces or removes it and kept there,
-across retries, until the lock is written (`recovery::shipped_before`).
+files only (`src/target_sync/skill.rs`). The copy is written file by file, so
+`.mars/pending-targets.json` records, until the lock that covers the change is published, which
+files each target copy was installed with (before apply replaces `.mars`) and each shipped file's
+hash before and after a write or removal starts: a killed or failed target write is finished on the
+next run, not read as the user's edit, and an edit made after it is still kept
+(`src/target_sync/pending_targets.rs`).
 An installed file you edited is a current
 choice, not covered by the invariant: the edit is kept, with a `target-divergent` warning, until
 the package changes that item, then the package's version wins with a `conflict-overwrite`
@@ -33,11 +36,9 @@ installed checksum.
 
 **Gaps.** Nothing tests the `.mars/provided.lock` half or
 `mars provide`. The journal doesn't cover native and config outputs, so an
-interrupted write there has no recovery. A skill's file list survives a crash only in the
-journal: a command that publishes the lock without syncing targets (`mars unlink`, `resolve`)
-after a crash removes the journal, and a file the package dropped then stays in a target as if
-the user had added it. A target write that fails without a crash (permissions) is the same: the
-lock is published and the list goes with the journal. Three ownership predicates exist on purpose
+interrupted write there has no recovery. `mars provide` replaces a skill's `.mars` copy outside
+a sync, so the target-write record has no file list for it: a provided update that drops a file
+reads as an edit (`conflict-overwrite`) and the dropped file stays in the target. Three ownership predicates exist on purpose
 (`LockIndex`, `Ownership`, `surface_ownership`); don't merge them.
 
 ## Only what it was given

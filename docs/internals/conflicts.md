@@ -148,9 +148,13 @@ it no longer follows Mars:
 warning: target `.claude` has 1 item edited after Mars installed it: `skills/planning`. Mars keeps your copy, so it gets none of Mars's rendering fixes until you drop the edit, and a package update to an agent or skill replaces the edit (an edited hook stays). Run `mars sync --force` or `mars repair` to drop it; to keep the change, move it into `.mars-src/`
 ```
 
-This holds for skills and native agent files alike (`.claude/agents/coder.md`,
-`.codex/agents/coder.toml`). A copy Mars rendered with an older version, still byte-for-byte what
-it recorded, is not an edit: the next sync rewrites it without a word.
+This holds for every copy Mars installs in a target: skills, native agent files
+(`.claude/agents/coder.md`, `.codex/agents/coder.toml`), copied agents (`.agents/agents/coder.md`)
+and hook or MCP server directories, and `mars sync --diff` prints the same warnings. Only an install
+or update from the package replaces the edit: when you edited the `.mars/` copy too and sync keeps
+it (`kept … locally modified`), the target copy is kept as well. A copy Mars rendered with an older
+version, still byte-for-byte what it recorded, is not an edit: the next sync rewrites it without a
+word.
 
 ### Force Flag
 
@@ -176,6 +180,16 @@ If conflict markers are still present, `mars resolve` reports the file as still 
 ## Exit Codes
 
 `mars resolve` exits with code 1 when unresolved conflicts remain. Use `mars list --status` to see which items are conflicted, or `mars doctor` to check for conflict markers.
+
+### Interrupted target writes
+
+Mars writes a skill into a target one file at a time, around the files you added there. Before it
+starts, it records in `.mars/pending-targets.json` which files it shipped there and what each held
+before and after, and it deletes that record once `mars.lock` covers the change. A sync killed or
+failed half way (a crash, a permission error, a file open on Windows) is finished by the next sync
+without a warning: a file at either version is Mars's own half-done work, not your edit. A file you
+changed after the interruption still is an edit and is handled as above. If you remove the record
+by hand, a half-written skill reads as edited.
 
 ### Interrupted canonical writes
 

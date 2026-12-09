@@ -165,8 +165,9 @@ pub(crate) fn recorded_skills(layout: &Layout) -> Vec<String> {
     }
 }
 
-/// The provided skills a target sync projects, as outcomes with no `.mars` action: the copy in
-/// `.mars/skills/` is `mars provide`'s, so nothing here installs, updates or removes it.
+/// The provided skills a target sync projects, as outcomes: the copy in `.mars/skills/` is
+/// `mars provide`'s, so nothing here installs, updates or removes it, but the action says whether
+/// it changed since the last sync recorded it (`old_lock`), which is what the targets need.
 /// A skill in `taken` (a package or the project holds the same name) yields to it, so one lock
 /// key has one outcome. Sync and `link` both read this, which is why it is the one place that
 /// turns the record into outcomes. With no managed target taking provided content there is
@@ -176,6 +177,7 @@ pub(crate) fn skill_outcomes(
     mars_dir: &Path,
     taken: &HashSet<String>,
     managed_targets: &[String],
+    old_lock: &crate::lock::LockFile,
     diag: &mut DiagnosticCollector,
 ) -> Vec<ActionOutcome> {
     if !super::takes_provided_any(managed_targets) {
@@ -216,17 +218,24 @@ pub(crate) fn skill_outcomes(
                     continue;
                 }
             };
+        let item_id = ItemId {
+            kind: ItemKind::Skill,
+            name: name.as_str().into(),
+        };
+        // `mars provide` replaced the copy since the last sync recorded it: a target copy is
+        // updated as for a package update, so an unedited one does not read as an edit.
+        let action = match old_lock.items.get(&crate::lock::item_key(&item_id)) {
+            None => ActionTaken::Installed,
+            Some(item) if item.source_checksum != hash => ActionTaken::Updated,
+            Some(_) => ActionTaken::Skipped,
+        };
         outcomes.push(ActionOutcome {
-            item_id: ItemId {
-                kind: ItemKind::Skill,
-                name: name.as_str().into(),
-            },
-            action: ActionTaken::Skipped,
+            item_id,
+            action,
             dest_path: DestPath::from(format!("skills/{name}")),
             source_name: super::source::source_name(provider).into(),
             source_checksum: Some(hash.clone()),
             installed_checksum: Some(hash),
-            shipped_before: Vec::new(),
         });
     }
     outcomes

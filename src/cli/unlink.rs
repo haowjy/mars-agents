@@ -89,6 +89,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             &ctx.layout,
             &lock,
             &crate::config::targets::project_targets(&config),
+            &[],
         )? {
             output::warn("recovery-publish", warning);
         }

@@ -268,8 +268,10 @@ fn check_mars_gitignore(layout: &crate::layout::Layout, diag: &mut DiagnosticCol
 /// How many target items differ from the lock, by what a reader should do about each.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TargetDivergence {
-    /// Hand-edited native agents and skills: the next plain sync overwrites the edit.
+    /// Hand-edited native agents and skills: kept until a package update replaces the edit.
     overwritten: usize,
+    /// Skills a sync was writing or removing when it was interrupted: the next sync finishes them.
+    interrupted: usize,
     /// Any other hand-edited item (hooks): sync keeps the edit until `--force`.
     kept: usize,
     /// Absent from the target.
@@ -299,6 +301,12 @@ impl TargetDivergence {
             steps.push(format!(
                 "run `{}` to reset edited hooks (it resets every diverged item in the project)",
                 crate::layout::root_cmd("sync --force")
+            ));
+        }
+        if self.interrupted > 0 {
+            steps.push(format!(
+                "run `{}` to finish the interrupted writes",
+                crate::layout::root_cmd("sync")
             ));
         }
         if self.missing > 0 {
@@ -331,27 +339,56 @@ fn check_target_divergence(
     diag: &mut DiagnosticCollector,
 ) -> TargetDivergence {
     let mut divergence = TargetDivergence::default();
+    let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
+        Ok(pending) => pending,
+        Err(error) => {
+            diag.warn("target-unchecked", error.to_string());
+            Default::default()
+        }
+    };
 
     for target_name in targets {
         for (dest_path, item) in lock.flat_items_for_target(target_name) {
             let target_path = layout.in_target(target_name, dest_path.as_str());
             let shown = format!("{target_name}/{}", dest_path.as_str());
 
-            // A skill's record covers the files its package ships there, not files the user
-            // added beside them.
-            let installed = (item.kind == mars_schema::item::ItemKind::Skill)
-                .then(|| {
-                    crate::target_sync::skill::installed_hash(
-                        &layout.store().join(dest_path.as_str()),
-                        &target_path,
-                        target_name,
-                    )
-                })
-                .flatten()
-                .map(|hash| Ok(hash.to_string()));
-            match installed.unwrap_or_else(|| {
-                hash::compute_output_hash(&target_path, item.kind, dest_path.as_str())
-            }) {
+            // A skill is judged as a sync judges it: by the files its package ships there (not
+            // files the user added beside them), and as Mars's own while a write Mars began is
+            // unfinished.
+            if item.kind == mars_schema::item::ItemKind::Skill
+                && let Some((state, in_flight)) = crate::target_sync::skill::classify_installed(
+                    layout,
+                    &pending,
+                    lock,
+                    target_name,
+                    dest_path.as_str(),
+                )
+            {
+                use crate::target_sync::classify::TargetDest;
+                match state {
+                    TargetDest::Current | TargetDest::Stale if in_flight => {
+                        diag.warn(
+                            "target-interrupted",
+                            format!("unfinished write in target: {shown} (a sync was interrupted)"),
+                        );
+                        divergence.interrupted += 1;
+                        continue;
+                    }
+                    TargetDest::Current | TargetDest::Stale => continue,
+                    TargetDest::Edited => {
+                        diag.warn(
+                            "target-divergent",
+                            format!(
+                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
+                            ),
+                        );
+                        divergence.overwritten += 1;
+                        continue;
+                    }
+                    TargetDest::Absent | TargetDest::Unclaimed { .. } => {}
+                }
+            }
+            match hash::compute_output_hash(&target_path, item.kind, dest_path.as_str()) {
                 Ok(target_hash) if target_hash == item.installed_checksum => {}
                 Ok(_) => {
                     // What plain sync does with the edit, by kind (see `target_sync` for

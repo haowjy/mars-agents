@@ -1,158 +1,22 @@
 //! A skill in a linked target is the files its package ships, and only those: a file the user adds
 //! inside the skill's directory is theirs, so a sync writes and removes shipped files around it,
-//! and the lock's checksum for the copy covers the shipped files alone. An older Mars that hashes
-//! the whole directory sees such a copy as edited and keeps it, which loses nothing.
+//! and the lock's checksum for the copy covers the shipped files alone. An older Mars hashes the
+//! whole directory, so it reads a copy with an added file as diverged and replaces the directory
+//! on its next update or repair, deleting the added file (`.context/CONTEXT.md`).
+//!
+//! The copy is written file by file. Which files Mars shipped, and which half-finished state is
+//! its own, comes from `.mars/pending-targets.json` ([`super::pending_targets`]) while a change is
+//! unpublished, and from the `.mars` copy otherwise.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::compiler::variants::SkillProjection;
 use crate::error::MarsError;
-use crate::sync::apply::{ActionOutcome, ActionTaken};
 use crate::types::ContentHash;
 
-/// What sits at a target skill's destination, measured against the copy Mars would write now and
-/// the claim the lock holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkillDest {
-    Absent,
-    /// No installed claim. `matches` when no shipped file there differs from what Mars would
-    /// write, as a sync killed before its lock write leaves it.
-    Unclaimed {
-        matches: bool,
-    },
-    /// Every shipped file is what Mars writes now, and no file it stopped shipping is left.
-    Current,
-    /// The shipped files are what Mars last wrote: an older version, or an older rendering.
-    Stale,
-    /// A shipped file differs from what Mars last wrote: the user edited it (or deleted it).
-    Edited,
-}
-
-/// What a sync does with a target skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkillAction {
-    /// Already current: record it, write nothing.
-    Record,
-    /// Write the shipped files; nothing of the user's is replaced.
-    Write,
-    /// No claim: `surface_ownership::resolve_copy` decides whether to adopt it.
-    Adopt { matches: bool },
-    /// Replace a shipped file the user edited, because the package changed the skill
-    /// (`conflict-overwrite`). This is the one place that knows a user's edit is about to be
-    /// lost: a step that saves the edit first belongs here.
-    ReplaceEdit,
-    /// An edited copy whose package did not change it stays as it is (`target-divergent`).
-    KeepEdit,
-}
-
-impl SkillDest {
-    pub(crate) fn action(self, outcome: &ActionOutcome, force: bool) -> SkillAction {
-        match self {
-            Self::Current => SkillAction::Record,
-            Self::Absent | Self::Stale => SkillAction::Write,
-            Self::Unclaimed { matches } => SkillAction::Adopt { matches },
-            Self::Edited if force => SkillAction::Write,
-            Self::Edited if !matches!(outcome.action, ActionTaken::Skipped) => {
-                SkillAction::ReplaceEdit
-            }
-            Self::Edited => SkillAction::KeepEdit,
-        }
-    }
-}
-
-/// The files a target copy may hold that Mars shipped: what the previous version shipped
-/// (`shipped_before`, the `.mars` copy's files, mapped as `copy` maps the tree) and what `copy`
-/// ships now.
-pub(crate) fn shipped_paths(
-    shipped_before: &[String],
-    copy: &SkillProjection,
-    projects: bool,
-) -> BTreeSet<String> {
-    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
-    paths.extend(
-        shipped_before
-            .iter()
-            .filter(|path| !(projects && path.split('/').next() == Some("variants")))
-            .cloned(),
-    );
-    if projects {
-        paths.extend(
-            crate::compiler::skills::lower::GENERATED_SIBLINGS
-                .iter()
-                .map(|path| (*path).to_owned()),
-        );
-    }
-    paths
-}
-
-/// The files a removal of the skill recorded at `dest_rel` in `target_name` may delete: what the
-/// `.mars` copy at the same path ships there, or, once that copy is gone, what it held before
-/// (`shipped_before`). `None` for another kind, or when neither is known: the removal then
-/// hashes the whole directory.
-pub(crate) fn shipped_for_removal(
-    store: &Path,
-    kind: mars_schema::item::ItemKind,
-    target_name: &str,
-    dest_rel: &str,
-    shipped_before: &[String],
-) -> Option<BTreeSet<String>> {
-    if kind != mars_schema::item::ItemKind::Skill {
-        return None;
-    }
-    let projects = skill_variant_key(target_name).is_some();
-    let store_copy = store.join(dest_rel);
-    if is_real_dir(&store_copy) {
-        let copy = prepare(
-            &store_copy,
-            target_name,
-            &mut crate::diagnostic::DiagnosticCollector::new(),
-            "",
-        )
-        .ok()?;
-        return Some(shipped_paths(shipped_before, &copy, projects));
-    }
-    (!shipped_before.is_empty())
-        .then(|| shipped_paths(shipped_before, &SkillProjection::empty(), projects))
-}
-
-/// Remove the `shipped` files of the skill at `dest`, and `dest` itself once nothing else is in
-/// it.
-pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<(), MarsError> {
-    if !is_real_dir(dest) {
-        return crate::platform::fs::safe_remove(dest);
-    }
-    for path in shipped {
-        let target = dest.join(path);
-        if target
-            .symlink_metadata()
-            .is_ok_and(|metadata| !metadata.is_dir())
-        {
-            crate::platform::fs::safe_remove(&target)?;
-            remove_empty_parents(&target, dest);
-        }
-    }
-    let _ = std::fs::remove_dir(dest);
-    Ok(())
-}
-
-/// The checksum of the skill at `dest` in `target_name` as a sync records it: the files the
-/// `.mars` copy at `store_copy` ships there. `None` when either is not a readable directory.
-pub(crate) fn installed_hash(
-    store_copy: &Path,
-    dest: &Path,
-    target_name: &str,
-) -> Option<ContentHash> {
-    let copy = prepare(
-        store_copy,
-        target_name,
-        &mut crate::diagnostic::DiagnosticCollector::new(),
-        "",
-    )
-    .ok()?;
-    let projects = skill_variant_key(target_name).is_some();
-    shipped_hash(dest, &shipped_paths(&[], &copy, projects))
-}
+use super::classify::TargetDest;
+use super::pending_targets::{PendingFile, PendingTargetOp};
 
 pub(crate) fn skill_variant_key(target_name: &str) -> Option<&'static str> {
     crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
@@ -173,62 +37,297 @@ pub(crate) fn prepare(
     }
 }
 
+/// [`prepare`] without diagnostics, for a copy Mars reads but does not install; `None` when
+/// `source` is not a directory or cannot be read.
+pub(crate) fn prepare_quiet(source: &Path, target_name: &str) -> Option<SkillProjection> {
+    is_real_dir(source)
+        .then(|| {
+            prepare(
+                source,
+                target_name,
+                &mut crate::diagnostic::DiagnosticCollector::new(),
+                "",
+            )
+            .ok()
+        })
+        .flatten()
+}
+
+/// The files at `dest` Mars shipped or ships: what `copy` ships now, and what `entry` recorded
+/// the copy holding before. With no in-flight entry and a lock claim the files do not reproduce,
+/// Mars may have shipped a file it no longer renders, so two exact sets are tried, the first that
+/// reproduces `recorded` wins: plus the files the target's lowering may generate beside
+/// `SKILL.md`, then plus every file of the `.mars` copy at `store_copy` (a projection rule that
+/// changed). A user's file of the same name never reproduces the claim, so it stays theirs.
+pub(crate) fn shipped(
+    dest: &Path,
+    target_name: &str,
+    copy: &SkillProjection,
+    store_copy: Option<&Path>,
+    recorded: Option<&ContentHash>,
+    entry: Option<&PendingTargetOp>,
+) -> BTreeSet<String> {
+    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
+    if let Some(entry) = entry {
+        paths.extend(entry.paths().cloned());
+    }
+    let Some(recorded) = recorded else {
+        return paths;
+    };
+    if entry.is_some_and(|entry| entry.in_flight().is_some())
+        || shipped_hash(dest, &paths).as_ref() == Some(recorded)
+    {
+        return paths;
+    }
+    let siblings = crate::harness::registry::harness_for_target(target_name)
+        .map(crate::compiler::skills::lower::generated_siblings)
+        .unwrap_or_default();
+    let canonical: Vec<String> = store_copy
+        .and_then(|store_copy| SkillProjection::plain(store_copy).ok())
+        .map(|plain| plain.files().into_iter().map(|(path, _)| path).collect())
+        .unwrap_or_default();
+    let candidates = [
+        siblings.iter().map(|path| (*path).to_owned()).collect(),
+        canonical,
+    ];
+    for extra in candidates {
+        let mut candidate = paths.clone();
+        candidate.extend(extra);
+        if candidate != paths && shipped_hash(dest, &candidate).as_ref() == Some(recorded) {
+            return candidate;
+        }
+    }
+    paths
+}
+
+/// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's
+/// claim and the active pending entry.
 pub(crate) fn classify(
     dest: &Path,
     copy: &SkillProjection,
     shipped: &BTreeSet<String>,
     recorded: Option<&ContentHash>,
-) -> SkillDest {
+    entry: Option<&PendingTargetOp>,
+) -> TargetDest {
     if !crate::surface_ownership::target_dest_exists(dest) {
-        return SkillDest::Absent;
+        return TargetDest::Absent;
     }
-    let files = copy.files();
-    let dropped_gone = || {
-        let kept: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-        shipped
-            .iter()
-            .filter(|path| !kept.contains(path.as_str()))
-            .all(|path| dest.join(path).symlink_metadata().is_err())
-    };
-    let current = is_real_dir(dest)
-        && files
-            .iter()
-            .all(|(path, hash)| file_hash(&dest.join(path)).as_deref() == Some(hash.as_str()))
-        && dropped_gone();
-    match recorded {
-        // Nothing Mars would write differs: a write killed before the lock recorded it leaves
-        // some shipped files in place and others missing, and the user's own files are not ours
-        // to compare.
-        None => SkillDest::Unclaimed {
-            matches: is_real_dir(dest)
-                && files.iter().all(|(path, hash)| {
-                    file_hash(&dest.join(path)).is_none_or(|actual| &actual == hash)
+    let desired: BTreeMap<String, ContentHash> = copy
+        .files()
+        .into_iter()
+        .map(|(path, hash)| (path, ContentHash::from(hash)))
+        .collect();
+    let real_dir = is_real_dir(dest);
+    let Some(recorded) = recorded else {
+        // A write killed before its lock write leaves some shipped files in place and others
+        // missing; anything else at a shipped path (an edit, a symlink, a directory) is not
+        // what Mars would write.
+        return TargetDest::Unclaimed {
+            matches: real_dir
+                && desired.iter().all(|(path, hash)| match found(dest, path) {
+                    Found::Absent => true,
+                    Found::File(actual) => &actual == hash,
+                    Found::Other => false,
                 }),
-        },
-        Some(_) if current => SkillDest::Current,
-        Some(recorded) if shipped_hash(dest, shipped).as_ref() == Some(recorded) => {
-            SkillDest::Stale
-        }
-        Some(_) => SkillDest::Edited,
+        };
+    };
+    let current = real_dir
+        && shipped.iter().all(|path| match desired.get(path) {
+            Some(hash) => matches!(found(dest, path), Found::File(actual) if &actual == hash),
+            None => matches!(found(dest, path), Found::Absent),
+        });
+    if current {
+        return TargetDest::Current;
+    }
+    if let Some(files) = entry.and_then(PendingTargetOp::in_flight) {
+        // Mars was writing or removing these files: each is where it started, where it was
+        // going, or where this sync takes it. Anything else was changed since.
+        let own = real_dir
+            && shipped.iter().all(|path| {
+                let pending = files.get(path);
+                let before = pending.and_then(|file| file.before.as_ref());
+                let after = pending.and_then(|file| file.after.as_ref());
+                let wanted = desired.get(path);
+                match found(dest, path) {
+                    Found::Absent => before.is_none() || after.is_none() || wanted.is_none(),
+                    Found::File(actual) => [before, after, wanted].contains(&Some(&actual)),
+                    Found::Other => false,
+                }
+            });
+        return if own {
+            TargetDest::Stale
+        } else {
+            TargetDest::Edited
+        };
+    }
+    if shipped_hash(dest, shipped).as_ref() == Some(recorded) {
+        TargetDest::Stale
+    } else {
+        TargetDest::Edited
     }
 }
 
+/// The in-flight entry to journal before `write` takes `dest` to `copy`: each shipped file as it
+/// is now and as the write leaves it.
+pub(crate) fn in_flight_write(
+    dest: &Path,
+    copy: &SkillProjection,
+    shipped: &BTreeSet<String>,
+    recorded: &ContentHash,
+) -> PendingTargetOp {
+    let desired: BTreeMap<String, String> = copy.files().into_iter().collect();
+    PendingTargetOp::InFlight {
+        lock_before: Some(recorded.clone()),
+        files: shipped
+            .iter()
+            .map(|path| {
+                let file = PendingFile {
+                    before: found(dest, path).hash(),
+                    after: desired.get(path).cloned().map(ContentHash::from),
+                };
+                (path.clone(), file)
+            })
+            .collect(),
+    }
+}
+
+/// The in-flight entry to journal before removing the `shipped` files at `dest`.
+pub(crate) fn in_flight_removal(
+    dest: &Path,
+    shipped: &BTreeSet<String>,
+    recorded: Option<&ContentHash>,
+) -> PendingTargetOp {
+    PendingTargetOp::InFlight {
+        lock_before: recorded.cloned(),
+        files: shipped
+            .iter()
+            .map(|path| {
+                let file = PendingFile {
+                    before: found(dest, path).hash(),
+                    after: None,
+                };
+                (path.clone(), file)
+            })
+            .collect(),
+    }
+}
+
+/// Whether every `shipped` file at `dest` is absent or at a hash `files` records for it: a
+/// removal Mars began (or a write it began, then the package dropped the skill) and may finish.
+pub(crate) fn in_flight_own(
+    dest: &Path,
+    shipped: &BTreeSet<String>,
+    files: &BTreeMap<String, PendingFile>,
+) -> bool {
+    is_real_dir(dest)
+        && shipped.iter().all(|path| match found(dest, path) {
+            Found::Absent => true,
+            Found::File(actual) => files.get(path).is_some_and(|file| {
+                file.before.as_ref() == Some(&actual) || file.after.as_ref() == Some(&actual)
+            }),
+            Found::Other => false,
+        })
+}
+
+/// The files a removal of the skill recorded at `dest_rel` in `target_name` may delete: what an
+/// active pending `entry` names, and what the `.mars` copy at the same path ships there while it
+/// exists, widened as [`shipped`] does when that does not reproduce `recorded`. `None` for
+/// another kind, or when nothing is known: the removal then hashes the whole directory.
+pub(crate) fn shipped_for_removal(
+    store: &Path,
+    target_root: &Path,
+    kind: mars_schema::item::ItemKind,
+    target_name: &str,
+    dest_rel: &str,
+    recorded: Option<&ContentHash>,
+    entry: Option<&PendingTargetOp>,
+) -> Option<BTreeSet<String>> {
+    if kind != mars_schema::item::ItemKind::Skill {
+        return None;
+    }
+    let store_copy = store.join(dest_rel);
+    let copy = prepare_quiet(&store_copy, target_name);
+    if copy.is_none() && entry.is_none() {
+        return None;
+    }
+    let copy = copy.unwrap_or_else(SkillProjection::empty);
+    let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());
+    let dest = target_root.join(dest_rel);
+    Some(shipped(
+        &dest,
+        target_name,
+        &copy,
+        store_copy,
+        recorded,
+        entry,
+    ))
+}
+
+/// Remove the `shipped` files of the skill at `dest`, and `dest` itself once nothing else is in
+/// it. A file reached through a symlinked directory is not touched.
+pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<(), MarsError> {
+    if !is_real_dir(dest) {
+        return crate::platform::fs::safe_remove(dest);
+    }
+    remove_killed_writes(dest, shipped.iter())?;
+    for path in shipped {
+        if matches!(found(dest, path), Found::File(_)) {
+            let target = dest.join(path);
+            crate::platform::fs::safe_remove(&target)?;
+            remove_empty_parents(&target, dest);
+        }
+    }
+    let _ = std::fs::remove_dir(dest);
+    Ok(())
+}
+
+/// How the copy the lock records at `dest_rel` in `target_name` stands, as a sync would classify
+/// it (`doctor`, which has no sync plan), and whether an unfinished write Mars began is recorded
+/// for it. `None` when the copy is not a directory or the `.mars` copy cannot be read: the caller
+/// hashes it whole.
+pub(crate) fn classify_installed(
+    layout: &crate::layout::Layout,
+    pending: &super::pending_targets::PendingTargets,
+    lock: &crate::lock::LockFile,
+    target_name: &str,
+    dest_rel: &str,
+) -> Option<(TargetDest, bool)> {
+    let dest = layout.in_target(target_name, dest_rel);
+    let store_copy = layout.store().join(dest_rel);
+    if !is_real_dir(&dest) {
+        return None;
+    }
+    let copy = prepare_quiet(&store_copy, target_name)?;
+    let recorded = lock.installed_checksum_for_output(target_name, dest_rel);
+    let entry = pending.active(lock, target_name, dest_rel);
+    let shipped = shipped(
+        &dest,
+        target_name,
+        &copy,
+        Some(&store_copy),
+        recorded,
+        entry,
+    );
+    let state = classify(&dest, &copy, &shipped, recorded, entry);
+    Some((state, entry.and_then(PendingTargetOp::in_flight).is_some()))
+}
+
 /// The checksum of the shipped files at `dest`, as the lock records a target skill: files beside
-/// them don't count, and a shipped file that is gone simply has no entry. `None` when `dest` is
-/// not a directory.
+/// them don't count, and a shipped file that is gone (or is not a regular file) has no entry.
+/// `None` when `dest` is not a directory.
 pub(crate) fn shipped_hash(dest: &Path, shipped: &BTreeSet<String>) -> Option<ContentHash> {
     if !is_real_dir(dest) {
         return None;
     }
     let entries = shipped
         .iter()
-        .filter_map(|path| Some((path.clone(), file_hash(&dest.join(path))?)))
+        .filter_map(|path| Some((path.clone(), found(dest, path).hash()?.to_string())))
         .collect();
     Some(ContentHash::from(crate::hash::hash_file_manifest(entries)))
 }
 
-/// Write `copy` into `dest`: each shipped file that differs, atomically, and remove the files in
-/// `shipped` that `copy` no longer has. Every other file stays. Whether anything changed.
+/// Write `copy` into `dest`: remove the files in `shipped` that `copy` no longer has, then write
+/// each shipped file that differs, atomically. Every other file stays. Whether anything changed.
 pub(crate) fn write(
     source: &Path,
     dest: &Path,
@@ -242,17 +341,36 @@ pub(crate) fn write(
         crate::platform::fs::safe_remove(dest)?;
         wrote = true;
     }
-    if is_real_dir(dest) {
-        remove_killed_writes(dest)?;
+    let files: BTreeMap<String, String> = copy.files().into_iter().collect();
+    for path in shipped.iter().chain(files.keys()) {
+        if through_symlink(dest, path) {
+            return Err(MarsError::io(
+                "write",
+                &dest.join(path),
+                std::io::Error::other(
+                    "a directory on the way is a symlink, and Mars does not write through one",
+                ),
+            ));
+        }
     }
-    let files = copy.files();
+    // Dropped files go first: on a case-insensitive filesystem a rename that only changes case
+    // would otherwise delete the file just written.
+    for path in shipped.iter().filter(|path| !files.contains_key(*path)) {
+        if matches!(found(dest, path), Found::File(_)) {
+            let target = dest.join(path);
+            crate::platform::fs::safe_remove(&target)?;
+            remove_empty_parents(&target, dest);
+            wrote = true;
+        }
+    }
     for (path, hash) in &files {
         let target = dest.join(path);
         let canonical = source.join(path);
         let mode = std::fs::metadata(&canonical)
             .map(|metadata| crate::platform::fs::installed_mode(&metadata))
             .unwrap_or(0o644);
-        if file_hash(&target).as_deref() != Some(hash.as_str()) {
+        let current = matches!(found(dest, path), Found::File(actual) if actual.as_ref() == hash);
+        if !current {
             let bytes = match copy.rendered(path) {
                 Some(bytes) => bytes.to_vec(),
                 None => std::fs::read(&canonical)
@@ -269,53 +387,107 @@ pub(crate) fn write(
         }
         wrote |= set_mode(&target, mode)?;
     }
-    let kept: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-    for path in shipped.iter().filter(|path| !kept.contains(path.as_str())) {
-        let target = dest.join(path);
-        if target
-            .symlink_metadata()
-            .is_ok_and(|metadata| !metadata.is_dir())
-        {
-            crate::platform::fs::safe_remove(&target)?;
-            remove_empty_parents(&target, dest);
-            wrote = true;
-        }
-    }
+    remove_killed_writes(dest, files.keys())?;
     Ok(wrote)
 }
 
-/// Remove the temp files writes into `dir` left when they were killed before their rename.
-fn remove_killed_writes(dir: &Path) -> Result<(), MarsError> {
-    let entries =
-        std::fs::read_dir(dir).map_err(|error| MarsError::io("read directory", dir, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| MarsError::io("read directory", dir, error))?;
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|error| MarsError::io("inspect", &path, error))?;
-        if file_type.is_dir() {
-            remove_killed_writes(&path)?;
-        } else if file_type.is_file()
-            && crate::fs::is_sweeping_temp(&entry.file_name().to_string_lossy())
-        {
-            crate::platform::fs::safe_remove(&path)?;
+/// Remove the temp files writes into the directories holding `paths` left when they were killed
+/// before their rename. Other directories are the user's and are not walked.
+fn remove_killed_writes<'a>(
+    dest: &Path,
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<(), MarsError> {
+    let dirs: BTreeSet<&str> = paths
+        .map(|path| path.rsplit_once('/').map_or("", |(dir, _)| dir))
+        .collect();
+    for dir in dirs {
+        let dir = if dir.is_empty() {
+            dest.to_path_buf()
+        } else {
+            dest.join(dir)
+        };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_file())
+                && crate::fs::is_sweeping_temp(&entry.file_name().to_string_lossy())
+            {
+                crate::platform::fs::safe_remove(&entry.path())?;
+            }
         }
     }
     Ok(())
 }
 
-fn is_real_dir(path: &Path) -> bool {
-    path.symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
+/// What is at a shipped path inside a skill directory, never following a symlink on the way.
+enum Found {
+    Absent,
+    File(ContentHash),
+    /// Something that is not a readable regular file Mars could have written: a symlink, a
+    /// directory, a FIFO, an unreadable file, or a path through a symlinked directory.
+    Other,
 }
 
-/// The content hash of the regular file at `path`, following a symlink as the tree hash does.
-fn file_hash(path: &Path) -> Option<String> {
-    std::fs::metadata(path)
-        .ok()
-        .filter(std::fs::Metadata::is_file)?;
-    crate::hash::hash_file(path).ok()
+impl Found {
+    fn hash(self) -> Option<ContentHash> {
+        match self {
+            Self::File(hash) => Some(hash),
+            Self::Absent | Self::Other => None,
+        }
+    }
+}
+
+fn found(dest: &Path, rel: &str) -> Found {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut path = dest.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        path.push(part);
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Found::Absent,
+            Err(_) => return Found::Other,
+        };
+        if index + 1 < parts.len() {
+            if metadata.file_type().is_symlink() {
+                return Found::Other;
+            }
+            if !metadata.is_dir() {
+                return Found::Absent;
+            }
+            continue;
+        }
+        if !metadata.is_file() {
+            return Found::Other;
+        }
+        return crate::hash::hash_file(&path)
+            .map(|hash| Found::File(ContentHash::from(hash)))
+            .unwrap_or(Found::Other);
+    }
+    Found::Absent
+}
+
+/// Whether a directory between `dest` and `rel` is a symlink.
+fn through_symlink(dest: &Path, rel: &str) -> bool {
+    let mut path = dest.to_path_buf();
+    let mut parts = rel.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return false;
+        }
+        path.push(part);
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.file_type().is_symlink() => return true,
+            Ok(metadata) if metadata.is_dir() => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+pub(crate) fn is_real_dir(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
 }
 
 #[cfg(unix)]

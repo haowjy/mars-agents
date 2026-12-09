@@ -45,7 +45,9 @@ stateDiagram-v2
   `recovery::prepare`, no staging publish, and no lock write or `recovery::complete` in
   `finalize`. A new write phase that forgets the flag writes in `mars sync --diff`.
 - **`apply_plan`'s order is load-bearing**: validate every destination, persist the user's config
-  mutation, journal canonical writes, write bytes. The config mutation is persisted first on
+  mutation, record what each target skill copy the plan changes was installed with
+  (`target_sync::before_apply`, `.mars/pending-targets.json`), journal canonical writes, write
+  bytes. The config mutation is persisted first on
   purpose and is never rolled back.
 - **The lock is held for the whole pipeline** by a keepalive field, so a second Mars blocks at
   `load_config` rather than interleaving.
@@ -54,18 +56,17 @@ stateDiagram-v2
   actions never run and earlier ones stay on disk with the old lock. The write journal exists to
   describe that half-applied world.
 - Nothing about the phase is persisted. The on-disk evidence is `.mars/sync.lock`,
-  `.mars/.staging.pending`, `.mars/pending-canonical.json`, the written outputs and
-  `mars.lock`; a crash leaves whichever of those had happened.
+  `.mars/.staging.pending`, `.mars/pending-canonical.json`, `.mars/pending-targets.json`
+  (target skill writes, [target sync](../../target_sync/.context/state-machines.md)), the
+  written outputs and `mars.lock`; a crash leaves whichever of those had happened.
 
 ## Canonical write journal
 
 A canonical write that may have happened but is not in `mars.lock` yet:
 `.mars/pending-canonical.json`. The state is the file's existence and contents. `WriteIntent`
-holds `version`, `lock_checksum`, `outputs` mapping each destination to one or two
+holds `version`, `lock_checksum`, and `outputs` mapping each destination to one or two
 `PendingWrite`s (decoded from `LockedItemV2`, accepting only a single canonical `Installed`
-output), and `shipped_before`: the files each skill's `.mars` copy held before the transaction
-replaced or removed it, which target sync needs to remove the files a new version drops
-(`recovery::shipped_before`, handed to apply as `ActionOutcome::shipped_before`). `prepare` writes or extends it, `recover` reads it and folds matches into `old_lock`
+output). `prepare` writes or extends it, `recover` reads it and folds matches into `old_lock`
 in memory (in `load_config`, or `load_lock` for the commands below). `publish` writes the lock
 and then deletes the journal. All are in `recovery.rs`.
 
@@ -73,11 +74,13 @@ Every writer of `mars.lock` opens with `recovery::load_lock` (or `load_config` f
 closes with `recovery::publish`: `sync` (in `finalize`), `link`, `unlink` and `resolve`. A
 writer that skips `load_lock` publishes a lock without the recovered claims and then deletes the
 journal, leaving those outputs unowned; one that skips `publish` leaves the journal behind.
+`publish` also prunes `.mars/pending-targets.json` against the lock it wrote, given the target
+copies the writer finished (`sync` passes its `synced_outputs`; `unlink` and `resolve` none).
 
 ```mermaid
 stateDiagram-v2
   [*] --> Absent
-  Absent --> Journaled: prepare writes intent for every Install/Overwrite, and skill file lists
+  Absent --> Journaled: prepare writes intent for every Install/Overwrite
   Journaled --> Journaled: a retried sync keeps the verified current version beside the planned one
   Journaled --> Journaled: apply writes some or all canonical bytes, then dies
   Journaled --> Published: the lock writer records ownership
@@ -116,14 +119,7 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   change the lock.
 - Only canonical `.mars/` outputs are journaled. Native target outputs and config entries are
   not, so an interrupted target copy has no recovery.
-- **A skill's file list outlives its write.** `shipped_before` keeps the list a journal already
-  holds, whatever the lock says (like recovered outputs), so a retry after `.mars` was replaced
-  still has the old version's files; a list is dropped only with the journal, after the lock that records the
-  targets is published. Overwrite and Remove of a skill both list it, so a plan with no write
-  still journals when it removes a skill.
-- The journal is JSON with `deny_unknown_fields` and `version: 1`; `shipped_before` is omitted when
-  empty, so a journal without skill lists stays readable by a Mars that predates it (one with
-  lists is refused by such a Mars as unreadable), re-encoded from
+- The journal is JSON with `deny_unknown_fields` and `version: 1`, re-encoded from
   `LockedItemV2` so the encoding stays compatible while multi-output records are rejected.
   `recover` takes the version whose bytes are on disk (`versions.iter().rev().find`).
 
@@ -163,6 +159,12 @@ stateDiagram-v2
   ownership moves to another source; skipping it drops the claim.
 - **`Conflict` is not a merge.** Source wins with a `conflict-overwrite` warning, and nothing
   reads the conflicting local bytes.
+- **Disk already at the planned bytes is not a local change** (`compute`: `disk_hash !=
+  effective_installed`). A sync killed after it replaced a `.mars` copy, before its lock write,
+  leaves exactly that; the retry plans an `Update` (no `.mars` `conflict-overwrite`) and the targets
+  still see a package change. Folding the new bytes into the lock instead would make it
+  `Unchanged`, and a target that missed the update would keep an edit it should have replaced. A
+  second package change before the retry still reads as a `Conflict`.
 - **A `Kept` hook directory must not be an `Orphan`.** The kept set excludes those paths from the
   orphan sweep, so an invalid dependency hook keeps its install.
 - In a dry run `installed_checksum` is `None` ("Can't know without actually installing"), so

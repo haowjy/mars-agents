@@ -59,7 +59,9 @@ pub fn compute(
             let local_changed = if disk_path.exists() {
                 let disk_hash = hash::compute_hash(&disk_path, target_item.id.kind)?;
                 let disk_hash = ContentHash::from(disk_hash);
-                if disk_hash != *expected_disk_checksum {
+                // Already the planned bytes is not a local edit: a sync killed after it wrote
+                // `.mars`, before its lock write, leaves exactly that.
+                if disk_hash != *expected_disk_checksum && disk_hash != effective_installed {
                     Some(disk_hash)
                 } else {
                     None

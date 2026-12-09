@@ -154,9 +154,16 @@ fn record_claude_only_losses(
     }
 }
 
-/// Every file a lowering may generate beside `SKILL.md`. A target copy holding one counts it as
-/// shipped even after the skill stops generating it, so the next sync removes it.
-pub const GENERATED_SIBLINGS: &[&str] = &[CODEX_OPENAI_YAML];
+/// The files a skill lowered for `harness` may hold beside `SKILL.md`, whether or not this skill
+/// generates them: a target copy that held one before it stopped (`model-invocable` turned back
+/// on, a Mars that renders differently) counts it as shipped only when that reproduces the lock's
+/// checksum (`target_sync::skill::shipped`).
+pub(crate) fn generated_siblings(harness: HarnessId) -> &'static [&'static str] {
+    match lowering(harness).skill.model_off {
+        ModelOff::SiblingFile => &[CODEX_OPENAI_YAML],
+        ModelOff::Key | ModelOff::Lost => &[],
+    }
+}
 
 const CODEX_OPENAI_YAML: &str = "openai.yaml";
 

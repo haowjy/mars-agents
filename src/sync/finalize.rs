@@ -143,7 +143,17 @@ pub(crate) fn finalize(
             .into_iter()
             .partition(|target| remaining.contains(target));
         let project_targets = crate::config::targets::project_targets(&loaded.config);
-        for warning in recovery::publish(layout, &new_lock, &project_targets)? {
+        let completed: Vec<(String, String)> = state
+            .target_outcomes
+            .iter()
+            .flat_map(|outcome| {
+                outcome
+                    .synced_outputs
+                    .iter()
+                    .map(|synced| (outcome.target.clone(), synced.dest_path.clone()))
+            })
+            .collect();
+        for warning in recovery::publish(layout, &new_lock, &project_targets, &completed)? {
             diag.warn("recovery-publish", warning);
         }
         // A path has one owner: a provided copy this sync's lock now records is the sync's.
@@ -320,6 +330,13 @@ fn retry_tombstone_removals(
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, String)> {
     let mut removed = Vec::new();
+    let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
+        Ok(pending) => pending,
+        Err(error) => {
+            diag.warn("tombstone-remove", error.to_string());
+            return removed;
+        }
+    };
     for item in old_lock.items.values().filter(|item| {
         !item
             .outputs
@@ -347,6 +364,40 @@ fn retry_tombstone_removals(
             }
 
             let path = layout.in_target(&output.target_root, output.dest_path.as_str());
+            if item.kind == ItemKind::Skill {
+                // A skill loses only the files it shipped, as any removal of one does, and one
+                // Mars was already removing keeps a file the user changed since.
+                use crate::target_sync::removal::{self, Removal};
+                let judged = removal::judge(
+                    layout.store(),
+                    &layout.target(&output.target_root),
+                    &output.target_root,
+                    item.kind,
+                    output,
+                    &pending,
+                );
+                match judged.remove() {
+                    Removal::Absent | Removal::Removed => {}
+                    Removal::Kept => {
+                        removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)
+                    }
+                    Removal::Failed(error) => {
+                        diag.warn(
+                            "tombstone-remove",
+                            format!(
+                                "could not remove tombstoned output `{}`: {error}",
+                                path.display()
+                            ),
+                        );
+                        continue;
+                    }
+                }
+                removed.push((
+                    output.target_root.clone(),
+                    output.dest_path.as_str().to_string(),
+                ));
+                continue;
+            }
             let result = if matches!(item.kind, ItemKind::Agent)
                 || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str())
             {

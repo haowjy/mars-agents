@@ -5,7 +5,6 @@
 //!
 //! All targets are managed outputs — they get copies (not symlinks) of .mars/ content.
 
-#[cfg(test)]
 use mars_schema::item::ItemKind;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,8 +18,13 @@ use crate::surface_ownership;
 use crate::sync::apply::{ActionOutcome, ActionTaken};
 use crate::types::ContentHash;
 
+pub(crate) mod classify;
+pub(crate) mod pending_targets;
 pub(crate) mod removal;
 pub(crate) mod skill;
+
+use classify::TargetAction;
+use pending_targets::{PendingTargetOp, PendingTargets};
 
 #[derive(Debug, Clone)]
 pub struct TargetSyncedOutput {
@@ -63,15 +67,7 @@ pub fn sync_managed_targets(
     let mut results = Vec::new();
 
     for target_name in targets {
-        let target_root = layout.target(target_name);
-        match sync_one_target(
-            layout.store(),
-            &target_root,
-            target_name,
-            outcomes,
-            ctx,
-            diag,
-        ) {
+        match sync_one_target(layout, target_name, outcomes, ctx, diag) {
             Ok(outcome) => {
                 if !outcome.errors.is_empty() {
                     for err in &outcome.errors {
@@ -128,220 +124,275 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
     }
 }
 
-/// Whether copying `outcome` over `dest` replaces local changes: what is there differs both from
-/// what the lock records Mars writing and from what Mars is about to write (a sync interrupted
-/// before its lock write leaves the latter).
-fn update_replaces_local_changes(
-    dest: &Path,
-    outcome: &ActionOutcome,
-    target_name: &str,
-    dest_rel: &str,
-    old_lock: &LockFile,
-) -> bool {
-    let Some(recorded) = old_lock.installed_checksum_for_output(target_name, dest_rel) else {
-        return false;
+/// Before `apply` replaces or removes skills in `.mars`: for each target copy of each skill the
+/// plan overwrites or removes, record the files it was installed with (`BeforeApply`), which only
+/// the `.mars` copy about to change still says. A destination with an active entry keeps it: an
+/// earlier run already replaced `.mars`, and the target still holds what that entry names.
+/// `locks` are every half of the loaded lock: the managed targets', and the carried and dropped
+/// ones.
+pub(crate) fn before_apply(
+    layout: &Layout,
+    plan: &crate::sync::plan::SyncPlan,
+    locks: &[&LockFile],
+    pending: &mut PendingTargets,
+) {
+    use crate::sync::plan::PlannedAction;
+    let Some(canonical) = locks.first() else {
+        return;
     };
-    if !surface_ownership::target_dest_exists(dest) {
-        return false;
+    for action in &plan.actions {
+        let dest = match action {
+            PlannedAction::Overwrite { target } if target.id.kind == ItemKind::Skill => {
+                &target.dest_path
+            }
+            PlannedAction::Remove { locked } if locked.kind == ItemKind::Skill => &locked.dest_path,
+            _ => continue,
+        };
+        let Some(key) = canonical.items.iter().find_map(|(key, item)| {
+            item.outputs
+                .iter()
+                .any(|output| {
+                    output.target_root == crate::lock::CANONICAL_TARGET_ROOT
+                        && output.dest_path == *dest
+                })
+                .then_some(key)
+        }) else {
+            continue;
+        };
+        let store_copy = dest.resolve(layout.store());
+        for item in locks.iter().filter_map(|lock| lock.items.get(key)) {
+            for output in &item.outputs {
+                let target = output.target_root.as_str();
+                let dest_rel = output.dest_path.as_str();
+                let Some(recorded) = output.installed_checksum() else {
+                    continue;
+                };
+                if target == crate::lock::CANONICAL_TARGET_ROOT
+                    || pending.active_for(target, dest_rel, Some(output)).is_some()
+                {
+                    continue;
+                }
+                let Some(copy) = skill::prepare_quiet(&store_copy, target) else {
+                    continue;
+                };
+                let shipped = skill::shipped(
+                    &layout.in_target(target, dest_rel),
+                    target,
+                    &copy,
+                    Some(&store_copy),
+                    Some(recorded),
+                    None,
+                );
+                pending.set(
+                    target,
+                    dest_rel,
+                    PendingTargetOp::BeforeApply {
+                        lock_before: recorded.clone(),
+                        shipped,
+                    },
+                );
+            }
+        }
     }
-    let actual = crate::hash::compute_hash(dest, outcome.item_id.kind)
-        .map(ContentHash::from)
-        .ok();
-    actual.as_ref() != Some(recorded) && actual.as_ref() != outcome.installed_checksum.as_ref()
 }
 
-/// What a dry run shows of what `sync_one_target` does to local edits: an edited copy a source
-/// update replaces, and an edited skill a sync keeps, are named here as they are there.
+/// What a dry run shows of what `sync_one_target` does to target copies: the same
+/// classification and the same warnings, against the files the plan would install (a skill is
+/// staged to a temporary directory to read them) and the `BeforeApply` entries it would record.
+#[allow(clippy::too_many_arguments)]
 pub fn preview_target_overwrites(
     layout: &Layout,
-    old_lock: &LockFile,
+    locks: &[&LockFile],
+    plan: &crate::sync::plan::SyncPlan,
     targets: &[String],
     outcomes: &[ActionOutcome],
     force: bool,
     diag: &mut DiagnosticCollector,
 ) {
+    use crate::sync::plan::PlannedAction;
+    let Some(old_lock) = locks.first().copied() else {
+        return;
+    };
+    let Ok(mut pending) = PendingTargets::load(layout) else {
+        return;
+    };
+    before_apply(layout, plan, locks, &mut pending);
+    let planned: HashMap<&str, &crate::sync::target::TargetItem> = plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            PlannedAction::Install { target } | PlannedAction::Overwrite { target } => {
+                Some((target.dest_path.as_str(), target))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut staged: HashMap<String, Option<tempfile::TempDir>> = HashMap::new();
     for target_name in targets {
-        let variant_key = skill::skill_variant_key(target_name);
         for outcome in outcomes {
             let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
                 continue;
             };
-            let dest = layout.in_target(target_name, &dest_rel);
             if matches!(outcome.action, ActionTaken::Removed) {
                 continue;
             }
-            if outcome.item_id.kind != mars_schema::item::ItemKind::Skill {
-                if !force
-                    && !matches!(outcome.action, ActionTaken::Skipped)
-                    && update_replaces_local_changes(
-                        &dest,
-                        outcome,
-                        target_name,
-                        &dest_rel,
-                        old_lock,
-                    )
-                {
-                    surface_ownership::warn_update_overwrites(target_name, &dest_rel, diag);
-                }
-                continue;
-            }
-            // A dry run leaves `.mars` as it was, so the copy compared here is the current one: a
-            // target that still matches it was not edited.
-            let source = layout.store().join(outcome.dest_path.as_str());
-            let Ok(copy) = skill::prepare(
-                &source,
-                target_name,
-                &mut DiagnosticCollector::new(),
-                outcome.item_id.name.as_str(),
-            ) else {
-                continue;
-            };
-            let shipped =
-                skill::shipped_paths(&outcome.shipped_before, &copy, variant_key.is_some());
+            let dest = layout.in_target(target_name, &dest_rel);
+            let store_copy = layout.store().join(outcome.dest_path.as_str());
+            let incoming = planned.get(outcome.dest_path.as_str()).copied();
             let recorded = old_lock.installed_checksum_for_output(target_name, &dest_rel);
-            match skill::classify(&dest, &copy, &shipped, recorded).action(outcome, force) {
-                skill::SkillAction::ReplaceEdit => {
-                    surface_ownership::warn_update_overwrites(target_name, &dest_rel, diag);
-                }
-                skill::SkillAction::KeepEdit => {
-                    surface_ownership::warn_diverged(target_name, &dest_rel, diag);
-                }
-                _ => {}
-            }
+            let state = if outcome.item_id.kind == ItemKind::Skill {
+                let source = match incoming {
+                    Some(item) => {
+                        let stage = staged
+                            .entry(outcome.dest_path.to_string())
+                            .or_insert_with(|| crate::sync::apply::stage(item).ok());
+                        match stage {
+                            Some(stage) => stage.path().join("skill"),
+                            None => continue,
+                        }
+                    }
+                    None => store_copy.clone(),
+                };
+                let Some(copy) = skill::prepare_quiet(&source, target_name) else {
+                    continue;
+                };
+                let entry = pending.active(old_lock, target_name, &dest_rel);
+                let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
+                let shipped =
+                    skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
+                skill::classify(&dest, &copy, &shipped, recorded, entry)
+            } else {
+                let desired = match incoming {
+                    Some(item) => item.expected_installed_hash().ok(),
+                    None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
+                        .ok()
+                        .map(ContentHash::from),
+                };
+                let Some(desired) = desired else {
+                    continue;
+                };
+                classify::classify_copy(&dest, outcome.item_id.kind, &desired, recorded)
+            };
+            let action = state.action(classify::package_changed(&outcome.action), force);
+            approve(action, old_lock, target_name, &dest_rel, force, diag);
         }
     }
 }
 
+/// Whether a sync goes on to write after `action`, saying what it does to the user's copy: the
+/// warnings a real sync and a dry run both give.
+fn approve(
+    action: TargetAction,
+    old_lock: &LockFile,
+    target_name: &str,
+    dest_rel: &str,
+    force: bool,
+    diag: &mut DiagnosticCollector,
+) -> bool {
+    match action {
+        TargetAction::Record | TargetAction::Write => true,
+        TargetAction::Adopt { matches } => surface_ownership::resolve_copy(
+            old_lock,
+            target_name,
+            dest_rel,
+            surface_ownership::DestState::new(true, matches),
+            force,
+            diag,
+        ),
+        TargetAction::ReplaceEdit { forced } => {
+            if !forced {
+                surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
+            }
+            true
+        }
+        TargetAction::KeepEdit => {
+            surface_ownership::warn_diverged(target_name, dest_rel, diag);
+            false
+        }
+    }
+}
+
+/// One copy a target sync has decided to make (or confirm), before it writes anything.
+struct PlannedCopy<'a> {
+    outcome: &'a ActionOutcome,
+    dest_rel: String,
+    source: std::path::PathBuf,
+    dest: std::path::PathBuf,
+    record_only: bool,
+    skill: Option<PlannedSkill>,
+}
+
+struct PlannedSkill {
+    copy: crate::compiler::variants::SkillProjection,
+    shipped: std::collections::BTreeSet<String>,
+    /// The in-flight entry to journal before writing a copy the lock claims.
+    journal: Option<PendingTargetOp>,
+}
+
 fn sync_one_target(
-    mars_dir: &Path,
-    target_root: &Path,
+    layout: &Layout,
     target_name: &str,
     outcomes: &[ActionOutcome],
     ctx: &TargetSyncContext<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetSyncOutcome, MarsError> {
+    let mars_dir = layout.store();
+    let target_root = layout.target(target_name);
     let old_lock = ctx.old_lock;
-    let force = ctx.force;
     let mut items_synced = 0;
-    let mut items_removed = 0;
     let mut errors = Vec::new();
     let mut synced_outputs = Vec::new();
     let mut removed_dest_paths = Vec::new();
 
-    std::fs::create_dir_all(target_root)?;
+    std::fs::create_dir_all(&target_root)?;
+    let mut pending = PendingTargets::load(layout)?;
 
     let mut expected_paths: HashSet<String> = HashSet::new();
-    let skill_variant_key = skill::skill_variant_key(target_name);
-    let mut removed_shipped: HashMap<String, &[String]> = HashMap::new();
-
+    let mut planned = Vec::new();
     for outcome in outcomes {
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
         };
-        let dest_rel = dest_rel.as_str();
         if matches!(outcome.action, ActionTaken::Removed) {
             // The orphan pass below removes what a dropped item recorded.
-            if !outcome.shipped_before.is_empty() {
-                removed_shipped.insert(dest_rel.to_string(), outcome.shipped_before.as_slice());
-            }
             continue;
         }
-        expected_paths.insert(dest_rel.to_string());
+        expected_paths.insert(dest_rel.clone());
         let source = mars_dir.join(outcome.dest_path.as_str());
-        if !(source.exists() || source.symlink_metadata().is_ok()) {
+        if !surface_ownership::target_dest_exists(&source) {
             continue;
         }
-        let dest = target_root.join(dest_rel);
-        if outcome.item_id.kind == mars_schema::item::ItemKind::Skill {
-            match sync_skill(
-                &source,
-                &dest,
-                outcome,
-                target_name,
-                dest_rel,
-                skill_variant_key,
-                ctx,
-                diag,
-            ) {
-                Ok(Some((wrote, installed_checksum))) => {
-                    items_synced += usize::from(wrote);
-                    synced_outputs.push(TargetSyncedOutput {
-                        dest_path: dest_rel.to_string(),
-                        installed_checksum,
-                    });
-                }
-                Ok(None) => {}
-                Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
-            }
-            continue;
+        let dest = target_root.join(&dest_rel);
+        match plan_copy(
+            outcome,
+            source,
+            dest,
+            dest_rel,
+            target_name,
+            &pending,
+            ctx,
+            diag,
+        ) {
+            Ok(Some(copy)) => planned.push(copy),
+            Ok(None) => {}
+            Err((dest_rel, e)) => errors.push(format!("failed to copy {dest_rel}: {e}")),
         }
-        let dest_exists = surface_ownership::target_dest_exists(&dest);
-        let identical = unclaimed_dest_is_desired(&source, &dest, target_name, dest_rel, old_lock);
-        let wants_copy = if matches!(outcome.action, ActionTaken::Skipped) {
-            // Hash the existing destination once: it decides whether the managed copy is
-            // current, and tells a preserved copy apart from user edits.
-            let dest_hash = dest_exists.then(|| {
-                crate::hash::compute_hash(&dest, outcome.item_id.kind).map(ContentHash::from)
-            });
-            let managed_dest_is_current_or_stale = dest_exists
-                && old_lock.contains_output(target_name, dest_rel)
-                && dest_hash
-                    .as_ref()
-                    .and_then(|hash| hash.as_ref().ok())
-                    .is_some_and(|actual| {
-                        dest_matches_recorded_or_desired(
-                            actual,
-                            target_name,
-                            dest_rel,
-                            old_lock,
-                            outcome.installed_checksum.as_ref(),
-                        )
-                    });
-            let wants_copy = force || !dest_exists || managed_dest_is_current_or_stale || identical;
-            if !wants_copy {
-                // Local content is kept: it is either unclaimed or user-edited, and the user
-                // needs to hear which.
-                if old_lock
-                    .installed_checksum_for_output(target_name, dest_rel)
-                    .is_none()
-                {
-                    surface_ownership::warn_no_installed_claim_collision(
-                        target_name,
-                        dest_rel,
-                        diag,
-                    );
-                } else if let Some(expected_checksum) = &outcome.installed_checksum {
-                    match dest_hash.expect("a present destination has a checksum result") {
-                        Ok(actual) if &actual != expected_checksum => {
-                            surface_ownership::warn_diverged(target_name, dest_rel, diag);
-                        }
-                        Ok(_) => {}
-                        Err(e) => errors.push(format!("failed to verify {dest_rel} checksum: {e}")),
-                    }
-                }
-            }
-            wants_copy
-        } else {
-            true
-        };
-        if !wants_copy || !should_copy_to_target(&dest, target_name, dest_rel, identical, ctx, diag)
-        {
-            continue;
+    }
+
+    // Every skill copy the lock claims is journaled, in one write, before any of its files change.
+    for copy in &planned {
+        if let Some(op) = copy.skill.as_ref().and_then(|skill| skill.journal.clone()) {
+            pending.set(target_name, &copy.dest_rel, op);
         }
-        if !force
-            && !matches!(outcome.action, ActionTaken::Skipped)
-            && update_replaces_local_changes(&dest, outcome, target_name, dest_rel, old_lock)
-        {
-            surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
-        }
-        match copy_item_to_target(&source, &dest) {
-            Ok(wrote) => {
+    }
+    pending.save(layout)?;
+
+    for copy in planned {
+        let dest_rel = copy.dest_rel.clone();
+        match write_copy(copy, target_name, diag) {
+            Ok((wrote, installed_checksum)) => {
                 items_synced += usize::from(wrote);
-                record_synced_output(
-                    &mut synced_outputs,
-                    dest_rel,
-                    hash_target_dest(&dest, outcome.item_id.kind).ok(),
-                );
+                record_synced_output(&mut synced_outputs, &dest_rel, installed_checksum);
             }
             Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
         }
@@ -353,18 +404,16 @@ fn sync_one_target(
         expected_paths.extend(paths.iter().cloned());
     }
 
-    let orphan_removed = cleanup_orphans(
-        mars_dir,
-        target_root,
+    let items_removed = cleanup_orphans(
+        layout,
         target_name,
         &expected_paths,
-        &removed_shipped,
         old_lock,
+        &mut pending,
         &mut removed_dest_paths,
         &mut errors,
         diag,
     );
-    items_removed += orphan_removed;
 
     Ok(TargetSyncOutcome {
         target: target_name.to_string(),
@@ -376,65 +425,108 @@ fn sync_one_target(
     })
 }
 
-fn should_copy_to_target(
-    dest: &Path,
+/// Classify one outcome's copy in `target_name` and decide, with the warnings that go with it,
+/// whether the sync writes it. `None` when the destination is left alone.
+#[allow(clippy::too_many_arguments)]
+fn plan_copy<'a>(
+    outcome: &'a ActionOutcome,
+    source: std::path::PathBuf,
+    dest: std::path::PathBuf,
+    dest_rel: String,
     target_name: &str,
-    dest_rel: &str,
-    identical: bool,
+    pending: &PendingTargets,
     ctx: &TargetSyncContext<'_>,
     diag: &mut DiagnosticCollector,
-) -> bool {
-    surface_ownership::resolve_copy(
+) -> Result<Option<PlannedCopy<'a>>, (String, MarsError)> {
+    let kind = outcome.item_id.kind;
+    let recorded = ctx
+        .old_lock
+        .installed_checksum_for_output(target_name, &dest_rel);
+    let (state, skill) = if kind == ItemKind::Skill {
+        let name = outcome.item_id.name.as_str();
+        if skill::skill_variant_key(target_name).is_some() {
+            crate::compiler::variants::validate_skill_variants(&source, name, diag);
+        }
+        let copy =
+            skill::prepare(&source, target_name, diag, name).map_err(|e| (dest_rel.clone(), e))?;
+        let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
+        let shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
+        let state = skill::classify(&dest, &copy, &shipped, recorded, entry);
+        (
+            state,
+            Some(PlannedSkill {
+                copy,
+                shipped,
+                journal: None,
+            }),
+        )
+    } else {
+        let desired = crate::hash::compute_hash(&source, kind)
+            .map(ContentHash::from)
+            .map_err(|e| (dest_rel.clone(), e))?;
+        (
+            classify::classify_copy(&dest, kind, &desired, recorded),
+            None,
+        )
+    };
+    let action = state.action(classify::package_changed(&outcome.action), ctx.force);
+    if !approve(
+        action,
         ctx.old_lock,
         target_name,
-        dest_rel,
-        surface_ownership::DestState::new(surface_ownership::target_dest_exists(dest), identical),
+        &dest_rel,
         ctx.force,
         diag,
-    )
+    ) {
+        return Ok(None);
+    }
+    let record_only = action == TargetAction::Record;
+    let skill = skill.map(|mut planned| {
+        if !record_only && let Some(recorded) = recorded {
+            planned.journal = Some(skill::in_flight_write(
+                &dest,
+                &planned.copy,
+                &planned.shipped,
+                recorded,
+            ));
+        }
+        planned
+    });
+    Ok(Some(PlannedCopy {
+        outcome,
+        dest_rel,
+        source,
+        dest,
+        record_only,
+        skill,
+    }))
 }
 
-/// Whether `dest` has no installed claim and already holds what Mars would write there, as a
-/// sync interrupted before its lock write leaves it. A claimed or absent `dest` is not asked.
-fn unclaimed_dest_is_desired(
-    source: &Path,
-    dest: &Path,
+/// Make the copy `plan_copy` decided on. Whether anything was written, and the checksum to record.
+fn write_copy(
+    copy: PlannedCopy<'_>,
     target_name: &str,
-    dest_rel: &str,
-    old_lock: &LockFile,
-) -> bool {
-    if !surface_ownership::target_dest_exists(dest)
-        || old_lock
-            .installed_checksum_for_output(target_name, dest_rel)
-            .is_some()
-    {
-        return false;
+    diag: &mut DiagnosticCollector,
+) -> Result<(bool, Option<ContentHash>), MarsError> {
+    match copy.skill {
+        Some(skill) => {
+            let wrote = !copy.record_only
+                && skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?;
+            skill.copy.record_lossiness(
+                copy.outcome.item_id.name.as_str(),
+                &[RecordRef::output(target_name, &copy.dest_rel)],
+                diag,
+            );
+            Ok((wrote, Some(skill.copy.installed_checksum.clone())))
+        }
+        None => {
+            let wrote = copy_item_to_target(&copy.source, &copy.dest)?;
+            Ok((
+                wrote,
+                hash_target_dest(&copy.dest, copy.outcome.item_id.kind).ok(),
+            ))
+        }
     }
-    let equal = if source.is_dir() {
-        fs_ops::directory_trees_content_equal(source, dest)
-    } else {
-        fs_ops::file_content_equal(source, dest)
-    };
-    equal.unwrap_or(false)
-}
-
-fn dest_matches_recorded_or_desired(
-    actual: &ContentHash,
-    target_name: &str,
-    dest_rel: &str,
-    old_lock: &LockFile,
-    desired_checksum: Option<&ContentHash>,
-) -> bool {
-    if desired_checksum.is_some_and(|desired| desired == actual) {
-        return true;
-    }
-    old_lock.items.values().any(|item| {
-        item.outputs.iter().any(|recorded| {
-            recorded.target_root == target_name
-                && crate::target::dest_paths_equivalent(recorded.dest_path.as_str(), dest_rel)
-                && recorded.installed_checksum() == Some(actual)
-        })
-    })
 }
 
 fn hash_target_dest(
@@ -481,99 +573,56 @@ fn copy_item_to_target(source: &Path, dest: &Path) -> Result<bool, MarsError> {
     Ok(true)
 }
 
-/// Install one skill into a target, as [`skill`] lays out: the shipped files only. The installed
-/// checksum to record and whether anything was written, or `None` when the destination is left
-/// alone.
-#[allow(clippy::too_many_arguments)]
-fn sync_skill(
-    source: &Path,
-    dest: &Path,
-    outcome: &ActionOutcome,
-    target_name: &str,
-    dest_rel: &str,
-    variant_key: Option<&str>,
-    ctx: &TargetSyncContext<'_>,
-    diag: &mut DiagnosticCollector,
-) -> Result<Option<(bool, ContentHash)>, MarsError> {
-    let name = outcome.item_id.name.as_str();
-    if variant_key.is_some() {
-        crate::compiler::variants::validate_skill_variants(source, name, diag);
-    }
-    let copy = skill::prepare(source, target_name, diag, name)?;
-    let shipped = skill::shipped_paths(&outcome.shipped_before, &copy, variant_key.is_some());
-    let recorded = ctx
-        .old_lock
-        .installed_checksum_for_output(target_name, dest_rel);
-    let state = skill::classify(dest, &copy, &shipped, recorded);
-    let wrote = match state.action(outcome, ctx.force) {
-        skill::SkillAction::Record => false,
-        skill::SkillAction::Write => skill::write(source, dest, &copy, &shipped)?,
-        skill::SkillAction::Adopt { matches } => {
-            if !surface_ownership::resolve_copy(
-                ctx.old_lock,
-                target_name,
-                dest_rel,
-                surface_ownership::DestState::new(true, matches),
-                ctx.force,
-                diag,
-            ) {
-                return Ok(None);
-            }
-            skill::write(source, dest, &copy, &shipped)?
-        }
-        skill::SkillAction::ReplaceEdit => {
-            surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
-            skill::write(source, dest, &copy, &shipped)?
-        }
-        skill::SkillAction::KeepEdit => {
-            surface_ownership::warn_diverged(target_name, dest_rel, diag);
-            return Ok(None);
-        }
-    };
-    copy.record_lossiness(name, &[RecordRef::output(target_name, dest_rel)], diag);
-    Ok(Some((wrote, copy.installed_checksum.clone())))
-}
-
 /// Remove each output the old lock records for `target_name` that this sync no longer expects.
-/// `shipped_before` holds, by destination, the files of each skill this sync removed from `.mars`.
+/// A skill's files are journaled in-flight before any is removed.
 #[allow(clippy::too_many_arguments)]
 fn cleanup_orphans(
-    mars_dir: &Path,
-    target_root: &Path,
+    layout: &Layout,
     target_name: &str,
     expected: &HashSet<String>,
-    shipped_before: &HashMap<String, &[String]>,
     old_lock: &LockFile,
+    pending: &mut PendingTargets,
     removed_dest_paths: &mut Vec<String>,
     errors: &mut Vec<String>,
     diag: &mut DiagnosticCollector,
 ) -> usize {
     use removal::Removal;
+    let target_root = layout.target(target_name);
+    let mut judged: Vec<removal::Judged> = old_lock
+        .output_records_for_target(target_name)
+        .filter(|(_, record)| !expected.contains(record.dest_path.as_str()))
+        .map(|(kind, record)| {
+            removal::judge(
+                layout.store(),
+                &target_root,
+                target_name,
+                kind,
+                record,
+                pending,
+            )
+        })
+        .collect();
+    if let Err(error) = removal::journal_removals(layout, pending, &mut judged) {
+        errors.push(format!(
+            "failed to record the removals in progress: {error}"
+        ));
+        return 0;
+    }
     let mut removed = 0;
-    for (kind, record) in old_lock.output_records_for_target(target_name) {
-        let dest_rel = record.dest_path.as_str();
-        if expected.contains(dest_rel) {
-            continue;
-        }
-        let shipped = skill::shipped_for_removal(
-            mars_dir,
-            kind,
-            target_name,
-            dest_rel,
-            shipped_before.get(dest_rel).copied().unwrap_or_default(),
-        );
+    for judged in judged {
+        let dest_rel = judged.dest_rel().to_string();
+        let path = judged.path().to_path_buf();
         // A gone or kept output loses its record; a failed removal keeps it for the next sync.
-        let path = target_root.join(dest_rel);
-        match removal::remove_recorded(&path, kind, record, shipped.as_ref()) {
-            Removal::Absent => removed_dest_paths.push(dest_rel.to_string()),
+        match judged.remove() {
+            Removal::Absent => removed_dest_paths.push(dest_rel),
             Removal::Removed => {
-                removal::remove_emptied_parents(&path, dest_rel);
-                removed_dest_paths.push(dest_rel.to_string());
+                removal::remove_emptied_parents(&path, &dest_rel);
+                removed_dest_paths.push(dest_rel);
                 removed += 1;
             }
             Removal::Kept => {
-                removal::report_kept(target_name, dest_rel, diag);
-                removed_dest_paths.push(dest_rel.to_string());
+                removal::report_kept(target_name, &dest_rel, diag);
+                removed_dest_paths.push(dest_rel);
             }
             Removal::Failed(error) => errors.push(format!("failed to remove {dest_rel}: {error}")),
         }
@@ -603,7 +652,6 @@ mod tests {
             source_name: "test-source".into(),
             source_checksum: None,
             installed_checksum: None,
-            shipped_before: Vec::new(),
         }
     }
 
@@ -742,12 +790,11 @@ mod tests {
         let mut removed_dest_paths = Vec::new();
         let mut diag = DiagnosticCollector::new();
         let removed = cleanup_orphans(
-            &dir.path().join(".mars"),
-            &target_root,
+            &crate::layout::Layout::project(dir.path()),
             ".agents",
             &expected,
-            &HashMap::new(),
             &previous,
+            &mut PendingTargets::default(),
             &mut removed_dest_paths,
             &mut Vec::new(),
             &mut diag,

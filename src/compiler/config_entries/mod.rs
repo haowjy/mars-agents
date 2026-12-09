@@ -429,7 +429,7 @@ pub(crate) fn compile_config_entries(
                 continue;
             };
             let path = ctx.layout.in_target(&target_root, &dest_path);
-            match crate::target_sync::removal::remove_recorded(&path, kind, record, None) {
+            match crate::target_sync::removal::remove_recorded(&path, kind, record) {
                 Removal::Absent | Removal::Removed => removed_outputs.push(pair),
                 Removal::Kept => {
                     crate::target_sync::removal::report_kept(&target_root, &dest_path, diag);

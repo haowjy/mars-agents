@@ -62,8 +62,10 @@ stateDiagram-v2
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
 - **An edit lasts until the package changes the agent.** "Changed" is the canonical outcome
-  (`NativeAgentCompileCtx::changed_canonical`, every agent outcome but `Skipped` and `Removed`),
-  not the rendering: an overlay or model change in `mars.toml` does not replace an edit.
+  (`NativeAgentCompileCtx::changed_canonical`, `target_sync::classify::package_changed`:
+  `Installed` or `Updated`; a kept `.mars` edit is not one), not the rendering: an overlay or model
+  change in `mars.toml` does not replace an edit. The states and the rule are the shared
+  `TargetDest` / `TargetAction` ([target sync](../../target_sync/.context/state-machines.md)).
 - **Native files are written before the lock.** A kill in between leaves files with no installed
   claim. The next sync treats them as someone else's and warns instead of overwriting. That is
   deliberate, but `user_file` is a dead end that only a human or `--force` clears.

@@ -264,11 +264,7 @@ fn compile_inner(
         .iter()
         .filter(|outcome| {
             outcome.item_id.kind == mars_schema::item::ItemKind::Agent
-                && !matches!(
-                    outcome.action,
-                    crate::sync::apply::ActionTaken::Skipped
-                        | crate::sync::apply::ActionTaken::Removed
-                )
+                && crate::target_sync::classify::package_changed(&outcome.action)
         })
         .map(|outcome| outcome.dest_path.to_string())
         .collect();
@@ -410,7 +406,7 @@ pub(crate) fn sync_targets_under_policy(
         .map(|outcome| outcome.item_id.name.to_string())
         .collect();
     let provided_skills =
-        crate::provided::skill_outcomes(provided, layout.store(), &taken, targets, diag);
+        crate::provided::skill_outcomes(provided, layout.store(), &taken, targets, old_lock, diag);
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
     for (target, paths) in native_agent_orphan_preserve_paths(old_lock, targets) {
         preserve.entry(target).or_default().extend(paths);

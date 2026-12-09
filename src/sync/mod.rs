@@ -827,22 +827,26 @@ pub(crate) fn apply_plan(
     // Persist config/local only after validation gate and before apply.
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
 
-    let shipped_before = recovery::shipped_before(&ctx.layout, &planned.plan)?;
     if !request.options.dry_run {
+        // What each target copy of a skill this plan replaces or removes was installed with,
+        // recorded before `.mars` stops saying it.
+        let loaded = &planned.targeted.resolved.loaded;
+        let mut pending = crate::target_sync::pending_targets::PendingTargets::load(&ctx.layout)?;
+        crate::target_sync::before_apply(
+            &ctx.layout,
+            &planned.plan,
+            &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
+            &mut pending,
+        );
+        pending.save(&ctx.layout)?;
         recovery::prepare(
             &ctx.layout,
             &planned.plan,
             &planned.targeted.resolved.graph,
-            &planned.targeted.resolved.loaded.old_lock,
-            &shipped_before,
+            &loaded.old_lock,
         )?;
     }
-    let applied = apply::execute(
-        ctx.layout.store(),
-        &planned.plan,
-        &request.options,
-        &shipped_before,
-    )?;
+    let applied = apply::execute(ctx.layout.store(), &planned.plan, &request.options)?;
 
     Ok(AppliedState { planned, applied })
 }
@@ -856,23 +860,18 @@ pub(crate) fn sync_targets(
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
     if request.options.dry_run {
-        crate::target_sync::preview_target_overwrites(
-            &ctx.layout,
-            &applied.planned.targeted.resolved.loaded.old_lock,
-            &crate::config::targets::managed_targets(
-                &applied
-                    .planned
-                    .targeted
-                    .resolved
-                    .loaded
-                    .effective
-                    .project
-                    .settings,
-            ),
-            &applied.applied.outcomes,
-            request.options.force,
-            diag,
-        );
+        if request.options.preview_warnings {
+            let loaded = &applied.planned.targeted.resolved.loaded;
+            crate::target_sync::preview_target_overwrites(
+                &ctx.layout,
+                &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
+                &applied.planned.plan,
+                &crate::config::targets::managed_targets(&loaded.effective.project.settings),
+                &applied.applied.outcomes,
+                request.options.force,
+                diag,
+            );
+        }
         return SyncedState {
             applied,
             target_outcomes: Vec::new(),

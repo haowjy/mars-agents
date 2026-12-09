@@ -534,12 +534,7 @@ pub(crate) fn reconcile_native_agent_surfaces(
             if ctx.dry_run && native_path.symlink_metadata().is_ok() {
                 continue;
             }
-            match crate::target_sync::removal::remove_recorded(
-                &native_path,
-                item.kind,
-                output,
-                None,
-            ) {
+            match crate::target_sync::removal::remove_recorded(&native_path, item.kind, output) {
                 Removal::Absent | Removal::Removed => {
                     removed.deleted.push((output.target_root.clone(), dest_rel));
                 }
@@ -996,55 +991,58 @@ fn emit_lowered_native_agent(
         .filter(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
         .and_then(|_| std::fs::read(&native_path).ok());
     let unchanged = existing_bytes.as_deref() == Some(lowered.bytes.as_slice());
-    if !surface_ownership::resolve_copy(
-        ctx.old_lock,
-        target_dir,
-        &dest_rel,
-        surface_ownership::DestState::new(dest_exists, unchanged),
-        ctx.options.force,
-        diag,
-    ) {
-        return None;
-    }
-
     let checksum = crate::types::ContentHash::from(crate::hash::hash_bytes(&lowered.bytes));
-
-    // A file that differs from both its record and the rendering is the user's edit: the package
-    // changing the agent replaces it, nothing else does. One that still matches its record is
-    // Mars's own older rendering, rewritten without a word.
+    let actual = existing_bytes
+        .as_deref()
+        .map(|bytes| crate::types::ContentHash::from(crate::hash::hash_bytes(bytes)));
     let recorded = ctx
         .old_lock
         .installed_checksum_for_output(target_dir, &dest_rel);
-    let edited = dest_exists
-        && !unchanged
-        && !ctx.options.force
-        && recorded.is_some_and(|recorded| {
-            existing_bytes
-                .as_deref()
-                .map(crate::hash::hash_bytes)
-                .as_deref()
-                != Some(recorded.as_ref())
-        });
+    let state = crate::target_sync::classify::TargetDest::of_whole(
+        dest_exists,
+        actual.as_ref(),
+        &checksum,
+        recorded,
+    );
+    let package_changed = ctx.changed_canonical.contains(agent.canonical_dest_path);
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
-    if edited && !ctx.changed_canonical.contains(agent.canonical_dest_path) {
-        if reports {
-            surface_ownership::warn_diverged(target_dir, &dest_rel, diag);
+    use crate::target_sync::classify::TargetAction;
+    match state.action(package_changed, ctx.options.force) {
+        TargetAction::Record | TargetAction::Write => {}
+        TargetAction::Adopt { matches } => {
+            if !surface_ownership::resolve_copy(
+                ctx.old_lock,
+                target_dir,
+                &dest_rel,
+                surface_ownership::DestState::new(true, matches),
+                ctx.options.force,
+                diag,
+            ) {
+                return None;
+            }
         }
-        if !ctx.options.dry_run
-            && let Some(recorded) = recorded
-        {
-            records.push(CompiledNativeOutput {
-                owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
-                target_root: target_dir.to_string(),
-                dest_path: dest_rel,
-                installed_checksum: recorded.clone(),
-            });
+        TargetAction::ReplaceEdit { forced } => {
+            if !forced && reports {
+                surface_ownership::warn_update_overwrites(target_dir, &dest_rel, diag);
+            }
         }
-        return None;
-    }
-    if edited && reports {
-        surface_ownership::warn_update_overwrites(target_dir, &dest_rel, diag);
+        TargetAction::KeepEdit => {
+            if reports {
+                surface_ownership::warn_diverged(target_dir, &dest_rel, diag);
+            }
+            if !ctx.options.dry_run
+                && let Some(recorded) = recorded
+            {
+                records.push(CompiledNativeOutput {
+                    owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
+                    target_root: target_dir.to_string(),
+                    dest_path: dest_rel,
+                    installed_checksum: recorded.clone(),
+                });
+            }
+            return None;
+        }
     }
 
     // Reported only for a file Mars writes: a preserved user file has no loss to report. A

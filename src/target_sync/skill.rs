@@ -453,7 +453,7 @@ fn found(dest: &Path, rel: &str) -> Found {
                 return Found::Other;
             }
             if !metadata.is_dir() {
-                return Found::Absent;
+                return Found::Other;
             }
             continue;
         }

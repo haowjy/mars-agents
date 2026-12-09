@@ -12,10 +12,21 @@ targets, a copy proceeds only with an installed checksum claim or `--force`, and
 delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook entries
 are removed or replaced only when recorded and unchanged (`src/target/keyed_entries.rs`,
 `hook_file.rs`). A pre-write journal (`.mars/pending-canonical.json`) publishes
-ownership to the lock before it is removed. An installed file you edited is a current
-choice, not covered by the invariant: the edit is kept until the package changes that
-file, then the package's version wins with a `conflict-overwrite` warning (`--force`
-replaces it at once). Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`
+ownership to the lock before it is removed. In a linked target a skill is the files its
+package ships: a sync writes and removes those around files the user added in the skill's
+directory and never warns about them, and the target record's checksum covers the shipped
+files only (`src/target_sync/skill.rs`). The copy is written file by file, so
+`.mars/pending-targets.json` records, until the lock that covers the change is published, which
+files each target copy was installed with (before apply replaces `.mars`) and each shipped file's
+hash before and after a write or removal starts: a killed or failed target write is finished on the
+next run, not read as the user's edit, and an edit made after it is still kept
+(`src/target_sync/pending_targets.rs`).
+An installed file you edited is a current
+choice, not covered by the invariant: the edit is kept, with a `target-divergent` warning, until
+the package changes that item, then the package's version wins with a `conflict-overwrite`
+warning (`--force` replaces it at once). That holds in `.mars/`, for target skills and for native
+agent files; a copy that still matches its record is Mars's own older rendering and is rewritten
+silently. Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`
 (Canonical Ownership) and `docs/internals/conflicts.md`.
 
 **Checked by** `tests/self_conflicts.rs`, `tests/config_entries/` (ownership, MCP and
@@ -25,7 +36,9 @@ installed checksum.
 
 **Gaps.** Nothing tests the `.mars/provided.lock` half or
 `mars provide`. The journal doesn't cover native and config outputs, so an
-interrupted write there has no recovery. Three ownership predicates exist on purpose
+interrupted write there has no recovery. `mars provide` replaces a skill's `.mars` copy outside
+a sync, so the target-write record has no file list for it: a provided update that drops a file
+reads as an edit (`conflict-overwrite`) and the dropped file stays in the target. Three ownership predicates exist on purpose
 (`LockIndex`, `Ownership`, `surface_ownership`); don't merge them.
 
 ## Only what it was given

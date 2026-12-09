@@ -5,7 +5,6 @@
 //!
 //! All targets are managed outputs — they get copies (not symlinks) of .mars/ content.
 
-#[cfg(test)]
 use mars_schema::item::ItemKind;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,7 +18,13 @@ use crate::surface_ownership;
 use crate::sync::apply::{ActionOutcome, ActionTaken};
 use crate::types::ContentHash;
 
+pub(crate) mod classify;
+pub(crate) mod pending_targets;
 pub(crate) mod removal;
+pub(crate) mod skill;
+
+use classify::TargetAction;
+use pending_targets::{PendingTargetOp, PendingTargets};
 
 #[derive(Debug, Clone)]
 pub struct TargetSyncedOutput {
@@ -62,15 +67,7 @@ pub fn sync_managed_targets(
     let mut results = Vec::new();
 
     for target_name in targets {
-        let target_root = layout.target(target_name);
-        match sync_one_target(
-            layout.store(),
-            &target_root,
-            target_name,
-            outcomes,
-            ctx,
-            diag,
-        ) {
+        match sync_one_target(layout, target_name, outcomes, ctx, diag) {
             Ok(outcome) => {
                 if !outcome.errors.is_empty() {
                     for err in &outcome.errors {
@@ -102,9 +99,20 @@ pub fn sync_managed_targets(
     results
 }
 
-/// Where `outcome` lands inside `target_name`; `None` when it belongs to another target.
+/// Where `outcome`'s copy lands inside `target_name`; `None` when it belongs to another target
+/// or this target takes no copy of it (a bootstrap doc, or an agent a target only gets as a
+/// native agent).
 pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Option<String> {
-    if !crate::layer::offered_to(outcome.source_name.as_ref(), target_name) {
+    use mars_schema::item::ItemKind;
+    let takes_copy = match outcome.item_id.kind {
+        ItemKind::BootstrapDoc => false,
+        ItemKind::Agent => crate::target::spec(target_name).is_none_or(|spec| {
+            spec.default_dest_path(ItemKind::Agent, "__mars_probe__")
+                .is_some()
+        }),
+        _ => true,
+    };
+    if !takes_copy || !crate::layer::offered_to(outcome.source_name.as_ref(), target_name) {
         return None;
     }
     match crate::sync::package_dir::PackageDir::parse_canonical(
@@ -116,377 +124,277 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
     }
 }
 
-/// Whether `dest` holds something other than what the lock records Mars writing there. A native
-/// projection that differs from what this Mars would render, with the recorded bytes still on
-/// disk, is Mars's own format change and an ordinary update; one that differs from the record was
-/// edited.
-fn edited_since_written(
-    dest: &Path,
-    kind: mars_schema::item::ItemKind,
-    target_name: &str,
-    dest_rel: &str,
-    old_lock: &LockFile,
-) -> bool {
-    old_lock
-        .installed_checksum_for_output(target_name, dest_rel)
-        .is_some_and(|recorded| {
-            crate::hash::compute_hash(dest, kind)
-                .map(ContentHash::from)
-                .ok()
-                .as_ref()
-                != Some(recorded)
-        })
-}
-
-/// What a dry run shows of `sync_one_target`'s skill refresh: a native skill projection that
-/// differs from what a real sync would write is repaired, so it is named here as it is there.
-pub fn preview_native_skill_repairs(
+/// Before `apply` replaces or removes skills in `.mars`: for each target copy of each skill the
+/// plan overwrites or removes, record the files it was installed with (`BeforeApply`), which only
+/// the `.mars` copy about to change still says. A destination with an active entry keeps it: an
+/// earlier run already replaced `.mars`, and the target still holds what that entry names.
+/// `locks` are every half of the loaded lock: the managed targets', and the carried and dropped
+/// ones.
+pub(crate) fn before_apply(
     layout: &Layout,
-    old_lock: &LockFile,
-    targets: &[String],
-    outcomes: &[ActionOutcome],
-    diag: &mut DiagnosticCollector,
+    plan: &crate::sync::plan::SyncPlan,
+    locks: &[&LockFile],
+    pending: &mut PendingTargets,
 ) {
-    for target_name in targets {
-        let Some(variant_key) =
-            crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
-        else {
+    use crate::sync::plan::PlannedAction;
+    let Some(canonical) = locks.first() else {
+        return;
+    };
+    for action in &plan.actions {
+        let dest = match action {
+            PlannedAction::Overwrite { target } if target.id.kind == ItemKind::Skill => {
+                &target.dest_path
+            }
+            PlannedAction::Remove { locked } if locked.kind == ItemKind::Skill => &locked.dest_path,
+            _ => continue,
+        };
+        let Some(key) = canonical.items.iter().find_map(|(key, item)| {
+            item.outputs
+                .iter()
+                .any(|output| {
+                    output.target_root == crate::lock::CANONICAL_TARGET_ROOT
+                        && output.dest_path == *dest
+                })
+                .then_some(key)
+        }) else {
             continue;
         };
-        for outcome in outcomes {
-            if outcome.item_id.kind != mars_schema::item::ItemKind::Skill
-                || !matches!(outcome.action, ActionTaken::Skipped)
-            {
-                continue;
-            }
-            let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
-                continue;
-            };
-            let source = layout.store().join(outcome.dest_path.as_str());
-            let dest = layout.in_target(target_name, &dest_rel);
-            if !source.exists() || !surface_ownership::target_dest_exists(&dest) {
-                continue;
-            }
-            let matches = crate::compiler::variants::prepare_native_skill_projection(
-                &source,
-                variant_key,
-                &mut DiagnosticCollector::new(),
-                outcome.item_id.name.as_str(),
-            )
-            .and_then(|projection| {
-                crate::compiler::variants::prepared_native_skill_projection_matches(
-                    &dest,
-                    &projection,
-                )
-            })
-            .unwrap_or(false);
-            if !matches
-                && edited_since_written(
-                    &dest,
-                    outcome.item_id.kind,
-                    target_name,
-                    &dest_rel,
-                    old_lock,
-                )
-            {
-                diag.warn(
-                    "target-native-projection-repaired",
-                    format!(
-                        "diverged native projection would be repaired: {target_name}/{dest_rel}/SKILL.md"
-                    ),
+        let store_copy = dest.resolve(layout.store());
+        for item in locks.iter().filter_map(|lock| lock.items.get(key)) {
+            for output in &item.outputs {
+                let target = output.target_root.as_str();
+                let dest_rel = output.dest_path.as_str();
+                let Some(recorded) = output.installed_checksum() else {
+                    continue;
+                };
+                if target == crate::lock::CANONICAL_TARGET_ROOT
+                    || pending.active_for(target, dest_rel, Some(output)).is_some()
+                {
+                    continue;
+                }
+                let Some(copy) = skill::prepare_quiet(&store_copy, target) else {
+                    continue;
+                };
+                let shipped = skill::shipped(
+                    &layout.in_target(target, dest_rel),
+                    target,
+                    &copy,
+                    Some(&store_copy),
+                    Some(recorded),
+                    None,
+                );
+                pending.set(
+                    target,
+                    dest_rel,
+                    PendingTargetOp::BeforeApply {
+                        lock_before: recorded.clone(),
+                        shipped,
+                    },
                 );
             }
         }
     }
 }
 
+/// What a dry run shows of what `sync_one_target` does to target copies: the same
+/// classification and the same warnings, against the files the plan would install (a skill is
+/// staged to a temporary directory to read them) and the `BeforeApply` entries it would record.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_target_overwrites(
+    layout: &Layout,
+    locks: &[&LockFile],
+    plan: &crate::sync::plan::SyncPlan,
+    targets: &[String],
+    outcomes: &[ActionOutcome],
+    force: bool,
+    diag: &mut DiagnosticCollector,
+) {
+    use crate::sync::plan::PlannedAction;
+    let Some(old_lock) = locks.first().copied() else {
+        return;
+    };
+    let Ok(mut pending) = PendingTargets::load(layout) else {
+        return;
+    };
+    before_apply(layout, plan, locks, &mut pending);
+    let planned: HashMap<&str, &crate::sync::target::TargetItem> = plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            PlannedAction::Install { target } | PlannedAction::Overwrite { target } => {
+                Some((target.dest_path.as_str(), target))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut staged: HashMap<String, Option<tempfile::TempDir>> = HashMap::new();
+    for target_name in targets {
+        for outcome in outcomes {
+            let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
+                continue;
+            };
+            if matches!(outcome.action, ActionTaken::Removed) {
+                continue;
+            }
+            let dest = layout.in_target(target_name, &dest_rel);
+            let store_copy = layout.store().join(outcome.dest_path.as_str());
+            let incoming = planned.get(outcome.dest_path.as_str()).copied();
+            let recorded = old_lock.installed_checksum_for_output(target_name, &dest_rel);
+            let state = if outcome.item_id.kind == ItemKind::Skill {
+                let source = match incoming {
+                    Some(item) => {
+                        let stage = staged
+                            .entry(outcome.dest_path.to_string())
+                            .or_insert_with(|| crate::sync::apply::stage(item).ok());
+                        match stage {
+                            Some(stage) => stage.path().join("skill"),
+                            None => continue,
+                        }
+                    }
+                    None => store_copy.clone(),
+                };
+                let Some(copy) = skill::prepare_quiet(&source, target_name) else {
+                    continue;
+                };
+                let entry = pending.active(old_lock, target_name, &dest_rel);
+                let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
+                let shipped =
+                    skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
+                skill::classify(&dest, &copy, &shipped, recorded, entry)
+            } else {
+                let desired = match incoming {
+                    Some(item) => item.expected_installed_hash().ok(),
+                    None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
+                        .ok()
+                        .map(ContentHash::from),
+                };
+                let Some(desired) = desired else {
+                    continue;
+                };
+                classify::classify_copy(&dest, outcome.item_id.kind, &desired, recorded)
+            };
+            let action = state.action(classify::package_changed(&outcome.action), force);
+            approve(action, old_lock, target_name, &dest_rel, force, diag);
+        }
+    }
+}
+
+/// Whether a sync goes on to write after `action`, saying what it does to the user's copy: the
+/// warnings a real sync and a dry run both give.
+fn approve(
+    action: TargetAction,
+    old_lock: &LockFile,
+    target_name: &str,
+    dest_rel: &str,
+    force: bool,
+    diag: &mut DiagnosticCollector,
+) -> bool {
+    match action {
+        TargetAction::Record | TargetAction::Write => true,
+        TargetAction::Adopt { matches } => surface_ownership::resolve_copy(
+            old_lock,
+            target_name,
+            dest_rel,
+            surface_ownership::DestState::new(true, matches),
+            force,
+            diag,
+        ),
+        TargetAction::ReplaceEdit { forced } => {
+            if !forced {
+                surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
+            }
+            true
+        }
+        TargetAction::KeepEdit => {
+            surface_ownership::warn_diverged(target_name, dest_rel, diag);
+            false
+        }
+    }
+}
+
+/// One copy a target sync has decided to make (or confirm), before it writes anything.
+struct PlannedCopy<'a> {
+    outcome: &'a ActionOutcome,
+    dest_rel: String,
+    source: std::path::PathBuf,
+    dest: std::path::PathBuf,
+    record_only: bool,
+    skill: Option<PlannedSkill>,
+}
+
+struct PlannedSkill {
+    copy: crate::compiler::variants::SkillProjection,
+    shipped: std::collections::BTreeSet<String>,
+    /// The in-flight entry to journal before writing a copy the lock claims.
+    journal: Option<PendingTargetOp>,
+}
+
 fn sync_one_target(
-    mars_dir: &Path,
-    target_root: &Path,
+    layout: &Layout,
     target_name: &str,
     outcomes: &[ActionOutcome],
     ctx: &TargetSyncContext<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetSyncOutcome, MarsError> {
+    let mars_dir = layout.store();
+    let target_root = layout.target(target_name);
     let old_lock = ctx.old_lock;
-    let force = ctx.force;
     let mut items_synced = 0;
-    let mut items_removed = 0;
     let mut errors = Vec::new();
     let mut synced_outputs = Vec::new();
     let mut removed_dest_paths = Vec::new();
 
-    std::fs::create_dir_all(target_root)?;
+    std::fs::create_dir_all(&target_root)?;
+    let mut pending = PendingTargets::load(layout)?;
 
     let mut expected_paths: HashSet<String> = HashSet::new();
-    let target_spec = crate::target::spec(target_name);
-    let native_skill_variant_key = target_spec
-        .and_then(|spec| spec.skill_variant_key())
-        .map(str::to_owned);
-    let target_accepts_canonical_agents = target_spec
-        .map(|spec| {
-            spec.default_dest_path(mars_schema::item::ItemKind::Agent, "__mars_probe__")
-                .is_some()
-        })
-        .unwrap_or(true);
-
+    let mut planned = Vec::new();
     for outcome in outcomes {
-        if outcome.item_id.kind == mars_schema::item::ItemKind::BootstrapDoc {
-            continue;
-        }
-        let canonical_dest_rel = outcome.dest_path.as_str();
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
         };
-        let dest_rel = dest_rel.as_str();
-        if outcome.item_id.kind == mars_schema::item::ItemKind::Agent
-            && !target_accepts_canonical_agents
-        {
+        if matches!(outcome.action, ActionTaken::Removed) {
+            // The orphan pass below removes what a dropped item recorded.
             continue;
         }
-        match &outcome.action {
-            // The orphan pass below removes what a dropped item recorded.
-            ActionTaken::Removed => {}
-            ActionTaken::Skipped => {
-                expected_paths.insert(dest_rel.to_string());
-                let source = mars_dir.join(canonical_dest_rel);
-                let dest = target_root.join(dest_rel);
-                if source.exists() || source.symlink_metadata().is_ok() {
-                    let should_refresh_native_skill = outcome.item_id.kind
-                        == mars_schema::item::ItemKind::Skill
-                        && native_skill_variant_key.is_some();
-                    let dest_exists = surface_ownership::target_dest_exists(&dest);
-                    // Hash the existing destination once: it decides whether the
-                    // managed copy is current, becomes the recorded checksum when
-                    // the copy is byte-identical, and tells a preserved copy apart
-                    // from user edits. A native skill is compared through its
-                    // projection instead.
-                    let dest_hash = (dest_exists && !should_refresh_native_skill).then(|| {
-                        crate::hash::compute_hash(&dest, outcome.item_id.kind)
-                            .map(ContentHash::from)
-                    });
-                    let managed_dest_is_current_or_stale = dest_exists
-                        && old_lock.contains_output(target_name, dest_rel)
-                        && (should_refresh_native_skill
-                            || dest_hash
-                                .as_ref()
-                                .and_then(|hash| hash.as_ref().ok())
-                                .is_some_and(|actual| {
-                                    dest_matches_recorded_or_desired(
-                                        actual,
-                                        target_name,
-                                        dest_rel,
-                                        old_lock,
-                                        outcome.installed_checksum.as_ref(),
-                                    )
-                                }));
-                    let identical = unclaimed_dest_is_desired(
-                        &source,
-                        &dest,
-                        outcome,
-                        target_name,
-                        dest_rel,
-                        native_skill_variant_key.as_deref(),
-                        old_lock,
-                    );
-                    let wants_copy = force
-                        || identical
-                        || !dest_exists
-                        || should_refresh_native_skill
-                        || managed_dest_is_current_or_stale;
-                    if wants_copy {
-                        if should_copy_to_target(&dest, target_name, dest_rel, identical, ctx, diag)
-                        {
-                            if let Some(variant_key) = native_skill_variant_key.as_deref()
-                                && should_refresh_native_skill
-                            {
-                                crate::compiler::variants::validate_skill_variants(
-                                    &source,
-                                    outcome.item_id.name.as_str(),
-                                    diag,
-                                );
-                                let projection =
-                                    match crate::compiler::variants::prepare_native_skill_projection(
-                                        &source,
-                                        variant_key,
-                                        diag,
-                                        outcome.item_id.name.as_str(),
-                                    ) {
-                                        Ok(projection) => projection,
-                                        Err(e) => {
-                                            errors
-                                                .push(format!("failed to prepare {dest_rel}: {e}"));
-                                            continue;
-                                        }
-                                    };
-                                let target_projection_matches =
-                                    crate::compiler::variants::prepared_native_skill_projection_matches(
-                                        &dest,
-                                        &projection,
-                                    )
-                                    .unwrap_or(false);
-                                if target_projection_matches {
-                                    projection.record_lossiness(
-                                        outcome.item_id.name.as_str(),
-                                        &[RecordRef::output(target_name, dest_rel)],
-                                        diag,
-                                    );
-                                    synced_outputs.push(TargetSyncedOutput {
-                                        dest_path: dest_rel.to_string(),
-                                        installed_checksum: projection.installed_checksum,
-                                    });
-                                    continue;
-                                }
-                                let edited = edited_since_written(
-                                    &dest,
-                                    outcome.item_id.kind,
-                                    target_name,
-                                    dest_rel,
-                                    old_lock,
-                                );
-                                match crate::compiler::variants::project_prepared_skill_for_target(
-                                    &source,
-                                    &dest,
-                                    Some(&projection),
-                                ) {
-                                    Ok(wrote) => {
-                                        if wrote {
-                                            items_synced += 1;
-                                        }
-                                        projection.record_lossiness(
-                                            outcome.item_id.name.as_str(),
-                                            &[RecordRef::output(target_name, dest_rel)],
-                                            diag,
-                                        );
-                                        synced_outputs.push(TargetSyncedOutput {
-                                            dest_path: dest_rel.to_string(),
-                                            installed_checksum: projection
-                                                .installed_checksum
-                                                .clone(),
-                                        });
-                                        if edited {
-                                            diag.warn(
-                                                "target-native-projection-repaired",
-                                                format!(
-                                                    "repaired diverged native projection: {target_name}/{dest_rel}/SKILL.md"
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    Err(e) => {
-                                        errors.push(format!("failed to copy {dest_rel}: {e}"))
-                                    }
-                                }
-                                continue;
-                            }
-                            match copy_item_to_target(
-                                &source,
-                                &dest,
-                                outcome,
-                                native_skill_variant_key.as_deref(),
-                                &[RecordRef::output(target_name, dest_rel)],
-                                diag,
-                            ) {
-                                Ok(true) => {
-                                    items_synced += 1;
-                                    record_synced_output(
-                                        &mut synced_outputs,
-                                        dest_rel,
-                                        hash_target_dest(&dest, outcome.item_id.kind).ok(),
-                                    );
-                                }
-                                Ok(false) => {
-                                    // Byte-identical tracked content is still an installation
-                                    // outcome even though no bytes moved; reuse the hash that
-                                    // proved it.
-                                    record_synced_output(
-                                        &mut synced_outputs,
-                                        dest_rel,
-                                        dest_hash
-                                            .as_ref()
-                                            .and_then(|hash| hash.as_ref().ok())
-                                            .cloned(),
-                                    );
-                                }
-                                Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
-                            }
-                        }
-                    } else if !should_refresh_native_skill && dest_exists {
-                        // A skill this target projects a variant of is compared through
-                        // its projection, not the canonical tree; every other item that
-                        // kept local content is either unclaimed or user-edited, and the
-                        // user needs to hear which.
-                        if old_lock
-                            .installed_checksum_for_output(target_name, dest_rel)
-                            .is_none()
-                        {
-                            surface_ownership::warn_no_installed_claim_collision(
-                                target_name,
-                                dest_rel,
-                                diag,
-                            );
-                        } else if let Some(expected_checksum) = &outcome.installed_checksum {
-                            let hash =
-                                dest_hash.expect("a present destination has a checksum result");
-                            match hash {
-                                Ok(actual) if &actual != expected_checksum => {
-                                    surface_ownership::warn_diverged(target_name, dest_rel, diag);
-                                }
-                                Ok(_) => {}
-                                Err(e) => errors
-                                    .push(format!("failed to verify {dest_rel} checksum: {e}")),
-                            }
-                        }
-                    }
-                }
+        expected_paths.insert(dest_rel.clone());
+        let source = mars_dir.join(outcome.dest_path.as_str());
+        if !surface_ownership::target_dest_exists(&source) {
+            continue;
+        }
+        let dest = target_root.join(&dest_rel);
+        match plan_copy(
+            outcome,
+            source,
+            dest,
+            dest_rel,
+            target_name,
+            &pending,
+            ctx,
+            diag,
+        ) {
+            Ok(Some(copy)) => planned.push(copy),
+            Ok(None) => {}
+            Err((dest_rel, e)) => errors.push(format!("failed to copy {dest_rel}: {e}")),
+        }
+    }
+
+    // Every skill copy the lock claims is journaled, in one write, before any of its files change.
+    for copy in &planned {
+        if let Some(op) = copy.skill.as_ref().and_then(|skill| skill.journal.clone()) {
+            pending.set(target_name, &copy.dest_rel, op);
+        }
+    }
+    pending.save(layout)?;
+
+    for copy in planned {
+        let dest_rel = copy.dest_rel.clone();
+        match write_copy(copy, target_name, diag) {
+            Ok((wrote, installed_checksum)) => {
+                items_synced += usize::from(wrote);
+                record_synced_output(&mut synced_outputs, &dest_rel, installed_checksum);
             }
-            _ => {
-                expected_paths.insert(dest_rel.to_string());
-                let source = mars_dir.join(canonical_dest_rel);
-                let dest = target_root.join(dest_rel);
-                let source_exists = source.exists() || source.symlink_metadata().is_ok();
-                let identical = source_exists
-                    && unclaimed_dest_is_desired(
-                        &source,
-                        &dest,
-                        outcome,
-                        target_name,
-                        dest_rel,
-                        native_skill_variant_key.as_deref(),
-                        old_lock,
-                    );
-                if source_exists
-                    && should_copy_to_target(&dest, target_name, dest_rel, identical, ctx, diag)
-                {
-                    match copy_item_to_target(
-                        &source,
-                        &dest,
-                        outcome,
-                        native_skill_variant_key.as_deref(),
-                        &[RecordRef::output(target_name, dest_rel)],
-                        diag,
-                    ) {
-                        Ok(true) => {
-                            items_synced += 1;
-                            record_synced_output(
-                                &mut synced_outputs,
-                                dest_rel,
-                                hash_target_dest(&dest, outcome.item_id.kind).ok(),
-                            );
-                        }
-                        Ok(false) => {
-                            // Existing desired bytes and newly copied bytes have the same
-                            // ownership semantics.
-                            record_synced_output(
-                                &mut synced_outputs,
-                                dest_rel,
-                                hash_target_dest(&dest, outcome.item_id.kind).ok(),
-                            );
-                        }
-                        Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
-                    }
-                }
-            }
+            Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
         }
     }
 
@@ -496,16 +404,16 @@ fn sync_one_target(
         expected_paths.extend(paths.iter().cloned());
     }
 
-    let orphan_removed = cleanup_orphans(
-        target_root,
+    let items_removed = cleanup_orphans(
+        layout,
         target_name,
         &expected_paths,
         old_lock,
+        &mut pending,
         &mut removed_dest_paths,
         &mut errors,
         diag,
     );
-    items_removed += orphan_removed;
 
     Ok(TargetSyncOutcome {
         target: target_name.to_string(),
@@ -517,80 +425,108 @@ fn sync_one_target(
     })
 }
 
-fn should_copy_to_target(
-    dest: &Path,
+/// Classify one outcome's copy in `target_name` and decide, with the warnings that go with it,
+/// whether the sync writes it. `None` when the destination is left alone.
+#[allow(clippy::too_many_arguments)]
+fn plan_copy<'a>(
+    outcome: &'a ActionOutcome,
+    source: std::path::PathBuf,
+    dest: std::path::PathBuf,
+    dest_rel: String,
     target_name: &str,
-    dest_rel: &str,
-    identical: bool,
+    pending: &PendingTargets,
     ctx: &TargetSyncContext<'_>,
     diag: &mut DiagnosticCollector,
-) -> bool {
-    surface_ownership::resolve_copy(
+) -> Result<Option<PlannedCopy<'a>>, (String, MarsError)> {
+    let kind = outcome.item_id.kind;
+    let recorded = ctx
+        .old_lock
+        .installed_checksum_for_output(target_name, &dest_rel);
+    let (state, skill) = if kind == ItemKind::Skill {
+        let name = outcome.item_id.name.as_str();
+        if skill::skill_variant_key(target_name).is_some() {
+            crate::compiler::variants::validate_skill_variants(&source, name, diag);
+        }
+        let copy =
+            skill::prepare(&source, target_name, diag, name).map_err(|e| (dest_rel.clone(), e))?;
+        let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
+        let shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
+        let state = skill::classify(&dest, &copy, &shipped, recorded, entry);
+        (
+            state,
+            Some(PlannedSkill {
+                copy,
+                shipped,
+                journal: None,
+            }),
+        )
+    } else {
+        let desired = crate::hash::compute_hash(&source, kind)
+            .map(ContentHash::from)
+            .map_err(|e| (dest_rel.clone(), e))?;
+        (
+            classify::classify_copy(&dest, kind, &desired, recorded),
+            None,
+        )
+    };
+    let action = state.action(classify::package_changed(&outcome.action), ctx.force);
+    if !approve(
+        action,
         ctx.old_lock,
         target_name,
-        dest_rel,
-        surface_ownership::DestState::new(surface_ownership::target_dest_exists(dest), identical),
+        &dest_rel,
         ctx.force,
         diag,
-    )
-}
-
-/// Whether `dest` has no installed claim and already holds what Mars would write there, as a
-/// sync interrupted before its lock write leaves it. A claimed or absent `dest` is not asked.
-fn unclaimed_dest_is_desired(
-    source: &Path,
-    dest: &Path,
-    outcome: &ActionOutcome,
-    target_name: &str,
-    dest_rel: &str,
-    native_skill_variant_key: Option<&str>,
-    old_lock: &LockFile,
-) -> bool {
-    if !surface_ownership::target_dest_exists(dest)
-        || old_lock
-            .installed_checksum_for_output(target_name, dest_rel)
-            .is_some()
-    {
-        return false;
+    ) {
+        return Ok(None);
     }
-    let equal = match native_skill_variant_key {
-        Some(key) if outcome.item_id.kind == mars_schema::item::ItemKind::Skill => {
-            crate::compiler::variants::prepare_native_skill_projection(
-                source,
-                key,
-                &mut DiagnosticCollector::new(),
-                outcome.item_id.name.as_str(),
-            )
-            .and_then(|projection| {
-                crate::compiler::variants::prepared_native_skill_projection_matches(
-                    dest,
-                    &projection,
-                )
-            })
+    let record_only = action == TargetAction::Record;
+    let skill = skill.map(|mut planned| {
+        if !record_only && let Some(recorded) = recorded {
+            planned.journal = Some(skill::in_flight_write(
+                &dest,
+                &planned.copy,
+                &planned.shipped,
+                recorded,
+            ));
         }
-        _ if source.is_dir() => fs_ops::directory_trees_content_equal(source, dest),
-        _ => fs_ops::file_content_equal(source, dest),
-    };
-    equal.unwrap_or(false)
+        planned
+    });
+    Ok(Some(PlannedCopy {
+        outcome,
+        dest_rel,
+        source,
+        dest,
+        record_only,
+        skill,
+    }))
 }
 
-fn dest_matches_recorded_or_desired(
-    actual: &ContentHash,
+/// Make the copy `plan_copy` decided on. Whether anything was written, and the checksum to record.
+fn write_copy(
+    copy: PlannedCopy<'_>,
     target_name: &str,
-    dest_rel: &str,
-    old_lock: &LockFile,
-    desired_checksum: Option<&ContentHash>,
-) -> bool {
-    if desired_checksum.is_some_and(|desired| desired == actual) {
-        return true;
+    diag: &mut DiagnosticCollector,
+) -> Result<(bool, Option<ContentHash>), MarsError> {
+    match copy.skill {
+        Some(skill) => {
+            let wrote = !copy.record_only
+                && skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?;
+            skill.copy.record_lossiness(
+                copy.outcome.item_id.name.as_str(),
+                &[RecordRef::output(target_name, &copy.dest_rel)],
+                diag,
+            );
+            Ok((wrote, Some(skill.copy.installed_checksum.clone())))
+        }
+        None => {
+            let wrote = copy_item_to_target(&copy.source, &copy.dest)?;
+            Ok((
+                wrote,
+                hash_target_dest(&copy.dest, copy.outcome.item_id.kind).ok(),
+            ))
+        }
     }
-    old_lock.items.values().any(|item| {
-        item.outputs.iter().any(|recorded| {
-            recorded.target_root == target_name
-                && crate::target::dest_paths_equivalent(recorded.dest_path.as_str(), dest_rel)
-                && recorded.installed_checksum() == Some(actual)
-        })
-    })
 }
 
 fn hash_target_dest(
@@ -613,28 +549,7 @@ fn record_synced_output(
     }
 }
 
-fn copy_item_to_target(
-    source: &Path,
-    dest: &Path,
-    outcome: &ActionOutcome,
-    native_skill_variant_key: Option<&str>,
-    concerns: &[RecordRef],
-    diag: &mut DiagnosticCollector,
-) -> Result<bool, MarsError> {
-    let kind = outcome.item_id.kind;
-    if kind == mars_schema::item::ItemKind::Skill && native_skill_variant_key.is_some() {
-        let item_name = outcome.item_id.name.as_str();
-        crate::compiler::variants::validate_skill_variants(source, item_name, diag);
-        return crate::compiler::variants::project_skill_for_target(
-            source,
-            dest,
-            native_skill_variant_key,
-            diag,
-            item_name,
-            concerns,
-        );
-    }
-
+fn copy_item_to_target(source: &Path, dest: &Path) -> Result<bool, MarsError> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| MarsError::io("create copy parent", parent, error))?;
@@ -659,60 +574,60 @@ fn copy_item_to_target(
 }
 
 /// Remove each output the old lock records for `target_name` that this sync no longer expects.
+/// A skill's files are journaled in-flight before any is removed.
+#[allow(clippy::too_many_arguments)]
 fn cleanup_orphans(
-    target_root: &Path,
+    layout: &Layout,
     target_name: &str,
     expected: &HashSet<String>,
     old_lock: &LockFile,
-    removed_dest_paths: &mut Vec<String>,
-    errors: &mut Vec<String>,
-    diag: &mut DiagnosticCollector,
-) -> usize {
-    let mut removed = 0;
-    for (kind, record) in old_lock.output_records_for_target(target_name) {
-        if !expected.contains(record.dest_path.as_str()) {
-            removed += remove_recorded_output(
-                target_root,
-                target_name,
-                kind,
-                record,
-                removed_dest_paths,
-                errors,
-                diag,
-            );
-        }
-    }
-    removed
-}
-
-/// Remove one output Mars recorded (see `removal::remove_recorded`) and say what became of its
-/// record: an output that is gone or was kept loses it, a failed removal keeps it for the next
-/// sync. Returns how many outputs were removed.
-fn remove_recorded_output(
-    target_root: &Path,
-    target_name: &str,
-    kind: mars_schema::item::ItemKind,
-    record: &crate::lock::OutputRecord,
+    pending: &mut PendingTargets,
     removed_dest_paths: &mut Vec<String>,
     errors: &mut Vec<String>,
     diag: &mut DiagnosticCollector,
 ) -> usize {
     use removal::Removal;
-    let dest_rel = record.dest_path.as_str();
-    match removal::remove_recorded(&target_root.join(dest_rel), kind, record) {
-        Removal::Absent => removed_dest_paths.push(dest_rel.to_string()),
-        Removal::Removed => {
-            removal::remove_emptied_parents(&target_root.join(dest_rel), dest_rel);
-            removed_dest_paths.push(dest_rel.to_string());
-            return 1;
-        }
-        Removal::Kept => {
-            removal::report_kept(target_name, dest_rel, diag);
-            removed_dest_paths.push(dest_rel.to_string());
-        }
-        Removal::Failed(error) => errors.push(format!("failed to remove {dest_rel}: {error}")),
+    let target_root = layout.target(target_name);
+    let mut judged: Vec<removal::Judged> = old_lock
+        .output_records_for_target(target_name)
+        .filter(|(_, record)| !expected.contains(record.dest_path.as_str()))
+        .map(|(kind, record)| {
+            removal::judge(
+                layout.store(),
+                &target_root,
+                target_name,
+                kind,
+                record,
+                pending,
+            )
+        })
+        .collect();
+    if let Err(error) = removal::journal_removals(layout, pending, &mut judged) {
+        errors.push(format!(
+            "failed to record the removals in progress: {error}"
+        ));
+        return 0;
     }
-    0
+    let mut removed = 0;
+    for judged in judged {
+        let dest_rel = judged.dest_rel().to_string();
+        let path = judged.path().to_path_buf();
+        // A gone or kept output loses its record; a failed removal keeps it for the next sync.
+        match judged.remove() {
+            Removal::Absent => removed_dest_paths.push(dest_rel),
+            Removal::Removed => {
+                removal::remove_emptied_parents(&path, &dest_rel);
+                removed_dest_paths.push(dest_rel);
+                removed += 1;
+            }
+            Removal::Kept => {
+                removal::report_kept(target_name, &dest_rel, diag);
+                removed_dest_paths.push(dest_rel);
+            }
+            Removal::Failed(error) => errors.push(format!("failed to remove {dest_rel}: {error}")),
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -875,10 +790,11 @@ mod tests {
         let mut removed_dest_paths = Vec::new();
         let mut diag = DiagnosticCollector::new();
         let removed = cleanup_orphans(
-            &target_root,
+            &crate::layout::Layout::project(dir.path()),
             ".agents",
             &expected,
             &previous,
+            &mut PendingTargets::default(),
             &mut removed_dest_paths,
             &mut Vec::new(),
             &mut diag,

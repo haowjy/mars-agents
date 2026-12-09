@@ -41,13 +41,17 @@ stateDiagram-v2
   canonical --> desired: a qualifying emission for this harness
   desired --> user_file: path exists, lock holds no installed claim
   desired --> owned_same: bytes already equal
-  desired --> owned_diverged: bytes differ from the recorded checksum
+  desired --> owned_stale: disk matches the record, rendering differs
+  desired --> owned_edited: disk differs from the record
   desired --> owned_written: atomic_write
   owned_same --> recorded
   owned_written --> recorded
-  owned_diverged --> owned_written: repaired, warned
+  owned_stale --> owned_written: rewritten silently
+  owned_edited --> owned_written: canonical changed this sync, or --force; warn conflict-overwrite unless forced
+  owned_edited --> kept: canonical unchanged; warn target-divergent, record keeps its checksum
   user_file --> [*]: skipped, warned, not overwritten
   recorded --> [*]: lock written in finalize
+  kept --> [*]: lock keeps the old claim
   recorded --> removed: next run no longer desires it
   removed --> [*]
   desired --> carried: scan failed for this canonical path
@@ -57,6 +61,11 @@ stateDiagram-v2
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
+- **An edit lasts until the package changes the agent.** "Changed" is the canonical outcome
+  (`NativeAgentCompileCtx::changed_canonical`, `target_sync::classify::package_changed`:
+  `Installed` or `Updated`; a kept `.mars` edit is not one), not the rendering: an overlay or model
+  change in `mars.toml` does not replace an edit. The states and the rule are the shared
+  `TargetDest` / `TargetAction` ([target sync](../../target_sync/.context/state-machines.md)).
 - **Native files are written before the lock.** A kill in between leaves files with no installed
   claim. The next sync treats them as someone else's and warns instead of overwriting. That is
   deliberate, but `user_file` is a dead end that only a human or `--force` clears.

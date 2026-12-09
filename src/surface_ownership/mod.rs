@@ -138,8 +138,8 @@ pub fn already_left_alone(target_name: &str, dest_rel: &str, diag: &DiagnosticCo
         .any(|code| diag.has_item(code, target_name, &item))
 }
 
-/// An item of `target` whose installed content was edited after Mars wrote it: it is
-/// preserved, and `--force` or `repair` resets it. One line per target.
+/// An item of `target` whose installed content was edited after Mars wrote it and whose package
+/// did not change it: it is preserved, and `--force` or `repair` resets it. One line per target.
 pub fn warn_diverged(target_name: &str, dest_rel: &str, diag: &mut DiagnosticCollector) {
     diag.warn_each(
         ItemGroup {
@@ -152,13 +152,41 @@ pub fn warn_diverged(target_name: &str, dest_rel: &str, diag: &mut DiagnosticCol
 }
 
 fn describe_diverged(target: &str, count: usize, names: &str) -> String {
-    let plural = if count == 1 { "item" } else { "items" };
+    let (plural, them, it) = if count == 1 {
+        ("item", "it", "it")
+    } else {
+        ("items", "them", "each")
+    };
     format!(
-        "target `{target}` has {count} {plural} edited after Mars installed {them}: {names}. \
-         Local content is preserved; run `{}` or `{}` to reset",
+        "target `{target}` has {count} {plural} edited after Mars installed {them}: {names}. Mars \
+         keeps your copy, so {it} gets none of Mars's rendering fixes until you drop the edit, and \
+         a package update to an agent or skill replaces the edit (an edited hook stays). Run `{}` \
+         or `{}` to drop it; to keep the change, move it into `.mars-src/`",
         crate::layout::root_cmd("sync --force"),
         crate::layout::root_cmd("repair"),
-        them = if count == 1 { "it" } else { "them" },
+    )
+}
+
+/// An item of `target` whose installed files were edited after Mars installed them, which a
+/// package update now replaces:
+/// the `.mars` copy's `conflict-overwrite`, named by target and path. One line per target.
+pub fn warn_update_overwrites(target_name: &str, dest_rel: &str, diag: &mut DiagnosticCollector) {
+    diag.warn_each(
+        ItemGroup {
+            code: "conflict-overwrite",
+            subject: target_name,
+            describe: describe_update_overwrites,
+        },
+        format!("`{dest_rel}`"),
+    );
+}
+
+fn describe_update_overwrites(target: &str, count: usize, names: &str) -> String {
+    let plural = if count == 1 { "item" } else { "items" };
+    format!(
+        "target `{target}` has {count} {plural} with local modifications — overwriting with \
+         upstream: {names}. Your edits to installed files are replaced (files you added beside them \
+         stay); lasting changes belong in `.mars-src/`"
     )
 }
 

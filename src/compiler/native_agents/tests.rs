@@ -111,6 +111,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
             layout: &crate::layout::Layout::project(dir.path()),
             old_lock: &lock,
             configured_emit_harnesses: &[HarnessId::Claude],
+            changed_canonical: &HashSet::new(),
             options: NativeAgentSurfaceCompileOptions {
                 force: false,
                 dry_run: false,
@@ -137,7 +138,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "native-agent-projection-repaired"),
+            .all(|diagnostic| diagnostic.code != "target-divergent"),
         "a tombstone has no installed claim to diverge from"
     );
 }
@@ -194,6 +195,7 @@ fn compile_with_policy(
         layout: &layout,
         old_lock: &LockFile::empty(),
         configured_emit_harnesses: configured_harnesses,
+        changed_canonical: &HashSet::new(),
         options: NativeAgentSurfaceCompileOptions {
             force: false,
             dry_run: false,

@@ -203,6 +203,14 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
     }
 }
 
+/// Install `target` (a skill) into a fresh temporary directory, at `skill` inside it, as apply would
+/// install it in `.mars`: what a dry run reads to preview the copy a sync would give each target.
+pub(crate) fn stage(target: &TargetItem) -> Result<tempfile::TempDir, MarsError> {
+    let dir = tempfile::TempDir::new()?;
+    install_item(target, &dir.path().join("skill"))?;
+    Ok(dir)
+}
+
 fn install_item(target: &TargetItem, dest: &Path) -> Result<ContentHash, MarsError> {
     match target.id.kind {
         ItemKind::Agent => {

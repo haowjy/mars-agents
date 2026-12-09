@@ -3,84 +3,125 @@
 The index of all machines is [state-machines/index.md](../../../.context/state-machines/index.md).
 The ownership rules this page leans on are in [CONTEXT.md](CONTEXT.md).
 
-## Managed target output
+## Target destination
 
-What is at one destination inside a managed target (`.claude/skills/x`, `.codex/agents/y.md`), and
-whether Mars may write it. `sync_one_target` walks every outcome and decides per destination. The
-five states are read off three inputs and not stored: whether the destination exists
-(`surface_ownership::target_dest_exists`), whether the lock holds an installed checksum for
-`(target, dest)` (`resolve_copy`, where `PendingDeletion` does not count), and whether the
-destination's hash equals the recorded or the desired checksum
-(`dest_matches_recorded_or_desired`).
+What is at one destination inside a managed target, against what Mars writes there now and the
+claim the lock holds, and what a sync does with it. One rule (`classify.rs`) covers every copy a
+sync installs: a skill (`skill::classify`, below), a plain-copied agent or a hook or MCP directory
+(`classify::classify_copy`, which hashes the whole output) and a native agent file
+(`TargetDest::of_whole` in `compiler::native_agents`). `TargetDest::action` maps the state, whether
+the package changed the item this sync (`classify::package_changed`: `Installed` or `Updated`, not
+a kept `.mars` edit) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target`,
+`preview_target_overwrites` (`--diff`), native emission and `doctor` all read the same states.
 
 ```mermaid
 stateDiagram-v2
  [*] --> Absent
- Absent --> Current: copy, record installed checksum
- [*] --> UnownedPresent: a file mars has no record for
- UnownedPresent --> UnownedPresent: skip, warn target-unmanaged-collision
- UnownedPresent --> Current: --force adopts it, records checksum
- [*] --> PendingDeletion: a recorded removal that failed
- PendingDeletion --> PendingDeletion: skip, counts as a collision
- PendingDeletion --> Current: --force reinstalls
- Current --> Current: source unchanged and checksum still matches
- Current --> Diverged: source unchanged, destination edited
- Diverged --> Diverged: skip, warn target-divergent
- Diverged --> Current: mars sync --force or mars repair
- Current --> Current: source changed, overwritten
- Diverged --> Current: source changed, overwritten silently
- Current --> Removed: outcome is Removed and the record allows deletion
- Diverged --> Removed: the record allows deletion, edit is lost
+ Absent --> Current: Write, record the checksum
+ [*] --> Unclaimed: no installed claim (none, or a pending deletion)
+ Unclaimed --> Current: Adopt: matches what Mars writes, silently
+ Unclaimed --> Current: Adopt with --force, warn target-unmanaged-adopted
+ Unclaimed --> Unclaimed: Adopt refused, warn target-unmanaged-collision
+ Current --> Current: Record, write nothing
+ Current --> Stale: the package changed it, or Mars renders it differently
+ Stale --> Current: Write, silently
+ Current --> Edited: differs from what the lock records
+ Edited --> Edited: KeepEdit (package unchanged), warn target-divergent
+ Edited --> Current: ReplaceEdit (package changed), warn conflict-overwrite
+ Edited --> Current: ReplaceEdit with --force, silently
+ Current --> Removed: the record allows deletion
+ Edited --> Kept: removal, warn output-kept
 ```
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
-- `wants_copy` and `managed_dest_is_current_or_stale` (locals of `sync_one_target`) and
-  `should_copy_to_target` are three parts of the same decision, evaluated in sequence.
-- **A diverged destination is not protected from a source change.** If the canonical `.mars` copy
-  changed, the default arm copies over the edit with no ownership check beyond
-  `should_copy_to_target`. The edit is preserved only in the `ActionTaken::Skipped` arm, when the
-  source did not change. So "sync keeps your edit" means "until upstream changes". `doctor`
-  describes this by item kind (agents and skills overwritten, hooks kept); the code's rule is by
-  whether the source changed, and hooks go through the merge path, not this one.
-- **Removal checks content.** `remove_recorded` deletes an output only while its hash equals the
-  record's checksum; an edited one stays, loses its record and is reported (`output-kept`). Empty
-  directories the removal leaves are pruned best-effort (`remove_empty_ancestors`): no record
-  depends on one, so a directory Mars cannot remove never fails the command.
-- **Crash window.** `sync_one_target` writes files (`atomic_copy_file`, `atomic_copy_dir`, skill
-  projection) and only reports `synced_outputs`; the caller writes the lock afterwards. Killed
-  between, the target holds files with no record. A file whose content is what the run would write
-  is adopted without a word (`resolve_copy`'s `identical`, computed by `unclaimed_dest_is_desired`);
-  one that differs is `UnownedPresent`: a collision warning and a skipped copy. `cleanup_orphans` treats an
-  already-absent recorded path as a confirmed deletion, so the reverse half-write (record present,
-  file gone) heals on the next run.
+- **`ReplaceEdit` is the one place a user's edit is lost**; a step that saves the edit first
+  belongs there. A forced `Adopt { matches: false }` replaces the user's file too.
+- **A kept `.mars` edit is not a package change.** `ActionTaken::Kept` keeps an edited target copy
+  (`target-divergent`), as `Skipped` does; only `Installed` and `Updated` replace it.
+- **`Stale` and `Edited` differ only by the record**: a copy that still matches it is Mars's own
+  older output, rewritten silently. A symlink, or an entry of the wrong kind, is never Mars's.
+- **Removal checks content.** `removal::judge` deletes an output only while it is Mars's (its hash
+  equals the record's checksum, or for a skill the rules below); an edited one stays, loses its
+  record and is reported (`output-kept`). Empty directories the removal leaves are pruned
+  best-effort (`remove_empty_ancestors`). A failed delete keeps the claim as a pending deletion.
+- **Crash window for whole outputs.** Agents and hook or MCP directories are written atomically
+  (`atomic_copy_file`, `atomic_copy_dir`) and the lock is written afterwards. Killed between, the
+  target holds the new copy with no record: `Unclaimed { matches: true }`, adopted silently.
+  `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
   failure leaves the others' writes in place with a single lock write at the end.
 
-## Native skill projection
+## Target skill
 
-A skill copied into a target that projects skill variants (`.claude`, `.codex` and others), where
-the target's copy is generated from the canonical skill plus `variants/<key>/` and can differ from
-a byte copy. It follows the same loop as above with a different test: "matches the lock" is not
-enough. `sync_one_target` and `copy_item_to_target` choose the projection by
-`kind == Skill && native_skill_variant_key.is_some()`; the dry-run preview
-(`preview_native_skill_repairs`) computes the same state without writing.
+A skill in a target is the files its package ships (`skill.rs`); anything else in its directory is
+the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a
+target with skill variants (`.claude`, `.codex` and others) a projection: the tree without
+`variants/`, with `SKILL.md` rendered for the harness and any generated sibling (`openai.yaml` on
+Codex for `model-invocable: false`). The record covers the shipped files only
+(`skill::shipped_hash`). `skill::shipped` names them: what the copy ships now, what an active
+`.mars/pending-targets.json` entry names, and, when that does not reproduce the record (a Mars that
+renders differently), the first of two exact wider sets that does: plus the target lowering's
+generated siblings, then plus every file of the `.mars` copy. A user's file of the same name never
+reproduces the record, so it stays theirs.
+
+`skill::classify` gives the states above, read per shipped file (`found`: absent, a regular file
+and its hash, or anything else, which is never Mars's): `Unclaimed { matches }` when every file
+Mars would write is absent or already written; `Current` when every shipped file is what Mars
+writes now and every dropped one is gone; under an active `InFlight` entry, `Stale` when every
+shipped file is at its recorded before or after hash or what this sync writes (absent allowed where
+one of those is absent), else `Edited`; otherwise `Stale` when the shipped files reproduce the
+record, else `Edited`.
+
+### The target-write record: `.mars/pending-targets.json`
+
+`pending_targets.rs`. Per `(target, skill destination)`, one entry:
 
 ```mermaid
 stateDiagram-v2
- [*] --> NoVariant: spec.skill_variant_key - is None
- [*] --> Absent
- Absent --> Projected: project and read back its installed checksum
- Projected --> Projected: projection still matches, no bytes moved
- Projected --> Projected: projection differs, rewritten; warned only when disk differs from the lock's record
- Projected --> Failed: variant validation or projection error
- Failed --> Failed: error recorded for the target, other items continue
+ [*] --> None
+ None --> BeforeApply: apply_plan, before .mars changes (Overwrite or Remove of the skill)
+ BeforeApply --> InFlight: sync_one_target, before the first file is written or removed
+ None --> InFlight: a Stale rewrite, a ReplaceEdit, or a removal of a claimed copy
+ InFlight --> InFlight: a retry rewrites before from disk (classify already accepted it)
+ BeforeApply --> None: publish, the lock no longer holds lock_before, or the write completed
+ InFlight --> None: publish, the same
+ InFlight --> InFlight: a failed write (lock keeps lock_before) or failed removal (pending deletion)
 ```
 
-- **A projection that cannot be prepared only pushes to `errors`.** The canonical item is not
-  installed for that target and nothing else is marked.
-- **"Diverged" means disk differs from the lock's `installed_checksum`.** A projection that
-  differs from what this Mars renders, with the recorded bytes still on disk, is Mars's own format
-  change: rewritten without a warning.
-- **The repair is unconditional and idempotent.** `SKILL.md` is written atomically and the record
-  follows, so a killed run leaves a projection the next run recomputes rather than trusts.
+An instance of [a marker a crash leaves](../../../.context/state-machines/crash-marker.md).
+
+- **An entry counts only while the lock holds the claim it was made under** (`active`):
+  `BeforeApply { lock_before }` while the record's checksum is `lock_before`; `InFlight` while it
+  is `lock_before` or the record is a pending deletion. A lock an older Mars or `repair` rewrites
+  retires the entry without knowing about it; `recovery::publish` deletes what is no longer active
+  and every destination the run finished (`completed`), whose published checksum can equal
+  `lock_before`.
+- **`BeforeApply` authorizes nothing.** It is the file list `.mars` stops knowing once apply
+  replaces it. An active entry is never overwritten by a later plan: the target still holds what
+  that entry names.
+- **`InFlight` is journaled once per target before any write** (`sync_one_target`) and once per
+  removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
+  one: a first install is recognized file by file as `Unclaimed { matches }`.
+- **Removal of a skill** (`removal::judge`): an active `InFlight` entry decides first (every
+  shipped file gone or at its before/after hash is `Own`, else `Changed`), so a removal killed half
+  way finishes and an edit made since is kept; then a pending deletion is `Own`; then the shipped
+  hash against the record. A retried pending deletion (`finalize::retry_tombstone_removals`) goes
+  the same way, so it removes the shipped files only. A skill whose files are unknown (no `.mars`
+  copy, no entry) is hashed whole and removed whole.
+- **Writes are per file and never go through a symlinked directory.** `skill::write` removes the
+  dropped files first (a case-only rename on a case-insensitive filesystem would otherwise delete
+  the file it just wrote), then writes each changed file atomically (temp names
+  `.<file>.*.mars-tmp`), then sweeps those temp names from the directories holding shipped files
+  only, never walking the user's. A directory on the way that is a symlink fails the write. A file
+  or symlink where the skill's directory belongs is replaced.
+- **The file is read fail-closed.** A symlink or other non-file, unreadable JSON, `version != 1` or
+  a path that leaves the skill fails the command (`LockError::PendingWrite`); `--diff` and
+  `doctor` only read it. Unknown fields are ignored, for a later version-1 writer.
+- **Known gaps.** `mars provide` replaces `.mars` outside a sync, so no `BeforeApply` is recorded:
+  a provided update that drops a file reads as `Edited` (`conflict-overwrite`) and the dropped file
+  stays. A first install whose package changes or drops the skill before the retry leaves its
+  partial files as unclaimed. A `.mars` update killed and then updated again upstream before the
+  retry reads as a `.mars` conflict (sync's per-path classification).
+- **A projection that cannot be prepared only pushes to `errors`.** The item is not installed for
+  that target and nothing else is marked.

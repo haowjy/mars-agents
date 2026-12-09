@@ -80,8 +80,10 @@ key. The one other place that names a key from outside is a translator from anot
 
 ## Design Constraints
 
-- Mars overwrites or deletes only what it installed and recorded; anything else it leaves
-  alone and reports, because people keep their own files beside installed ones.
+- Mars overwrites or deletes only what it installed and recorded, and leaves anything else
+  alone, because people keep their own files beside installed ones (inside an installed skill's
+  directory too). It warns only where leaving a file alone holds back something it was asked to
+  do, such as an unclaimed file where an item should install.
 - Packages come from other people's repositories: Mars reads only the sources and config it
   was given, and a package can't read outside its root or write outside the destination.
 - Exported metadata carries no agent or skill bodies, and an imported MCP server gets no

@@ -280,6 +280,10 @@ output cannot equal, contain, or fall beneath the journal path, including its
 case and trailing-dot/space aliases on case-insensitive or Win32 filesystems.
 These spellings are reserved on every platform for checkout portability. The journal is
 write intent, not an installed ownership claim; `mars.lock` remains version 3.
+`.mars/pending-targets.json` is reserved the same way: it records target skill writes in progress
+([interrupted target writes](conflicts.md#interrupted-target-writes)). A Mars that predates it
+ignores it, and an entry stops counting once `mars.lock` no longer holds the claim it was made
+under, so an older Mars or `mars repair` rewriting the lock retires it.
 
 An apply error or process interruption can leave completed outputs without a
 final lock. On retry, Mars recovers only journaled regular outputs matching the

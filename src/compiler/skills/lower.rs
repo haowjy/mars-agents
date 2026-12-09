@@ -154,6 +154,19 @@ fn record_claude_only_losses(
     }
 }
 
+/// The files a skill lowered for `harness` may hold beside `SKILL.md`, whether or not this skill
+/// generates them: a target copy that held one before it stopped (`model-invocable` turned back
+/// on, a Mars that renders differently) counts it as shipped only when that reproduces the lock's
+/// checksum (`target_sync::skill::shipped`).
+pub(crate) fn generated_siblings(harness: HarnessId) -> &'static [&'static str] {
+    match lowering(harness).skill.model_off {
+        ModelOff::SiblingFile => &[CODEX_OPENAI_YAML],
+        ModelOff::Key | ModelOff::Lost => &[],
+    }
+}
+
+const CODEX_OPENAI_YAML: &str = "openai.yaml";
+
 fn codex_openai_yaml_sibling() -> LoweredSibling {
     #[derive(serde::Serialize)]
     struct Policy {
@@ -169,7 +182,7 @@ fn codex_openai_yaml_sibling() -> LoweredSibling {
         },
     };
     LoweredSibling {
-        rel_path: "openai.yaml".into(),
+        rel_path: CODEX_OPENAI_YAML.into(),
         bytes: serde_yaml::to_string(&doc)
             .expect("Codex openai.yaml policy should serialize")
             .into_bytes(),

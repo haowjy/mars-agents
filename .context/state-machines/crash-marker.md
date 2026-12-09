@@ -49,6 +49,7 @@ Machines with a crash window and no marker, so recovery is a later run that noti
 | Machine | The marker |
 |---|---|
 | [Canonical write journal](../../src/sync/.context/state-machines.md) | `.mars/pending-canonical.json` |
+| [Target-write record](../../src/target_sync/.context/state-machines.md) | `.mars/pending-targets.json` |
 | [Staging generation](../../src/platform/.context/state-machines.md) | `.mars/.staging.pending` |
 | [Generated-tree marker](../../crates/mars-schema/.context/state-machines.md) and [generated root files](../../src/build/.context/state-machines.md) | `.mars-plugin.json`, with `root_files_previous` |
 | [Plugin output tree](../../src/build/.context/state-machines.md) | `.mars-new` and `.mars-old` siblings |

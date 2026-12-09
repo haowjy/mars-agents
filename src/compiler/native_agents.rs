@@ -62,6 +62,9 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     pub layout: &'a Layout,
     pub old_lock: &'a crate::lock::LockFile,
     pub configured_emit_harnesses: &'a [mars_schema::HarnessId],
+    /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
+    /// file the user edited is replaced only when its package changed it.
+    pub changed_canonical: &'a HashSet<String>,
     pub options: NativeAgentSurfaceCompileOptions,
 }
 
@@ -79,6 +82,7 @@ struct NativeAgentEmit<'a> {
 struct NativeAgentEmitCtx<'a> {
     layout: &'a Layout,
     old_lock: &'a crate::lock::LockFile,
+    changed_canonical: &'a HashSet<String>,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
 
@@ -613,6 +617,7 @@ pub(crate) fn compile_native_agents(
     let emit_ctx = NativeAgentEmitCtx {
         layout: ctx.layout,
         old_lock: ctx.old_lock,
+        changed_canonical: ctx.changed_canonical,
         options: &ctx.options,
     };
     let mut records = Vec::new();
@@ -986,18 +991,59 @@ fn emit_lowered_native_agent(
         .filter(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
         .and_then(|_| std::fs::read(&native_path).ok());
     let unchanged = existing_bytes.as_deref() == Some(lowered.bytes.as_slice());
-    if !surface_ownership::resolve_copy(
-        ctx.old_lock,
-        target_dir,
-        &dest_rel,
-        surface_ownership::DestState::new(dest_exists, unchanged),
-        ctx.options.force,
-        diag,
-    ) {
-        return None;
-    }
-
     let checksum = crate::types::ContentHash::from(crate::hash::hash_bytes(&lowered.bytes));
+    let actual = existing_bytes
+        .as_deref()
+        .map(|bytes| crate::types::ContentHash::from(crate::hash::hash_bytes(bytes)));
+    let recorded = ctx
+        .old_lock
+        .installed_checksum_for_output(target_dir, &dest_rel);
+    let state = crate::target_sync::classify::TargetDest::of_whole(
+        dest_exists,
+        actual.as_ref(),
+        &checksum,
+        recorded,
+    );
+    let package_changed = ctx.changed_canonical.contains(agent.canonical_dest_path);
+    // `--diff` reports what a real sync would do, as the real sync does.
+    let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
+    use crate::target_sync::classify::TargetAction;
+    match state.action(package_changed, ctx.options.force) {
+        TargetAction::Record | TargetAction::Write => {}
+        TargetAction::Adopt { matches } => {
+            if !surface_ownership::resolve_copy(
+                ctx.old_lock,
+                target_dir,
+                &dest_rel,
+                surface_ownership::DestState::new(true, matches),
+                ctx.options.force,
+                diag,
+            ) {
+                return None;
+            }
+        }
+        TargetAction::ReplaceEdit { forced } => {
+            if !forced && reports {
+                surface_ownership::warn_update_overwrites(target_dir, &dest_rel, diag);
+            }
+        }
+        TargetAction::KeepEdit => {
+            if reports {
+                surface_ownership::warn_diverged(target_dir, &dest_rel, diag);
+            }
+            if !ctx.options.dry_run
+                && let Some(recorded) = recorded
+            {
+                records.push(CompiledNativeOutput {
+                    owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
+                    target_root: target_dir.to_string(),
+                    dest_path: dest_rel,
+                    installed_checksum: recorded.clone(),
+                });
+            }
+            return None;
+        }
+    }
 
     // Reported only for a file Mars writes: a preserved user file has no loss to report. A
     // file this run leaves as it was reports it only under `--verbose`. A dry run has no lock
@@ -1030,28 +1076,6 @@ fn emit_lowered_native_agent(
             });
         }
         return Some(concerns);
-    }
-
-    // `--diff` reports an edit a real sync would overwrite, as the real sync does.
-    if (!ctx.options.dry_run || ctx.options.preview_warnings)
-        && !ctx.options.force
-        && let Some(existing_bytes) = existing_bytes
-        && let Some(recorded_checksum) = ctx
-            .old_lock
-            .installed_checksum_for_output(target_dir, &dest_rel)
-        && crate::hash::hash_bytes(&existing_bytes) != recorded_checksum.as_ref()
-    {
-        diag.warn(
-            "native-agent-projection-repaired",
-            format!(
-                "{} diverged native agent: {target_dir}/{dest_rel}",
-                if ctx.options.dry_run {
-                    "would repair"
-                } else {
-                    "repaired"
-                }
-            ),
-        );
     }
 
     if ctx.options.dry_run {

@@ -260,10 +260,19 @@ fn compile_inner(
         old_lock,
         dry_run: request.options.dry_run,
     };
+    let changed_canonical: std::collections::HashSet<String> = outcomes
+        .iter()
+        .filter(|outcome| {
+            outcome.item_id.kind == mars_schema::item::ItemKind::Agent
+                && crate::target_sync::classify::package_changed(&outcome.action)
+        })
+        .map(|outcome| outcome.dest_path.to_string())
+        .collect();
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
         configured_emit_harnesses: &configured_emit_harnesses,
+        changed_canonical: &changed_canonical,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
             dry_run: request.options.dry_run,
@@ -397,7 +406,7 @@ pub(crate) fn sync_targets_under_policy(
         .map(|outcome| outcome.item_id.name.to_string())
         .collect();
     let provided_skills =
-        crate::provided::skill_outcomes(provided, layout.store(), &taken, targets, diag);
+        crate::provided::skill_outcomes(provided, layout.store(), &taken, targets, old_lock, diag);
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
     for (target, paths) in native_agent_orphan_preserve_paths(old_lock, targets) {
         preserve.entry(target).or_default().extend(paths);

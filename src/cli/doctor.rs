@@ -268,8 +268,10 @@ fn check_mars_gitignore(layout: &crate::layout::Layout, diag: &mut DiagnosticCol
 /// How many target items differ from the lock, by what a reader should do about each.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TargetDivergence {
-    /// Hand-edited native agents and skills: the next plain sync overwrites the edit.
+    /// Hand-edited native agents and skills: kept until a package update replaces the edit.
     overwritten: usize,
+    /// Skills a sync was writing or removing when it was interrupted: the next sync finishes them.
+    interrupted: usize,
     /// Any other hand-edited item (hooks): sync keeps the edit until `--force`.
     kept: usize,
     /// Absent from the target.
@@ -283,22 +285,28 @@ struct TargetDivergence {
 
 impl TargetDivergence {
     /// The closing line: one next step per kind, each one that works for that kind.
-    /// Plain sync overwrites an edited native agent or skill, so that step is a warning, not a
-    /// command; only an edited hook needs `--force` (which is project-wide). A plain sync also
+    /// A package update replaces an edited native agent or skill, so that step is a warning, not
+    /// a command; only an edited hook needs `--force` (which is project-wide). A plain sync also
     /// restores a missing item, and an unreadable or wrong-kind one needs its cause removed
     /// first, not an overwrite.
     fn summary(&self) -> Option<String> {
         let mut steps = Vec::new();
         if self.overwritten > 0 {
-            steps.push(format!(
-                "`{}` overwrites edited agents and skills, so copy any edit you want to keep into its source first",
-                crate::layout::root_cmd("sync")
-            ));
+            steps.push(
+                "a package update replaces edited agents and skills, so move any edit you want to keep into `.mars-src/`"
+                    .to_string(),
+            );
         }
         if self.kept > 0 {
             steps.push(format!(
                 "run `{}` to reset edited hooks (it resets every diverged item in the project)",
                 crate::layout::root_cmd("sync --force")
+            ));
+        }
+        if self.interrupted > 0 {
+            steps.push(format!(
+                "run `{}` to finish the interrupted writes",
+                crate::layout::root_cmd("sync")
             ));
         }
         if self.missing > 0 {
@@ -331,12 +339,55 @@ fn check_target_divergence(
     diag: &mut DiagnosticCollector,
 ) -> TargetDivergence {
     let mut divergence = TargetDivergence::default();
+    let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
+        Ok(pending) => pending,
+        Err(error) => {
+            diag.warn("target-unchecked", error.to_string());
+            Default::default()
+        }
+    };
 
     for target_name in targets {
         for (dest_path, item) in lock.flat_items_for_target(target_name) {
             let target_path = layout.in_target(target_name, dest_path.as_str());
             let shown = format!("{target_name}/{}", dest_path.as_str());
 
+            // A skill is judged as a sync judges it: by the files its package ships there (not
+            // files the user added beside them), and as Mars's own while a write Mars began is
+            // unfinished.
+            if item.kind == mars_schema::item::ItemKind::Skill
+                && let Some((state, in_flight)) = crate::target_sync::skill::classify_installed(
+                    layout,
+                    &pending,
+                    lock,
+                    target_name,
+                    dest_path.as_str(),
+                )
+            {
+                use crate::target_sync::classify::TargetDest;
+                match state {
+                    TargetDest::Current | TargetDest::Stale if in_flight => {
+                        diag.warn(
+                            "target-interrupted",
+                            format!("unfinished write in target: {shown} (a sync was interrupted)"),
+                        );
+                        divergence.interrupted += 1;
+                        continue;
+                    }
+                    TargetDest::Current | TargetDest::Stale => continue,
+                    TargetDest::Edited => {
+                        diag.warn(
+                            "target-divergent",
+                            format!(
+                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
+                            ),
+                        );
+                        divergence.overwritten += 1;
+                        continue;
+                    }
+                    TargetDest::Absent | TargetDest::Unclaimed { .. } => {}
+                }
+            }
             match hash::compute_output_hash(&target_path, item.kind, dest_path.as_str()) {
                 Ok(target_hash) if target_hash == item.installed_checksum => {}
                 Ok(_) => {
@@ -349,7 +400,7 @@ fn check_target_divergence(
                         diag.warn(
                             "target-divergent",
                             format!(
-                                "divergent in target: {shown} (local modifications; the next sync overwrites them)"
+                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
                             ),
                         );
                         divergence.overwritten += 1;
@@ -553,7 +604,7 @@ mod tests {
             warnings
                 .iter()
                 .any(|w| w
-                    == "divergent in target: .agents/agents/modified.md (local modifications; the next sync overwrites them)")
+                    == "divergent in target: .agents/agents/modified.md (local modifications; kept until the package changes them)")
         );
     }
 

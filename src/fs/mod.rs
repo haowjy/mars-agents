@@ -77,6 +77,12 @@ pub fn atomic_write(dest: &Path, content: &[u8]) -> Result<(), MarsError> {
 /// left by a killed one: far beyond any live write, so a concurrent writer's file is never taken.
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Whether `name` is a temp file of [`atomic_write_sweeping`]: a name Mars reserves, so one found
+/// beside the files it writes is a killed write's leftover, never a user's file.
+pub(crate) fn is_sweeping_temp(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".mars-tmp")
+}
+
 fn temp_affixes(dest: &Path) -> (String, &'static str) {
     let name = dest
         .file_name()

@@ -91,6 +91,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             &ctx.layout,
             &lock,
             &crate::config::targets::project_targets(&crate::config::load(&ctx.layout)?),
+            &[],
         )? {
             output::warn("recovery-publish", warning);
         }

@@ -15,7 +15,7 @@ table or a published package.
 ```
 
 `.mars-src/` is yours and is committed ([what else to commit](README.md#what-each-file-is-and-what-to-commit)). `.mars/` is Mars's store, rebuilt by sync; never edit it,
-and never edit the copies in `.claude/` either, because the next sync overwrites them.
+and don't edit the copies in `.claude/` either: Mars keeps an edited copy, but it stops getting fixes from Mars and the next package update to it replaces your edit.
 
 ## Write an agent and a skill
 

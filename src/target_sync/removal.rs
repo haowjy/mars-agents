@@ -2,8 +2,8 @@
 //! target no config file names both end here, so what leaves is the same.
 
 use crate::layout::Layout;
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use mars_schema::item::ItemKind;
 
@@ -11,8 +11,11 @@ use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
 use crate::lock::{LockFile, OutputRecord};
 
+use super::pending_targets::{PendingFile, PendingTargetOp, PendingTargets};
+use super::skill;
+
 /// What a recorded output is now, set against what Mars wrote.
-enum Check {
+pub(crate) enum Check {
     /// Nothing is at the path.
     Absent,
     /// It is what Mars wrote, or a pending deletion that must finish.
@@ -29,40 +32,151 @@ pub(crate) enum Removal {
     Failed(MarsError),
 }
 
-/// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the whole
-/// output as the lock computes it: a file for an agent, the tree for a skill, hook or MCP
-/// server. A file the user added inside a recorded directory changes the tree hash, and so does
-/// a tree that cannot be hashed (a dangling symlink, a FIFO): Mars cannot show it is its own
-/// copy, so it is `Changed`. A pending-deletion record has no checksum and is `Own`: it exists
-/// to retry a removal Mars had already decided on.
-fn check(path: &Path, kind: ItemKind, record: &OutputRecord) -> Result<Check, MarsError> {
+/// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the output
+/// as the lock computes it: a file for an agent, the tree for a hook or MCP server, and for a
+/// skill whose `shipped` files are known, those files alone (`skill::shipped_hash`), so a file
+/// the user added beside them does not count. Without that list a skill is hashed whole, and an
+/// added file makes it `Changed`, as does a tree that cannot be hashed (a dangling symlink, a
+/// FIFO): Mars cannot show it is its own copy. A skill Mars was already writing or removing
+/// (`in_flight`) is its own while each shipped file is gone or at a hash that operation recorded,
+/// whatever the lock says, so a removal killed half way finishes and an edit made since stays. A
+/// pending-deletion record otherwise has no checksum and is `Own`: it exists to retry a removal
+/// Mars had already decided on.
+fn check(
+    path: &Path,
+    kind: ItemKind,
+    record: &OutputRecord,
+    shipped: Option<&BTreeSet<String>>,
+    in_flight: Option<&BTreeMap<String, PendingFile>>,
+) -> Result<Check, MarsError> {
     match path.symlink_metadata() {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Check::Absent),
         Err(error) => return Err(MarsError::io("read metadata for", path, error)),
     }
+    if let (Some(shipped), Some(files)) = (shipped, in_flight) {
+        return Ok(if skill::in_flight_own(path, shipped, files) {
+            Check::Own
+        } else {
+            Check::Changed
+        });
+    }
     let Some(recorded) = record.installed_checksum() else {
         return Ok(Check::Own);
     };
-    let current = crate::hash::compute_output_hash(path, kind, record.dest_path.as_str());
-    Ok(if current.ok().as_deref() == Some(recorded.as_ref()) {
+    let current = match shipped {
+        Some(shipped) => skill::shipped_hash(path, shipped),
+        None => crate::hash::compute_output_hash(path, kind, record.dest_path.as_str())
+            .ok()
+            .map(crate::types::ContentHash::from),
+    };
+    Ok(if current.as_ref() == Some(recorded) {
         Check::Own
     } else {
         Check::Changed
     })
 }
 
-/// Remove the output `record` names at `path`, unless it is no longer what Mars wrote.
+/// Remove the output `record` names at `path` (not a skill), unless it is no longer what Mars
+/// wrote.
 pub(crate) fn remove_recorded(path: &Path, kind: ItemKind, record: &OutputRecord) -> Removal {
-    match check(path, kind, record) {
-        Ok(Check::Absent) => Removal::Absent,
-        Ok(Check::Changed) => Removal::Kept,
-        Ok(Check::Own) => match crate::platform::fs::safe_remove(path) {
+    Judged {
+        check: check(path, kind, record, None, None),
+        target: String::new(),
+        dest_rel: String::new(),
+        path: path.to_path_buf(),
+        shipped: None,
+        journal: None,
+    }
+    .remove()
+}
+
+/// A recorded output a removal has looked at, before it deletes anything.
+pub(crate) struct Judged {
+    target: String,
+    dest_rel: String,
+    path: PathBuf,
+    shipped: Option<BTreeSet<String>>,
+    check: Result<Check, MarsError>,
+    /// For a skill Mars is about to remove file by file: the in-flight entry to journal first.
+    journal: Option<PendingTargetOp>,
+}
+
+/// Look at the output `record` names in `target` (rooted at `target_root`), with the files a skill
+/// shipped from `pending` and the `.mars` copy in `store`.
+pub(crate) fn judge(
+    store: &Path,
+    target_root: &Path,
+    target: &str,
+    kind: ItemKind,
+    record: &OutputRecord,
+    pending: &PendingTargets,
+) -> Judged {
+    let dest_rel = record.dest_path.as_str();
+    let path = target_root.join(dest_rel);
+    let entry = pending.active_for(target, dest_rel, Some(record));
+    let recorded = record.installed_checksum();
+    let shipped =
+        skill::shipped_for_removal(store, target_root, kind, target, dest_rel, recorded, entry);
+    let in_flight = entry.and_then(PendingTargetOp::in_flight);
+    let check = check(&path, kind, record, shipped.as_ref(), in_flight);
+    let journal = match (&check, &shipped) {
+        (Ok(Check::Own), Some(shipped)) if in_flight.is_none() => {
+            Some(skill::in_flight_removal(&path, shipped, recorded))
+        }
+        _ => None,
+    };
+    Judged {
+        target: target.to_string(),
+        dest_rel: dest_rel.to_string(),
+        path,
+        shipped,
+        check,
+        journal,
+    }
+}
+
+impl Judged {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn dest_rel(&self) -> &str {
+        &self.dest_rel
+    }
+
+    /// Remove the output, unless it is no longer what Mars wrote. A skill whose `shipped` files
+    /// are known loses only those, and the directory with them once nothing else is in it.
+    pub(crate) fn remove(self) -> Removal {
+        let removed = match self.check {
+            Ok(Check::Absent) => return Removal::Absent,
+            Ok(Check::Changed) => return Removal::Kept,
+            Ok(Check::Own) => match &self.shipped {
+                Some(shipped) => skill::remove_shipped(&self.path, shipped),
+                None => crate::platform::fs::safe_remove(&self.path),
+            },
+            Err(error) => Err(error),
+        };
+        match removed {
             Ok(()) => Removal::Removed,
             Err(error) => Removal::Failed(error),
-        },
-        Err(error) => Removal::Failed(error),
+        }
     }
+}
+
+/// Journal, in one write, the in-flight entry of each skill in `judged` about to be removed, so a
+/// removal killed half way is finished by the next run rather than reported as an edit.
+pub(crate) fn journal_removals(
+    layout: &Layout,
+    pending: &mut PendingTargets,
+    judged: &mut [Judged],
+) -> Result<(), MarsError> {
+    for judged in judged {
+        if let Some(op) = judged.journal.take() {
+            pending.set(&judged.target, &judged.dest_rel, op);
+        }
+    }
+    pending.save(layout)
 }
 
 /// Say, once per target, which outputs Mars left because they changed after it wrote them.
@@ -100,11 +214,20 @@ pub(crate) struct RemovalPreview {
 pub(crate) fn preview_removal(layout: &Layout, served: &LockFile) -> RemovalPreview {
     let mut removed = BTreeSet::new();
     let mut kept = BTreeSet::new();
+    // Read-only: an unreadable record previews as if there were none.
+    let pending = PendingTargets::load(layout).unwrap_or_default();
     for item in served.items.values() {
         for record in &item.outputs {
-            let path = layout.in_target(&record.target_root, record.dest_path.as_str());
             let pair = (record.target_root.clone(), record.dest_path.to_string());
-            match check(&path, item.kind, record) {
+            let judged = judge(
+                layout.store(),
+                &layout.target(&record.target_root),
+                &record.target_root,
+                item.kind,
+                record,
+                &pending,
+            );
+            match judged.check {
                 Ok(Check::Own) => removed.insert(pair),
                 Ok(Check::Changed) => kept.insert(pair),
                 _ => false,
@@ -148,21 +271,37 @@ pub(crate) fn remove_served(
     outputs.sort_by_key(|(_, _, output)| {
         std::cmp::Reverse(output.dest_path.as_str().matches('/').count())
     });
+    let mut pending = PendingTargets::load(layout)?;
+    let mut judged: Vec<Judged> = outputs
+        .into_iter()
+        .map(|(root, kind, record)| {
+            judge(
+                layout.store(),
+                &layout.target(&root),
+                &root,
+                kind,
+                &record,
+                &pending,
+            )
+        })
+        .collect();
+    journal_removals(layout, &mut pending, &mut judged)?;
     let mut failed = BTreeSet::new();
     let mut removed = BTreeSet::new();
-    for (root, kind, record) in outputs {
+    for judged in judged {
+        let root = judged.target.clone();
+        let dest_path = judged.dest_rel.clone();
+        let path = judged.path.clone();
         let root_dir = layout.target(&root);
-        let dest_path = record.dest_path.as_str();
-        let path = root_dir.join(dest_path);
-        match remove_recorded(&path, kind, &record) {
+        match judged.remove() {
             Removal::Absent => {}
             Removal::Removed => {
-                removed.insert((root.clone(), dest_path.to_string()));
+                removed.insert((root.clone(), dest_path.clone()));
                 if let Some(parent) = path.parent() {
                     remove_empty_ancestors(parent, &root_dir);
                 }
             }
-            Removal::Kept => report_kept(&root, dest_path, &mut diagnostics),
+            Removal::Kept => report_kept(&root, &dest_path, &mut diagnostics),
             Removal::Failed(error) => {
                 diagnostics.warn(
                     "output-remove-failed",
@@ -170,7 +309,7 @@ pub(crate) fn remove_served(
                         "Mars keeps the record of an output it could not remove and retries on the next sync: {error}"
                     ),
                 );
-                failed.insert((root, dest_path.to_string()));
+                failed.insert((root, dest_path));
             }
         }
     }

@@ -187,23 +187,25 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
     } else {
         path
     };
-    let journal = Path::new(INTENT_FILE);
     // Reserve case and trailing-dot/space aliases on every platform. A checkout
     // must not gain a metadata collision when moved to a case-insensitive or
     // Win32 filesystem, even if that spelling is distinct on the current host.
-    let aliases_journal = output.components().next().is_some_and(|component| {
-        component
-            .as_os_str()
-            .to_string_lossy()
-            .trim_end_matches(['.', ' '])
-            .eq_ignore_ascii_case(&journal.to_string_lossy())
-    });
-    if aliases_journal || journal.starts_with(output) {
-        return Err(MarsError::InvalidRequest {
-            message: format!(
-                "canonical destination {dest} overlaps reserved recovery state {CANONICAL_TARGET_ROOT}/{INTENT_FILE}; choose a different destination"
-            ),
+    for reserved in [INTENT_FILE, crate::target_sync::pending_targets::FILE] {
+        let journal = Path::new(reserved);
+        let aliases_journal = output.components().next().is_some_and(|component| {
+            component
+                .as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(reserved)
         });
+        if aliases_journal || journal.starts_with(output) {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "canonical destination {dest} overlaps reserved recovery state {CANONICAL_TARGET_ROOT}/{reserved}; choose a different destination"
+                ),
+            });
+        }
     }
     Ok(())
 }
@@ -277,19 +279,27 @@ pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
 
 /// The publish step for every writer of `mars.lock`, given the targets `mars.toml` names (they
 /// decide which lock file a record goes to): ownership first, then the journal goes, then the
-/// work tree's exclude block is set to the machine-local paths the lock records
-/// (`sync::exclude`). Returns the warnings of the best-effort steps: the native-agent manifest
-/// and the exclude block.
+/// target-write record drops what the lock no longer backs and the target copies in `completed`
+/// (`(target, dest)`, the writes this run finished; `target_sync::pending_targets::prune`), then
+/// the work tree's exclude block is set to the machine-local paths the lock records
+/// (`sync::exclude`). Returns the warnings of the best-effort steps: the native-agent manifest,
+/// the target-write record (an entry left behind is inert) and the exclude block.
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
+    completed: &[(String, String)],
 ) -> Result<Vec<String>, MarsError> {
     let mut warnings: Vec<String> =
         crate::compiler::persist_lock_then_native_agent_manifest(layout, lock, project_targets)?
             .into_iter()
             .collect();
     complete(layout)?;
+    if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
+        warnings.push(format!(
+            "could not clear the record of finished target writes: {error}"
+        ));
+    }
     match super::exclude::settle(
         layout,
         super::machine_local::settled(layout, lock, project_targets),

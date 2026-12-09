@@ -829,8 +829,9 @@ pub(crate) fn apply_plan(
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
 
     // Every edit this plan replaces or removes is saved before anything is written: a save that
-    // fails stops the sync with the edit in place.
-    for action in &planned.plan.actions {
+    // fails stops the sync with the edit in place. A dry run only says so, when it previews.
+    let saves_edits = !request.options.dry_run || request.options.preview_warnings;
+    for action in planned.plan.actions.iter().filter(|_| saves_edits) {
         use crate::conflict_saves::Loss;
         let (dest_path, kind, loss) = match action {
             plan::PlannedAction::Overwrite {
@@ -847,8 +848,10 @@ pub(crate) fn apply_plan(
         let dest_rel = path
             .strip_prefix(ctx.layout.store())
             .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         saves.save(
             crate::lock::CANONICAL_TARGET_ROOT,
             &dest_rel,

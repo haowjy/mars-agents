@@ -124,10 +124,18 @@ folder per sync:
 ```
 
 `<target>` is `.mars` for the store's own copy, or the linked target (`.claude`, `.codex`, ...).
-The time is UTC; a second sync in the same second gets `-1`, `-2` after it. At the user level the
-folder is `~/.mars/conflicts/`. Mars keeps the newest 10 folders and deletes older ones when it
-saves a new one. To bring an edit back, diff the saved file against the installed one; to make it
-last, move the change into `.mars-src/`.
+A target named by a path is kept as one folder name, with `/` and any character other than
+letters, digits, `.`, `_` and `-` written as `%XX`: `custom/sub` is saved under `custom%2Fsub/`
+and `/home/me/agents` under `%2Fhome%2Fme%2Fagents/`. The time is UTC; a second sync in the
+same second gets `-1`, `-2` after it. At the user level the folder is `~/.mars/conflicts/`. Mars
+keeps the newest 10 folders and deletes older ones after a save succeeds. To bring an edit back,
+diff the saved file against the installed one; to make it last, move the change into `.mars-src/`.
+
+The save copies what is there without following links: a symlink is saved as a symlink (on
+Windows it is skipped), so a link to a folder outside the item saves the link, not that folder.
+A FIFO, socket or device file inside a skill is skipped. An edited item that is itself none of a
+file, a directory or a symlink (a FIFO where `agents/coder.md` belongs, say) can't be saved, so
+Mars keeps it with `conflict-save-failed`.
 
 Mars saves your copy when:
 
@@ -136,10 +144,10 @@ Mars saves your copy when:
 - `mars sync --force` or `mars repair` replaces an edited copy;
 - a package drops an item whose `.mars/` copy you edited, and Mars removes it.
 
-If the save fails (a read-only `.mars/conflicts/`, say), Mars leaves your copy where it is: a
-failed save of a `.mars/` copy stops the sync before it writes anything, and a target copy is
-kept with a warning while the rest of the sync goes on. `mars sync --diff` saves nothing and says
-it would.
+If the save fails (a read-only `.mars/conflicts/` or an unreadable file, say), Mars leaves your
+copy where it is, and the older saved folders stay: a failed save of a `.mars/` copy stops the
+sync before it writes anything, and a target copy is kept with a warning while the rest of the
+sync goes on. `mars sync --diff` saves nothing and says it would.
 
 ### Warning
 

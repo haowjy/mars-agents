@@ -24,9 +24,11 @@ next run, not read as the user's edit, and an edit made after it is still kept
 An installed file you edited is kept, with a `target-divergent` warning, until the package
 changes or drops that item or `--force` asks; then the package's version wins, and Mars first
 saves the edit under `<store>/conflicts/<stamp>/<target>/` (`src/conflict_saves.rs`, newest 10
-folders kept) with a `conflict-overwrite` or `conflict-removed` warning. A failed save leaves the
-edit in place: a `.mars/` save is made in `apply_plan` before anything is written and stops the
-sync; a target or native-agent save (`TargetAction::ReplaceEdit`) skips that item. The save comes
+folders kept) with a `conflict-overwrite` or `conflict-removed` warning. `<target>` is one
+encoded folder name, so no target path leaves `<stamp>/`, and the copy never follows a symlink or
+opens a non-regular file, so nothing a user put in an item hangs or wedges it. A failed save
+leaves the edit in place: a `.mars/` save is made in `apply_plan` before anything is written and
+stops the sync; a target or native-agent save (`TargetAction::ReplaceEdit`) skips that item. The save comes
 before the target's `InFlight` entry, so a retry after a crash reads Mars's half-written copy as
 `Stale`, not as an edit to save again. That holds in `.mars/`, for target skills, plain copies and
 native agent files; a copy that still matches its record is Mars's own older rendering and is

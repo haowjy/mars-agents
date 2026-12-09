@@ -5,15 +5,18 @@
 //! go, and each saves it first and goes ahead only when the save succeeds: `sync::apply_plan` for
 //! the `.mars` plan's edited `Overwrite` and `Remove`, and `TargetAction::ReplaceEdit` for every
 //! target copy (`target_sync::approve`, native agents).
+//!
+//! The saved item is the user's, so the copy never follows a symlink or opens anything but a
+//! regular file: a symlink is saved as a symlink (skipped where the OS needs privileges to make
+//! one), and a FIFO, socket or device inside a directory is skipped.
 
-use std::cell::OnceCell;
-use std::path::{Path, PathBuf};
+use std::cell::{Cell, RefCell};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::diagnostic::{DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
 use crate::layout::Layout;
-use crate::platform::fs as fs_ops;
 
 /// How many saved folders `<store>/conflicts/` keeps; a sync that saves prunes the older ones.
 const KEPT_FOLDERS: usize = 10;
@@ -34,8 +37,11 @@ pub(crate) struct ConflictSaves {
     /// `root` as a message names it, with a trailing `/`.
     label: String,
     dry_run: bool,
-    /// This sync's folder and its label, made on the first save.
-    folder: OnceCell<(PathBuf, String)>,
+    /// This sync's folder and its name, made on the first save and dropped again when that save
+    /// fails.
+    folder: RefCell<Option<(PathBuf, String)>>,
+    /// Whether a save into `folder` succeeded: the older folders are pruned once, after the first.
+    saved: Cell<bool>,
 }
 
 impl ConflictSaves {
@@ -44,7 +50,8 @@ impl ConflictSaves {
             root: layout.store().join(CONFLICTS_DIR),
             label: format!("{}{CONFLICTS_DIR}/", layout.store_label()),
             dry_run,
-            folder: OnceCell::new(),
+            folder: RefCell::new(None),
+            saved: Cell::new(false),
         }
     }
 
@@ -87,8 +94,7 @@ impl ConflictSaves {
         diag.warn_each(
             ItemGroup {
                 code,
-                // The folder names the target: the describe reads it back.
-                subject: &saved_in,
+                subject: &format!("{target}{SUBJECT_SEPARATOR}{saved_in}"),
                 describe,
             },
             item,
@@ -111,7 +117,7 @@ impl ConflictSaves {
             "conflict-save-failed",
             format!(
                 "target `{target}` item `{dest_rel}` has local modifications, and saving them to \
-                 {} failed: {error}. Mars left your copy as it is; once that folder is writable, \
+                 {} failed: {error}. Mars left your copy as it is; once the save can succeed, \
                  `{}` saves it and updates the item",
                 self.label,
                 crate::layout::root_cmd("sync --force"),
@@ -120,30 +126,48 @@ impl ConflictSaves {
         false
     }
 
-    /// Copy `path` to `<folder>/<target>/<dest_rel>`; the folder's label for this target.
+    /// Copy `path` to `<folder>/<target>/<dest_rel>`, `target` as one [`folder_name`]; the
+    /// folder's label for this target.
     fn copy(&self, target: &str, dest_rel: &str, path: &Path) -> Result<String, MarsError> {
-        let (folder, name) = self.folder()?;
-        let dest = folder.join(target).join(dest_rel);
-        if path.is_dir() {
-            fs_ops::atomic_copy_dir(path, &dest)?;
-        } else {
-            let parent = dest.parent().unwrap_or(folder);
-            std::fs::create_dir_all(parent)
-                .map_err(|error| MarsError::io("create", parent, error))?;
-            fs_ops::atomic_copy_file(path, &dest)?;
+        let mut rel = PathBuf::from(folder_name(target));
+        for part in Path::new(dest_rel).components() {
+            let Component::Normal(part) = part else {
+                let error = std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("`{dest_rel}` is not a path inside target `{target}`"),
+                );
+                return Err(MarsError::io("save", path, error));
+            };
+            rel.push(part);
         }
-        Ok(format!("{}{name}/{target}/", self.label))
+        let (folder, name) = self.folder()?;
+        match stash(path, &folder, &rel) {
+            Ok(()) => {
+                if !self.saved.replace(true) {
+                    prune(&self.root);
+                }
+                Ok(format!("{}{name}/{}/", self.label, folder_name(target)))
+            }
+            Err(error) => {
+                if !self.saved.get() {
+                    // Nothing else is in a folder whose first save failed.
+                    let _ = std::fs::remove_dir_all(&folder);
+                    self.folder.replace(None);
+                }
+                Err(error)
+            }
+        }
     }
 
-    fn folder(&self) -> Result<&(PathBuf, String), MarsError> {
-        if let Some(folder) = self.folder.get() {
-            return Ok(folder);
+    fn folder(&self) -> Result<(PathBuf, String), MarsError> {
+        if let Some(folder) = self.folder.borrow().as_ref() {
+            return Ok(folder.clone());
         }
         std::fs::create_dir_all(&self.root)
             .map_err(|error| MarsError::io("create", &self.root, error))?;
         let stamp = utc_stamp(SystemTime::now());
         let mut n = 0;
-        let (path, name) = loop {
+        let folder = loop {
             let name = match n {
                 0 => stamp.clone(),
                 n => format!("{stamp}-{n}"),
@@ -155,9 +179,87 @@ impl ConflictSaves {
                 Err(error) => return Err(MarsError::io("create", &path, error)),
             }
         };
-        prune(&self.root);
-        Ok(self.folder.get_or_init(|| (path, name)))
+        self.folder.replace(Some(folder.clone()));
+        Ok(folder)
     }
+}
+
+/// `target` as one file name: bytes outside `[A-Za-z0-9._-]` percent-encoded, and the dots too
+/// when the name is all dots, so `/abs`, `../up` and `a/b` each stay one folder under the stamp.
+fn folder_name(target: &str) -> String {
+    let all_dots = target.bytes().all(|b| b == b'.');
+    let mut name = String::with_capacity(target.len());
+    for byte in target.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'-')
+            || (byte == b'.' && !all_dots)
+        {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    name
+}
+
+/// Copy the item at `source` to `folder/rel` through a staging directory in `folder`, so a save
+/// killed part way leaves no half-copied item at `rel`.
+fn stash(source: &Path, folder: &Path, rel: &Path) -> Result<(), MarsError> {
+    let staging = tempfile::TempDir::new_in(folder)
+        .map_err(|error| MarsError::io("create staging directory in", folder, error))?;
+    let staged = staging.path().join("item");
+    if !copy_entry(source, &staged)? {
+        let error = std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a file, directory or symlink",
+        );
+        return Err(MarsError::io("save", source, error));
+    }
+    let dest = folder.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| MarsError::io("create", parent, error))?;
+    }
+    std::fs::rename(&staged, &dest).map_err(|error| MarsError::io("save", &dest, error))
+}
+
+/// Copy `source` to `dest` without following symlinks: directories recursed, regular files
+/// streamed, symlinks made again as symlinks. Whether anything was copied: a FIFO, socket or
+/// device is skipped, because opening one can block.
+fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
+    let file_type = std::fs::symlink_metadata(source)
+        .map_err(|error| MarsError::io("inspect", source, error))?
+        .file_type();
+    if file_type.is_dir() {
+        std::fs::create_dir(dest).map_err(|error| MarsError::io("create", dest, error))?;
+        let entries =
+            std::fs::read_dir(source).map_err(|error| MarsError::io("read", source, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| MarsError::io("read", source, error))?;
+            copy_entry(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(true)
+    } else if file_type.is_file() {
+        std::fs::copy(source, dest).map_err(|error| MarsError::io("copy", source, error))?;
+        Ok(true)
+    } else if file_type.is_symlink() {
+        copy_symlink(source, dest)
+    } else {
+        Ok(false)
+    }
+}
+
+#[cfg(unix)]
+fn copy_symlink(source: &Path, dest: &Path) -> Result<bool, MarsError> {
+    let link = std::fs::read_link(source).map_err(|error| MarsError::io("read", source, error))?;
+    std::os::unix::fs::symlink(link, dest)
+        .map_err(|error| MarsError::io("create symlink", dest, error))?;
+    Ok(true)
+}
+
+/// Windows needs a privilege to make a symlink, so a save skips one rather than fail on it.
+#[cfg(not(unix))]
+fn copy_symlink(_source: &Path, _dest: &Path) -> Result<bool, MarsError> {
+    Ok(false)
 }
 
 /// Remove all but the newest [`KEPT_FOLDERS`] saved folders. Best-effort: a folder that will not
@@ -228,30 +330,34 @@ fn items(count: usize) -> &'static str {
     if count == 1 { "item" } else { "items" }
 }
 
-/// The target a saved folder's label names: its last component.
-fn saved_target(saved_in: &str) -> &str {
-    saved_in
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(saved_in)
+/// Joins the target and its saved folder's label in a saved item's group subject. The label never
+/// holds it (it encodes the target), so the last one splits the two.
+const SUBJECT_SEPARATOR: char = '\0';
+
+/// A saved item's group subject: its target and the folder it was saved in.
+fn saved_subject(subject: &str) -> (&str, &str) {
+    subject
+        .rsplit_once(SUBJECT_SEPARATOR)
+        .unwrap_or((subject, subject))
 }
 
-fn describe_replaced(saved_in: &str, count: usize, names: &str) -> String {
+fn describe_replaced(subject: &str, count: usize, names: &str) -> String {
+    let (target, saved_in) = saved_subject(subject);
     format!(
         "target `{}` has {count} {} with local modifications — overwriting with upstream: {names}. \
          Your edited copy is saved in {saved_in}; lasting changes belong in `.mars-src/`",
-        saved_target(saved_in),
+        target,
         items(count),
     )
 }
 
-fn describe_removed(saved_in: &str, count: usize, names: &str) -> String {
+fn describe_removed(subject: &str, count: usize, names: &str) -> String {
+    let (target, saved_in) = saved_subject(subject);
     format!(
         "target `{}` had {count} {} with local modifications that their package no longer ships, \
          removed: {names}. Your edited copy is saved in {saved_in}; lasting changes belong in \
          `.mars-src/`",
-        saved_target(saved_in),
+        target,
         items(count),
     )
 }

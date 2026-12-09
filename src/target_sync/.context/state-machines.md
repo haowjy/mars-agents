@@ -103,8 +103,8 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   that entry names.
 - **`InFlight` is journaled once per target before any write** (`sync_one_target`), after every
   `ReplaceEdit` of that target is saved: its `before` is the user's edit, so a retry after a crash
-  reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder and once per
-  removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
+  reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder. It
+  is also journaled once per removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
   one: a first install is recognized file by file as `Unclaimed { matches }`.
 - **Removal of a skill** (`removal::judge`): an active `InFlight` entry decides first (every
   shipped file gone or at its before/after hash is `Own`, else `Changed`), so a removal killed half

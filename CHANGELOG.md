@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.3] - 2026-12-09
+
+### Fixed
+- A file you add inside an installed skill's directory in a linked target (such as `.claude/skills/planning/notes.md`) now stays there through package updates, a skill the package drops, and `mars unlink`, and no sync warns about it. Mars writes and removes only the files the package ships. See [Content Conflicts](https://github.com/haowjy/mars-agents/blob/main/docs/internals/conflicts.md#content-conflicts).
+- `mars sync` now warns `conflict-overwrite` when a package update replaces an installed file you edited in a linked target, naming the target and path. Before, only the `.mars/` copy warned and the target copy was replaced without a word. `--force` silences it, as it does for `.mars/`.
+- An edited skill in a harness target (`.claude/skills/<skill>/`) or an edited native agent file (`.claude/agents/<agent>.md`, `.codex/agents/<agent>.toml`) is now kept when the package didn't change it, with a `target-divergent` warning saying it gets no rendering fixes from Mars and that a package update replaces it. Before, every sync rewrote it (`target-native-projection-repaired`, `native-agent-projection-repaired`). A copy Mars rendered with an older version is still rewritten, now without a warning. See [Content Conflicts](https://github.com/haowjy/mars-agents/blob/main/docs/internals/conflicts.md#content-conflicts).
+- A sync killed or interrupted while writing or removing a skill in a linked target (a crash, a permission error, a file held open on Windows) is now finished by the next sync without a warning. Before, the half-written skill read as your edit: it was kept with `target-divergent`, replaced with a false `conflict-overwrite`, or a removed skill left a package file behind with `output-kept`. Mars records the write in `.mars/pending-targets.json` until `mars.lock` covers it. See [Interrupted target writes](https://github.com/haowjy/mars-agents/blob/main/docs/internals/conflicts.md#interrupted-target-writes).
+- `mars sync --diff` now gives the same target warnings as `mars sync`, including `target-divergent` for an edited copied agent (`.agents/agents/<agent>.md`) and `conflict-overwrite` for a file you added that the new version starts shipping.
+
 ## [0.47.2] - 2026-12-08
 
 ### Fixed

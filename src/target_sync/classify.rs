@@ -1,7 +1,7 @@
 //! The one rule for what a sync does with a copy it installs in a linked target: a skill, a
 //! plain-copied agent, a hook or MCP server directory, and a native agent file all go through
 //! [`TargetDest::action`], as do `--diff` and `doctor`. An edit is kept until the package changes
-//! the item, replaced (with `conflict-overwrite`) when it does, and a copy that is still what Mars
+//! the item, saved and replaced (with `conflict-overwrite`) when it does, and a copy that is still what Mars
 //! last wrote is rewritten without a word.
 
 use std::path::Path;
@@ -39,10 +39,10 @@ pub(crate) enum TargetAction {
     Write,
     /// No claim: `surface_ownership::resolve_copy` decides whether to adopt it.
     Adopt { matches: bool },
-    /// Replace an edit: the package changed the item (`conflict-overwrite`), or `--force` asked.
-    /// The one place that knows a user's edit is about to be lost: a step that saves the edit
-    /// first belongs here.
-    ReplaceEdit { forced: bool },
+    /// Replace an edit: the package changed the item, or `--force` asked. The one place that
+    /// knows a user's edit is about to be lost: the sync saves it first (`conflict_saves`,
+    /// `conflict-overwrite`).
+    ReplaceEdit,
     /// An edited copy whose package did not change it stays as it is (`target-divergent`).
     KeepEdit,
 }
@@ -59,8 +59,7 @@ impl TargetDest {
             Self::Current => TargetAction::Record,
             Self::Absent | Self::Stale => TargetAction::Write,
             Self::Unclaimed { matches } => TargetAction::Adopt { matches },
-            Self::Edited if force => TargetAction::ReplaceEdit { forced: true },
-            Self::Edited if package_changed => TargetAction::ReplaceEdit { forced: false },
+            Self::Edited if force || package_changed => TargetAction::ReplaceEdit,
             Self::Edited => TargetAction::KeepEdit,
         }
     }

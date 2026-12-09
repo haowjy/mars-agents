@@ -730,8 +730,8 @@ fn describe_unmanaged_collisions(source: &str, count: usize, names: &str) -> Str
         "source `{source}` collides with {count} unmanaged {plural} in `{store}`: {names}. Existing \
          content is left untouched. If it is your own copy, move it out of `{store}` (what you \
          want to keep belongs in `.mars-src/`). If Mars wrote it and lost track of it, `{}` adopts \
-         it, replacing every colliding path and discarding local edits to managed items; preview \
-         with `{}`",
+         it, replacing every colliding path and local edits to managed items (saving the edits in \
+         `{store}conflicts/`); preview with `{}`",
         crate::layout::root_cmd("sync --force"),
         crate::layout::root_cmd("sync --force --diff"),
     )
@@ -749,7 +749,6 @@ pub(crate) fn create_plan(
         mars_dir,
         &targeted.resolved.loaded.old_lock,
         &targeted.target,
-        request.options.force,
     )?;
 
     if !request.options.force {
@@ -767,7 +766,7 @@ pub(crate) fn create_plan(
         }
     }
 
-    let sync_plan = plan::create(&sync_diff, &request.options, diag);
+    let sync_plan = plan::create(&sync_diff, &request.options);
 
     Ok(PlannedState {
         targeted,
@@ -821,11 +820,46 @@ pub(crate) fn apply_plan(
     ctx: &MarsContext,
     planned: PlannedState,
     request: &SyncRequest,
+    saves: &crate::conflict_saves::ConflictSaves,
+    diag: &mut DiagnosticCollector,
 ) -> Result<AppliedState, MarsError> {
     recovery::validate_plan(&planned.plan)?;
 
     // Persist config/local only after validation gate and before apply.
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
+
+    // Every edit this plan replaces or removes is saved before anything is written: a save that
+    // fails stops the sync with the edit in place. A dry run only says so, when it previews.
+    let saves_edits = !request.options.dry_run || request.options.preview_warnings;
+    for action in planned.plan.actions.iter().filter(|_| saves_edits) {
+        use crate::conflict_saves::Loss;
+        let (dest_path, kind, loss) = match action {
+            plan::PlannedAction::Overwrite {
+                target,
+                edited: true,
+            } => (&target.dest_path, target.id.kind, Loss::Replaced),
+            plan::PlannedAction::Remove {
+                locked,
+                edited: true,
+            } => (&locked.dest_path, locked.kind, Loss::Removed),
+            _ => continue,
+        };
+        let path = apply::installed_path(ctx.layout.store(), dest_path, kind);
+        let dest_rel = path
+            .strip_prefix(ctx.layout.store())
+            .unwrap_or(&path)
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        saves.save(
+            crate::lock::CANONICAL_TARGET_ROOT,
+            &dest_rel,
+            &path,
+            loss,
+            diag,
+        )?;
+    }
 
     if !request.options.dry_run {
         // What each target copy of a skill this plan replaces or removes was installed with,
@@ -857,6 +891,7 @@ pub(crate) fn sync_targets(
     applied: AppliedState,
     request: &SyncRequest,
     agent_surface_policy: crate::compiler::AgentSurfacePolicy,
+    saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
     if request.options.dry_run {
@@ -869,6 +904,7 @@ pub(crate) fn sync_targets(
                 &crate::config::targets::managed_targets(&loaded.effective.project.settings),
                 &applied.applied.outcomes,
                 request.options.force,
+                saves,
                 diag,
             );
         }
@@ -904,6 +940,7 @@ pub(crate) fn sync_targets(
         &agent_surface_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
         request.options.force,
+        saves,
         diag,
     );
 

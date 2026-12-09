@@ -45,6 +45,8 @@ pub struct TargetSyncOutcome {
 pub struct TargetSyncContext<'a> {
     pub old_lock: &'a LockFile,
     pub force: bool,
+    /// Where an edited copy is saved before it is replaced.
+    pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
     /// Managed native agent paths to exempt from orphan cleanup (selective mode).
     pub orphan_preserve_paths: Option<&'a HashMap<String, HashSet<String>>>,
 }
@@ -142,10 +144,12 @@ pub(crate) fn before_apply(
     };
     for action in &plan.actions {
         let dest = match action {
-            PlannedAction::Overwrite { target } if target.id.kind == ItemKind::Skill => {
+            PlannedAction::Overwrite { target, .. } if target.id.kind == ItemKind::Skill => {
                 &target.dest_path
             }
-            PlannedAction::Remove { locked } if locked.kind == ItemKind::Skill => &locked.dest_path,
+            PlannedAction::Remove { locked, .. } if locked.kind == ItemKind::Skill => {
+                &locked.dest_path
+            }
             _ => continue,
         };
         let Some(key) = canonical.items.iter().find_map(|(key, item)| {
@@ -200,13 +204,14 @@ pub(crate) fn before_apply(
 /// classification and the same warnings, against the files the plan would install (a skill is
 /// staged to a temporary directory to read them) and the `BeforeApply` entries it would record.
 #[allow(clippy::too_many_arguments)]
-pub fn preview_target_overwrites(
+pub(crate) fn preview_target_overwrites(
     layout: &Layout,
     locks: &[&LockFile],
     plan: &crate::sync::plan::SyncPlan,
     targets: &[String],
     outcomes: &[ActionOutcome],
     force: bool,
+    saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) {
     use crate::sync::plan::PlannedAction;
@@ -221,7 +226,7 @@ pub fn preview_target_overwrites(
         .actions
         .iter()
         .filter_map(|action| match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target } => {
+            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } => {
                 Some((target.dest_path.as_str(), target))
             }
             _ => None,
@@ -274,19 +279,32 @@ pub fn preview_target_overwrites(
                 classify::classify_copy(&dest, outcome.item_id.kind, &desired, recorded)
             };
             let action = state.action(classify::package_changed(&outcome.action), force);
-            approve(action, old_lock, target_name, &dest_rel, force, diag);
+            approve(
+                action,
+                old_lock,
+                target_name,
+                &dest_rel,
+                &dest,
+                force,
+                saves,
+                diag,
+            );
         }
     }
 }
 
 /// Whether a sync goes on to write after `action`, saying what it does to the user's copy: the
-/// warnings a real sync and a dry run both give.
+/// warnings a real sync and a dry run both give. An edit about to be replaced is saved first, and
+/// a failed save keeps it.
+#[allow(clippy::too_many_arguments)]
 fn approve(
     action: TargetAction,
     old_lock: &LockFile,
     target_name: &str,
     dest_rel: &str,
+    dest: &Path,
     force: bool,
+    saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> bool {
     match action {
@@ -299,12 +317,7 @@ fn approve(
             force,
             diag,
         ),
-        TargetAction::ReplaceEdit { forced } => {
-            if !forced {
-                surface_ownership::warn_update_overwrites(target_name, dest_rel, diag);
-            }
-            true
-        }
+        TargetAction::ReplaceEdit => saves.save_or_keep(target_name, dest_rel, dest, diag),
         TargetAction::KeepEdit => {
             surface_ownership::warn_diverged(target_name, dest_rel, diag);
             false
@@ -475,7 +488,9 @@ fn plan_copy<'a>(
         ctx.old_lock,
         target_name,
         &dest_rel,
+        &dest,
         ctx.force,
+        ctx.saves,
         diag,
     ) {
         return Ok(None);
@@ -678,12 +693,24 @@ mod tests {
         lock
     }
 
-    fn target_sync_ctx<'a>(old_lock: &'a LockFile, force: bool) -> TargetSyncContext<'a> {
+    fn target_sync_ctx<'a>(
+        old_lock: &'a LockFile,
+        force: bool,
+        root: &Path,
+    ) -> TargetSyncContext<'a> {
         TargetSyncContext {
             old_lock,
             force,
+            saves: saves(root),
             orphan_preserve_paths: None,
         }
+    }
+
+    fn saves(root: &Path) -> &'static crate::conflict_saves::ConflictSaves {
+        Box::leak(Box::new(crate::conflict_saves::ConflictSaves::new(
+            &crate::layout::Layout::project(root),
+            false,
+        )))
     }
 
     fn make_skipped_with_checksum(dest: &str, checksum: &str) -> ActionOutcome {
@@ -711,7 +738,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".agents".to_string()],
             &outcomes,
-            &target_sync_ctx(&LockFile::empty(), false),
+            &target_sync_ctx(&LockFile::empty(), false, dir.path()),
             &mut diag,
         );
 
@@ -746,6 +773,7 @@ mod tests {
             &TargetSyncContext {
                 old_lock: &old_lock,
                 force: false,
+                saves: saves(dir.path()),
                 orphan_preserve_paths: Some(&preserve),
             },
             &mut diag,
@@ -834,6 +862,7 @@ mod tests {
             &target_sync_ctx(
                 &lock_with_target_outputs(".agents", &[("agents/coder.md", "sha256:coder")]),
                 false,
+                dir.path(),
             ),
             &mut diag,
         );
@@ -873,7 +902,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".agents".to_string()],
             &outcomes,
-            &target_sync_ctx(&lock, false),
+            &target_sync_ctx(&lock, false, dir.path()),
             &mut diag,
         );
 
@@ -933,7 +962,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".opencode".to_string()],
             &outcomes,
-            &target_sync_ctx(&lock, false),
+            &target_sync_ctx(&lock, false, dir.path()),
             &mut diag,
         );
 
@@ -981,7 +1010,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".agents".to_string()],
             &outcomes,
-            &target_sync_ctx(&lock, false),
+            &target_sync_ctx(&lock, false, dir.path()),
             &mut diag,
         );
 
@@ -1033,7 +1062,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".agents".to_string()],
             &outcomes,
-            &target_sync_ctx(&lock, true),
+            &target_sync_ctx(&lock, true, dir.path()),
             &mut diag,
         );
 

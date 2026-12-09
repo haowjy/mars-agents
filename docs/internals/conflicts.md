@@ -79,7 +79,7 @@ provided skill's directory on every machine.
 For dependency items, an unmanaged canonical destination with different bytes is skipped with a warning (unless `--force` is used):
 
 ```
-warning: source `base` collides with 1 unmanaged path in `.mars/`: `agents/custom.md`. Existing content is left untouched. If it is your own copy, move it out of `.mars/` (what you want to keep belongs in `.mars-src/`). If Mars wrote it and lost track of it, `mars sync --force` adopts it, replacing every colliding path in the project and discarding local edits to managed items; preview with `mars sync --force --diff`
+warning: source `base` collides with 1 unmanaged path in `.mars/`: `agents/custom.md`. Existing content is left untouched. If it is your own copy, move it out of `.mars/` (what you want to keep belongs in `.mars-src/`). If Mars wrote it and lost track of it, `mars sync --force` adopts it, replacing every colliding path and local edits to managed items (saving the edits in `.mars/conflicts/`); preview with `mars sync --force --diff`
 ```
 
 One line per source lists its colliding paths (three names, then a count; `--verbose` lists all). A path can be the user's own copy, or a file Mars wrote and lost track of (a lock that was reset or an older Mars). A skill held back this way is not also reported as missing from the agents that name it.
@@ -114,32 +114,70 @@ When both the source and local disk have changed for a managed item, source alwa
 
 "Local changed" is determined by comparing the current disk hash against `installed_checksum` in the lock file. "Source changed" compares the new source hash against `source_checksum` in the lock.
 
+### Saved copies
+
+Before Mars replaces or removes a copy you edited, it saves your version under the store, in one
+folder per sync:
+
+```
+.mars/conflicts/<YYYYMMDDTHHMMSSZ>/<target>/<path>
+```
+
+`<target>` is `.mars` for the store's own copy, or the linked target (`.claude`, `.codex`, ...).
+A target named by a path is kept as one folder name, with `/` and any character other than
+letters, digits, `.`, `_` and `-` written as `%XX`: `custom/sub` is saved under `custom%2Fsub/`
+and `/home/me/agents` under `%2Fhome%2Fme%2Fagents/`. The time is UTC; a second sync in the
+same second gets `-1`, `-2` after it. At the user level the folder is `~/.mars/conflicts/`. Mars
+keeps the newest 10 folders and deletes older ones after a save succeeds. To bring an edit back,
+diff the saved file against the installed one; to make it last, move the change into `.mars-src/`.
+
+The save copies what is there without following links: a symlink is saved as a symlink (on
+Windows it is skipped), so a link to a folder outside the item saves the link, not that folder.
+A FIFO, socket or device file inside a skill is skipped. An edited item that is itself none of a
+file, a directory or a symlink (a FIFO where `agents/coder.md` belongs, say) can't be saved, so
+Mars keeps it with `conflict-save-failed`.
+
+Mars saves your copy when:
+
+- a package update replaces an edited copy, in `.mars/` or in a target (skills, native agent
+  files such as `.claude/agents/coder.md`, plain copies);
+- `mars sync --force` or `mars repair` replaces an edited copy;
+- a package drops an item whose `.mars/` copy you edited, and Mars removes it.
+
+If the save fails (a read-only `.mars/conflicts/` or an unreadable file, say), Mars leaves your
+copy where it is, and the older saved folders stay: a failed save of a `.mars/` copy stops the
+sync before it writes anything, and a target copy is kept with a warning while the rest of the
+sync goes on. `mars sync --diff` saves nothing and says it would.
+
 ### Warning
 
-When a conflict is detected, Mars emits a `conflict-overwrite` warning before overwriting:
+Mars emits a `conflict-overwrite` warning when it replaces an edited copy, one line per target,
+naming the folder that holds your version:
 
 ```
-warning: agent `coder` has local modifications — overwriting with upstream
+warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Your edited copy is saved in .mars/conflicts/20261208T101500Z/.claude/; lasting changes belong in `.mars-src/`
 ```
 
+and `conflict-removed` when it removes one the package dropped:
+
+```
+warning: target `.mars` had 1 item with local modifications that their package no longer ships, removed: `skills/other`. Your edited copy is saved in .mars/conflicts/20261208T101500Z/.mars/; lasting changes belong in `.mars-src/`
+```
+
+`mars sync --diff` prints both before anything is written, saying sync would save your copy.
 Both agents and skills use the same strategy: source wins, no merge attempted.
 
 A linked target such as `.claude` follows the same matrix for the copy Mars installed there:
-"local changed" compares that copy with the `installed_checksum` its own record holds. When a
-package update replaces an edited target copy, the warning names the target and the path, one
-line per target:
-
-```
-warning: target `.claude` has 1 item with local modifications — overwriting with upstream: `skills/planning`. Your edits to installed files are replaced (files you added beside them stay); lasting changes belong in `.mars-src/`
-```
+"local changed" compares that copy with the `installed_checksum` its own record holds.
 
 A file you added inside an installed skill directory, such as `.claude/skills/planning/notes.md`,
 is not a local change: Mars never installed it, so every sync leaves it where it is and says
 nothing about it. An update writes the files the package ships and removes the ones a newer
 version no longer ships; when the package drops the skill or you unlink the target, Mars removes
 its own files and leaves yours (the directory stays while it holds them). The exception is a file
-the package starts shipping under the same name as yours: the package's file replaces it, with
-this warning. `mars sync --diff` prints the warning before anything is written. 
+the package starts shipping under the same name as yours: the package's file replaces it, after
+the save above. An edited target copy whose package dropped it is not removed: Mars keeps it with
+an `output-kept` warning, so nothing is saved.
 
 An edited target copy whose package did not change it is kept, with a warning on each sync that
 it no longer follows Mars:
@@ -158,7 +196,9 @@ word.
 
 ### Force Flag
 
-`--force` suppresses the `conflict-overwrite` warning, for the `.mars/` copy and for target copies alike. Since source already wins by default, `--force` primarily signals intent — it also causes `LocalModified` entries (only local changed) to be overwritten rather than preserved.
+`--force` replaces every edited copy, in `.mars/` and in targets, including ones whose package
+did not change them (`LocalModified`, `target-divergent`). It saves each first and warns the same
+way.
 
 ### Resolving Conflict Markers
 
@@ -190,6 +230,11 @@ failed half way (a crash, a permission error, a file open on Windows) is finishe
 without a warning: a file at either version is Mars's own half-done work, not your edit. A file you
 changed after the interruption still is an edit and is handled as above. If you remove the record
 by hand, a half-written skill reads as edited.
+
+An edit the interrupted sync was replacing was saved before Mars started writing, so it is
+already in `.mars/conflicts/`. The next sync finishes the write without saving or warning again,
+and the interrupted sync may have died before it printed the warning: look in `.mars/conflicts/`
+after a sync that did not finish.
 
 ### Interrupted canonical writes
 

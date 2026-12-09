@@ -73,7 +73,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             })
         }
 
-        PlannedAction::Overwrite { target } => {
+        PlannedAction::Overwrite { target, .. } => {
             let dest = target.dest_path.resolve(root);
 
             let installed_checksum = install_item(target, &dest)?;
@@ -88,8 +88,8 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             })
         }
 
-        PlannedAction::Remove { locked } => {
-            let dest = removal_path(root, &locked.dest_path, locked.kind);
+        PlannedAction::Remove { locked, .. } => {
+            let dest = installed_path(root, &locked.dest_path, locked.kind);
             if dest.exists() {
                 fs_ops::safe_remove(&dest)?;
                 crate::target_sync::removal::remove_emptied_parents(
@@ -152,7 +152,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None, // Can't know without actually installing
         },
-        PlannedAction::Overwrite { target } => ActionOutcome {
+        PlannedAction::Overwrite { target, .. } => ActionOutcome {
             item_id: target.id.clone(),
             action: ActionTaken::Updated,
             dest_path: target.dest_path.clone(),
@@ -160,7 +160,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None,
         },
-        PlannedAction::Remove { locked } => {
+        PlannedAction::Remove { locked, .. } => {
             let item_id = ItemId {
                 kind: locked.kind,
                 name: ItemName::from(locked.dest_path.item_name(locked.kind)),
@@ -275,7 +275,12 @@ fn content_to_install(target: &TargetItem) -> Result<Vec<u8>, MarsError> {
     }
 }
 
-fn removal_path(root: &Path, dest_path: &DestPath, kind: ItemKind) -> std::path::PathBuf {
+/// Where the item at `dest_path` sits under `root`: a bootstrap doc's whole folder.
+pub(crate) fn installed_path(
+    root: &Path,
+    dest_path: &DestPath,
+    kind: ItemKind,
+) -> std::path::PathBuf {
     let dest = dest_path.resolve(root);
     if kind == ItemKind::BootstrapDoc {
         if dest_path.as_str().split('/').count() >= 3 {
@@ -389,7 +394,10 @@ mod tests {
         let target = make_agent_target("coder", source_path, new_content);
 
         let plan = SyncPlan {
-            actions: vec![PlannedAction::Overwrite { target }],
+            actions: vec![PlannedAction::Overwrite {
+                target,
+                edited: false,
+            }],
         };
 
         let options = SyncOptions::default();
@@ -442,7 +450,10 @@ mod tests {
         };
 
         let plan = SyncPlan {
-            actions: vec![PlannedAction::Remove { locked }],
+            actions: vec![PlannedAction::Remove {
+                locked,
+                edited: false,
+            }],
         };
 
         let options = SyncOptions::default();
@@ -470,7 +481,10 @@ mod tests {
         };
 
         let plan = SyncPlan {
-            actions: vec![PlannedAction::Remove { locked }],
+            actions: vec![PlannedAction::Remove {
+                locked,
+                edited: false,
+            }],
         };
 
         let options = SyncOptions::default();
@@ -497,7 +511,10 @@ mod tests {
         };
 
         let plan = SyncPlan {
-            actions: vec![PlannedAction::Remove { locked }],
+            actions: vec![PlannedAction::Remove {
+                locked,
+                edited: false,
+            }],
         };
         let options = SyncOptions::default();
 
@@ -524,7 +541,10 @@ mod tests {
         };
 
         let plan = SyncPlan {
-            actions: vec![PlannedAction::Remove { locked }],
+            actions: vec![PlannedAction::Remove {
+                locked,
+                edited: false,
+            }],
         };
         let options = SyncOptions::default();
 

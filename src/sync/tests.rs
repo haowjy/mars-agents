@@ -161,11 +161,6 @@ fn git_dependency_entry(
     .into()
 }
 
-fn create_sync_plan(sync_diff: &diff::SyncDiff, options: &SyncOptions) -> plan::SyncPlan {
-    let mut diag = DiagnosticCollector::new();
-    plan::create(sync_diff, options, &mut diag)
-}
-
 #[test]
 fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let mut fixture = TestFixture::new();
@@ -492,9 +487,9 @@ fn local_modification_preserved() {
     )
     .unwrap();
     let lock = LockFile::empty();
-    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, false).unwrap();
+    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target).unwrap();
     let options = SyncOptions::default();
-    let sync_plan = create_sync_plan(&sync_diff, &options);
+    let sync_plan = plan::create(&sync_diff, &options);
     let result = apply::execute(fixture.mars_dir(), &sync_plan, &options).unwrap();
     let first_lock = crate::lock::build(
         &graph,
@@ -520,7 +515,7 @@ fn local_modification_preserved() {
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
-    let sync_diff2 = diff::compute(fixture.mars_dir(), &first_lock, &target2, false).unwrap();
+    let sync_diff2 = diff::compute(fixture.mars_dir(), &first_lock, &target2).unwrap();
 
     assert_eq!(sync_diff2.items.len(), 1);
     assert!(matches!(
@@ -528,7 +523,7 @@ fn local_modification_preserved() {
         diff::DiffEntry::LocalModified { .. }
     ));
 
-    let sync_plan2 = create_sync_plan(&sync_diff2, &options);
+    let sync_plan2 = plan::create(&sync_diff2, &options);
     assert!(matches!(
         &sync_plan2.actions[0],
         plan::PlannedAction::KeepLocal { .. }
@@ -551,14 +546,14 @@ fn dry_run_produces_plan_without_changes() {
     )
     .unwrap();
     let lock = LockFile::empty();
-    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, false).unwrap();
+    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target).unwrap();
 
     let dry_options = SyncOptions {
         dry_run: true,
         ..SyncOptions::default()
     };
 
-    let sync_plan = create_sync_plan(&sync_diff, &dry_options);
+    let sync_plan = plan::create(&sync_diff, &dry_options);
     assert!(!sync_plan.actions.is_empty());
 
     let result = apply::execute(fixture.mars_dir(), &sync_plan, &dry_options).unwrap();

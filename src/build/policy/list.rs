@@ -258,7 +258,7 @@ impl ModelList {
     /// entry, so the line passes the loader's checks.
     ///
     /// Every entry is spelled out, with what `own` itself wrote about it; what a lower file or
-    /// the profile set flows through a bare entry. `own`'s drops stay as they are. `...` stays where the file follows the list
+    /// the profile set flows through a bare entry, so a model on request below that this file made a backup (its `model` promoted it, say) says `no-fallback = false`. `own`'s drops stay as they are. `...` stays where the file follows the list
     /// below (no `models` line, or one with `...`): at the harness's pick when the list keeps
     /// it, else last; a line that replaces the list below gets none. The line opens with an item
     /// that is not on request, since a line's first entry is its default: on-request entries in
@@ -269,6 +269,10 @@ impl ModelList {
         own: Option<&ListLayer>,
     ) -> Vec<ModelsItem> {
         let list = drafts_through(profile, below.iter().chain(own));
+        let below_list = drafts_through(profile, below);
+        let on_request_below = |token: &str| {
+            (below_list.iter()).any(|draft| draft.entry.token == token && draft.no_fallback)
+        };
         let own_line = own.and_then(|own| own.models.as_deref());
         let follows = own_line.is_none_or(|items| items.contains(&ModelsItem::Rest));
         let own_entry = |token: &str| {
@@ -303,10 +307,13 @@ impl ModelList {
                 items.remove(at);
             }
             let own = own_entry(token);
-            // A bare entry takes the mark the model has below, so only the file's own `false`
-            // needs saying beside the on-request ones.
+            // A bare entry takes the mark the model has below, so `false` needs saying where the
+            // model is on request below (the file's `model` or its own `false` cleared it), and
+            // where the file wrote it.
             let no_fallback = if draft.no_fallback {
                 Some(true)
+            } else if on_request_below(token) {
+                Some(false)
             } else {
                 own.and_then(|own| own.no_fallback)
                     .filter(|on_request| !on_request)
@@ -1076,6 +1083,16 @@ mod tests {
         assert_eq!(
             printed[2],
             r#"models = ["fable", "terra", { model = "sol", no-fallback = false }, "luna", "..."]"#
+        );
+        // A `model` that promotes an on-request entry clears its mark: the printed line, which
+        // replaces `model`, says so, since a bare entry takes the mark back from below.
+        let printed = assert_round_trips(
+            "models: [opus, {model: fable, no-fallback: true}]",
+            &["model = \"fable\"\nmodels = [\"opus\", \"...\"]"],
+        );
+        assert_eq!(
+            printed,
+            [r#"models = ["opus", { model = "fable", no-fallback = false }, "..."]"#]
         );
         // REVIEWER: a profile rule's `when` and on-request mark flow through.
         assert_round_trips(REVIEWER, &[r#"models = ["sonnet", "..."]"#, ""]);

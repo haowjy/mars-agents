@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.5] - 2026-12-10
+
+### Changed
+- Setting `model = "x"` in an `[agents.<name>]` overlay (`~/.mars/config.toml`, `mars.toml`, or `mars.local.toml`) now puts `x` first and keeps the previous default as the first backup (matching `models = ["x", "..."]`), instead of dropping the previous default. To drop the old default explicitly, use `models = [{ model = "old", drop = true }, "..."]` or a `models` list without `"..."`. See [Change one agent's default model](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#change-one-agents-default-model).
+- `mars agents show/list --as-config` now instructs replacing a table's `model` line with the printed `models` list instead of keeping `model` beside it, since `models` already includes the previous default and `"..."` no longer brings back anything `model` hid.
+
 ## [0.47.4] - 2026-12-09
 
 ### Fixed

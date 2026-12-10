@@ -166,10 +166,11 @@ impl ModelList {
     /// A profile's own list is `models`, or its older spelling: `model` as the first entry
     /// (the default) and each concrete `model-policies` rule as a following entry. A rule that
     /// names the default again sets that entry's settings instead of adding one, and rules with
-    /// no `model` leave the agent with no default. A layer's `model` replaces the first entry
-    /// (the default) and keeps the rest; then its `models` replaces the list, or splices it in
-    /// at `...`. `config_default` (`[settings] default_model`) is the default when no profile
-    /// or layer sets one.
+    /// no `model` leave the agent with no default. A layer's `model` puts that model first
+    /// (making it the default and demoting any previous default to a backup, the same list as
+    /// `models = [x, "..."]`); then its `models` replaces the list, or splices it in at `...`.
+    /// `config_default` (`[settings] default_model`) is the default when no profile or layer
+    /// sets one.
     ///
     /// The default is the first entry that is not on request ([`default_of`]), wherever the
     /// layers leave it; a list whose entries are all on request has none.
@@ -248,12 +249,13 @@ impl ModelList {
         }
     }
 
-    /// The `models` line that, put in place of `own`'s, leaves the list as `below` and `own`
-    /// make it. `below` are the files under `own`'s, lowest first; `own` is the file's
-    /// `ListLayer`, `None` when it has no model line for the agent. The line is built on the
-    /// list `own` leaves, its `model` applied: the `model` line stays when the printed line
-    /// keeps `...`, and has nothing to apply to when it does not. A model the profile names
-    /// twice (by alias and by model ID) is one entry, so the line passes the loader's checks.
+    /// The `models` line that, put in place of `own`'s `model` and `models` lines, leaves the
+    /// list as `below` and `own` make it. `below` are the files under `own`'s, lowest first;
+    /// `own` is the file's `ListLayer`, `None` when it has no model line for the agent. The
+    /// line is built on the list `own` leaves (with its `model` applied), and replaces both
+    /// `model` and `models`: because `model` keeps the list below intact, `...` brings back
+    /// nothing `model` hid. A model the profile names twice (by alias and by model ID) is one
+    /// entry, so the line passes the loader's checks.
     ///
     /// Every entry is spelled out, with what `own` itself wrote about it; what a lower file or
     /// the profile set flows through a bare entry. `own`'s drops stay as they are. `...` stays where the file follows the list
@@ -466,7 +468,7 @@ fn bare_draft(model: &str, layer: PolicyLayer, file: Option<PathBuf>) -> Draft {
 
 /// Where the default is: the first entry not on request, unless that is the harness's own
 /// choice. An on-request entry never holds the default, wherever a layer puts it; a list of only
-/// on-request entries has none. Every role and every replacement of the default is decided here.
+/// on-request entries has none. Every role is decided here.
 fn default_of(drafts: &[Draft]) -> Option<usize> {
     drafts
         .iter()
@@ -593,22 +595,17 @@ fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Dra
     out
 }
 
-/// A config file's `model`: it replaces the default and the rest of the list stays. With no
-/// default below, it goes in front.
-fn put_first(model: &str, layer: &ListLayer, mut below: Vec<Draft>) -> Vec<Draft> {
-    let model = model.trim();
-    let when = below
-        .iter()
-        .find(|below| below.entry.token == model)
-        .and_then(|below| below.entry.when.clone());
-    if let Some(default) = default_of(&below) {
-        below.remove(default);
-    }
-    below.retain(|below| below.entry.token != model);
-    let mut first = bare_draft(model, PolicyLayer::Overlay, layer.file.clone());
-    first.entry.when = when;
-    below.insert(0, first);
-    below
+/// A config file's `model`: puts `model` first (making it the default) and keeps the list below
+/// it, demoting any previous default to a backup — the same list as `models = [model, "..."]`.
+fn put_first(model: &str, layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
+    let items = [
+        ModelsItem::Entry(ModelEntry {
+            model: model.trim().to_string(),
+            ..ModelEntry::default()
+        }),
+        ModelsItem::Rest,
+    ];
+    splice(&items, layer, below)
 }
 
 #[cfg(test)]
@@ -693,24 +690,46 @@ mod tests {
     }
 
     #[test]
-    fn an_overlay_model_replaces_the_default_and_keeps_the_rest() {
+    fn an_overlay_model_goes_first_and_keeps_the_previous_default_as_backup() {
         let plain = profile("model: terra\nmodel-policies:\n  - {match: {alias: sonnet}}");
         let list = ModelList::build(&plain, &overlay(r#"model = "luna""#), None);
-        assert_eq!(shape(&list), ["luna:default", "sonnet:backup"]);
+        assert_eq!(
+            shape(&list),
+            ["luna:default", "terra:backup", "sonnet:backup"]
+        );
 
-        // A rule repeating the default is the default's settings, not a backup kept for when an
-        // overlay replaces it.
+        // The previous default becomes the first backup and keeps its `when` and settings.
         let list = ModelList::build(&profile(REVIEWER), &overlay(r#"model = "luna""#), None);
         assert_eq!(
             shape(&list),
-            ["luna:default", "sonnet:backup", "sol:on-request"]
+            [
+                "luna:default",
+                "opus:backup(review)",
+                "sonnet:backup",
+                "sol:on-request"
+            ]
         );
-        // Naming the default again keeps its `when`.
+        // Naming the default again deduplicates it and keeps its `when`.
         let list = ModelList::build(&profile(REVIEWER), &overlay(r#"model = "opus""#), None);
         assert_eq!(
             shape(&list),
             ["opus:default(review)", "sonnet:backup", "sol:on-request"]
         );
+        // Promoting an on-request model makes it the default, keeps the old default as backup,
+        // and preserves both entries' settings and `when`.
+        let rich = profile(
+            "models:\n  - {model: opus, effort: high, when: review}\n  - {model: sol, effort: low, when: proofs, no-fallback: true}",
+        );
+        let list = ModelList::build(&rich, &overlay(r#"model = "sol""#), None);
+        assert_eq!(shape(&list), ["sol:default(proofs)", "opus:backup(review)"]);
+        let setting = |alias: &str| {
+            list.match_policies(&[], alias, Some(alias))
+                .layer(PolicyLayer::Profile)
+                .and_then(|m| m.setting("effort"))
+                .map(|(_, v)| v.to_string())
+        };
+        assert_eq!(setting("sol").as_deref(), Some("low"));
+        assert_eq!(setting("opus").as_deref(), Some("high"));
     }
 
     #[test]
@@ -795,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn a_higher_models_line_does_not_bring_back_a_replaced_default() {
+    fn model_and_models_across_layers_keep_the_previous_default() {
         let plain = profile("model: terra\nmodel-policies:\n  - {match: {alias: sonnet}}");
         let layers = [
             overlay(r#"model = "luna""#),
@@ -805,17 +824,22 @@ mod tests {
         let list = ModelList::build(&plain, &layers, None);
         assert_eq!(
             shape(&list),
-            ["luna:default", "sonnet:backup", "opus:backup"]
+            [
+                "luna:default",
+                "terra:backup",
+                "sonnet:backup",
+                "opus:backup"
+            ]
         );
 
-        // And the other way round: `model` over a line takes the line's first entry.
+        // And the other way round: `model` over a line promotes its entry and keeps the old default.
         let layers = [
             overlay(r#"models = ["sol", "luna"]"#),
             overlay(r#"model = "luna""#),
         ]
         .concat();
         let list = ModelList::build(&plain, &layers, None);
-        assert_eq!(shape(&list), ["luna:default"]);
+        assert_eq!(shape(&list), ["luna:default", "sol:backup"]);
     }
 
     #[test]
@@ -883,12 +907,18 @@ mod tests {
             list.default_entry().map(|entry| entry.token.as_str()),
             Some("opus")
         );
-        // `model` replaces the default, not the on-request entry in front of it.
+        // `model` goes in front and demotes the default to a backup, leaving an on-request entry
+        // on request.
         let front = profile("models: [{model: fable, no-fallback: true}, opus, sol]");
         let list = ModelList::build(&front, &overlay(r#"model = "luna""#), None);
         assert_eq!(
             shape(&list),
-            ["luna:default", "fable:on-request", "sol:backup"]
+            [
+                "luna:default",
+                "fable:on-request",
+                "opus:backup",
+                "sol:backup"
+            ]
         );
         // A line's first entry is its default even when the model is on request below.
         let list = ModelList::build(&own, &overlay(r#"models = ["fable", "..."]"#), None);
@@ -965,8 +995,8 @@ mod tests {
         walked
     }
 
-    /// Each file's printed line, through TOML, in place of the file's own `models` (its `model`
-    /// kept): the list, and the list every file above builds on it, launch the same.
+    /// Each file's printed line, through TOML, in place of the file's own `model` and `models`:
+    /// the list, and the list every file above builds on it, launch the same.
     fn assert_round_trips(frontmatter: &str, files: &[&str]) -> Vec<String> {
         let own = profile(frontmatter);
         let layers: Vec<Option<ListLayer>> = files
@@ -988,6 +1018,7 @@ mod tests {
             let text = toml::to_string(&Line { models: &line }).expect("toml");
             printed.push(text.trim().to_string());
             let mut pasted = layer.clone().unwrap_or_default();
+            pasted.model = None;
             pasted.models = overlay(&text)[0].models.clone();
             let mut stack = below;
             stack.push(pasted);
@@ -1000,10 +1031,10 @@ mod tests {
 
     #[test]
     fn a_printed_line_in_place_of_its_files_line_launches_the_same() {
-        // A `model` line stays: the printed line is built on the list it leaves, so the old
-        // default does not come back through `...`.
+        // The printed line replaces `model`: `model` kept the old default as a backup, so `...`
+        // brings back nothing it hid.
         let printed = assert_round_trips("models: [opus, sonnet]", &[r#"model = "luna""#]);
-        assert_eq!(printed, [r#"models = ["luna", "sonnet", "..."]"#]);
+        assert_eq!(printed, [r#"models = ["luna", "opus", "sonnet", "..."]"#]);
         // A line with no `...` replaces the list below, and so does the printed one.
         let printed = assert_round_trips("models: [opus, sonnet]", &[r#"models = ["a", "b"]"#]);
         assert_eq!(printed, [r#"models = ["a", "b"]"#]);
@@ -1025,7 +1056,7 @@ mod tests {
         );
         assert_eq!(
             printed[1],
-            r#"models = ["luna", { model = "fable", no-fallback = true }, "sol", "..."]"#
+            r#"models = ["luna", { model = "fable", no-fallback = true }, "opus", "sol", "..."]"#
         );
         // What the file wrote about its entries stays; what is below flows through bare ones.
         let printed = assert_round_trips(
@@ -1040,8 +1071,8 @@ mod tests {
             printed[0],
             r#"models = [{ model = "sol", when = "math", effort = "low" }, "terra", { model = "fable", no-fallback = true }, "..."]"#
         );
-        // The file's `model` replaced `sol`, the default below it.
-        assert_eq!(printed[1], r#"models = ["fable", "terra", "..."]"#);
+        // The file's `model` promoted `fable` and demoted `sol`, the default below it, to backup.
+        assert_eq!(printed[1], r#"models = ["fable", "sol", "terra", "..."]"#);
         assert_eq!(
             printed[2],
             r#"models = ["fable", "terra", { model = "sol", no-fallback = false }, "luna", "..."]"#

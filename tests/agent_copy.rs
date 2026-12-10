@@ -571,16 +571,21 @@ fn standalone_overlay_model_does_not_leak_into_declared_codex_harness() {
     // E2E regression (thermo-nuclear review): a per-agent overlay model that resolves
     // to a different harness than the agent's authored `harness:` must not be pinned
     // into the declared-harness native file. Here `explorer` is authored harness=codex
-    // but overlaid to a claude-resolving model; under standalone EmitAll the `.codex`
-    // copy must be model-less while the `.claude` copy carries the overlay model.
+    // with `model: gpt-5.3-codex`. Under standalone EmitAll:
+    // - `model = "opus"` keeps `gpt-5.3-codex` as backup, so `.claude` carries `opus`
+    //   and `.codex` falls back to `gpt-5.3-codex` (never `claude-opus-4-6`).
+    // - `models = ["opus"]` replaces the list whole, so `.codex` has no compatible
+    //   model and stays model-less (never leaking `claude-opus-4-6`).
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("explorer", CODEX_ONLY_AGENT)], &[]);
     let project = dir.child("project");
     project.create_dir_all().unwrap();
-    project
-        .child("mars.toml")
-        .write_str(&format!(
-            r#"
+    let source_path = source.display().to_string().replace('\\', "/");
+    let write_config = |overlay_line: &str| {
+        project
+            .child("mars.toml")
+            .write_str(&format!(
+                r#"
 [settings]
 targets = [".claude", ".codex"]
 
@@ -589,14 +594,16 @@ model = "claude-opus-4-6"
 provider = "anthropic"
 
 [agents.explorer]
-model = "opus"
+{overlay_line}
 
 [dependencies.src]
-path = "{}"
-"#,
-            source.display().to_string().replace('\\', "/")
-        ))
-        .unwrap();
+path = "{source_path}"
+"#
+            ))
+            .unwrap();
+    };
+
+    write_config(r#"model = "opus""#);
     // Standalone (MERIDIAN_MANAGED unset) -> EmitAll: every agent to every target.
     sync_project(&project, None);
 
@@ -613,8 +620,21 @@ path = "{}"
     );
     let codex = fs::read_to_string(&codex_path).unwrap();
     assert!(
-        !codex.contains("model = "),
+        codex.contains("model = \"gpt-5.3-codex\""),
+        ".codex copy should fall back to the previous default rather than leaking opus: {codex}"
+    );
+    assert!(
+        !codex.contains("claude-opus-4-6"),
         "overlay claude model must NOT leak into the declared codex harness file: {codex}"
+    );
+
+    write_config(r#"models = ["opus"]"#);
+    sync_project(&project, None);
+
+    let codex = fs::read_to_string(&codex_path).unwrap();
+    assert!(
+        !codex.contains("model = "),
+        "replacing the list with a claude-only model must leave .codex model-less: {codex}"
     );
 }
 

@@ -618,7 +618,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
-| `model` | string | Model token or alias for this agent: it replaces the list's default, goes first, and keeps the rest. Beside `models` in one table, `model` applies first and `models` then edits the list |
+| `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `cross-family` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list and `[settings] cross-family`; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored. Needs Mars 0.46.0 (an older one ignores it) |
 | `harness` | string | Harness to target (`claude`, `codex`, `opencode`, `pi`, `agy`) |
@@ -696,10 +696,13 @@ models = [
   error. A file with a drop needs `min_mars_version = "0.45.4"`: an older Mars ignores `drop` and
   adds the model where the entry stands. `mars validate` and `mars sync` warn for a dropped name that
   is neither an alias nor a model the catalog lists.
-- `model = "x"` replaces the list's default with `x`, puts it first, removes `x` from later in
-  the list, and keeps the rest; the old default does not stay as a backup. It applies before the
-  same layer's or a higher layer's `models`, so a higher `"..."` stands for the list with `x` in
-  front.
+- `model = "x"` puts `x` first as the default, removes `x` from later in the list, and keeps
+  the rest — including the previous default as the first backup, the same list as
+  `models = ["x", "..."]`. Like a `models` line's first entry, it makes `x` the default even
+  when a lower layer marked `x` on request (`no-fallback = true`). To drop the previous default
+  instead, use `{ model = "old", drop = true }` or a `models` list without `"..."`. `model`
+  applies before the same layer's or a higher layer's `models`, so a higher `"..."` stands for
+  the list with `x` in front.
 - A model an entry names in two layers takes the lower layer's `when`, `no-fallback` and settings
   wherever the higher layer sets none (a bare `"fable"` over a lower on-request `fable` stays on-request), whether or not the higher line has `"..."`.
 - Layers apply lowest first (user, then `mars.toml`, then `mars.local.toml`), each to the list

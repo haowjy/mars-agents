@@ -122,15 +122,11 @@ pub(crate) fn as_config(
     let (model, models) = own.map_or((false, false), |own| {
         (own.model.is_some(), own.models.is_some())
     });
-    // A line with no `...` leaves the file's `model` nothing to apply to, so it goes too.
     let place = match (model, models) {
-        (true, _) if replaces => {
+        (true, true) => {
             format!("put this in place of the model and models lines of [agents.{key}]")
         }
-        (true, true) => {
-            format!("put this in place of the models line of [agents.{key}]; keep its model line")
-        }
-        (true, false) => format!("add this models line to [agents.{key}]; keep its model line"),
+        (true, false) => format!("put this in place of the model line of [agents.{key}]"),
         (false, true) => format!("put this in place of the models line of [agents.{key}]"),
         (false, false) => format!("add this models line to [agents.{key}]"),
     };

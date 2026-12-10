@@ -18,7 +18,7 @@ min_mars_version = "0.42.0"
 model = "sonnet"
 ```
 
-`mars agents show reviewer` then lists `sonnet` as default and `sol` as a backup. `opus` is gone: `model` replaces the default and does not keep the old one as a backup. Use it when you want one agent on a different model and everything else about its list left alone.
+`mars agents show reviewer` then lists `sonnet` as default, followed by `opus` and `sol` as backups. `model = "sonnet"` puts `sonnet` first (and removes it from later in the list) while keeping the previous default as the first backup — the same list as `models = ["sonnet", "..."]` (where [`"..."`](#keep-following-the-package-and-add-to-it) stands for the list from the layer below). Use it when you want one agent on a different default and everything else about its list left alone. To drop `opus` instead of keeping it as a backup, use a [`drop` entry](#drop-a-model-and-keep-following-the-package) or [replace the list](#replace-the-list).
 
 ## Run an agent on a different lab from its spawner
 
@@ -156,7 +156,7 @@ models = [
 
 `agents show reviewer` then lists `sol` (default), `opus`, and `claude-fable-5` on request. `sonnet` is gone because of its drop entry: deleting its line alone isn't enough, since `"..."` brings back every model of the list below that the line doesn't name. Keep `"..."` and the agent keeps picking up what the package adds later; [drop](#drop-a-model-and-keep-following-the-package) the models you don't want. The printed line keeps the drops the file already has.
 
-`--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. The first comment says what to replace: the file's `models` line, or add one when it has none. When the file also sets `model`, keep that line, unless the printed line has no `"..."`: it then replaces the list whole and leaves `model` nothing to apply to, so replace both. `mars agents list --as-config` prints every agent at once.
+`--as-config=user` prints the line for your user config and `--as-config=local` for `mars.local.toml`; each is the list as that file sees it, with only the settings that file wrote. A bare entry keeps what the package or a lower file says about the model (`sol` keeps its `when`). A model that can't run on this machine keeps its entry, with the reason as a comment, so the line still works on your other machines. The first comment says what to replace: the file's `model` line, its `models` line, both, or add a `models` line when it has neither. `mars agents list --as-config` prints every agent at once.
 
 ## Note a model for every agent
 

@@ -18,7 +18,7 @@ min_mars_version = "0.42.0"
 model = "sonnet"
 ```
 
-`mars agents show reviewer` then lists `sonnet` as default, followed by `opus` and `sol` as backups. `model = "sonnet"` puts `sonnet` first (and removes it from later in the list) while keeping the previous default as the first backup — the same list as `models = ["sonnet", "..."]`. Use it when you want one agent on a different default and everything else about its list left alone. To drop `opus` instead of keeping it as a backup, use a [`drop` entry](#drop-a-model-and-keep-following-the-package) or [replace the list](#replace-the-list).
+`mars agents show reviewer` then lists `sonnet` as default, followed by `opus` and `sol` as backups. `model = "sonnet"` puts `sonnet` first (and removes it from later in the list) while keeping the previous default as the first backup — the same list as `models = ["sonnet", "..."]` (where [`"..."`](#keep-following-the-package-and-add-to-it) stands for the list from the layer below). Use it when you want one agent on a different default and everything else about its list left alone. To drop `opus` instead of keeping it as a backup, use a [`drop` entry](#drop-a-model-and-keep-following-the-package) or [replace the list](#replace-the-list).
 
 ## Run an agent on a different lab from its spawner
 

@@ -258,7 +258,9 @@ impl ModelList {
     /// entry, so the line passes the loader's checks.
     ///
     /// Every entry is spelled out, with what `own` itself wrote about it; what a lower file or
-    /// the profile set flows through a bare entry, so a model on request below that this file made a backup (its `model` promoted it, say) says `no-fallback = false`. `own`'s drops stay as they are. `...` stays where the file follows the list
+    /// the profile set flows through a bare entry, so a model on request below that this file made
+    /// a backup (its `model` promoted it, say) says `no-fallback = false`. `own`'s drops stay as
+    /// they are. `...` stays where the file follows the list
     /// below (no `models` line, or one with `...`): at the harness's pick when the list keeps
     /// it, else last; a line that replaces the list below gets none. The line opens with an item
     /// that is not on request, since a line's first entry is its default: on-request entries in

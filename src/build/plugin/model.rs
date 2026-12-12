@@ -32,7 +32,7 @@ pub(super) fn resolve_model(
     native_aliases: &[&str],
     aliases: &IndexMap<String, ModelAlias>,
 ) -> ResolvedModel {
-    let walked = walk(list, None, None, false, |candidate| {
+    let walked = walk(list, None, None, false, false, |candidate| {
         let token = candidate.token();
         let resolved = resolve_token(token, harness, native_aliases, aliases);
         Ok::<_, std::convert::Infallible>(match (token, resolved.token.is_some()) {

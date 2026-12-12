@@ -225,7 +225,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         target_harness: &mars_schema::HarnessId,
     ) -> NativeModelDecision {
         let mut known_unsupported = false;
-        let walked = walk(list, None, None, false, |candidate| {
+        let walked = walk(list, None, None, false, false, |candidate| {
             let Some(token) = candidate.token() else {
                 return Ok::<Evaluation<_>, std::convert::Infallible>(Evaluation::eligible(None));
             };

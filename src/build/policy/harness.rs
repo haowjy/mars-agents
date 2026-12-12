@@ -1,4 +1,4 @@
-use crate::build::policy::{PolicyInput, PolicySource, ResolvedField};
+use crate::build::policy::{InheritedRank, PolicyInput, PolicySource, ResolvedField};
 use crate::config::ComposedOverlay;
 use crate::error::{ConfigError, MarsError};
 use crate::models::ModelAlias;
@@ -18,8 +18,9 @@ pub(super) enum HarnessAttempt {
     Exhausted(routing::RoutingTrace),
 }
 
-/// The harness the command line, the overlay, the profile, the inherited layer (when the model
-/// did not come from a higher layer), or the model's alias asks for, in that order, and who asked.
+/// The harness the command line, the inherited layer (above or below overlay/profile according to
+/// `input.inherited.rank`, and only when the chosen model did not come from a higher layer), the
+/// overlay, the profile, or the model's alias asks for, in that order, and who asked.
 pub(super) fn harness_preference<'a>(
     input: &'a PolicyInput<'a>,
     alias: Option<&'a ModelAlias>,
@@ -39,14 +40,24 @@ pub(super) fn harness_preference<'a>(
                 .harness
                 .as_ref()
                 .map(|harness| harness.as_str());
-            let inherited = (model_source >= PolicySource::Inherited)
-                .then_some(input.inherited.harness.as_ref())
+            let rank = input.inherited.rank;
+            let inherited = (model_source.precedence(rank)
+                >= PolicySource::Inherited.precedence(rank))
+            .then_some(input.inherited.harness.as_ref())
+            .flatten()
+            .map(|harness| harness.as_str());
+            let above = (rank == InheritedRank::AboveProfile)
+                .then_some(inherited)
                 .flatten()
-                .map(|harness| harness.as_str());
-            overlay
-                .map(|harness| (harness, routing::RouteSource::Overlay))
+                .map(|harness| (harness, routing::RouteSource::Inherited));
+            let below = (rank == InheritedRank::BelowProfile)
+                .then_some(inherited)
+                .flatten()
+                .map(|harness| (harness, routing::RouteSource::Inherited));
+            above
+                .or(overlay.map(|harness| (harness, routing::RouteSource::Overlay)))
                 .or(profile.map(|harness| (harness, routing::RouteSource::Profile)))
-                .or(inherited.map(|harness| (harness, routing::RouteSource::Inherited)))
+                .or(below)
                 .or(alias
                     .and_then(|entry| entry.harness.as_deref())
                     .map(|harness| (harness, routing::RouteSource::Alias)))

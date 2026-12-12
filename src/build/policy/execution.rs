@@ -1,5 +1,5 @@
 use crate::build::bundle::ExecutionNetworkPolicy;
-use crate::build::policy::PolicySource::{Alias, Cli, Config, Overlay, Profile, Unset};
+use crate::build::policy::PolicySource::{Alias, Cli, Config, Inherited, Overlay, Profile, Unset};
 use crate::build::policy::list::MatchedPolicies;
 use crate::build::policy::{
     PolicyInput, PolicyLayer, PolicySource, ResolvedField, matched_policy_string_override,
@@ -32,6 +32,7 @@ pub(super) fn resolve_execution_policy(
 ) -> ExecutionResolution {
     let effort = effort_layer(
         input.effort_override,
+        input.inherited.effort,
         input.config_effort,
         input.profile,
         alias,
@@ -40,12 +41,14 @@ pub(super) fn resolve_execution_policy(
     );
     let approval = resolve_approval(
         input.approval_override,
+        input.inherited.approval.as_deref(),
         input.profile,
         overlay,
         matched_policy,
     );
     let sandbox = resolve_sandbox(
         input.sandbox_override,
+        input.inherited.sandbox.as_deref(),
         input.profile,
         overlay,
         matched_policy,
@@ -91,6 +94,8 @@ struct PolicyFieldLayers<T> {
     cli: Option<T>,
     overlay: Option<T>,
     profile: Option<T>,
+    /// Inherited from a source session: below the agent's profile and `[agents.NAME]`, above `[settings]`.
+    inherited: Option<T>,
     /// `[settings]` defaults: below every model policy, above the alias.
     settings: Option<T>,
     alias: Option<T>,
@@ -112,6 +117,7 @@ fn resolve_policy_field<T>(
         field_layer(Overlay, layers.overlay),
         policy_override_by_source(matched_policy, key, PolicyLayer::Profile),
         field_layer(Profile, layers.profile),
+        field_layer(Inherited, layers.inherited),
         policy_override_by_source(matched_policy, key, PolicyLayer::Settings),
         field_layer(Config, layers.settings),
         field_layer(Alias, layers.alias),
@@ -146,10 +152,12 @@ fn alias_field<T>(value: Option<T>) -> ResolvedField<Option<T>> {
     resolved_field(value, source)
 }
 
-/// The effort the layers ask for. `config` is the caller's own configuration (Meridian's
-/// `primary.effort`), the `Config` layer below the Agent and the model policies.
+/// The effort the layers ask for. `inherited` sits below the Agent and above `[settings]`;
+/// `config` is the caller's own configuration (Meridian's `primary.effort`), the `Config` layer
+/// below the model policies.
 pub(super) fn effort_layer(
     cli: Option<EffortRequest>,
+    inherited: Option<EffortRequest>,
     config: Option<EffortRequest>,
     profile: &AgentProfile,
     alias: Option<&ModelAlias>,
@@ -164,6 +172,7 @@ pub(super) fn effort_layer(
             cli,
             overlay: overlay.and_then(|entry| entry.effort),
             profile: profile.effort,
+            inherited,
             settings: config,
             alias: alias.and_then(|entry| entry.default_effort),
         },
@@ -172,6 +181,7 @@ pub(super) fn effort_layer(
 
 pub(super) fn resolve_approval(
     cli: Option<&str>,
+    inherited: Option<&str>,
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
@@ -190,6 +200,7 @@ pub(super) fn resolve_approval(
                 .as_ref()
                 .map(ApprovalMode::as_str)
                 .map(str::to_string),
+            inherited: inherited.map(str::to_string),
             settings: None,
             alias: None,
         },
@@ -198,6 +209,7 @@ pub(super) fn resolve_approval(
 
 pub(super) fn resolve_sandbox(
     cli: Option<&str>,
+    inherited: Option<&str>,
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
@@ -216,6 +228,7 @@ pub(super) fn resolve_sandbox(
                 .as_ref()
                 .map(SandboxMode::as_str)
                 .map(str::to_string),
+            inherited: inherited.map(str::to_string),
             settings: None,
             alias: None,
         },
@@ -253,6 +266,7 @@ pub(super) fn resolve_network(
             cli: cli.mode.cloned(),
             overlay: overlay.and_then(|entry| entry.network.clone()),
             profile: profile.network.clone(),
+            inherited: None,
             settings: settings.and_then(|settings| settings.default_network.clone()),
             alias: None,
         },

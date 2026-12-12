@@ -3,6 +3,7 @@
 use clap::{ArgAction, ValueEnum};
 use std::path::PathBuf;
 
+use crate::build::policy::InheritedDefaults;
 use crate::build::{LaunchBundleRequest, build_launch_bundle};
 use crate::cli::MarsContext;
 use crate::error::MarsError;
@@ -154,6 +155,31 @@ pub struct LaunchBundleArgs {
     #[arg(long, value_enum)]
     sandbox: Option<SandboxArg>,
 
+    /// Model token inherited from a source session: below the agent's profile and `[agents.NAME]`
+    /// overlay, above `[settings] default_model`.
+    #[arg(long)]
+    inherited_model: Option<String>,
+
+    /// Harness inherited from a source session: below the agent's profile and `[agents.NAME]`
+    /// overlay, above alias and config defaults (ignored when the model came from a higher layer).
+    #[arg(long, value_parser = parse_harness)]
+    inherited_harness: Option<HarnessId>,
+
+    /// Effort inherited from a source session: below the agent's profile and `[agents.NAME]`
+    /// overlay, above `[settings]` and `--config-effort`.
+    #[arg(long, value_parser = parse_effort)]
+    inherited_effort: Option<EffortRequest>,
+
+    /// Approval mode inherited from a source session: below the agent's profile and `[agents.NAME]`
+    /// overlay, above config defaults.
+    #[arg(long, value_enum)]
+    inherited_approval: Option<ApprovalArg>,
+
+    /// Sandbox mode inherited from a source session: below the agent's profile and `[agents.NAME]`
+    /// overlay, above config defaults.
+    #[arg(long, value_enum)]
+    inherited_sandbox: Option<SandboxArg>,
+
     /// Override shell network access: allow, deny, or allowlist.
     #[arg(long)]
     network: Option<NetworkPolicy>,
@@ -273,6 +299,24 @@ fn run_launch_bundle(args: &LaunchBundleArgs, ctx: &MarsContext) -> Result<i32, 
             config_effort: args.config_effort,
             approval: args.approval.as_ref().map(|a| a.as_str().to_string()),
             sandbox: args.sandbox.as_ref().map(|s| s.as_str().to_string()),
+            inherited: InheritedDefaults {
+                model: args
+                    .inherited_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|model| !model.is_empty())
+                    .map(str::to_string),
+                harness: args.inherited_harness,
+                effort: args.inherited_effort,
+                approval: args
+                    .inherited_approval
+                    .as_ref()
+                    .map(|a| a.as_str().to_string()),
+                sandbox: args
+                    .inherited_sandbox
+                    .as_ref()
+                    .map(|s| s.as_str().to_string()),
+            },
             network: args.network.clone(),
             network_allow: args.network_allow.clone(),
             network_deny: args.network_deny.clone(),

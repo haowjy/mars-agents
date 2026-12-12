@@ -51,6 +51,7 @@ pub(super) fn candidate_source(candidate: Candidate<'_>) -> PolicySource {
     match candidate {
         Candidate::Unset => PolicySource::Unset,
         Candidate::Asked(_) => PolicySource::Cli,
+        Candidate::Inherited(_) => PolicySource::Inherited,
         Candidate::Entry(entry) => match (entry.role, entry.layer) {
             (Role::Default, PolicyLayer::Overlay) => PolicySource::Overlay,
             (Role::Default, PolicyLayer::Profile) => PolicySource::Profile,

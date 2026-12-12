@@ -13,7 +13,7 @@ use bundle::{CapabilityNativeSpec, LaunchBundle, ScaffoldSlots, Skills, ToolRule
 use mars_schema::HarnessId;
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{NativeStatus, RuleKind, project, project_platform_capability};
-use policy::{PolicyInput, resolve_policy};
+use policy::{InheritedDefaults, PolicyInput, resolve_policy};
 use prompt::compile_prompt_surface;
 
 use crate::cli::MarsContext;
@@ -41,6 +41,7 @@ pub struct LaunchBundleRequest {
     pub config_effort: Option<EffortRequest>,
     pub approval: Option<String>,
     pub sandbox: Option<String>,
+    pub inherited: InheritedDefaults,
     pub network: Option<NetworkPolicy>,
     pub network_allow: Vec<NetworkHost>,
     pub network_deny: Vec<NetworkHost>,
@@ -171,6 +172,7 @@ pub fn build_launch_bundle(
             config_effort: request.config_effort,
             approval_override: request.approval.as_deref(),
             sandbox_override: request.sandbox.as_deref(),
+            inherited: &request.inherited,
             network_override: request.network.as_ref(),
             network_allow: &request.network_allow,
             network_deny: &request.network_deny,

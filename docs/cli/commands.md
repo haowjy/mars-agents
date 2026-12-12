@@ -817,9 +817,9 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
 - Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
-- The model is `--model`, else the default of the agent's list (the `[agents.<name>]` overlay's `models` or `model`, else the profile's), else `settings.default_model`. Without `--model`, the list's backups follow the default, in order.
+- The model is `--model`, else the default of the agent's list (the `[agents.<name>]` overlay's `models` or `model`, else the profile's), else `--inherited-model`, else `settings.default_model`. Without `--model`, the list's backups follow the default, in order.
 - The list is built once for every caller: launch, native copies, plugin builds, `mars agents show` and `mars models prompting`.
-- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, the overlay's entry or rule for the chosen model, the overlay field, the profile's entry or rule, the profile's own value, then (`network` only) the `[settings]` and user-config `default-network`, or (`effort` only) the alias's `default_effort`.
+- Effort, approval, sandbox and network follow the [precedence chain](../config/schema-v1.md#model-policies): CLI flag, the overlay's entry or rule for the chosen model, the overlay field, the profile's entry or rule, the profile's own value, inherited defaults (`--inherited-{effort,approval,sandbox}`), `[[settings.model-policies]]`, then (`network` only) `[settings]` and user-config `default-network` or (`effort` only) `--config-effort` and the alias's `default_effort`.
 
 | Flag | Description |
 |---|---|
@@ -837,6 +837,11 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--config-effort <level>` | The caller's own configured effort (Meridian's `primary.effort`), same values as `--effort`. Below the Agent's and the model policies' effort, above the alias's `default_effort`; its source is `config`. |
 | `--approval <mode>` | Override approval: `default`, `auto`, `confirm`, `never`. |
 | `--sandbox <mode>` | Override sandbox: `default`, `read-only`, `workspace-write`, `danger-full-access`. |
+| `--inherited-model <token>` | Model token inherited from a source session. Used only when `--model` is unset and the agent sets no default of its own (above `settings.default_model`); when it names no model or the agent's own `harness` is reachable but can't run it, the launch warns `skipped inherited model` and goes on to the agent's backups, then the harness's default model. Its source is `inherited`. |
+| `--inherited-harness <name>` | Harness inherited from a source session. Below the agent's profile and overlay `harness`, above alias and config defaults; ignored when the chosen model came from a higher layer. Its source is `inherited`. |
+| `--inherited-effort <level>` | Effort inherited from a source session, same values as `--effort`. Below the agent's profile, overlay and their model policies, above `[[settings.model-policies]]`, `--config-effort` and the alias's `default_effort`; its source is `inherited`. |
+| `--inherited-approval <mode>` | Approval inherited from a source session, same values as `--approval`. Below the agent's profile, overlay and their model policies; its source is `inherited`. |
+| `--inherited-sandbox <mode>` | Sandbox inherited from a source session, same values as `--sandbox`. Below the agent's profile, overlay and their model policies; its source is `inherited`. |
 | `--network <mode>` | Override shell network mode: `allow`, `deny`, `allowlist`. Built-in web tools remain controlled by `tools: web`. |
 | `--network-allow <host>` | Add an allowed host. Repeatable; accepts exact hosts, IPs, `*.x`, and `**.x`. |
 | `--network-deny <host>` | Add a denied host. Repeatable; uses the same host grammar. |

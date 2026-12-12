@@ -21,6 +21,9 @@ pub(crate) enum Candidate<'a> {
     Unset,
     /// A model the caller asked for (`-m`). It runs alone.
     Asked(&'a str),
+    /// A model inherited from a source session (`--inherited-model`). Tried first only when the
+    /// agent declares no default of its own, above `[settings] default_model` and `Unset`.
+    Inherited(&'a str),
     Entry(&'a ListEntry),
 }
 
@@ -29,7 +32,7 @@ impl<'a> Candidate<'a> {
     pub(crate) fn token(&self) -> Option<&'a str> {
         match *self {
             Self::Unset => None,
-            Self::Asked(token) => Some(token),
+            Self::Asked(token) | Self::Inherited(token) => Some(token),
             Self::Entry(entry) => Some(entry.token.as_str()),
         }
     }
@@ -187,6 +190,16 @@ impl<'a, T, D> Walk<'a, T, D> {
         self.chosen
     }
 
+    /// The first candidate evaluated by the launch and its evaluation, if any.
+    pub(crate) fn first_evaluated(&self) -> Option<(Candidate<'a>, &Evaluation<T, D>)> {
+        self.assessments
+            .iter()
+            .find_map(|assessment| match &assessment.outcome {
+                Outcome::Evaluated(evaluation) => Some((assessment.candidate, evaluation)),
+                _ => None,
+            })
+    }
+
     /// The rank of the first candidate evaluated by the launch, if it was routable.
     pub(crate) fn first_evaluated_rank(&self) -> Option<Rank> {
         match self.evaluations().next()? {
@@ -215,24 +228,37 @@ impl<'a, T, D> Walk<'a, T, D> {
     }
 }
 
-/// Evaluates `asked`, or else the default (`Unset` when there is none) and each backup in
-/// order, stopping at the first of the best rank. `assess_all` also evaluates the rest, on-request
-/// entries included, for a view; the launch's walk is the same with or without it.
+/// Evaluates `asked`, or else `inherited` (when the agent sets no default of its own) followed by
+/// the default (`Unset` when there is none) and each backup in order, stopping at the first of the
+/// best rank. `assess_all` also evaluates the rest, on-request entries included, for a view; the
+/// launch's walk is the same with or without it.
 pub(crate) fn walk<'a, T, D, E>(
     list: &'a ModelList,
     asked: Option<&'a str>,
+    inherited: Option<&'a str>,
     assess_all: bool,
     mut evaluate: impl FnMut(Candidate<'a>) -> Result<Evaluation<T, D>, E>,
 ) -> Result<Walk<'a, T, D>, E> {
     let candidates: Vec<Candidate<'a>> = match asked {
         Some(model) => vec![Candidate::Asked(model)],
-        None => list
-            .default_entry()
-            .is_none()
-            .then_some(Candidate::Unset)
-            .into_iter()
-            .chain(list.entries().iter().map(Candidate::Entry))
-            .collect(),
+        None => {
+            let inherited_candidate = inherited
+                .filter(|_| !list.agent_has_default())
+                .map(Candidate::Inherited);
+            if let Some(inherited_candidate) = inherited_candidate {
+                std::iter::once(inherited_candidate)
+                    .chain(list.entries().iter().map(Candidate::Entry))
+                    .chain(list.default_entry().is_none().then_some(Candidate::Unset))
+                    .collect()
+            } else {
+                list.default_entry()
+                    .is_none()
+                    .then_some(Candidate::Unset)
+                    .into_iter()
+                    .chain(list.entries().iter().map(Candidate::Entry))
+                    .collect()
+            }
+        }
     };
     let mut assessments = Vec::with_capacity(candidates.len());
     let mut chosen: Option<(usize, Rank)> = None;
@@ -283,7 +309,7 @@ mod tests {
     fn token(candidate: Candidate<'_>) -> &str {
         match candidate {
             Candidate::Unset => "",
-            Candidate::Asked(token) => token,
+            Candidate::Asked(token) | Candidate::Inherited(token) => token,
             Candidate::Entry(entry) => &entry.token,
         }
     }
@@ -312,8 +338,12 @@ mod tests {
         verdicts: &str,
     ) -> (Vec<String>, Walk<'a, bool>) {
         let mut seen = Vec::new();
-        let walked =
-            walk::<bool, (), std::convert::Infallible>(list, asked, assess_all, |candidate| {
+        let walked = walk::<bool, (), std::convert::Infallible>(
+            list,
+            asked,
+            None,
+            assess_all,
+            |candidate| {
                 let name = token(candidate).to_string();
                 seen.push(name.clone());
                 let verdict = verdicts
@@ -325,8 +355,9 @@ mod tests {
                     "u" => Evaluation::unverified(false),
                     _ => Evaluation::unroutable(format!("{name} does not run")),
                 })
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         (seen, walked)
     }
 

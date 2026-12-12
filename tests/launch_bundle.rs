@@ -9,6 +9,8 @@ mod decision_report;
 mod errors;
 #[path = "launch_bundle/execution_policy.rs"]
 mod execution_policy;
+#[path = "launch_bundle/inherited.rs"]
+mod inherited;
 #[path = "launch_bundle/model_fallback.rs"]
 mod model_fallback;
 #[path = "launch_bundle/native_config.rs"]

@@ -300,7 +300,12 @@ fn run_launch_bundle(args: &LaunchBundleArgs, ctx: &MarsContext) -> Result<i32, 
             approval: args.approval.as_ref().map(|a| a.as_str().to_string()),
             sandbox: args.sandbox.as_ref().map(|s| s.as_str().to_string()),
             inherited: InheritedDefaults {
-                model: args.inherited_model.clone(),
+                model: args
+                    .inherited_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|model| !model.is_empty())
+                    .map(str::to_string),
                 harness: args.inherited_harness,
                 effort: args.inherited_effort,
                 approval: args

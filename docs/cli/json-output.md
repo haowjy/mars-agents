@@ -113,9 +113,9 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "missing": ["..."]
   },
   "provenance": {
-    "model_source": "cli|profile|project",
+    "model_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|inherited|project|unset",
     "harness_source": "...",
-    "effort_source": "cli|overlay|overlay-model-policy|profile-model-policy|profile|settings-model-policy|alias|unset",
+    "effort_source": "cli|overlay|overlay-model-policy|profile-model-policy|profile|inherited|settings-model-policy|config|alias|unset",
     "approval_source": "...",
     "sandbox_source": "...",
     "network_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|settings-model-policy|config|unset",
@@ -139,7 +139,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
   from the sandbox. Mars removes inert sets (`deny` removes both; `allow` removes `allow`) and
   turns an empty allowlist into `deny` with a warning. The field governs shell connections
   only; `tools: web` separately governs built-in web tools. See [Network](../config/schema-v1.md#network).
-- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch. `provenance.cross_family_source` (`overlay`, `settings` or `profile`) names the layer that set the agent's `cross-family`, and `provenance.cross_family_file` the config file for `overlay` and `settings`; both are absent when nothing sets it.
+- Each `provenance.*_source` names the step of the precedence chain that supplied the value, and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, or anything after a skipped `--inherited-model`, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch. `provenance.cross_family_source` (`overlay`, `settings` or `profile`) names the layer that set the agent's `cross-family`, and `provenance.cross_family_file` the config file for `overlay` and `settings`; both are absent when nothing sets it.
 
 **`tools.capability_natives`** is always present, independent of the profile's tool policy. It
 maps the `agent` (sub-agent) and `task` (task-list) capabilities to the resolved harness's

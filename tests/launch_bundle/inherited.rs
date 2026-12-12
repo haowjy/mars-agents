@@ -202,9 +202,33 @@ Review code changes."#;
     assert!(
         warnings.iter().any(|w| {
             let text = w.as_str().unwrap_or("");
-            text.contains("skipped inherited model `claude-opus-4-6`") && text.contains("`codex`")
+            text.contains("skipped inherited model `claude-opus-4-6`")
+                && text.contains("the agent's `harness: codex` can't run it")
         }),
         "expected cross-harness inherited fallback warning, got: {warnings:?}"
+    );
+
+    // With the agent's harness out of reach, its own models route elsewhere, and so does the
+    // inherited one.
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--exclude-harness",
+        "codex",
+        "--inherited-model",
+        "claude-opus-4-6",
+    ]);
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    let output = cmd.assert().success().get_output().clone();
+    let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(bundle["routing"]["harness"].as_str(), Some("claude"));
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("claude-opus-4-6"));
+    assert_eq!(
+        bundle["provenance"]["model_source"].as_str(),
+        Some("inherited")
     );
 
     // Codex-compatible inherited model succeeds on codex without fallback.

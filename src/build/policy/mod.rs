@@ -666,16 +666,28 @@ impl<'a> Routes<'a> {
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
+                // The agent's own models route off its harness only when that harness is out of
+                // reach; an inherited model may not use the move to leave a harness that runs.
                 if matches!(named, walk::Candidate::Inherited(_))
                     && let Some(preferred) = preference.as_ref().filter(|p| p.named_by_agent)
                     && preferred.harness != resolution.harness.value
+                    && resolution.route_trace.assessments.iter().any(|assessment| {
+                        assessment.harness == preferred.harness
+                            && assessment.installed
+                            && matches!(
+                                assessment.eligibility_reason(),
+                                Some(
+                                    "no_model_match"
+                                        | "incompatible_harness"
+                                        | "provider_constraint_unsatisfied"
+                                )
+                            )
+                    })
                 {
-                    let reason = preferred.denial.clone().unwrap_or_else(|| {
-                        walk::Reason::new(
-                            "other_harness",
-                            format!("agent's harness `{}` cannot run it", preferred.harness),
-                        )
-                    });
+                    let reason = walk::Reason::new(
+                        "other_harness",
+                        format!("the agent's `harness: {}` can't run it", preferred.harness),
+                    );
                     let row = routing::report::ModelAttemptReport::from_trace(
                         &candidate.model_token,
                         &candidate.model,
@@ -785,22 +797,9 @@ impl<'a> Routes<'a> {
                         row,
                     ));
                 }
-                let reason = if let Some(denial) = preference
-                    .as_ref()
-                    .and_then(|preferred| preferred.denial.clone())
+                let reason = if let Some(denial) = preference.and_then(|preferred| preferred.denial)
                 {
                     denial
-                } else if matches!(named, walk::Candidate::Inherited(_))
-                    && let Some(preferred) = preference.as_ref().filter(|p| p.named_by_agent)
-                    && trace
-                        .assessments
-                        .iter()
-                        .any(|assessment| assessment.harness == preferred.harness)
-                {
-                    walk::Reason::new(
-                        "other_harness",
-                        format!("agent's harness `{}` cannot run it", preferred.harness),
-                    )
                 } else if candidate.model_token.is_empty() {
                     walk::Reason::new("no_route", "no harness can run the harness's default model")
                 } else if !input.literal_model
@@ -900,15 +899,15 @@ pub(crate) fn resolve_policy_in(
     let first_warnings = first_warnings(&walked);
     let first_was_cross_family_lab =
         walked.first_evaluated_rank() == Some(walk::Rank::CrossFamilyLab);
-    let (first_is_inherited, first_unroutable_reason) = match walked.first_evaluated() {
-        Some((candidate, evaluation)) => (
-            matches!(candidate, walk::Candidate::Inherited(_)),
-            match evaluation {
+    let skipped_inherited = match walked.first_evaluated() {
+        Some((walk::Candidate::Inherited(model), evaluation)) => Some(SkippedInherited {
+            model,
+            reason: match evaluation {
                 Evaluation::Unroutable { reason, .. } => Some(reason.message.clone()),
                 Evaluation::Routable { .. } => None,
             },
-        ),
-        None => (false, None),
+        }),
+        _ => None,
     };
     let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
@@ -917,7 +916,7 @@ pub(crate) fn resolve_policy_in(
         ..
     }) = walked.into_selected()
     else {
-        return Err(routes.exhausted(report, &reasons, first_is_inherited));
+        return Err(routes.exhausted(report, &reasons, skipped_inherited.as_ref()));
     };
     Ok(routes.chosen(
         attempt,
@@ -925,9 +924,14 @@ pub(crate) fn resolve_policy_in(
         position,
         first_warnings,
         first_was_cross_family_lab,
-        first_is_inherited,
-        first_unroutable_reason.as_deref(),
+        skipped_inherited.as_ref(),
     ))
+}
+
+/// An inherited model the launch tried first and did not run, and why when it could not.
+struct SkippedInherited<'a> {
+    model: &'a str,
+    reason: Option<String>,
 }
 
 fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
@@ -992,7 +996,6 @@ pub(crate) fn assess_entries(
                         position,
                         first_warnings.clone(),
                         first_was_cross_family_lab,
-                        false,
                         None,
                     )
                 } else {
@@ -1015,7 +1018,7 @@ pub(crate) fn assess_entries(
         position += usize::from(launch_evaluated);
     }
     Ok(Assessed {
-        launch: launch.ok_or_else(|| routes.exhausted(report, &reasons, false)),
+        launch: launch.ok_or_else(|| routes.exhausted(report, &reasons, None)),
         entries,
     })
 }
@@ -1031,16 +1034,11 @@ pub(crate) struct EntryRoute {
 }
 
 impl Routes<'_> {
-    /// The model a launch tries first: what the caller asked for, else the inherited model (when
-    /// the agent sets no default of its own), else the list's default; empty when the harness picks.
+    /// The model a launch tries first when it inherited none: what the caller asked for, else
+    /// the list's default; empty when the harness picks.
     fn primary_token(&self) -> String {
         self.input
             .model_override
-            .or_else(|| {
-                (!self.list.agent_has_default())
-                    .then_some(self.input.inherited.model.as_deref())
-                    .flatten()
-            })
             .or_else(|| self.list.default_entry().map(|entry| entry.token.as_str()))
             .unwrap_or_default()
             .trim()
@@ -1059,13 +1057,13 @@ impl Routes<'_> {
         &self,
         report: routing::report::RouteDecisionReport,
         reasons: &str,
-        first_is_inherited: bool,
+        inherited: Option<&SkippedInherited<'_>>,
     ) -> MarsError {
         let token = self.primary_token();
-        let primary = if token.is_empty() {
+        let primary = if let Some(inherited) = inherited {
+            format!("inherited model `{}`", inherited.model)
+        } else if token.is_empty() {
             "the harness's default model (the agent sets none)".to_string()
-        } else if first_is_inherited {
-            format!("inherited model `{token}`")
         } else {
             format!("`{token}`")
         };
@@ -1085,7 +1083,6 @@ impl Routes<'_> {
 
     /// The policy of the candidate the walk chose, at `position` in its route report, with what
     /// the launch says when that is not the first one tried.
-    #[allow(clippy::too_many_arguments)]
     fn chosen(
         &self,
         attempt: Attempt<'_>,
@@ -1093,8 +1090,7 @@ impl Routes<'_> {
         position: usize,
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
-        first_is_inherited: bool,
-        first_unroutable_reason: Option<&str>,
+        inherited: Option<&SkippedInherited<'_>>,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -1102,7 +1098,7 @@ impl Routes<'_> {
         let mut provenance = BTreeMap::new();
         let fallback = position != 0;
         if fallback {
-            let from = self.primary_token();
+            let from = inherited.map_or_else(|| self.primary_token(), |i| i.model.to_string());
             warnings.extend(attempt.model.warnings.iter().cloned());
             let reason = if first_was_cross_family_lab {
                 "cross_family_lab"
@@ -1112,8 +1108,10 @@ impl Routes<'_> {
                 } else {
                     format!("`{}`", attempt.model.model_token)
                 };
-                if first_is_inherited {
-                    let why = first_unroutable_reason
+                if let Some(inherited) = inherited {
+                    let why = inherited
+                        .reason
+                        .as_ref()
                         .map(|reason| format!(": {reason}"))
                         .unwrap_or_default();
                     warnings.push(format!(

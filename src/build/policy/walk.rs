@@ -243,8 +243,7 @@ pub(crate) fn walk<'a, T, D, E>(
         Some(model) => vec![Candidate::Asked(model)],
         None => {
             let inherited_candidate = inherited
-                .map(str::trim)
-                .filter(|model| !model.is_empty() && !list.agent_has_default())
+                .filter(|_| !list.agent_has_default())
                 .map(Candidate::Inherited);
             if let Some(inherited_candidate) = inherited_candidate {
                 std::iter::once(inherited_candidate)

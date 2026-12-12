@@ -2814,6 +2814,21 @@ fn build_launch_bundle_effort_outranks_a_tiered_model_only_from_its_own_layer_up
     let model_only = "---\nname: reviewer\nmodel: gemini-3.8-flash-low\n---\nReview.";
     let (slug, _) = slug_and_warnings(model_only, &["--effort", "high"]);
     assert_eq!(slug, "gemini-3.8-flash-high");
+
+    // An inherited effort yields to the profile's tier below the profile, and overrides it above.
+    let (slug, warnings) = slug_and_warnings(model_only, &["--inherited-effort", "high"]);
+    assert_eq!(slug, "gemini-3.8-flash-low");
+    assert!(warnings.contains("ignored"), "{warnings}");
+    let (slug, _) = slug_and_warnings(
+        model_only,
+        &[
+            "--inherited-effort",
+            "high",
+            "--inherited-rank",
+            "above-profile",
+        ],
+    );
+    assert_eq!(slug, "gemini-3.8-flash-high");
 }
 
 #[test]

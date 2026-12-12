@@ -178,9 +178,10 @@ pub struct ResolvedPolicy {
     pub warnings: Vec<String>,
 }
 
-/// The layers a model or a layered field comes from, highest precedence first: `Ord` is that
-/// order, and `resolve_policy_field` lists its layers in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The layers a model or a layered field comes from. Where `Inherited` ranks depends on the
+/// launch's `InheritedRank`, so compare layers with `precedence`, the order
+/// `resolve_policy_field` lists them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PolicySource {
     Cli,
     OverlayModelPolicy,
@@ -671,14 +672,11 @@ impl<'a> Routes<'a> {
             .as_deref()
             .unwrap_or(default_harness_order.as_slice());
         let native_auth = &self.env.native_auth;
-        let asked = harness::harness_preference(
+        let routed = harness::route_preferred(
             input,
             candidate.alias,
             self.overlay,
             candidate.model_source,
-        );
-        let result = harness::resolve_harness(
-            asked,
             routing::RoutingEvidence {
                 model_id: &candidate.model,
                 provider_for_order: candidate.provider_for_order.as_deref(),
@@ -694,6 +692,10 @@ impl<'a> Routes<'a> {
             &mut self.env.session,
             |harness| native_auth.state(harness),
         );
+        let (asked, result) = match routed {
+            Ok((asked, attempt)) => (asked, Ok(attempt)),
+            Err(err) => (None, Err(err)),
+        };
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
@@ -924,8 +926,11 @@ pub(crate) fn resolve_policy_in(
     let walked = walk::walk(
         list,
         input.model_override,
-        input.inherited.model.as_deref(),
-        input.inherited.rank == InheritedRank::AboveProfile,
+        input
+            .inherited
+            .model
+            .as_deref()
+            .map(|model| (model, input.inherited.rank)),
         false,
         |candidate| routes.evaluate(candidate),
     )?;
@@ -1000,7 +1005,7 @@ pub(crate) fn assess_entries(
     list: &ModelList,
 ) -> Result<Assessed, MarsError> {
     let mut routes = Routes::new(env, effective_config, &input, list);
-    let walked = walk::walk(list, None, None, false, true, |candidate| {
+    let walked = walk::walk(list, None, None, true, |candidate| {
         routes.evaluate(candidate)
     })?;
     let report = routes.report(&walked);

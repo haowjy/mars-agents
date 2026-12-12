@@ -621,3 +621,63 @@ Write code."#;
         "expected skipped inherited model warning, got: {warnings:?}"
     );
 }
+
+#[test]
+fn unrunnable_inherited_harness_falls_back_to_the_agents_harness_with_a_warning() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex", "opencode"]);
+    let agent_content = r#"---
+name: reviewer
+harness: opencode
+model: gpt-5
+---
+Write code."#;
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &[], "");
+
+    // An inherited harness that is not installed, can't run the model, or is excluded gives way
+    // to the agent's own `harness: opencode`, not to the configured harness order.
+    for (inherited, extra, why) in [
+        ("pi", None, "pi isn't installed"),
+        ("claude", None, "claude doesn't offer the model"),
+        (
+            "codex",
+            Some("codex"),
+            "`codex` is excluded (--exclude-harness)",
+        ),
+    ] {
+        let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+        cmd.args([
+            "build",
+            "launch-bundle",
+            "--agent",
+            "reviewer",
+            "--inherited-rank",
+            "above-profile",
+            "--inherited-harness",
+            inherited,
+        ]);
+        if let Some(excluded) = extra {
+            cmd.args(["--exclude-harness", excluded]);
+        }
+        cmd.env("PATH", replace_path_with(&bin_dir));
+        let bundle: Value =
+            serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap();
+        assert_eq!(bundle["routing"]["harness"].as_str(), Some("opencode"));
+        assert_eq!(
+            bundle["provenance"]["harness_source"].as_str(),
+            Some("profile")
+        );
+        let expected =
+            format!("skipped inherited harness `{inherited}`: {why}; fell back to `opencode`");
+        assert!(
+            bundle["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str() == Some(expected.as_str())),
+            "expected `{expected}`, got: {}",
+            bundle["warnings"]
+        );
+    }
+}

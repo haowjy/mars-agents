@@ -13,6 +13,9 @@ pub(super) struct HarnessResolution {
     pub(super) warnings: Vec<String>,
 }
 
+/// The harness a layer asks for, and which layer.
+pub(super) type Asked<'a> = Option<(&'a str, routing::RouteSource)>;
+
 pub(super) enum HarnessAttempt {
     Selected(HarnessResolution),
     Exhausted(routing::RoutingTrace),
@@ -21,12 +24,14 @@ pub(super) enum HarnessAttempt {
 /// The harness the command line, the inherited layer (above or below overlay/profile according to
 /// `input.inherited.rank`, and only when the chosen model did not come from a higher layer), the
 /// overlay, the profile, or the model's alias asks for, in that order, and who asked.
-pub(super) fn harness_preference<'a>(
+/// `with_inherited` false leaves the inherited layer out: the preference after it.
+fn harness_preference<'a>(
     input: &'a PolicyInput<'a>,
     alias: Option<&'a ModelAlias>,
     overlay: Option<&'a ComposedOverlay>,
     model_source: PolicySource,
-) -> Option<(&'a str, routing::RouteSource)> {
+    with_inherited: bool,
+) -> Asked<'a> {
     input
         .harness_override
         .map(|harness| (harness, routing::RouteSource::Cli))
@@ -41,19 +46,15 @@ pub(super) fn harness_preference<'a>(
                 .as_ref()
                 .map(|harness| harness.as_str());
             let rank = input.inherited.rank;
-            let inherited = (model_source.precedence(rank)
-                >= PolicySource::Inherited.precedence(rank))
+            let inherited = (with_inherited
+                && model_source.precedence(rank) >= PolicySource::Inherited.precedence(rank))
             .then_some(input.inherited.harness.as_ref())
             .flatten()
-            .map(|harness| harness.as_str());
-            let above = (rank == InheritedRank::AboveProfile)
-                .then_some(inherited)
-                .flatten()
-                .map(|harness| (harness, routing::RouteSource::Inherited));
-            let below = (rank == InheritedRank::BelowProfile)
-                .then_some(inherited)
-                .flatten()
-                .map(|harness| (harness, routing::RouteSource::Inherited));
+            .map(|harness| (harness.as_str(), routing::RouteSource::Inherited));
+            let (above, below) = match rank {
+                InheritedRank::AboveProfile => (inherited, None),
+                InheritedRank::BelowProfile => (None, inherited),
+            };
             above
                 .or(overlay.map(|harness| (harness, routing::RouteSource::Overlay)))
                 .or(profile.map(|harness| (harness, routing::RouteSource::Profile)))
@@ -64,7 +65,62 @@ pub(super) fn harness_preference<'a>(
         })
 }
 
-pub(super) fn resolve_harness<F>(
+/// Routes the candidate on the harness its layers prefer. An inherited harness is a default, not
+/// a pin: when routing does not choose it, the candidate routes again on the preference below it,
+/// with a warning naming the skipped harness and why. Returns the preference the route used.
+pub(super) fn route_preferred<'a, F>(
+    input: &'a PolicyInput<'a>,
+    alias: Option<&'a ModelAlias>,
+    overlay: Option<&'a ComposedOverlay>,
+    model_source: PolicySource,
+    evidence: routing::RoutingEvidence<'_>,
+    probe_resolver: &mut dyn routing::ProbeResolver,
+    auth_check: F,
+) -> Result<(Asked<'a>, HarnessAttempt), MarsError>
+where
+    F: Fn(&str) -> crate::harness::host::AuthState,
+{
+    let asked = harness_preference(input, alias, overlay, model_source, true);
+    let attempt = resolve_harness(asked, evidence.clone(), probe_resolver, &auth_check)?;
+    let Some((inherited, routing::RouteSource::Inherited)) = asked else {
+        return Ok((asked, attempt));
+    };
+    let HarnessAttempt::Selected(selected) = &attempt else {
+        return Ok((asked, attempt));
+    };
+    if selected.harness.value == inherited {
+        return Ok((asked, attempt));
+    }
+    let code = routing::permission_denial(
+        &evidence.harness_scope,
+        evidence.excluded_harnesses,
+        inherited,
+    )
+    .or_else(|| {
+        selected
+            .route_trace
+            .assessments
+            .iter()
+            .find(|assessment| assessment.harness == inherited)
+            .and_then(|assessment| assessment.eligibility_reason())
+    })
+    .unwrap_or("no_model_match");
+    let why = routing::reason_text(code, inherited);
+    let next = harness_preference(input, alias, overlay, model_source, false);
+    let mut attempt = match next {
+        Some(_) => resolve_harness(next, evidence, probe_resolver, &auth_check)?,
+        None => attempt,
+    };
+    if let HarnessAttempt::Selected(resolution) = &mut attempt {
+        resolution.warnings.push(format!(
+            "skipped inherited harness `{inherited}`: {why}; fell back to `{}`",
+            resolution.harness.value
+        ));
+    }
+    Ok((next, attempt))
+}
+
+fn resolve_harness<F>(
     preference: Option<(&str, routing::RouteSource)>,
     evidence: routing::RoutingEvidence<'_>,
     probe_resolver: &mut dyn routing::ProbeResolver,

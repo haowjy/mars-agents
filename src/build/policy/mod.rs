@@ -27,10 +27,20 @@ use list::MatchedPolicies;
 pub(crate) use list::{ListEntry, LostDefault, Matcher, ModelList, Role};
 use walk::Evaluation;
 
-/// Launch settings inherited from a source session: below the agent's profile and
-/// `[agents.NAME]` overlay, above `[settings]` config defaults.
+/// Where inherited defaults rank relative to the agent's profile and `[agents.NAME]` overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InheritedRank {
+    /// Below the agent's profile and `[agents.NAME]` overlay, above `[settings]`.
+    #[default]
+    BelowProfile,
+    /// Above the agent's profile and `[agents.NAME]` overlay, below CLI flags.
+    AboveProfile,
+}
+
+/// Launch settings inherited from a source session.
 #[derive(Debug, Clone, Default)]
 pub struct InheritedDefaults {
+    pub rank: InheritedRank,
     pub model: Option<String>,
     pub harness: Option<mars_schema::HarnessId>,
     pub effort: Option<EffortRequest>,
@@ -39,6 +49,7 @@ pub struct InheritedDefaults {
 }
 
 const EMPTY_INHERITED: InheritedDefaults = InheritedDefaults {
+    rank: InheritedRank::BelowProfile,
     model: None,
     harness: None,
     effort: None,
@@ -167,9 +178,10 @@ pub struct ResolvedPolicy {
     pub warnings: Vec<String>,
 }
 
-/// The layers a model or a layered field comes from, highest precedence first: `Ord` is that
-/// order, and `resolve_policy_field` lists its layers in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The layers a model or a layered field comes from. Where `Inherited` ranks depends on the
+/// launch's `InheritedRank`, so compare layers with `precedence`, the order
+/// `resolve_policy_field` lists them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PolicySource {
     Cli,
     OverlayModelPolicy,
@@ -187,6 +199,26 @@ pub(super) enum PolicySource {
 }
 
 impl PolicySource {
+    /// Precedence rank (lower beats higher) for the given inherited tier position.
+    pub(super) fn precedence(self, rank: InheritedRank) -> u8 {
+        match (self, rank) {
+            (Self::Cli, _) => 0,
+            (Self::Inherited, InheritedRank::AboveProfile) => 1,
+            (Self::OverlayModelPolicy, _) => 2,
+            (Self::Overlay, _) => 3,
+            (Self::ProfileModelPolicy, _) => 4,
+            (Self::Profile, _) => 5,
+            (Self::Inherited, InheritedRank::BelowProfile) => 6,
+            (Self::SettingsModelPolicy, _) => 7,
+            (Self::Config, _) => 8,
+            (Self::Project, _) => 9,
+            (Self::Alias, _) => 10,
+            (Self::ConfigOrder, _) => 11,
+            (Self::Provider, _) => 12,
+            (Self::Unset, _) => 13,
+        }
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Cli => "cli",
@@ -640,14 +672,11 @@ impl<'a> Routes<'a> {
             .as_deref()
             .unwrap_or(default_harness_order.as_slice());
         let native_auth = &self.env.native_auth;
-        let asked = harness::harness_preference(
+        let routed = harness::route_preferred(
             input,
             candidate.alias,
             self.overlay,
             candidate.model_source,
-        );
-        let result = harness::resolve_harness(
-            asked,
             routing::RoutingEvidence {
                 model_id: &candidate.model,
                 provider_for_order: candidate.provider_for_order.as_deref(),
@@ -663,12 +692,17 @@ impl<'a> Routes<'a> {
             &mut self.env.session,
             |harness| native_auth.state(harness),
         );
+        let (asked, result) = match routed {
+            Ok((asked, attempt)) => (asked, Ok(attempt)),
+            Err(err) => (None, Err(err)),
+        };
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
-                // The agent's own models route off its harness only when that harness is out of
-                // reach; an inherited model may not use the move to leave a harness that runs.
+                // Below the profile, an inherited model may not move a new agent off a reachable
+                // harness it declared; above the profile (same agent), it may route like `-m`.
                 if matches!(named, walk::Candidate::Inherited(_))
+                    && self.input.inherited.rank == InheritedRank::BelowProfile
                     && let Some(preferred) = preference.as_ref().filter(|p| p.named_by_agent)
                     && preferred.harness != resolution.harness.value
                     && resolution.route_trace.assessments.iter().any(|assessment| {
@@ -886,12 +920,17 @@ pub(crate) fn resolve_policy_in(
         }));
     }
     let mut routes = Routes::new(env, effective_config, &input, list);
-    // A model named on the command line runs alone; otherwise the inherited model (when the
-    // agent sets no default of its own), then the default and backups.
+    // A model named on the command line runs alone; otherwise the inherited model (when ranked
+    // above the profile, or when the agent sets no default of its own), then the default and
+    // backups.
     let walked = walk::walk(
         list,
         input.model_override,
-        input.inherited.model.as_deref(),
+        input
+            .inherited
+            .model
+            .as_deref()
+            .map(|model| (model, input.inherited.rank)),
         false,
         |candidate| routes.evaluate(candidate),
     )?;
@@ -1319,7 +1358,13 @@ impl Routes<'_> {
                 runnable::EffortStanding::Implied
             }
             Some(EffortRequest::Level(_))
-                if execution_resolution.effort.source <= resolved_model.model_source =>
+                if execution_resolution
+                    .effort
+                    .source
+                    .precedence(self.input.inherited.rank)
+                    <= resolved_model
+                        .model_source
+                        .precedence(self.input.inherited.rank) =>
             {
                 runnable::EffortStanding::Outranks
             }
@@ -1431,28 +1476,51 @@ pub(crate) fn profile_for_model(
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
-    resolved.effort = execution::effort_layer(None, None, None, profile, alias, overlay, &matched)
-        .value
-        .and_then(|request| {
-            let effort = reasoning::resolve_for_route(
-                request,
-                route.catalog,
-                route.harness,
-                model.as_ref().map_or("", |model| model.canonical_id),
-                "",
-                reasoning::harness_set(route.harness),
-            );
-            effort_moved = effort.warning;
-            effort.resolution.level.map(EffortRequest::Level)
-        });
-    resolved.approval = execution::resolve_approval(None, None, profile, overlay, &matched)
-        .value
-        .as_deref()
-        .and_then(ApprovalMode::parse);
-    resolved.sandbox = execution::resolve_sandbox(None, None, profile, overlay, &matched)
-        .value
-        .as_deref()
-        .and_then(SandboxMode::parse);
+    resolved.effort = execution::effort_layer(
+        None,
+        None,
+        InheritedRank::BelowProfile,
+        None,
+        profile,
+        alias,
+        overlay,
+        &matched,
+    )
+    .value
+    .and_then(|request| {
+        let effort = reasoning::resolve_for_route(
+            request,
+            route.catalog,
+            route.harness,
+            model.as_ref().map_or("", |model| model.canonical_id),
+            "",
+            reasoning::harness_set(route.harness),
+        );
+        effort_moved = effort.warning;
+        effort.resolution.level.map(EffortRequest::Level)
+    });
+    resolved.approval = execution::resolve_approval(
+        None,
+        None,
+        InheritedRank::BelowProfile,
+        profile,
+        overlay,
+        &matched,
+    )
+    .value
+    .as_deref()
+    .and_then(ApprovalMode::parse);
+    resolved.sandbox = execution::resolve_sandbox(
+        None,
+        None,
+        InheritedRank::BelowProfile,
+        profile,
+        overlay,
+        &matched,
+    )
+    .value
+    .as_deref()
+    .and_then(SandboxMode::parse);
     let network = execution::resolve_network(
         execution::CliNetwork {
             mode: None,

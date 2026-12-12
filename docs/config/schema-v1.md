@@ -186,7 +186,7 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 3. the consumer's `[agents.<name>]` overlay field
 4. the matched entry or rule's setting, when it comes from the Agent
 5. the Agent's top-level field
-6. inherited defaults from a source session (`--inherited-effort`, `--inherited-sandbox`, `--inherited-approval`)
+6. inherited defaults from a source session (`--inherited-effort`, `--inherited-sandbox`, `--inherited-approval`; moves immediately below step 1 when `--inherited-rank above-profile` is passed)
 7. the matched rule's `override`, when the rule comes from `[[settings.model-policies]]`
 8. the consumer's `[settings] default-network` (`network` only), then the user config's
 9. the model alias's `default_effort` (`effort` only)

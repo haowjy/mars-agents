@@ -12,6 +12,7 @@
 //! with no default, where the harness picks the model and a native file names none. Callers
 //! differ only in what they do with the chosen route.
 
+use super::InheritedRank;
 use super::list::{ListEntry, ModelList, Role};
 
 /// What one step of the walk evaluates.
@@ -21,8 +22,8 @@ pub(crate) enum Candidate<'a> {
     Unset,
     /// A model the caller asked for (`-m`). It runs alone.
     Asked(&'a str),
-    /// A model inherited from a source session (`--inherited-model`). Tried first only when the
-    /// agent declares no default of its own, above `[settings] default_model` and `Unset`.
+    /// A model inherited from a source session (`--inherited-model`). Tried first when ranked
+    /// above the profile, or when the agent declares no default of its own.
     Inherited(&'a str),
     Entry(&'a ListEntry),
 }
@@ -228,14 +229,14 @@ impl<'a, T, D> Walk<'a, T, D> {
     }
 }
 
-/// Evaluates `asked`, or else `inherited` (when the agent sets no default of its own) followed by
-/// the default (`Unset` when there is none) and each backup in order, stopping at the first of the
-/// best rank. `assess_all` also evaluates the rest, on-request entries included, for a view; the
-/// launch's walk is the same with or without it.
+/// Evaluates `asked`, or else `inherited` (when it ranks above the profile, or when the agent sets
+/// no default of its own) followed by the default (`Unset` when there is none) and each
+/// backup in order, stopping at the first of the best rank. `assess_all` also evaluates the rest,
+/// on-request entries included, for a view; the launch's walk is the same with or without it.
 pub(crate) fn walk<'a, T, D, E>(
     list: &'a ModelList,
     asked: Option<&'a str>,
-    inherited: Option<&'a str>,
+    inherited: Option<(&'a str, InheritedRank)>,
     assess_all: bool,
     mut evaluate: impl FnMut(Candidate<'a>) -> Result<Evaluation<T, D>, E>,
 ) -> Result<Walk<'a, T, D>, E> {
@@ -243,8 +244,10 @@ pub(crate) fn walk<'a, T, D, E>(
         Some(model) => vec![Candidate::Asked(model)],
         None => {
             let inherited_candidate = inherited
-                .filter(|_| !list.agent_has_default())
-                .map(Candidate::Inherited);
+                .filter(|(_, rank)| {
+                    *rank == InheritedRank::AboveProfile || !list.agent_has_default()
+                })
+                .map(|(model, _)| Candidate::Inherited(model));
             if let Some(inherited_candidate) = inherited_candidate {
                 std::iter::once(inherited_candidate)
                     .chain(list.entries().iter().map(Candidate::Entry))

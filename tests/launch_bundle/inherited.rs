@@ -365,3 +365,319 @@ Review code changes."#;
         "expected skipped inherited model warning, got: {warnings:?}"
     );
 }
+
+#[test]
+fn above_profile_inherited_settings_outrank_profile_and_overlay_and_lose_to_cli() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex"]);
+    let agent_content = r#"---
+name: reviewer
+harness: claude
+model: claude-opus-4-6
+effort: low
+approval: confirm
+sandbox: read-only
+---
+Write code."#;
+    let extra_toml = r#"[agents.reviewer]
+effort = "medium"
+approval = "auto"
+sandbox = "workspace-write"
+"#;
+
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &[], extra_toml);
+
+    // Without any --inherited-* flags, --inherited-rank above-profile produces the exact same
+    // launch as the default (no inherited flags).
+    let mut base_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    base_cmd.args(["build", "launch-bundle", "--agent", "reviewer"]);
+    base_cmd.env("PATH", replace_path_with(&bin_dir));
+    let base_bundle: Value =
+        serde_json::from_slice(&base_cmd.assert().success().get_output().stdout).unwrap();
+
+    let mut noop_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    noop_cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+    ]);
+    noop_cmd.env("PATH", replace_path_with(&bin_dir));
+    let noop_bundle: Value =
+        serde_json::from_slice(&noop_cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(base_bundle["routing"], noop_bundle["routing"]);
+    assert_eq!(
+        base_bundle["execution_policy"],
+        noop_bundle["execution_policy"]
+    );
+    assert_eq!(base_bundle["provenance"], noop_bundle["provenance"]);
+
+    // With --inherited-rank above-profile, inherited model (even on another harness than the
+    // profile's `harness: claude`) and inherited effort/approval/sandbox beat profile & overlay.
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+        "--inherited-model",
+        "gpt-5",
+        "--inherited-effort",
+        "high",
+        "--inherited-approval",
+        "never",
+        "--inherited-sandbox",
+        "danger-full-access",
+    ]);
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    let bundle: Value =
+        serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("gpt-5"));
+    assert_eq!(bundle["routing"]["harness"].as_str(), Some("codex"));
+    assert_eq!(
+        bundle["provenance"]["model_source"].as_str(),
+        Some("inherited")
+    );
+    assert_eq!(bundle["execution_policy"]["effort"].as_str(), Some("high"));
+    assert_eq!(
+        bundle["provenance"]["effort_source"].as_str(),
+        Some("inherited")
+    );
+    assert_eq!(
+        bundle["execution_policy"]["approval"].as_str(),
+        Some("never")
+    );
+    assert_eq!(
+        bundle["provenance"]["approval_source"].as_str(),
+        Some("inherited")
+    );
+    assert_eq!(
+        bundle["execution_policy"]["sandbox"].as_str(),
+        Some("danger-full-access")
+    );
+    assert_eq!(
+        bundle["provenance"]["sandbox_source"].as_str(),
+        Some("inherited")
+    );
+
+    // Explicit CLI flags still beat above-profile inherited settings.
+    let mut cli_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cli_cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+        "--inherited-model",
+        "gpt-5",
+        "--inherited-harness",
+        "codex",
+        "--inherited-effort",
+        "high",
+        "--model",
+        "claude-opus-4-6",
+        "--effort",
+        "low",
+    ]);
+    cli_cmd.env("PATH", replace_path_with(&bin_dir));
+    let cli_bundle: Value =
+        serde_json::from_slice(&cli_cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(
+        cli_bundle["routing"]["model"].as_str(),
+        Some("claude-opus-4-6")
+    );
+    assert_eq!(cli_bundle["routing"]["harness"].as_str(), Some("claude"));
+    assert_eq!(
+        cli_bundle["provenance"]["model_source"].as_str(),
+        Some("cli")
+    );
+    assert_eq!(
+        cli_bundle["execution_policy"]["effort"].as_str(),
+        Some("low")
+    );
+    assert_eq!(
+        cli_bundle["provenance"]["effort_source"].as_str(),
+        Some("cli")
+    );
+}
+
+#[test]
+fn above_profile_unrunnable_inherited_model_or_harness_skips_with_warning() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex"]);
+    let agent_content = r#"---
+name: reviewer
+model: claude-opus-4-6
+---
+Write code."#;
+
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &[], "");
+
+    // 1. Unknown alias under above-profile skips with warning and falls back to profile default.
+    let mut unknown_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    unknown_cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+        "--inherited-model",
+        "box-b-only-alias",
+    ]);
+    unknown_cmd.env("PATH", replace_path_with(&bin_dir));
+    let bundle: Value =
+        serde_json::from_slice(&unknown_cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("claude-opus-4-6"));
+    assert_eq!(bundle["routing"]["harness"].as_str(), Some("claude"));
+    assert_eq!(
+        bundle["provenance"]["model_source"].as_str(),
+        Some("profile")
+    );
+    assert_eq!(
+        bundle["provenance"]["model_fallback_from"].as_str(),
+        Some("box-b-only-alias")
+    );
+    let warnings = bundle["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| {
+            w.as_str()
+                .unwrap_or("")
+                .contains("skipped inherited model `box-b-only-alias`")
+        }),
+        "expected skipped inherited model warning, got: {warnings:?}"
+    );
+
+    // 2. Excluded harness for inherited model (same mechanism as spawn --from agy, #1351):
+    //    skips inherited model with warning and falls back to profile default on claude.
+    let mut excluded_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    excluded_cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+        "--inherited-model",
+        "gpt-5",
+        "--exclude-harness",
+        "codex",
+    ]);
+    excluded_cmd.env("PATH", replace_path_with(&bin_dir));
+    let bundle: Value =
+        serde_json::from_slice(&excluded_cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("claude-opus-4-6"));
+    assert_eq!(bundle["routing"]["harness"].as_str(), Some("claude"));
+    assert_eq!(
+        bundle["provenance"]["model_source"].as_str(),
+        Some("profile")
+    );
+    let warnings = bundle["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| {
+            w.as_str()
+                .unwrap_or("")
+                .contains("skipped inherited model `gpt-5`")
+        }),
+        "expected skipped inherited model warning, got: {warnings:?}"
+    );
+
+    // 3. Unavailable harness (not installed on PATH) for inherited model and inherited harness:
+    //    skips instead of failing.
+    let claude_only_bin =
+        install_fake_harnesses(temp.path().join("claude-only").as_path(), &["claude"]);
+    let mut unavail_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    unavail_cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--inherited-rank",
+        "above-profile",
+        "--inherited-model",
+        "gpt-5",
+        "--inherited-harness",
+        "codex",
+    ]);
+    unavail_cmd.env("PATH", replace_path_with(&claude_only_bin));
+    let bundle: Value =
+        serde_json::from_slice(&unavail_cmd.assert().success().get_output().stdout).unwrap();
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("claude-opus-4-6"));
+    assert_eq!(bundle["routing"]["harness"].as_str(), Some("claude"));
+    let warnings = bundle["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| {
+            w.as_str()
+                .unwrap_or("")
+                .contains("skipped inherited model `gpt-5`")
+        }),
+        "expected skipped inherited model warning, got: {warnings:?}"
+    );
+}
+
+#[test]
+fn unrunnable_inherited_harness_falls_back_to_the_agents_harness_with_a_warning() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex", "opencode"]);
+    let agent_content = r#"---
+name: reviewer
+harness: opencode
+model: gpt-5
+---
+Write code."#;
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &[], "");
+
+    // An inherited harness that is not installed, can't run the model, or is excluded gives way
+    // to the agent's own `harness: opencode`, not to the configured harness order.
+    for (inherited, extra, why) in [
+        ("pi", None, "pi isn't installed"),
+        ("claude", None, "claude doesn't offer the model"),
+        (
+            "codex",
+            Some("codex"),
+            "`codex` is excluded (--exclude-harness)",
+        ),
+    ] {
+        let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+        cmd.args([
+            "build",
+            "launch-bundle",
+            "--agent",
+            "reviewer",
+            "--inherited-rank",
+            "above-profile",
+            "--inherited-harness",
+            inherited,
+        ]);
+        if let Some(excluded) = extra {
+            cmd.args(["--exclude-harness", excluded]);
+        }
+        cmd.env("PATH", replace_path_with(&bin_dir));
+        let bundle: Value =
+            serde_json::from_slice(&cmd.assert().success().get_output().stdout).unwrap();
+        assert_eq!(bundle["routing"]["harness"].as_str(), Some("opencode"));
+        assert_eq!(
+            bundle["provenance"]["harness_source"].as_str(),
+            Some("profile")
+        );
+        let expected =
+            format!("skipped inherited harness `{inherited}`: {why}; fell back to `opencode`");
+        assert!(
+            bundle["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str() == Some(expected.as_str())),
+            "expected `{expected}`, got: {}",
+            bundle["warnings"]
+        );
+    }
+}

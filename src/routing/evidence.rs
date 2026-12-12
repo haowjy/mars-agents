@@ -6,6 +6,7 @@ use crate::config::routing_settings::ResolvedRoutingSettings;
 
 use super::RoutingInput;
 
+#[derive(Clone)]
 pub struct RoutingEvidence<'a> {
     pub model_id: &'a str,
     pub provider_for_order: Option<&'a str>,

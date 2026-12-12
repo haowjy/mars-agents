@@ -8,8 +8,9 @@ The policy layers and their order are in [CONTEXT.md](CONTEXT.md).
 One launch request's model and harness, as two loops: the outer over the agent's model list,
 the inner over harnesses. `walk::walk` (`walk.rs`) is the outer loop and the one definition of
 what each candidate means; `resolve_policy` (`mod.rs`) gives it an evaluator and then selects.
-The candidates are the asked-for `-m` alone; or else, when `--inherited-model` is passed and the
-agent declares no default of its own, `Candidate::Inherited`, then the list's entries in order, then
+The candidates are the asked-for `-m` alone; or else, when `--inherited-model` is passed and either
+`--inherited-rank above-profile` is passed or the agent declares no default of its own,
+`Candidate::Inherited`, then the list's entries in order, then
 `Unset` last when the list has no default; or else the default entry (`Unset` first when the list has
 none: the harness picks the model) and each backup in order. `resolve_harness`
 (`harness.rs`) takes the pinned branch (`HarnessAttempt`) or calls `routing::evaluate_candidates`.
@@ -47,9 +48,13 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
 - **An unverified route is ranked below a verified one, not accepted outright**: the walk keeps the
   best rank seen (the earliest of equals) and stops at the first verified route.
 - **A list entry or inherited candidate that cannot resolve is skipped with `no_model`**; only a model the caller asked
-  for (`-m`) fails the launch. An inherited candidate that a reachable harness declared by the
-  agent's profile, overlay or `--harness` can't run is also `unroutable` (falling back to the
-  agent's list, then `Unset`), and takes part in the agent's `cross-family` check.
+  for (`-m`) fails the launch. Under `below-profile`, an inherited candidate that a reachable
+  harness declared by the agent's profile, overlay or `--harness` can't run is also `unroutable`
+  (falling back to the agent's list, then `Unset`); under `above-profile` it routes like `-m`. At
+  either rank it takes part in the agent's `cross-family` check.
+- **An inherited harness is a preference, not a pin.** When routing does not choose it,
+  `harness::route_preferred` routes the candidate again on the next layer's harness and warns
+  `skipped inherited harness`.
 - **Exhaustion is an error.** Nothing is substituted unassessed.
 - **A view's `assess_all` changes no transition.** It also evaluates the skipped and not-reached
   entries so the views can show them, but they keep those states: an on-request entry never
@@ -74,8 +79,8 @@ is no match, so the two never disagree). `pick_tier` resolves the
 effort over the family's listed tiers (not the harness's static levels) and returns the slug that
 carries it. `harness_model` is that slug and `effort` is the tier it carries; no effort sends the
 bare family, one tier always runs, and an untiered slug sends no effort. The effort a tiered `-m`
-slug carries sits at the precedence of the layer that named the model (`Ord` on `PolicySource`, the order
-`resolve_policy_field` lists): an effort at that layer or above overrides it, with a warning when
+slug carries sits at the precedence of the layer that named the model (`PolicySource::precedence` for the
+launch's `InheritedRank`, the order `resolve_policy_field` lists): an effort at that layer or above overrides it, with a warning when
 the tier changes; below it, the tier wins with a warning (a default from an alias or the settings loses quietly). A move never fails the launch. With no
 usable listing, or no listed slug for the model, the model passes through and an effort is dropped
 with a warning that says which.

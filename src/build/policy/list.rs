@@ -365,6 +365,13 @@ impl ModelList {
             .find(|entry| entry.role == Role::Default)
     }
 
+    /// Whether the agent's profile or `[agents.<name>]` overlay sets a default model
+    /// (`[settings] default_model` does not count).
+    pub(crate) fn agent_has_default(&self) -> bool {
+        self.default_entry()
+            .is_some_and(|entry| entry.layer != PolicyLayer::Settings)
+    }
+
     /// How the layers left the agent, which had a default, with none, so the harness picks its
     /// model.
     pub(crate) fn lost_default(&self) -> Option<LostDefault> {

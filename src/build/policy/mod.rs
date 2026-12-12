@@ -27,6 +27,25 @@ use list::MatchedPolicies;
 pub(crate) use list::{ListEntry, LostDefault, Matcher, ModelList, Role};
 use walk::Evaluation;
 
+/// Launch settings inherited from a source session: below the agent's profile and
+/// `[agents.NAME]` overlay, above `[settings]` config defaults.
+#[derive(Debug, Clone, Default)]
+pub struct InheritedDefaults {
+    pub model: Option<String>,
+    pub harness: Option<mars_schema::HarnessId>,
+    pub effort: Option<EffortRequest>,
+    pub approval: Option<String>,
+    pub sandbox: Option<String>,
+}
+
+const EMPTY_INHERITED: InheritedDefaults = InheritedDefaults {
+    model: None,
+    harness: None,
+    effort: None,
+    approval: None,
+    sandbox: None,
+};
+
 pub struct PolicyInput<'a> {
     pub runtime_aliases: &'a IndexMap<String, ModelAlias>,
     pub agent: Option<&'a str>,
@@ -39,6 +58,7 @@ pub struct PolicyInput<'a> {
     pub config_effort: Option<EffortRequest>,
     pub approval_override: Option<&'a str>,
     pub sandbox_override: Option<&'a str>,
+    pub inherited: &'a InheritedDefaults,
     pub network_override: Option<&'a NetworkPolicy>,
     pub network_allow: &'a [NetworkHost],
     pub network_deny: &'a [NetworkHost],
@@ -115,6 +135,7 @@ impl<'a> PolicyInput<'a> {
             config_effort: None,
             approval_override: None,
             sandbox_override: None,
+            inherited: &EMPTY_INHERITED,
             network_override: None,
             network_allow: &[],
             network_deny: &[],
@@ -155,6 +176,7 @@ pub(super) enum PolicySource {
     Overlay,
     ProfileModelPolicy,
     Profile,
+    Inherited,
     SettingsModelPolicy,
     Config,
     Project,
@@ -172,6 +194,7 @@ impl PolicySource {
             Self::OverlayModelPolicy => "overlay-model-policy",
             Self::Profile => "profile",
             Self::ProfileModelPolicy => "profile-model-policy",
+            Self::Inherited => "inherited",
             Self::SettingsModelPolicy => "settings-model-policy",
             Self::Alias => "alias",
             Self::Project => "project",
@@ -192,6 +215,7 @@ impl From<crate::routing::RouteSource> for PolicySource {
             crate::routing::RouteSource::ProfileModelPolicy => Self::ProfileModelPolicy,
             crate::routing::RouteSource::SettingsModelPolicy => Self::SettingsModelPolicy,
             crate::routing::RouteSource::Profile => Self::Profile,
+            crate::routing::RouteSource::Inherited => Self::Inherited,
             crate::routing::RouteSource::Alias => Self::Alias,
             crate::routing::RouteSource::ConfigOrder => Self::ConfigOrder,
             crate::routing::RouteSource::ConfigDefault => Self::Config,
@@ -529,7 +553,12 @@ impl<'a> Routes<'a> {
         let (harness, source) = asked?;
         Some(Preference {
             harness: harness.to_string(),
-            named_by_agent: source != routing::RouteSource::Alias,
+            named_by_agent: matches!(
+                source,
+                routing::RouteSource::Cli
+                    | routing::RouteSource::Overlay
+                    | routing::RouteSource::Profile
+            ),
             denial: self.denial(harness),
         })
     }
@@ -572,7 +601,12 @@ impl<'a> Routes<'a> {
             &self.env.cache,
         ) {
             Ok(candidate) => candidate,
-            Err(err) if matches!(named, walk::Candidate::Entry(_)) => {
+            Err(err)
+                if matches!(
+                    named,
+                    walk::Candidate::Entry(_) | walk::Candidate::Inherited(_)
+                ) =>
+            {
                 return Ok(unrouted(
                     named,
                     "",
@@ -606,7 +640,12 @@ impl<'a> Routes<'a> {
             .as_deref()
             .unwrap_or(default_harness_order.as_slice());
         let native_auth = &self.env.native_auth;
-        let asked = harness::harness_preference(input, candidate.alias, self.overlay);
+        let asked = harness::harness_preference(
+            input,
+            candidate.alias,
+            self.overlay,
+            candidate.model_source,
+        );
         let result = harness::resolve_harness(
             asked,
             routing::RoutingEvidence {
@@ -627,6 +666,30 @@ impl<'a> Routes<'a> {
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
+                if matches!(named, walk::Candidate::Inherited(_))
+                    && let Some(preferred) = preference.as_ref().filter(|p| p.named_by_agent)
+                    && preferred.harness != resolution.harness.value
+                {
+                    let reason = preferred.denial.clone().unwrap_or_else(|| {
+                        walk::Reason::new(
+                            "other_harness",
+                            format!("agent's harness `{}` cannot run it", preferred.harness),
+                        )
+                    });
+                    let row = routing::report::ModelAttemptReport::from_trace(
+                        &candidate.model_token,
+                        &candidate.model,
+                        candidate.model_source.label(),
+                        &resolution.route_trace,
+                    );
+                    return Ok(Evaluation::Unroutable {
+                        reason,
+                        detail: Unrouted {
+                            row,
+                            warnings: candidate.warnings,
+                        },
+                    });
+                }
                 let selected = resolution.route_trace.selected_assessment();
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
@@ -672,7 +735,10 @@ impl<'a> Routes<'a> {
                     note,
                 };
                 let same_spawner_lab = verified
-                    && matches!(named, walk::Candidate::Entry(_))
+                    && matches!(
+                        named,
+                        walk::Candidate::Entry(_) | walk::Candidate::Inherited(_)
+                    )
                     && mars_schema::agent::crosses_lab(
                         &effective_cross_family(self.input.profile, self.overlay, self.config)
                             .categories,
@@ -719,9 +785,22 @@ impl<'a> Routes<'a> {
                         row,
                     ));
                 }
-                let reason = if let Some(denial) = preference.and_then(|preferred| preferred.denial)
+                let reason = if let Some(denial) = preference
+                    .as_ref()
+                    .and_then(|preferred| preferred.denial.clone())
                 {
                     denial
+                } else if matches!(named, walk::Candidate::Inherited(_))
+                    && let Some(preferred) = preference.as_ref().filter(|p| p.named_by_agent)
+                    && trace
+                        .assessments
+                        .iter()
+                        .any(|assessment| assessment.harness == preferred.harness)
+                {
+                    walk::Reason::new(
+                        "other_harness",
+                        format!("agent's harness `{}` cannot run it", preferred.harness),
+                    )
                 } else if candidate.model_token.is_empty() {
                     walk::Reason::new("no_route", "no harness can run the harness's default model")
                 } else if !input.literal_model
@@ -751,12 +830,19 @@ impl<'a> Routes<'a> {
                     },
                 })
             }
-            Err(err) if matches!(named, walk::Candidate::Entry(_)) => Ok(unrouted(
-                named,
-                &candidate.model,
-                &candidate.warnings,
-                walk::Reason::new("no_model", reason_of(&err)),
-            )),
+            Err(err)
+                if matches!(
+                    named,
+                    walk::Candidate::Entry(_) | walk::Candidate::Inherited(_)
+                ) =>
+            {
+                Ok(unrouted(
+                    named,
+                    &candidate.model,
+                    &candidate.warnings,
+                    walk::Reason::new("no_model", reason_of(&err)),
+                ))
+            }
             Err(err) => Err(self.failure(
                 "invalid_config",
                 err.to_string(),
@@ -801,14 +887,29 @@ pub(crate) fn resolve_policy_in(
         }));
     }
     let mut routes = Routes::new(env, effective_config, &input, list);
-    // A model named on the command line runs alone; otherwise the default and then the backups.
-    let walked = walk::walk(list, input.model_override, false, |candidate| {
-        routes.evaluate(candidate)
-    })?;
+    // A model named on the command line runs alone; otherwise the inherited model (when the
+    // agent sets no default of its own), then the default and backups.
+    let walked = walk::walk(
+        list,
+        input.model_override,
+        input.inherited.model.as_deref(),
+        false,
+        |candidate| routes.evaluate(candidate),
+    )?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
     let first_was_cross_family_lab =
         walked.first_evaluated_rank() == Some(walk::Rank::CrossFamilyLab);
+    let (first_is_inherited, first_unroutable_reason) = match walked.first_evaluated() {
+        Some((candidate, evaluation)) => (
+            matches!(candidate, walk::Candidate::Inherited(_)),
+            match evaluation {
+                Evaluation::Unroutable { reason, .. } => Some(reason.message.clone()),
+                Evaluation::Routable { .. } => None,
+            },
+        ),
+        None => (false, None),
+    };
     let reasons = exhaustion_reasons(&walked);
     let Some(walk::Selected {
         position,
@@ -816,7 +917,7 @@ pub(crate) fn resolve_policy_in(
         ..
     }) = walked.into_selected()
     else {
-        return Err(routes.exhausted(report, &reasons));
+        return Err(routes.exhausted(report, &reasons, first_is_inherited));
     };
     Ok(routes.chosen(
         attempt,
@@ -824,6 +925,8 @@ pub(crate) fn resolve_policy_in(
         position,
         first_warnings,
         first_was_cross_family_lab,
+        first_is_inherited,
+        first_unroutable_reason.as_deref(),
     ))
 }
 
@@ -859,7 +962,9 @@ pub(crate) fn assess_entries(
     list: &ModelList,
 ) -> Result<Assessed, MarsError> {
     let mut routes = Routes::new(env, effective_config, &input, list);
-    let walked = walk::walk(list, None, true, |candidate| routes.evaluate(candidate))?;
+    let walked = walk::walk(list, None, None, true, |candidate| {
+        routes.evaluate(candidate)
+    })?;
     let report = routes.report(&walked);
     let first_warnings = first_warnings(&walked);
     let first_was_cross_family_lab =
@@ -887,6 +992,8 @@ pub(crate) fn assess_entries(
                         position,
                         first_warnings.clone(),
                         first_was_cross_family_lab,
+                        false,
+                        None,
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -908,7 +1015,7 @@ pub(crate) fn assess_entries(
         position += usize::from(launch_evaluated);
     }
     Ok(Assessed {
-        launch: launch.ok_or_else(|| routes.exhausted(report, &reasons)),
+        launch: launch.ok_or_else(|| routes.exhausted(report, &reasons, false)),
         entries,
     })
 }
@@ -924,11 +1031,16 @@ pub(crate) struct EntryRoute {
 }
 
 impl Routes<'_> {
-    /// The model a launch tries first: what the caller asked for, else the list's default; empty
-    /// when the harness picks.
+    /// The model a launch tries first: what the caller asked for, else the inherited model (when
+    /// the agent sets no default of its own), else the list's default; empty when the harness picks.
     fn primary_token(&self) -> String {
         self.input
             .model_override
+            .or_else(|| {
+                (!self.list.agent_has_default())
+                    .then_some(self.input.inherited.model.as_deref())
+                    .flatten()
+            })
             .or_else(|| self.list.default_entry().map(|entry| entry.token.as_str()))
             .unwrap_or_default()
             .trim()
@@ -943,10 +1055,17 @@ impl Routes<'_> {
     }
 
     /// The launch that ran out of candidates; `reasons` is why each could not run.
-    fn exhausted(&self, report: routing::report::RouteDecisionReport, reasons: &str) -> MarsError {
+    fn exhausted(
+        &self,
+        report: routing::report::RouteDecisionReport,
+        reasons: &str,
+        first_is_inherited: bool,
+    ) -> MarsError {
         let token = self.primary_token();
         let primary = if token.is_empty() {
             "the harness's default model (the agent sets none)".to_string()
+        } else if first_is_inherited {
+            format!("inherited model `{token}`")
         } else {
             format!("`{token}`")
         };
@@ -966,6 +1085,7 @@ impl Routes<'_> {
 
     /// The policy of the candidate the walk chose, at `position` in its route report, with what
     /// the launch says when that is not the first one tried.
+    #[allow(clippy::too_many_arguments)]
     fn chosen(
         &self,
         attempt: Attempt<'_>,
@@ -973,6 +1093,8 @@ impl Routes<'_> {
         position: usize,
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
+        first_is_inherited: bool,
+        first_unroutable_reason: Option<&str>,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -985,21 +1107,35 @@ impl Routes<'_> {
             let reason = if first_was_cross_family_lab {
                 "cross_family_lab"
             } else {
-                let primary_model = if from.is_empty() {
-                    "the harness's default model (the agent sets none)".to_string()
+                let to_model = if attempt.model.model_token.is_empty() {
+                    "the harness's default model".to_string()
                 } else {
-                    format!("model `{from}`")
+                    format!("`{}`", attempt.model.model_token)
                 };
-                warnings.push(format!(
-                    "no eligible route for {primary_model}{}; fell back to `{}` on `{}`",
-                    if self.linked_exhaustion() {
-                        " on linked harnesses"
+                if first_is_inherited {
+                    let why = first_unroutable_reason
+                        .map(|reason| format!(": {reason}"))
+                        .unwrap_or_default();
+                    warnings.push(format!(
+                        "skipped inherited model `{from}`{why}; fell back to {to_model} on `{}`",
+                        attempt.resolution.harness.value
+                    ));
+                } else {
+                    let primary_model = if from.is_empty() {
+                        "the harness's default model (the agent sets none)".to_string()
                     } else {
-                        ""
-                    },
-                    attempt.model.model_token,
-                    attempt.resolution.harness.value
-                ));
+                        format!("model `{from}`")
+                    };
+                    warnings.push(format!(
+                        "no eligible route for {primary_model}{}; fell back to {to_model} on `{}`",
+                        if self.linked_exhaustion() {
+                            " on linked harnesses"
+                        } else {
+                            ""
+                        },
+                        attempt.resolution.harness.value
+                    ));
+                }
                 "no_route"
             };
             provenance.insert("model_fallback_from".to_string(), from);
@@ -1297,7 +1433,7 @@ pub(crate) fn profile_for_model(
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
-    resolved.effort = execution::effort_layer(None, None, profile, alias, overlay, &matched)
+    resolved.effort = execution::effort_layer(None, None, None, profile, alias, overlay, &matched)
         .value
         .and_then(|request| {
             let effort = reasoning::resolve_for_route(
@@ -1311,11 +1447,11 @@ pub(crate) fn profile_for_model(
             effort_moved = effort.warning;
             effort.resolution.level.map(EffortRequest::Level)
         });
-    resolved.approval = execution::resolve_approval(None, profile, overlay, &matched)
+    resolved.approval = execution::resolve_approval(None, None, profile, overlay, &matched)
         .value
         .as_deref()
         .and_then(ApprovalMode::parse);
-    resolved.sandbox = execution::resolve_sandbox(None, profile, overlay, &matched)
+    resolved.sandbox = execution::resolve_sandbox(None, None, profile, overlay, &matched)
         .value
         .as_deref()
         .and_then(SandboxMode::parse);

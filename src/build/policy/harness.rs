@@ -18,12 +18,13 @@ pub(super) enum HarnessAttempt {
     Exhausted(routing::RoutingTrace),
 }
 
-/// The harness the command line, the overlay, the profile or the model's alias asks for, in that
-/// order, and who asked.
+/// The harness the command line, the overlay, the profile, the inherited layer (when the model
+/// did not come from a higher layer), or the model's alias asks for, in that order, and who asked.
 pub(super) fn harness_preference<'a>(
     input: &'a PolicyInput<'a>,
     alias: Option<&'a ModelAlias>,
     overlay: Option<&'a ComposedOverlay>,
+    model_source: PolicySource,
 ) -> Option<(&'a str, routing::RouteSource)> {
     input
         .harness_override
@@ -38,9 +39,14 @@ pub(super) fn harness_preference<'a>(
                 .harness
                 .as_ref()
                 .map(|harness| harness.as_str());
+            let inherited = (model_source >= PolicySource::Inherited)
+                .then_some(input.inherited.harness.as_ref())
+                .flatten()
+                .map(|harness| harness.as_str());
             overlay
                 .map(|harness| (harness, routing::RouteSource::Overlay))
                 .or(profile.map(|harness| (harness, routing::RouteSource::Profile)))
+                .or(inherited.map(|harness| (harness, routing::RouteSource::Inherited)))
                 .or(alias
                     .and_then(|entry| entry.harness.as_deref())
                     .map(|harness| (harness, routing::RouteSource::Alias)))

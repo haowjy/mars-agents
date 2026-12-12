@@ -8,7 +8,7 @@ The policy layers and their order are in [CONTEXT.md](CONTEXT.md).
 One launch request's model and harness, as two loops: the outer over the agent's model list,
 the inner over harnesses. `walk::walk` (`walk.rs`) is the outer loop and the one definition of
 what each candidate means; `resolve_policy` (`mod.rs`) gives it an evaluator and then selects.
-The candidates are the asked-for `-m` alone, or else the default entry (`Unset` first when the
+The candidates are the asked-for `-m` alone, or else `Candidate::Inherited` (when `--inherited-model` is passed and the agent declares no default of its own), then the default entry (`Unset` first when the
 list has none: the harness picks the model) and each backup in order. `resolve_harness`
 (`harness.rs`) takes the pinned branch (`HarnessAttempt`) or calls `routing::evaluate_candidates`.
 Candidate evaluation and acceptance ordering are in
@@ -17,7 +17,7 @@ and what a failure means.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> candidate: Unset or the default, then each backup; or the asked model alone
+  [*] --> candidate: Inherited (if agent has no default), Unset or default, then backups; or asked alone
   candidate --> skipped_on_request: an on-request entry (never chosen unless asked)
   candidate --> not_reached: an earlier candidate already ran verified
   candidate --> evaluate: next candidate
@@ -44,8 +44,10 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
   and, if target scope excludes it, is an error.
 - **An unverified route is ranked below a verified one, not accepted outright**: the walk keeps the
   best rank seen (the earliest of equals) and stops at the first verified route.
-- **A list entry that cannot resolve is skipped with `no_model`**; only a model the caller asked
-  for (`-m`) fails the launch.
+- **A list entry or inherited candidate that cannot resolve is skipped with `no_model`**; only a model the caller asked
+  for (`-m`) fails the launch. An inherited candidate that cannot run on a harness declared by the
+  agent's profile or overlay is also `unroutable` (falling back to the agent's list or `Unset`),
+  and participates in the agent's `cross-family` check.
 - **Exhaustion is an error.** Nothing is substituted unassessed.
 - **A view's `assess_all` changes no transition.** It also evaluates the skipped and not-reached
   entries so the views can show them, but they keep those states: an on-request entry never

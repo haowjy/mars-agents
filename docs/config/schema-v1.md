@@ -186,12 +186,13 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 3. the consumer's `[agents.<name>]` overlay field
 4. the matched entry or rule's setting, when it comes from the Agent
 5. the Agent's top-level field
-6. the matched rule's `override`, when the rule comes from `[[settings.model-policies]]`
-7. the consumer's `[settings] default-network` (`network` only), then the user config's
-8. the model alias's `default_effort` (`effort` only)
-9. unset: the harness decides
+6. inherited defaults from a source session (`--inherited-effort`, `--inherited-sandbox`, `--inherited-approval`)
+7. the matched rule's `override`, when the rule comes from `[[settings.model-policies]]`
+8. the consumer's `[settings] default-network` (`network` only), then the user config's
+9. the model alias's `default_effort` (`effort` only)
+10. unset: the harness decides
 
-For `effort`, layer 7 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.
+For `effort`, layer 8 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.
 
 So a rule beats the top-level field of its own layer: top-level `effort` is the default for any model without a rule, and a rule is the exception for one model, in an overlay as in a profile. Native agent files and plugin builds resolve the same chain, without the command-line layer, so a native file and a launch bundle agree.
 

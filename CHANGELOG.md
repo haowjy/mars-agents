@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.6] - 2026-12-12
+
+### Added
+- `mars build launch-bundle` now accepts `--inherited-model`, `--inherited-harness`, `--inherited-effort`, `--inherited-approval`, and `--inherited-sandbox` to carry source-session defaults below an agent's profile and `[agents.<name>]` overlay and above `[settings]` config defaults, reporting provenance `inherited`.
+
 ## [0.47.5] - 2026-12-10
 
 ### Changed

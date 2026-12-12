@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.47.7] - 2026-12-12
+
+### Added
+- `mars build launch-bundle` now accepts `--inherited-rank <below-profile|above-profile>` (default `below-profile`), letting callers rank `--inherited-*` settings above the agent's profile and `[agents.<name>]` overlay for same-agent `--from` launches while keeping inherited models and harnesses skippable with a warning when unrunnable.
+
 ## [0.47.6] - 2026-12-12
 
 ### Added

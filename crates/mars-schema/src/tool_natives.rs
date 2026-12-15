@@ -411,20 +411,19 @@ pub(crate) const PI: Table = &[
     ("image", NoSwitch("pi views images through read; no switch")),
 ];
 
-/// Antigravity CLI (`agy`) 1.5.12.
+/// Antigravity CLI (`agy`) 1.5.31.
 ///
-/// Source: live probes of plugin agents. An agent's `tools` list loaded with `find_by_name`, `grep_search`,
-/// `list_dir`, `multi_replace_file_content`, `read_file`, `replace_file_content`,
-/// `run_command`, `search_web` and `write_to_file` together, and a shell call ran;
+/// Source: live probes of plugin agents. An agent's `tools` list loaded with `find_by_name`,
+/// `grep_search`, `invoke_subagent`, `list_dir`, `multi_replace_file_content`, `read_file`,
+/// `replace_file_content`, `run_command`, `search_web` and `write_to_file` together, and both
+/// shell calls and subagent delegation ran (verified on `agy` 1.5.31);
 /// `view_file` is the same tool as `read_file`: listing both
 /// fails. `browser_subagent`, `codebase_search`, `view_code_item` and `view_file_outline` did
 /// not resolve. One unknown name makes the agent fail at its first prompt, so a row holds only
 /// a name a probe loaded, and a tool nobody loaded is `Absent` here, which means "Mars knows
 /// no name to write", not "agy has no such tool". `agy` gives every agent every MCP server whatever
 /// `tools` says, and `call_mcp_tool` in `tools` fails the agent at its first prompt, so no name
-/// is written for MCP (`tool_project`). The subagent tool is
-/// `invoke_subagent` in permission requests, but no probe listed it in `tools`, so `agent` is
-/// `NoSwitch` until one does. `agy` loads a skill by reading its `SKILL.md` with `read_file`.
+/// is written for MCP (`tool_project`). `agy` loads a skill by reading its `SKILL.md` with `read_file`.
 pub(crate) const AGY: Table = &[
     ("bash", Tools(&["run_command"])),
     ("ls", Tools(&["list_dir"])),
@@ -440,10 +439,7 @@ pub(crate) const AGY: Table = &[
         ]),
     ),
     ("notebook", Absent),
-    (
-        "agent",
-        NoSwitch("agy's subagent tool (`invoke_subagent`) is not a verified `tools` name"),
-    ),
+    ("agent", Tools(&["invoke_subagent"])),
     (
         "skill",
         NoSwitch("agy loads skills by reading files; no switch"),
@@ -652,10 +648,11 @@ mod tests {
                 "read",
                 "write",
             ],
-            // `agy` 1.5.12: the names the probes in the `AGY` doc comment loaded as agent tools.
+            // `agy` 1.5.31: the names the probes in the `AGY` doc comment loaded as agent tools.
             HarnessId::Agy => &[
                 "find_by_name",
                 "grep_search",
+                "invoke_subagent",
                 "list_dir",
                 "multi_replace_file_content",
                 "read_file",

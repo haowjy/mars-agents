@@ -6,7 +6,9 @@
 mod overlay;
 mod publish;
 
-pub(crate) use publish::inputs_for_items as publish_inputs_for_items;
+pub(crate) use publish::{
+    flat_skill_publish_exclusions, inputs_for_items as publish_inputs_for_items,
+};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -189,12 +191,9 @@ fn copy_authored_subtree(
         return Ok(());
     }
     fs::create_dir_all(destination.join(relative))?;
-    for entry in crate::fs::authored_tree_entries(
-        &root,
-        &[],
-        crate::fs::AuthoredSymlinkPolicy::Follow,
-        diag,
-    )? {
+    for entry in
+        crate::fs::authored_tree_entries(&root, crate::fs::AuthoredSymlinkPolicy::Follow, diag)?
+    {
         let output = destination.join(relative).join(&entry.relative);
         match entry.kind {
             crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,
@@ -229,7 +228,6 @@ pub(crate) fn materialize_local_prepared(
     else {
         for entry in crate::fs::authored_tree_entries(
             &item.disk_path(),
-            &[],
             crate::fs::AuthoredSymlinkPolicy::Follow,
             &mut DiagnosticCollector::new(),
         )? {

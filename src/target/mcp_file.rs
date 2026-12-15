@@ -35,8 +35,27 @@ pub(super) fn claude_render(server: &McpServerEntry) -> McpRender {
 /// bare key.
 pub(crate) const AGY_PLUGIN_SERVER_PREFIX: &str = "_agy_";
 
+/// `agy` starts a server with `.agy/` as its working directory, but every other harness resolves
+/// a command that names a path (`./server.sh`) from the project root, so the path is written
+/// one directory up. A bare name (`node`) is looked up on `PATH` and stays.
+fn agy_command(command: &str) -> String {
+    if command.contains('/') && !command.starts_with('/') {
+        format!("../{}", command.strip_prefix("./").unwrap_or(command))
+    } else {
+        command.to_owned()
+    }
+}
+
 pub(super) fn agy_render(server: &McpServerEntry) -> McpRender {
-    mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools)
+    let mut rendered = mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools);
+    if let Some(command) = rendered
+        .value
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+    {
+        rendered.value["command"] = serde_json::Value::String(agy_command(command));
+    }
+    rendered
 }
 
 pub(crate) fn render_all(

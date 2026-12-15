@@ -131,8 +131,18 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
-    fn disk_tree(&self, root: &Path, lookup: Lookup) -> Answer<Rc<dyn TreeSource>> {
-        match DiskTreeSource::new(root) {
+    fn disk_tree(
+        &self,
+        root: &Path,
+        clean_export: bool,
+        lookup: Lookup,
+    ) -> Answer<Rc<dyn TreeSource>> {
+        let result = if clean_export {
+            DiskTreeSource::new_clean_export(root)
+        } else {
+            DiskTreeSource::new(root)
+        };
+        match result {
             Ok(tree) => {
                 let tree = Rc::new(tree);
                 self.disk.borrow_mut().push(Rc::clone(&tree));
@@ -217,12 +227,12 @@ impl Answers for CliAnswers<'_> {
         let lookup = Lookup::Tree(key.0.clone(), key.1.clone(), key.2.clone());
         let answer = match self.content_dir(url, commit) {
             Answer::Found(dir) => match path {
-                None => self.disk_tree(&dir, lookup),
+                None => self.disk_tree(&dir, true, lookup),
                 Some(subpath) => {
                     // The package's own folder is the tree, so a file outside it is refused.
                     let subpath = SourceSubpath::new(subpath).expect("a subpath the core read");
                     match apply_subpath("", &dir, Some(&subpath)) {
-                        Ok(root) => self.disk_tree(&root, lookup),
+                        Ok(root) => self.disk_tree(&root, true, lookup),
                         Err(error) => self.subpath_failed(lookup, error),
                     }
                 }
@@ -262,7 +272,7 @@ impl Answers for CliAnswers<'_> {
                 };
                 match root {
                     Err(error) => self.subpath_failed(lookup, error),
-                    Ok(root) => match self.disk_tree(&root, lookup) {
+                    Ok(root) => match self.disk_tree(&root, false, lookup) {
                         Answer::Found(tree) => Answer::Found(PathSource {
                             canonical: canonical.to_string_lossy().into_owned(),
                             tree,

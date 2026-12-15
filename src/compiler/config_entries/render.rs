@@ -13,8 +13,7 @@ use crate::target::plugin::HOOK_ENTRY_KIND;
 use crate::target::{HOOK_KEY_PREFIX, HookEntry, TargetSpec};
 use crate::types::MarsContext;
 use mars_schema::hooks::render::Skip;
-use mars_schema::hooks::targets::Profile;
-use mars_schema::hooks::{HookOutput, MergeOutput, Origin};
+use mars_schema::hooks::{HookOutput, MergeOutput, Origin, TreeHooks};
 
 pub(crate) struct RenderedHooks(HashMap<String, HookOutput>);
 
@@ -154,9 +153,7 @@ pub(crate) fn preflight_config_entries(
             ));
             continue;
         };
-        // A keyed hook's commands run from the plugin directory, so its directory is the
-        // relative path there and the file stays valid wherever the target is.
-        let installed = if target.keyed_path().is_some() {
+        let installed = if target.hooks_run_from_target_root() {
             dir.native()
         } else {
             installed_token(ctx, dir)
@@ -340,53 +337,136 @@ fn hook_key(item: &ParsedHookItem) -> String {
     format!("{}/{}", item.source_name, item.def.name)
 }
 
+/// Lowered hooks for a plugin tree: merge entries (Claude), keyed entries (Antigravity), or empty
+/// for a file-based tree (OpenCode renders its own hook adapters).
+#[derive(Default)]
+pub(crate) struct PluginHooks {
+    pub merge: Vec<HookEntry>,
+    pub keyed: Vec<crate::target::keyed_entries::Rendered>,
+}
+
+/// Lower one keyed hook output into its config entry.
+pub(crate) fn lower_keyed_output(
+    item: &ParsedHookItem,
+    output: &MergeOutput,
+) -> crate::target::keyed_entries::Rendered {
+    crate::target::keyed_entries::Rendered {
+        name: item.def.name.clone(),
+        value: output.keyed_value(),
+    }
+}
+
 /// The caller supplies each hook's directory token: the replacement for
-/// `${MARS_HOOK_DIR}` in its native hook. `${MARS_HOOK_TARGET}` is `plugin` there: the
-/// tree is shared by every harness that reads it.
-pub(crate) fn lower_hook_entries(
+/// `${MARS_HOOK_DIR}` in its native hook.
+/// `${MARS_HOOK_TARGET}` is `plugin` when a tree is shared across harnesses, else the target root.
+/// Returns the lowered entries and, for a native-only tree, the names of hooks whose `[hooks]`
+/// events it left out (reported by `build::plugin::support`).
+pub(crate) fn lower_plugin_hooks(
     hooks: &[(String, &ParsedHookItem)],
     target: &TargetSpec,
-    shared: Option<&Profile>,
+    tree_hooks: TreeHooks,
     diag: &mut DiagnosticCollector,
-) -> Vec<HookEntry> {
+) -> (PluginHooks, Vec<String>) {
     let name = target.name();
-    let Some(target) =
-        mars_schema::hooks::targets::target(&name).filter(|t| t.merge_file().is_some())
+    let Some(target) = mars_schema::hooks::targets::target(&name)
+        .filter(|t| t.merge_file().is_some() || t.keyed_path().is_some())
     else {
-        return Vec::new();
+        return (PluginHooks::default(), Vec::new());
     };
-    let mut outputs = Vec::new();
+    let hook_target = if matches!(tree_hooks, TreeHooks::Shared(_)) {
+        "plugin"
+    } else {
+        target.root
+    };
+    let mut merge_outputs = Vec::new();
+    let mut keyed = Vec::new();
+    let mut unreplaced_translated = Vec::new();
     for (dir, item) in hooks {
         let tokens = mars_schema::hooks::Tokens {
             hook_dir: dir,
-            hook_target: "plugin",
+            hook_target,
             ..Default::default()
         };
-        match crate::compiler::hooks::load_plugin_output(item, target, shared, &tokens) {
+        match crate::compiler::hooks::load_plugin_output(item, target, tree_hooks, &tokens) {
             Ok(HookOutput::Merge(output)) => {
-                for skip in &output.skips {
-                    diag.warn_advisory(
-                        "hook-event-skipped",
-                        format!(
-                            "hook `{}` from `{}`: the `{}` plugin tree {}",
-                            item.def.name,
-                            crate::layer::source_label(&item.source_name),
-                            name.trim_start_matches('.'),
-                            skip_text(skip)
-                        ),
-                    );
-                }
-                outputs.push((*item, output));
+                emit_plugin_hook_diagnostics(item, &name, &output, diag);
+                merge_outputs.push((*item, output));
             }
-            Ok(HookOutput::File(_) | HookOutput::Keyed(_)) => {}
+            Ok(HookOutput::Keyed(output)) => {
+                emit_plugin_hook_diagnostics(item, &name, &output, diag);
+                if tree_hooks == TreeHooks::NativeOnly
+                    && item
+                        .def
+                        .has_unreplaced_portable_events(target, &output.events)
+                {
+                    unreplaced_translated.push(item.def.name.clone());
+                }
+                keyed.push(lower_keyed_output(item, &output));
+            }
+            Ok(HookOutput::File(_)) => {}
             Err(error) => crate::compiler::hooks::report_native_hook(item, &error, diag),
         }
     }
-    let outputs: Vec<_> = outputs
+    let merge_refs: Vec<_> = merge_outputs
         .iter()
         .map(|(item, output)| (*item, output))
         .collect();
-    lower_merge_outputs(&outputs, Vec::new())
+    (
+        PluginHooks {
+            merge: lower_merge_outputs(&merge_refs, Vec::new()),
+            keyed,
+        },
+        unreplaced_translated,
+    )
+}
+
+fn emit_plugin_hook_diagnostics(
+    item: &ParsedHookItem,
+    target_name: &str,
+    output: &MergeOutput,
+    diag: &mut DiagnosticCollector,
+) {
+    let source_label = crate::layer::source_label(&item.source_name);
+    let tree = target_name.trim_start_matches('.');
+    for skip in &output.skips {
+        diag.warn_advisory(
+            "hook-event-skipped",
+            format!(
+                "hook `{}` from `{source_label}`: the `{tree}` plugin tree {}",
+                item.def.name,
+                skip_text(skip)
+            ),
+        );
+    }
+    for limit in &output.answer_limits {
+        diag.warn_advisory(
+            "hook-answer-unsupported",
+            format!(
+                "hook `{}` from `{source_label}`: the `{tree}` plugin tree `{}`: {}",
+                item.def.name,
+                limit.event.as_deref().unwrap_or(""),
+                limit.reason,
+            ),
+        );
+    }
+    for event in &output.unchecked_events {
+        diag.warn_advisory(
+            "hook-event-unchecked",
+            format!(
+                "hook `{}` passes unknown event `{event}` through verbatim to the `{tree}` plugin tree because `unchecked = true`",
+                item.def.name
+            ),
+        );
+    }
+    for event in &output.skipped_events {
+        diag.warn_advisory(
+            "hook-event-skipped",
+            format!(
+                "hook `{}` from `{source_label}`: skipping unknown event `{event}` for the `{tree}` plugin tree; its other events are installed",
+                item.def.name
+            ),
+        );
+    }
 }
 
 /// Order validated merge outputs, and the entries of kept hooks (each with the rank it

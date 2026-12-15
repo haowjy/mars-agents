@@ -24,7 +24,7 @@ use crate::target_sync::removal::Removal;
 use crate::types::MarsContext;
 use file_hooks::{file_hook_output_preserve_paths, kept_file_outputs, write_file_hook_outputs};
 use mars_schema::hooks::HookOutput;
-use render::{RenderedHooks, lower_merge_outputs};
+use render::{RenderedHooks, lower_keyed_output, lower_merge_outputs};
 
 pub(crate) struct ConfigEntryCompilation {
     pub records: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
@@ -139,10 +139,7 @@ pub(crate) fn compile_config_entries(
             match output {
                 HookOutput::Merge(output) => merge_outputs.push((*item, output)),
                 HookOutput::Keyed(output) => {
-                    keyed_hooks.push(keyed_entries::Rendered {
-                        name: item.def.name.clone(),
-                        value: output.keyed_value(),
-                    });
+                    keyed_hooks.push(lower_keyed_output(item, output));
                     for file in &output.files {
                         desired_file_outputs.insert((target_root.clone(), file.path.clone()));
                         file_writes.push((

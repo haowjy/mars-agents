@@ -626,7 +626,7 @@ pub(crate) fn compile_native_agents(
     };
     let mut records = Vec::new();
     let mut project_losses = ProjectLosses::default();
-    let mut undescribed = BTreeSet::new();
+    let mut undescribed: BTreeMap<mars_schema::HarnessId, BTreeSet<String>> = BTreeMap::new();
     let mut codex_emitted = false;
     let mut codex_concerns = Vec::new();
     let mut overriding_never: BTreeMap<mars_schema::HarnessId, Vec<RecordRef>> = BTreeMap::new();
@@ -695,11 +695,14 @@ pub(crate) fn compile_native_agents(
     }
     model_router.report_route_errors(diag);
     project_losses.record(ctx.layout, diag);
-    if !undescribed.is_empty() {
-        let names = undescribed.into_iter().collect::<Vec<_>>().join(", ");
+    for (harness, agents) in undescribed {
+        let names = agents.into_iter().collect::<Vec<_>>().join(", ");
         diag.warn(
             "native-agent-no-description",
-            format!("Claude does not load an Agent without a `description`; add one to: {names}"),
+            format!(
+                "{} does not load an Agent without a `description`; add one to: {names}",
+                harness.display_name()
+            ),
         );
     }
 
@@ -971,7 +974,7 @@ fn emit_lowered_native_agent(
     diag: &mut DiagnosticCollector,
     records: &mut Vec<CompiledNativeOutput>,
     project_losses: &mut ProjectLosses,
-    undescribed: &mut BTreeSet<String>,
+    undescribed: &mut BTreeMap<mars_schema::HarnessId, BTreeSet<String>>,
 ) -> Option<Vec<RecordRef>> {
     use crate::compiler::agents::lower::lower_for_harness_with_model;
     use crate::surface_ownership;
@@ -1072,7 +1075,10 @@ fn emit_lowered_native_agent(
     if crate::compiler::lowering::lowering(*agent.harness).needs_description
         && agent.profile.description.is_none()
     {
-        undescribed.insert(agent.agent_name.to_string());
+        undescribed
+            .entry(*agent.harness)
+            .or_default()
+            .insert(agent.agent_name.to_string());
     }
 
     if unchanged {

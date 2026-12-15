@@ -551,17 +551,47 @@ fn plugin_inputs_hash_from_prepared(
                 crate::hash::hash_bytes(kind.to_string().as_bytes()),
             );
         }
+        // Skill files come from `prepared` below so build and fingerprint share one walker.
+        if input
+            .item_kinds
+            .iter()
+            .all(|kind| *kind == mars_schema::item::ItemKind::Skill)
+        {
+            continue;
+        }
         if std::fs::metadata(&source)?.is_dir() {
-            fingerprint_authored_tree(
-                package_root,
-                &source,
-                &input.excluded_paths,
-                &mut diag,
-                &mut entries,
-            )?;
+            fingerprint_authored_tree(package_root, &source, &mut diag, &mut entries)?;
         } else {
             fingerprint_authored_file(package_root, &source, &mut entries)?;
         }
+    }
+    let has_flat_skill = prepared.definitions.iter().any(|definition| {
+        definition.kind == mars_schema::item::DefinitionKind::Skill
+            && definition.source_path == "SKILL.md"
+    });
+    let flat_excluded = if has_flat_skill {
+        crate::staging::flat_skill_publish_exclusions(package_root)?
+    } else {
+        Vec::new()
+    };
+    for definition in &prepared.definitions {
+        if definition.kind == mars_schema::item::DefinitionKind::Skill {
+            fingerprint_authored_file(
+                package_root,
+                &package_root.join(&definition.source_path),
+                &mut entries,
+            )?;
+        }
+    }
+    for payload in &prepared.payload {
+        let relative = Path::new(&payload.source_path);
+        if flat_excluded
+            .iter()
+            .any(|excluded| relative.starts_with(excluded))
+        {
+            continue;
+        }
+        fingerprint_authored_file(package_root, &package_root.join(relative), &mut entries)?;
     }
     Ok(crate::hash::hash_file_manifest(
         entries.into_iter().collect(),
@@ -571,13 +601,11 @@ fn plugin_inputs_hash_from_prepared(
 fn fingerprint_authored_tree(
     package_root: &Path,
     source_root: &Path,
-    excluded_paths: &[PathBuf],
     diag: &mut DiagnosticCollector,
     entries: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), MarsError> {
     for entry in crate::fs::authored_tree_entries(
         source_root,
-        excluded_paths,
         crate::fs::AuthoredSymlinkPolicy::ConfineTo(package_root),
         diag,
     )? {

@@ -2,18 +2,18 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::compiler::config_entries::render::skip_text;
+use crate::compiler::config_entries::render::{PluginHooks, skip_text};
 use crate::compiler::hooks::{ParsedHookItem, load_plugin_output, report_native_hook};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
-use crate::target::{HookEntry, McpServerEntry};
+use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::frontmatter::Frontmatter;
-use mars_schema::hooks::{FileOutput, HookOutput, Tokens};
+use mars_schema::hooks::{FileOutput, HookOutput, Tokens, TreeHooks};
 use mars_schema::plugin_metadata::OPENCODE_ROOT_FILE;
 
 use super::super::metadata::PackageMetadata;
-use super::super::spec::{Finish, PluginRoot, RootFile, TreeProfile};
+use super::super::spec::{Finish, PluginRoot, RootFile, SkillQualification, TreeProfile};
 use super::{LoweredAgent, WrittenTreeContents};
 use crate::sync::target::TargetItem;
 
@@ -24,15 +24,15 @@ const DATA_PLACEHOLDER: &str = "/*__MARS_PLUGIN_DATA__*/";
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "opencode",
     harness: HarnessId::OpenCode,
-    root_file: RootFile::NpmPackage {
+    root_file: Some(RootFile::NpmPackage {
         file: OPENCODE_ROOT_FILE,
-    },
-    dropped_agent_fields: &[],
+    }),
     agents: Some(keep_plugin_agent_fields),
     native_model_aliases: &[],
+    skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::RuntimeResolved,
-    shared_hook_profile: None,
-    check_hook,
+    hooks: TreeHooks::Target,
+    check_hook: Some(check_hook),
     write_config: write_config_entries,
     finish: Finish::Custom(write_package),
 };
@@ -43,7 +43,7 @@ fn check_hook(hook: &ParsedHookItem, diag: &mut DiagnosticCollector) {
         return;
     };
     let target = mars_schema::hooks::targets::target(TARGET_ROOT).expect("OpenCode takes hooks");
-    match load_plugin_output(hook, target, None, &Tokens::default()) {
+    match load_plugin_output(hook, target, TreeHooks::Target, &Tokens::default()) {
         Ok(HookOutput::File(FileOutput {
             native_hook_problem: Some(problem),
             ..
@@ -63,11 +63,11 @@ fn write_config_entries(
     _profile: &TreeProfile,
     root: &Path,
     mcp: &[McpServerEntry],
-    _hooks: &[HookEntry],
+    _hooks: &PluginHooks,
     _harnesses: &[&'static super::super::spec::PluginHarnessSpec],
-    _diag: &mut DiagnosticCollector,
+    diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    let servers = super::render_servers(crate::target::for_harness(HarnessId::OpenCode), mcp);
+    let servers = super::render_servers(crate::target::for_harness(HarnessId::OpenCode), mcp, diag);
     if servers.is_empty() {
         return Ok(());
     }

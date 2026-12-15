@@ -18,8 +18,8 @@ Mars no longer supports Cursor. A project that still links `.cursor` keeps synci
 
 ## Plugin Distribution
 
-Packages can commit installable plugin artifacts for Claude, Codex, Grok, and
-OpenCode. See [Writing and publishing a package](docs/publishing.md#build-plugins-for-harness-marketplaces) for configuration,
+Packages can commit installable plugin artifacts for Claude, Codex, Grok, OpenCode,
+and Antigravity. See [Writing and publishing a package](docs/publishing.md#build-plugins-for-harness-marketplaces) for configuration,
 build, verification, and release guidance.
 
 **supported** means the component ships and loads. **impossible** means the harness's
@@ -29,24 +29,24 @@ where a cell explicitly says docs-only.
 <!-- BEGIN GENERATED PLUGIN SUPPORT -->
 ### Component support
 
-| | Claude | Codex | Grok | OpenCode |
-|---|---|---|---|---|
-| Tree | claude | claude | claude | opencode |
-| Skills | supported | supported | supported | supported (registered by `index.mjs`) |
-| Agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning | **impossible**: Codex plugins don't load agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning (same file as Claude) | supported (registered by `index.mjs` as `<plugin>:<agent>` subagents; preloaded skills become body guidance; `harness-overrides.opencode` keys other than `permission` are dropped with warning) |
-| Hooks | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning (reads the Claude tree's `hooks/hooks.json`) | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (generated adapter) and hooks with the `opencode` native hook; other targets' native hooks dropped with warning (each native hook needs a default `{id, setup}` export) |
-| MCP | supported | supported (same file as Claude) | supported (same file as Claude) | supported (registered by `index.mjs`) |
-| Bootstrap docs | impossible | impossible | impossible | impossible |
+| | Claude | Codex | Grok | OpenCode | Antigravity |
+|---|---|---|---|---|---|
+| Tree | claude | claude | claude | opencode | agy |
+| Skills | supported | supported | supported | supported (registered by `index.mjs`) | supported (listed under their bare name) |
+| Agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning | **impossible**: Codex plugins don't load agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning (same file as Claude) | supported (registered by `index.mjs` as `<plugin>:<agent>` subagents; preloaded skills become body guidance; `harness-overrides.opencode` keys other than `permission` are dropped with warning) | supported (explicit native `tools`; no `model`, so the session model applies; preloaded skills become body guidance; an agent without `description` is skipped by `agy`, warned) |
+| Hooks | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning (reads the Claude tree's `hooks/hooks.json`) | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (generated adapter) and hooks with the `opencode` native hook; other targets' native hooks dropped with warning (each native hook needs a default `{id, setup}` export) | supported for `[hooks]` (run through `mars hook run`, so only where Mars is on `PATH`) and hooks with the `agy` native hook; other targets' native hooks dropped with warning |
+| MCP | supported | supported (same file as Claude) | supported (same file as Claude) | supported (registered by `index.mjs`) | supported (`mcp_config.json`) |
+| Bootstrap docs | impossible | impossible | impossible | impossible | impossible |
 
 ### Verification level
 
-| | Claude | Codex | Grok | OpenCode |
-|---|---|---|---|---|
-| Install from catalog | live (local marketplace) | live (local marketplace) | live (local marketplace) | live (`git+file://`) |
-| Skills | live (own and dependency skills) | live (own and dependency skills) | live, with `resources/` | live, with `resources/` |
-| Agents | live (subagent preload) | n/a (impossible) | live (subagent with native skill preload) | live (`<plugin>:<agent>` spawned as a subagent; `task: deny` resolved as `subagent` deny) |
-| Hooks | live (`${CLAUDE_PLUGIN_ROOT}`, CommonJS script) | live (built tree, CommonJS script) | live (`CLAUDE_PLUGIN_ROOT`) | live (git install, CommonJS script) |
-| MCP | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`<plugin>:<server>`) |
+| | Claude | Codex | Grok | OpenCode | Antigravity |
+|---|---|---|---|---|---|
+| Install from catalog | live (local marketplace) | live (local marketplace) | live (local marketplace) | live (`git+file://`) | live (local directory; no catalog) |
+| Skills | live (own and dependency skills) | live (own and dependency skills) | live, with `resources/` | live, with `resources/` | live (agent read the skill) |
+| Agents | live (subagent preload) | n/a (impossible) | live (subagent with native skill preload) | live (`<plugin>:<agent>` spawned as a subagent; `task: deny` resolved as `subagent` deny) | live (`--agent`; writer wrote a file, read-only agent could not) |
+| Hooks | live (`${CLAUDE_PLUGIN_ROOT}`, CommonJS script) | live (built tree, CommonJS script) | live (`CLAUDE_PLUGIN_ROOT`) | live (git install, CommonJS script) | live (workspace plugin: `[hooks]` with Mars on `PATH`, native hook without it) |
+| MCP | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`<plugin>:<server>`) | live (workspace plugin: relative `command` and `${PLUGIN_ROOT}` args) |
 <!-- END GENERATED PLUGIN SUPPORT -->
 
 ### Install commands
@@ -60,6 +60,7 @@ where a cell explicitly says docs-only.
 | Codex | `codex plugin marketplace add <owner>/<repo>` then `codex plugin add <name>@<marketplace>` | Local directory; Codex selects the Claude catalog. GitHub shorthand is documented, not run pending a pushed plugin release. |
 | Grok | `grok plugin marketplace add <repo-url>` then `grok plugin install <name> --trust` | Local directory and `file://` Git. |
 | OpenCode | `opencode plugin add git+https://github.com/<owner>/<repo>.git` | `git+file://` verified. `git+https` is documented, not run pending a pushed plugin release. |
+| Antigravity | `agy plugin install https://github.com/<owner>/<repo>/tree/<branch>/<dir>/agy` | Local directory. The GitHub tree URL is documented, not run pending a pushed plugin release. |
 
 ## Install
 

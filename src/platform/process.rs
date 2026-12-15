@@ -181,6 +181,75 @@ pub fn display_command(args: &[&str]) -> String {
     }
 }
 
+/// Untracked paths git ignores inside `dir`, relative to `dir` with `/` separators and trailing
+/// slashes stripped. Respects nested `.gitignore`, `info/exclude`, worktrees, and global excludes;
+/// tracked files are never returned even when matched by an ignore rule. A submodule answers for
+/// its own files, by its own ignore rules.
+///
+/// Returns `None` when `dir` is not in a git work tree, `git` is unavailable, or `dir` itself
+/// sits under a gitignored ancestor.
+pub(crate) fn git_ignored_paths(dir: &Path) -> Option<std::collections::HashSet<String>> {
+    let mut ignored = std::collections::HashSet::new();
+    for path in git_ls_files(
+        dir,
+        &["--others", "--ignored", "--exclude-standard", "--directory"],
+    )? {
+        let trimmed = path.trim_end_matches('/');
+        if trimmed == "." {
+            return None;
+        }
+        ignored.insert(trimmed.to_owned());
+    }
+    // `--others` stops at a submodule: its untracked files belong to its own repository.
+    for entry in git_ls_files(dir, &["--stage"])? {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if !meta.starts_with("160000 ") {
+            continue;
+        }
+        let path = path.trim_end_matches('/');
+        if path.is_empty() || path == "." {
+            continue;
+        }
+        let sub_dir = dir.join(path);
+        // An uninitialized submodule has no `.git` entry; asking git inside it would query the
+        // superproject again and recurse on `./`.
+        if sub_dir.join(".git").symlink_metadata().is_err() {
+            continue;
+        }
+        if let Some(nested) = git_ignored_paths(&sub_dir) {
+            ignored.extend(nested.into_iter().map(|nested| format!("{path}/{nested}")));
+        }
+    }
+    Some(ignored)
+}
+
+/// `git ls-files <args> -z -- .` in `dir`, one entry per path; `None` when git fails.
+fn git_ls_files(dir: &Path, args: &[&str]) -> Option<Vec<String>> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = command
+        .current_dir(dir)
+        .arg("ls-files")
+        .args(args)
+        .args(["-z", "--", "."])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(
+        output
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|raw| !raw.is_empty())
+            .map(|raw| String::from_utf8_lossy(raw).into_owned())
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;

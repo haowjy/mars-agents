@@ -83,10 +83,11 @@ pub(crate) fn validate(config: &Config) -> Result<PackageMetadata, ConfigError> 
                 "mars.toml [plugin].marketplace-repository is invalid: {reason}"
             )));
         }
-        if !harnesses
-            .iter()
-            .any(|spec| spec.tree.root_file.pins_to_tag())
-        {
+        if !harnesses.iter().any(|spec| {
+            spec.tree
+                .root_file
+                .is_some_and(super::spec::RootFile::pins_to_tag)
+        }) {
             return Err(invalid(
                 "mars.toml [plugin].marketplace-repository needs `claude` in [plugin].harnesses; no selected harness has a marketplace that can pin a tag",
             ));
@@ -122,7 +123,11 @@ pub(crate) fn validate(config: &Config) -> Result<PackageMetadata, ConfigError> 
         if !checked.insert(spec.tree.key) {
             continue;
         }
-        let Some(rule) = spec.tree.root_file.marketplace_name_rule() else {
+        let Some(rule) = spec
+            .tree
+            .root_file
+            .and_then(super::spec::RootFile::marketplace_name_rule)
+        else {
             continue;
         };
         if !rule.accepts(&marketplace) {

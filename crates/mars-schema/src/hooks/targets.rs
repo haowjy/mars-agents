@@ -167,6 +167,13 @@ impl Target {
         }
     }
 
+    /// Whether this target runs hook commands with the target (or plugin) root as cwd, so
+    /// `${MARS_HOOK_DIR}` (and a keyed runner's `dir`) is the relative `hooks/<name>` path
+    /// rather than an absolute or token-prefixed path.
+    pub fn hooks_run_from_target_root(&self) -> bool {
+        self.keyed_path().is_some()
+    }
+
     /// What is wrong with a file target's native hook, if anything. Warning-only: a file
     /// native hook is otherwise opaque, and the caller words the diagnostic.
     pub fn native_hook_problem(&self, content: &str) -> Option<&'static str> {

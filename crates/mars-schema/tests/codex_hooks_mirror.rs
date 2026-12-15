@@ -276,7 +276,7 @@ fn the_claude_plugin_tree_loads_in_codex_with_claude_events_kept() {
     let HookOutput::Merge(output) = def
         .plugin_output(
             mars_schema::hooks::targets::target(".claude").unwrap(),
-            Some(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
+            mars_schema::hooks::TreeHooks::Shared(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
             Some(native_hook),
             Origin::Local,
             &Tokens {

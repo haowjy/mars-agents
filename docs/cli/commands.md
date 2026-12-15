@@ -782,13 +782,14 @@ The output is an owned nested artifact:
 <dir>/
   claude/    # Claude, Codex, and Grok
   opencode/  # OpenCode
+  agy/       # Antigravity
   .mars-plugin.json
 ```
 
 Only trees selected by `[plugin].harnesses` are written. The shared Claude tree contains native
 agents, skills, exported hooks, exported MCP servers, and `.claude-plugin/plugin.json`; Codex
 loads its skills, hooks, and MCP servers but not its agents. OpenCode receives an npm-shaped package that registers skills, agents and MCP servers and
-composes default-export native hooks. `[hooks]` reaches only the shared Claude tree; the OpenCode tree drops it with `plugin-native-hook-dropped` unless the hook has a native hook for that tree (see [Plugin builds](../config/mcp-and-hooks.md#plugin-builds)).
+composes default-export native hooks. Antigravity receives a standalone plugin directory with a root `plugin.json`, `agents/<name>.md` (explicit native `tools` allowlist, no `model`), `skills/<name>/SKILL.md` (with bare `/skill` references), `mcp_config.json` (`${PLUGIN_ROOT}`), and keyed `hooks.json` (for native `[targets.".agy"]` hooks; translated `[hooks]` are left out with a `plugin-agy-translated-hooks` warning because they need `mars` at runtime), and writes no package-root catalog file. `[hooks]` renders for Claude and OpenCode; a hook that renders nothing in a tree and has no native hook for it warns `plugin-native-hook-dropped` (see [Plugin builds](../config/mcp-and-hooks.md#plugin-builds)).
 
 Mars records generated file hashes, input and dependency identities, version, and root-file
 ownership in the sentinel. It atomically replaces owned output, recovers interrupted staging, and

@@ -6,7 +6,9 @@ use crate::error::MarsError;
 use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 
-use super::super::spec::{Finish, PluginHarnessSpec, PluginRoot, SkillQualification, TreeProfile};
+use super::super::spec::{
+    Finish, PluginHarnessSpec, PluginRoot, SkillQualification, TreeHooks, TreeProfile,
+};
 
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "agy",
@@ -17,7 +19,7 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     native_model_aliases: &[],
     skill_qualification: SkillQualification::Bare,
     plugin_root: PluginRoot::Token("${PLUGIN_ROOT}"),
-    shared_hook_profile: None,
+    hooks: TreeHooks::NativeOnly,
     check_hook,
     write_config: write_config_entries,
     finish: Finish::StandardManifest {

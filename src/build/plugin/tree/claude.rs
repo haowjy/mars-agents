@@ -8,8 +8,8 @@ use mars_schema::mcp_servers::{Flavor, render};
 use mars_schema::plugin_metadata::CLAUDE_ROOT_FILE;
 
 use super::super::spec::{
-    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, SkillQualification, TreeProfile,
-    valid_claude_plugin_name,
+    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, SkillQualification, TreeHooks,
+    TreeProfile, valid_claude_plugin_name,
 };
 
 const NATIVE_MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
@@ -30,7 +30,7 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     native_model_aliases: NATIVE_MODEL_ALIASES,
     skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::Token("${CLAUDE_PLUGIN_ROOT}"),
-    shared_hook_profile: Some(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
+    hooks: TreeHooks::Shared(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
     check_hook,
     write_config: write_config_entries,
     finish: Finish::StandardManifest {

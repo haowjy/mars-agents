@@ -2,7 +2,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::sync::target::TargetState;
 use mars_schema::item::ItemKind;
 
-use super::spec::PluginHarnessSpec;
+use super::spec::{PluginHarnessSpec, TreeHooks};
 use super::tree::BuiltTree;
 
 pub(super) fn emit(
@@ -59,19 +59,25 @@ fn warn_hooks_without_tree_native_hook(
         .collect::<Vec<_>>();
     let affected = human_list(&affected);
 
+    let mut omitted_translated = built.omitted_translated_hooks.clone();
     for hook in accepted_hooks {
-        if hook
-            .def
-            .select(std::slice::from_ref(&target_dir))
-            .is_empty()
-        {
-            diag.warn(
-                "plugin-native-hook-dropped",
-                format!(
-                    "hook `{}` from `{}` has no `{tree_name}` native hook and its `[hooks]` render nothing in this tree; {affected} won't get it",
-                    hook.def.name, hook.source_name
-                ),
-            );
+        if !built.profile.selects_hook(&hook.def) {
+            if built.profile.hooks == TreeHooks::NativeOnly
+                && !hook
+                    .def
+                    .select(std::slice::from_ref(&target_dir))
+                    .is_empty()
+            {
+                omitted_translated.push(hook.def.name.clone());
+            } else {
+                diag.warn(
+                    "plugin-native-hook-dropped",
+                    format!(
+                        "hook `{}` from `{}` has no `{tree_name}` native hook and its `[hooks]` render nothing in this tree; {affected} won't get it",
+                        hook.def.name, hook.source_name
+                    ),
+                );
+            }
             continue;
         }
         for (other, file) in hook.def.native_hooks() {
@@ -88,6 +94,26 @@ fn warn_hooks_without_tree_native_hook(
                 );
             }
         }
+    }
+    if !omitted_translated.is_empty() {
+        omitted_translated.sort();
+        omitted_translated.dedup();
+        let list = omitted_translated
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (noun, verb, pronoun) = if omitted_translated.len() == 1 {
+            ("hook", "is", "it")
+        } else {
+            ("hooks", "are", "them")
+        };
+        diag.warn(
+            "plugin-agy-translated-hooks",
+            format!(
+                "the `{tree_name}` plugin tree: translated {noun} {list} {verb} left out because translated `[hooks]` need `mars` at runtime; add a native Antigravity hook (`[targets.\".agy\"]`) to ship {pronoun} in the plugin"
+            ),
+        );
     }
 }
 

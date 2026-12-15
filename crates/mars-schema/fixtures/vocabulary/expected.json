@@ -188,8 +188,10 @@
   "natives": {
     "agy": {
       "agent": {
-        "kind": "no-switch",
-        "note": "agy's subagent tool (`invoke_subagent`) is not a verified `tools` name"
+        "kind": "tools",
+        "tools": [
+          "invoke_subagent"
+        ]
       },
       "ask_user": {
         "kind": "absent"

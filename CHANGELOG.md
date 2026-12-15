@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-15
+
+### Added
+- `mars build plugin` now also builds an Antigravity plugin at `<dir>/agy/`, which installs with `agy plugin install <dir>/agy` or `agy plugin install https://github.com/<owner>/<repo>/tree/<branch>/<dir>/agy`. Agents get an explicit `tools` list in Antigravity's tool names and no `model` (an Antigravity agent file only accepts the tiers `pro`/`flash`/`flash_lite`, which `agy` maps to fixed models rather than the ones `agy models` lists; with no `model`, an agent runs on its session's model), and skills keep their bare names, as Antigravity lists plugin skills unprefixed.
+- Translated `[hooks]` are left out of the Antigravity plugin tree with a `plugin-agy-translated-hooks` warning because they need `mars` at runtime; add a native Antigravity hook (`[targets.".agy"]`) to ship a hook in the plugin (translated hooks still install on `mars sync` to `.agy`).
+
+### Fixed
+- Antigravity agents that may delegate now get Antigravity's subagent tool (`invoke_subagent`) in their `tools` list, in both `mars sync` to `.agy` and the new plugin tree, so an orchestrating agent started with `agy --agent <name>` can hand work to other agents; agents with `agent: deny` still can't.
+- A skill folder now ships only what git doesn't ignore, so a package with a Python venv or `node_modules` inside `skills/<name>/` no longer fails `mars sync` and `mars build plugin` with `authored package entry escapes package root`. Nested `skills/<name>/` folders and flat root skills follow the same rule in sync, plugin builds and `mars check`; outside git, `.venv`, `node_modules`, `__pycache__`, `.direnv`, `build`, `dist` and `target` inside a skill folder are skipped. A path dependency that had ignored files in a skill updates cleanly on the next sync; a plugin built by an older Mars reports that it needs a rebuild.
+
 ## [0.47.7] - 2026-12-12
 
 ### Added

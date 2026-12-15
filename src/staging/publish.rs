@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
+use crate::fs::SkillContentFilter;
 use mars_schema::item::ItemKind;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PublishInput {
     pub relative: PathBuf,
-    pub excluded_paths: Vec<PathBuf>,
+    pub filter: SkillContentFilter,
     pub item_kinds: std::collections::BTreeSet<ItemKind>,
 }
 
@@ -20,17 +21,22 @@ pub(crate) fn inputs_for_items(
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<PublishInput>, MarsError> {
     let mut inputs =
-        BTreeMap::<PathBuf, (Vec<PathBuf>, std::collections::BTreeSet<ItemKind>)>::new();
+        BTreeMap::<PathBuf, (SkillContentFilter, std::collections::BTreeSet<ItemKind>)>::new();
     for item in items {
-        let excluded_paths =
-            if item.id.kind == ItemKind::Skill && item.source_path == Path::new(".") {
-                flat_skill_excluded_paths(package_root)?
-            } else {
-                Vec::new()
-            };
+        let filter = if item.id.kind == ItemKind::Skill {
+            let is_flat = item.source_path == Path::new(".");
+            let skill_dir = package_root.join(&item.source_path);
+            let mut filter = SkillContentFilter::for_skill(&skill_dir, is_flat);
+            if is_flat {
+                filter = filter.with_extra_prefixes(flat_skill_publish_extras(package_root)?);
+            }
+            filter
+        } else {
+            SkillContentFilter::empty()
+        };
         let entry = inputs
             .entry(item.source_path.clone())
-            .or_insert_with(|| (excluded_paths, Default::default()));
+            .or_insert_with(|| (filter, Default::default()));
         entry.1.insert(item.id.kind);
     }
     if include_mcp {
@@ -43,37 +49,25 @@ pub(crate) fn inputs_for_items(
                 .to_path_buf();
             inputs
                 .entry(relative)
-                .or_default()
+                .or_insert_with(|| (SkillContentFilter::empty(), Default::default()))
                 .1
                 .insert(ItemKind::McpServer);
         }
     }
     Ok(inputs
         .into_iter()
-        .map(|(relative, (excluded_paths, item_kinds))| PublishInput {
+        .map(|(relative, (filter, item_kinds))| PublishInput {
             relative,
-            excluded_paths,
+            filter,
             item_kinds,
         })
         .collect())
 }
 
-fn flat_skill_excluded_paths(package_root: &Path) -> Result<Vec<PathBuf>, MarsError> {
-    const TOOLING_DIRECTORIES: &[&str] = &[
-        ".direnv",
-        ".venv",
-        "__pycache__",
-        "build",
-        "dist",
-        "node_modules",
-        "target",
-    ];
-    let mut excluded = crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
-        .iter()
-        .chain(TOOLING_DIRECTORIES)
+fn flat_skill_publish_extras(package_root: &Path) -> Result<Vec<PathBuf>, MarsError> {
+    let mut excluded: Vec<PathBuf> = mars_schema::plugin_metadata::generated_root_paths()
         .map(PathBuf::from)
-        .chain(mars_schema::plugin_metadata::generated_root_paths().map(PathBuf::from))
-        .collect::<Vec<_>>();
+        .collect();
     for entry in fs::read_dir(package_root)? {
         let entry = entry?;
         let file_type = entry.file_type()?;

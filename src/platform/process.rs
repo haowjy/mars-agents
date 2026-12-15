@@ -181,6 +181,51 @@ pub fn display_command(args: &[&str]) -> String {
     }
 }
 
+/// Untracked paths git ignores inside `dir`, relative to `dir` with `/` separators and trailing
+/// slashes stripped. Respects nested `.gitignore`, `info/exclude`, worktrees, and global excludes;
+/// tracked files are never returned even when matched by an ignore rule.
+///
+/// Returns `None` when `dir` is not in a git work tree, `git` is unavailable, or `dir` itself
+/// sits under a gitignored ancestor.
+pub(crate) fn git_ignored_paths(dir: &Path) -> Option<std::collections::HashSet<String>> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = command
+        .current_dir(dir)
+        .args([
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+            "--",
+            ".",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut ignored = std::collections::HashSet::new();
+    for raw in output.stdout.split(|&b| b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(raw);
+        let trimmed = path.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "." || trimmed.starts_with("../") {
+            return None;
+        }
+        ignored.insert(trimmed.to_owned());
+    }
+    Some(ignored)
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;

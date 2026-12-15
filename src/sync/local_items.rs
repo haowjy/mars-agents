@@ -116,35 +116,39 @@ impl LocalMerge<'_> {
         let kind = item.discovered.id.kind;
         let is_flat_skill =
             kind == ItemKind::Skill && item.discovered.source_path == Path::new(".");
-        let excluded_paths = if is_flat_skill {
-            let mut targets =
-                crate::config::targets::managed_targets(&self.loaded().effective.project.settings);
-            targets.extend(
-                self.loaded()
-                    .old_lock
-                    .items
-                    .values()
-                    .flat_map(|item| item.outputs.iter().map(|output| output.target_root.clone())),
-            );
-            targets.extend(self.loaded().carried.recorded_targets());
-            targets.extend(self.loaded().dropped.recorded_targets());
-            targets.sort();
-            targets.dedup();
-            crate::local_source::flat_skill_excluded_paths(
-                &self.ctx.layout,
-                &item.disk_path(),
-                &targets,
-            )?
-        } else {
-            Vec::new()
-        };
+        let filter =
+            if kind == ItemKind::Skill {
+                let mut filter =
+                    crate::fs::SkillContentFilter::for_skill(&item.disk_path(), is_flat_skill);
+                if is_flat_skill {
+                    let mut targets = crate::config::targets::managed_targets(
+                        &self.loaded().effective.project.settings,
+                    );
+                    targets.extend(self.loaded().old_lock.items.values().flat_map(|item| {
+                        item.outputs.iter().map(|output| output.target_root.clone())
+                    }));
+                    targets.extend(self.loaded().carried.recorded_targets());
+                    targets.extend(self.loaded().dropped.recorded_targets());
+                    targets.sort();
+                    targets.dedup();
+                    filter =
+                        filter.with_extra_prefixes(crate::local_source::flat_skill_excluded_paths(
+                            &self.ctx.layout,
+                            &item.disk_path(),
+                            &targets,
+                        )?);
+                }
+                filter
+            } else {
+                crate::fs::SkillContentFilter::empty()
+            };
         let item_key = format!("{}:{}", kind, item.discovered.id.name);
         let source_path = crate::staging::materialize_local_prepared(
             item,
             &self.loaded().effective.project.skills,
             self.resolved.preparation.path(),
             &item_key,
-            &excluded_paths,
+            &filter,
         )?;
         let source_hash = if is_flat_skill {
             ContentHash::from(hash::compute_skill_hash_filtered(

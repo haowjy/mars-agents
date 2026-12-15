@@ -1,3 +1,8 @@
+mod skill_filter;
+
+pub use skill_filter::SKILL_TOOLING_EXCLUDED_DIRS;
+pub(crate) use skill_filter::SkillContentFilter;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -300,7 +305,7 @@ pub(crate) enum AuthoredSymlinkPolicy<'a> {
 /// separate from general copy/hash primitives, which remain byte-faithful.
 pub(crate) fn authored_tree_entries(
     source_root: &Path,
-    excluded_paths: &[PathBuf],
+    filter: &SkillContentFilter,
     symlink_policy: AuthoredSymlinkPolicy<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
@@ -335,7 +340,7 @@ pub(crate) fn authored_tree_entries(
         source_root,
         &walk_root,
         Path::new(""),
-        excluded_paths,
+        filter,
         diag,
         ancestors.as_mut(),
         &mut entries,
@@ -368,7 +373,7 @@ fn collect_authored_tree_entries(
     logical_root: &Path,
     actual_dir: &Path,
     relative_dir: &Path,
-    excluded_paths: &[PathBuf],
+    filter: &SkillContentFilter,
     diag: &mut DiagnosticCollector,
     mut ancestors: Option<&mut std::collections::HashSet<PathBuf>>,
     entries: &mut Vec<AuthoredTreeEntry>,
@@ -377,10 +382,7 @@ fn collect_authored_tree_entries(
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
         let relative = relative_dir.join(child.file_name());
-        if excluded_paths
-            .iter()
-            .any(|excluded| relative.starts_with(excluded))
-        {
+        if filter.is_excluded(&relative) {
             continue;
         }
 
@@ -433,7 +435,7 @@ fn collect_authored_tree_entries(
                 logical_root,
                 &walked_dir,
                 &relative,
-                excluded_paths,
+                filter,
                 diag,
                 ancestors.as_deref_mut(),
                 entries,

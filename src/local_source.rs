@@ -213,10 +213,7 @@ pub(crate) fn flat_skill_excluded_paths(
     source_root: &Path,
     targets: &[String],
 ) -> Result<Vec<PathBuf>, MarsError> {
-    let mut excluded: Vec<_> = crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    let mut excluded = Vec::new();
     let source_root = dunce::canonicalize(source_root)?;
     if source_root == dunce::canonicalize(layout.root())? {
         excluded.extend([PathBuf::from(LOCAL_SOURCE_DIR), PathBuf::from(".agents")]);

@@ -191,7 +191,7 @@ fn copy_authored_subtree(
     fs::create_dir_all(destination.join(relative))?;
     for entry in crate::fs::authored_tree_entries(
         &root,
-        &[],
+        &crate::fs::SkillContentFilter::empty(),
         crate::fs::AuthoredSymlinkPolicy::Follow,
         diag,
     )? {
@@ -214,7 +214,7 @@ pub(crate) fn materialize_local_prepared(
     skill_overrides: &IndexMap<String, SkillOverlay>,
     staging_root: &Path,
     item_key: &str,
-    excluded_paths: &[PathBuf],
+    filter: &crate::fs::SkillContentFilter,
 ) -> Result<PathBuf, MarsError> {
     let destination = staging_root.join("_local").join(safe_component(item_key));
     if destination.symlink_metadata().is_ok() {
@@ -229,7 +229,7 @@ pub(crate) fn materialize_local_prepared(
     else {
         for entry in crate::fs::authored_tree_entries(
             &item.disk_path(),
-            &[],
+            &crate::fs::SkillContentFilter::empty(),
             crate::fs::AuthoredSymlinkPolicy::Follow,
             &mut DiagnosticCollector::new(),
         )? {
@@ -279,10 +279,7 @@ pub(crate) fn materialize_local_prepared(
                         .expect("skill payload belongs to selected skill")
                         .to_path_buf()
                 };
-                if excluded_paths
-                    .iter()
-                    .any(|excluded| relative.starts_with(excluded))
-                {
+                if filter.is_excluded(&relative) {
                     continue;
                 }
                 let source = crate::fs::strict_authored_file(

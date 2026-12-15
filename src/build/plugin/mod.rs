@@ -555,7 +555,7 @@ fn plugin_inputs_hash_from_prepared(
             fingerprint_authored_tree(
                 package_root,
                 &source,
-                &input.excluded_paths,
+                &input.filter,
                 &mut diag,
                 &mut entries,
             )?;
@@ -571,13 +571,13 @@ fn plugin_inputs_hash_from_prepared(
 fn fingerprint_authored_tree(
     package_root: &Path,
     source_root: &Path,
-    excluded_paths: &[PathBuf],
+    filter: &crate::fs::SkillContentFilter,
     diag: &mut DiagnosticCollector,
     entries: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), MarsError> {
     for entry in crate::fs::authored_tree_entries(
         source_root,
-        excluded_paths,
+        filter,
         crate::fs::AuthoredSymlinkPolicy::ConfineTo(package_root),
         diag,
     )? {

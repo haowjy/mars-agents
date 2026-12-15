@@ -22,11 +22,23 @@ use crate::error::MarsError;
 pub(crate) struct DiskTreeSource {
     root: PathBuf,
     canonical_root: PathBuf,
+    filter: RefCell<Option<crate::fs::SkillContentFilter>>,
     error: RefCell<Option<MarsError>>,
 }
 
 impl DiskTreeSource {
     pub(crate) fn new(root: &Path) -> Result<Self, MarsError> {
+        Self::with_filter(root, None)
+    }
+
+    pub(crate) fn new_clean_export(root: &Path) -> Result<Self, MarsError> {
+        Self::with_filter(root, Some(crate::fs::SkillContentFilter::clean_export()))
+    }
+
+    fn with_filter(
+        root: &Path,
+        filter: Option<crate::fs::SkillContentFilter>,
+    ) -> Result<Self, MarsError> {
         let canonical_root = dunce::canonicalize(root).map_err(|source| MarsError::Io {
             operation: "resolve authored package root".to_string(),
             path: root.to_path_buf(),
@@ -35,8 +47,36 @@ impl DiskTreeSource {
         Ok(Self {
             root: root.to_path_buf(),
             canonical_root,
+            filter: RefCell::new(filter),
             error: RefCell::new(None),
         })
+    }
+
+    fn is_entry_excluded(&self, actual_dir: &Path, entry_name: &std::ffi::OsStr) -> bool {
+        let mut slot = self.filter.borrow_mut();
+        let filter = slot
+            .get_or_insert_with(|| crate::fs::SkillContentFilter::for_dir(&self.canonical_root));
+        let actual_rel = actual_dir
+            .strip_prefix(&self.canonical_root)
+            .unwrap_or(Path::new(""));
+        let in_skill_dir = filter.is_tooling_fallback() && self.inside_skill_dir(actual_dir);
+        filter.is_excluded_in_package(&actual_rel.join(entry_name), in_skill_dir)
+    }
+
+    fn inside_skill_dir(&self, actual_dir: &Path) -> bool {
+        let mut cursor = actual_dir;
+        loop {
+            if cursor.join("SKILL.md").is_file() {
+                return true;
+            }
+            if cursor == self.canonical_root {
+                return false;
+            }
+            let Some(parent) = cursor.parent() else {
+                return false;
+            };
+            cursor = parent;
+        }
     }
 
     pub(crate) fn take_error(&self) -> Option<MarsError> {
@@ -169,7 +209,13 @@ impl TreeSource for DiskTreeSource {
         for entry in entries {
             match entry {
                 Ok(entry) => {
-                    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    let raw_name = entry.file_name();
+                    // Skip ignored entries before UTF-8 or confinement checks so ignored tooling
+                    // directories (e.g. `.venv/` with symlinks to system Python) are never walked.
+                    if self.is_entry_excluded(&actual, &raw_name) {
+                        continue;
+                    }
+                    let Some(name) = raw_name.to_str().map(str::to_owned) else {
                         self.latch(MarsError::InvalidRequest {
                             message: format!(
                                 "authored package entry name is not UTF-8 below {}",

@@ -72,7 +72,7 @@ fn write_config_entries(
         diag.warn(
             "plugin-agy-translated-hooks",
             format!(
-                "the `agy` plugin tree: translated {noun} {list} {verb} only where `mars` is on PATH on {os_family} (the build host's OS family); add a native Antigravity hook (`[targets.\".agy\"]`) to run without Mars"
+                "the `agy` plugin tree: translated {noun} {list} {verb} only where `mars` is on PATH, and only on {os_family}, the build host's OS family; add a native Antigravity hook (`[targets.\".agy\"]`) to run without Mars"
             ),
         );
     }

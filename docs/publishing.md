@@ -393,7 +393,10 @@ hooks:
   next to the hook's `opencode.ts` native hook, if it has one.
 - The Antigravity tree gets a keyed `hooks.json` at the plugin root and, for each translated
   `[hooks]` entry, `hooks/mars-<name>.hooks.json` beside `hooks/<name>/`, invoking `mars hook run`
-  from `PATH`.
+  from `PATH`. Those hooks run only where Mars is installed: without it, `agy` logs
+  `mars hook: mars not found` and carries on without the hook. A hook that must run for every
+  user ships an Antigravity native hook (`[targets.".agy"]`, see
+  [Antigravity hooks](config/mcp-and-hooks.md#antigravity-agy)), which `agy` runs directly.
 
 For each hook that gets nothing in a tree (no native hook, and `[hooks]` render nothing
 there), the build warns `plugin-native-hook-dropped` and names the harnesses that lose it. Inside a plugin build, `${MARS_HOOK_TARGET}` is

@@ -997,7 +997,8 @@ adapter `mars sync` writes, in the hook's directory, loaded by `index.mjs` besid
 OpenCode native hook; `${MARS_HOOK_TARGET}` is `.opencode` there. The Antigravity tree
 gets a root `hooks.json` keyed by hook name and `hooks/mars-<name>.hooks.json` beside
 `hooks/<name>/`, running `mars hook run` from `PATH` with relative hook directories and
-`${MARS_HOOK_TARGET}` set to `.agy`. For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
+`${MARS_HOOK_TARGET}` set to `.agy`; a user without Mars installed gets no translated hook there,
+while an `.agy` native hook runs without Mars. For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
 render nothing there), the build reports `plugin-native-hook-dropped`, naming the harnesses that
 won't get it. A native hook for another target also reports it.
 

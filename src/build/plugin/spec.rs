@@ -204,7 +204,7 @@ const OPENCODE_NAME: NameRule = NameRule {
 };
 const AGY_NAME: NameRule = NameRule {
     validate: valid_agy_plugin_name,
-    message: "Antigravity names must be lowercase kebab-case (letters, digits, and single hyphens)",
+    message: "Antigravity names cannot be empty, `.`, `..`, or contain path separators (`agy plugin install` refuses them)",
 };
 
 /// Every generated tree. Adding a tree starts here and in its `tree/` module.
@@ -318,14 +318,10 @@ pub(super) fn valid_codex_plugin_name(name: &str) -> bool {
         && valid_lowercase_plugin_name(name)
 }
 
+/// What `agy plugin install` accepts. A name that is not strict kebab-case still installs; `agy`
+/// only keeps it off its own Marketplace, which a Mars build does not publish to.
 pub(super) fn valid_agy_plugin_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split('-').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
 }
 
 pub(super) fn valid_npm_package_name(name: &str) -> bool {

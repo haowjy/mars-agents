@@ -197,9 +197,11 @@ harnesses = ["claude", "codex", "grok", "opencode", "agy"]
 components are rejected. Pi has no plugin format and cannot be listed.
 
 `name` must satisfy every listed harness. Codex requires lowercase identifiers
-made from letters, digits, dots, and hyphens; Antigravity requires strict lowercase
-kebab-case (letters, digits, and single hyphens); OpenCode requires an npm-compatible package
+made from letters, digits, dots, and hyphens; OpenCode requires an npm-compatible package
 name. Claude-compatible names cannot contain spaces, `@`, `:`, or path separators.
+Antigravity installs any name without path separators, but lists only strict lowercase
+kebab-case names (letters, digits, single hyphens) on its own Marketplace; `agy plugin validate`
+warns about any other name.
 
 Config loading preserves the raw `plugin` value and the plugin-only package fields `authors`,
 `homepage`, and `license` as raw TOML. Defaults and semantic checks run only when building a plugin

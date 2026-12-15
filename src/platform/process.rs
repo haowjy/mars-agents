@@ -208,7 +208,17 @@ pub(crate) fn git_ignored_paths(dir: &Path) -> Option<std::collections::HashSet<
         if !meta.starts_with("160000 ") {
             continue;
         }
-        if let Some(nested) = git_ignored_paths(&dir.join(path)) {
+        let path = path.trim_end_matches('/');
+        if path.is_empty() || path == "." {
+            continue;
+        }
+        let sub_dir = dir.join(path);
+        // An uninitialized submodule has no `.git` entry; asking git inside it would query the
+        // superproject again and recurse on `./`.
+        if sub_dir.join(".git").symlink_metadata().is_err() {
+            continue;
+        }
+        if let Some(nested) = git_ignored_paths(&sub_dir) {
             ignored.extend(nested.into_iter().map(|nested| format!("{path}/{nested}")));
         }
     }

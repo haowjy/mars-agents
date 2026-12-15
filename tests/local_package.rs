@@ -666,3 +666,131 @@ fn gitignored_local_items_still_install() {
     assert!(installed.child("ref.md").exists());
     assert!(!installed.child("node_modules").exists());
 }
+
+#[test]
+fn submodule_skill_and_uninitialized_submodule_work() {
+    let dir = TempDir::new().unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} in {:?} failed", args, cwd);
+    };
+
+    let sub_origin = dir.child("sub-origin");
+    sub_origin
+        .child("SKILL.md")
+        .write_str("---\nname: subskill\ndescription: Submodule skill\n---\nHi.\n")
+        .unwrap();
+    sub_origin.child("guide.md").write_str("guide").unwrap();
+    sub_origin
+        .child(".gitignore")
+        .write_str(".venv/\n")
+        .unwrap();
+    run_git(sub_origin.path(), &["init", "-q"]);
+    run_git(
+        sub_origin.path(),
+        &["add", "SKILL.md", "guide.md", ".gitignore"],
+    );
+    run_git(
+        sub_origin.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    let pkg = dir.child("pkg");
+    pkg.child("mars.toml")
+        .write_str(
+            r#"[package]
+name = "sub-pkg"
+version = "0.1.0"
+schema = 1
+requires-mars = ">=0.20.0"
+
+[plugin]
+dir = "plugin"
+name = "sub-pkg"
+marketplace = "sub-pkg"
+description = "Submodule test"
+harnesses = ["claude"]
+"#,
+        )
+        .unwrap();
+    pkg.child("skills/normal/SKILL.md")
+        .write_str("---\nname: normal\ndescription: Normal skill\n---\nHi.\n")
+        .unwrap();
+    run_git(pkg.path(), &["init", "-q"]);
+    run_git(
+        pkg.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub_origin.path().to_str().unwrap(),
+            "skills/subskill",
+        ],
+    );
+    run_git(pkg.path(), &["add", "mars.toml", "skills/normal/SKILL.md"]);
+    run_git(
+        pkg.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    // Put an ignored .venv with an escaping symlink inside the initialized submodule skill.
+    let sub_venv = pkg.child("skills/subskill/.venv/bin");
+    sub_venv.create_dir_all().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/usr/bin/env", sub_venv.child("python").path()).unwrap();
+    #[cfg(not(unix))]
+    sub_venv.child("python").write_str("stub").unwrap();
+
+    mars()
+        .args(["build", "plugin", pkg.path().to_str().unwrap()])
+        .assert()
+        .success();
+    mars()
+        .args(["check", pkg.path().to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(pkg.child("plugin/claude/skills/subskill/guide.md").exists());
+    assert!(!pkg.child("plugin/claude/skills/subskill/.venv").exists());
+
+    // A clone with an uninitialized submodule must not recurse infinitely in git_ignored_paths.
+    let uninit = dir.child("pkg-uninit");
+    run_git(
+        dir.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "-q",
+            pkg.path().to_str().unwrap(),
+            uninit.path().to_str().unwrap(),
+        ],
+    );
+    mars()
+        .args(["check", uninit.path().to_str().unwrap()])
+        .assert()
+        .success();
+}

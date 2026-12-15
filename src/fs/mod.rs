@@ -305,7 +305,6 @@ pub(crate) enum AuthoredSymlinkPolicy<'a> {
 /// separate from general copy/hash primitives, which remain byte-faithful.
 pub(crate) fn authored_tree_entries(
     source_root: &Path,
-    filter: &SkillContentFilter,
     symlink_policy: AuthoredSymlinkPolicy<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
@@ -340,7 +339,6 @@ pub(crate) fn authored_tree_entries(
         source_root,
         &walk_root,
         Path::new(""),
-        filter,
         diag,
         ancestors.as_mut(),
         &mut entries,
@@ -373,7 +371,6 @@ fn collect_authored_tree_entries(
     logical_root: &Path,
     actual_dir: &Path,
     relative_dir: &Path,
-    filter: &SkillContentFilter,
     diag: &mut DiagnosticCollector,
     mut ancestors: Option<&mut std::collections::HashSet<PathBuf>>,
     entries: &mut Vec<AuthoredTreeEntry>,
@@ -382,9 +379,6 @@ fn collect_authored_tree_entries(
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
         let relative = relative_dir.join(child.file_name());
-        if filter.is_excluded(&relative) {
-            continue;
-        }
 
         let logical_path = logical_root.join(&relative);
         let file_type = child.file_type()?;
@@ -435,7 +429,6 @@ fn collect_authored_tree_entries(
                 logical_root,
                 &walked_dir,
                 &relative,
-                filter,
                 diag,
                 ancestors.as_deref_mut(),
                 entries,

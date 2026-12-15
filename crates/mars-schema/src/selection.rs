@@ -390,7 +390,7 @@ pub fn select(view: &GraphView) -> SelectionResult {
             }
         }
     }
-    let mut diagnostics = unmatched_names(view, &graph, &entries);
+    let mut diagnostics = unmatched_name_diagnostics(view);
     diagnostics.extend(duplicate_slug_diagnostics(&items));
     SelectionResult {
         items,
@@ -458,76 +458,125 @@ fn duplicate_slug_diagnostics(items: &[SelectedItem]) -> Vec<SchemaDiagnostic> {
 /// The code of a name in the consumer's own request that no item of the package has.
 pub const ITEM_MISSING: &str = "selection.item-missing";
 
-/// Each name of the consumer's own requests (the root's entries and `requests`) that no item of
-/// its package has. A package that could not be read has no items to judge against.
-fn unmatched_names(
-    view: &GraphView,
-    graph: &Graph,
-    entries: &HashMap<&str, Vec<Entry>>,
-) -> Vec<SchemaDiagnostic> {
-    let root_edges = view.root.iter().flat_map(|root| &root.facts.edges);
-    let mut diagnostics = Vec::new();
-    for request in root_edges.chain(&view.requests) {
-        let package = request.name.as_str();
-        let Some(view) = graph.packages.get(package) else {
-            continue;
-        };
-        if view.facts.unreadable {
-            continue;
-        }
-        let items = &entries[package];
-        let path = |field: &str, index: usize| {
-            vec![
-                PathSegment::Key("dependencies".into()),
-                PathSegment::Key(package.into()),
-                PathSegment::Key(field.into()),
-                PathSegment::Index(index),
-            ]
-        };
-        match &request.filter {
-            FilterMode::Include { agents, skills } => {
-                for (field, kind, names) in [
-                    ("agents", ItemKind::Agent, agents),
-                    ("skills", ItemKind::Skill, skills),
-                ] {
-                    for (index, name) in names.iter().enumerate() {
-                        let found = items.iter().any(|entry| {
-                            entry.item.kind == kind && entry.item.slug == name.as_str()
-                        });
-                        if !found {
-                            diagnostics.push(SchemaDiagnostic::new(
-                                ITEM_MISSING,
-                                Severity::Warning,
-                                path(field, index),
-                                format!(
-                                    "{kind} `{name}` is not in `{package}`; check the name in `{field}`"
-                                ),
-                            ));
-                        }
-                    }
-                }
-            }
-            FilterMode::Exclude(names) => {
-                for (index, name) in names.iter().enumerate() {
-                    if !items
-                        .iter()
-                        .any(|entry| names_item(std::slice::from_ref(name), &entry.item))
-                    {
-                        diagnostics.push(SchemaDiagnostic::new(
-                            ITEM_MISSING,
-                            Severity::Warning,
-                            path("exclude", index),
-                            format!(
-                                "`exclude` names `{name}`, which excludes nothing from `{package}`; check the name or path"
-                            ),
-                        ));
-                    }
-                }
-            }
-            FilterMode::All | FilterMode::OnlySkills | FilterMode::OnlyAgents => {}
+/// The list of a request a name is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestField {
+    Agents,
+    Skills,
+    Exclude,
+}
+
+impl RequestField {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::Skills => "skills",
+            Self::Exclude => "exclude",
         }
     }
-    diagnostics
+
+    /// Whether `name` in this list names `item`: by kind and slug in `agents` and `skills`, by
+    /// slug or path in `exclude`.
+    fn names(self, name: &ItemName, item: &Item) -> bool {
+        match self {
+            Self::Agents => item.kind == ItemKind::Agent && item.slug == name.as_str(),
+            Self::Skills => item.kind == ItemKind::Skill && item.slug == name.as_str(),
+            Self::Exclude => names_item(std::slice::from_ref(name), item),
+        }
+    }
+}
+
+/// A name in the consumer's own request that no item of its package has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmatchedName {
+    pub package: String,
+    pub field: RequestField,
+    /// The name's position in its list.
+    pub index: usize,
+    pub name: ItemName,
+}
+
+/// Each name of the consumer's own requests (the root's entries and `requests`) that no item of
+/// its package has: an `agents` or `skills` name the package does not ship, or an `exclude` name
+/// that matches none of its items by slug or path. A dependency's filtered entry seeds nothing,
+/// so its names are not judged; nor are a package's that could not be read, which has no items.
+pub fn unmatched_names(view: &GraphView) -> Vec<UnmatchedName> {
+    let root_edges = view.root.iter().flat_map(|root| &root.facts.edges);
+    let mut unmatched = Vec::new();
+    for request in root_edges.chain(&view.requests) {
+        let Some(package) = view.packages.get(&request.name) else {
+            continue;
+        };
+        if package.facts.unreadable {
+            continue;
+        }
+        let items: Vec<Item> = package_entries(package)
+            .into_iter()
+            .map(|entry| entry.item)
+            .collect();
+        let lists: &[(RequestField, &Vec<ItemName>)] = match &request.filter {
+            FilterMode::Include { agents, skills } => &[
+                (RequestField::Agents, agents),
+                (RequestField::Skills, skills),
+            ],
+            FilterMode::Exclude(names) => &[(RequestField::Exclude, names)],
+            FilterMode::All | FilterMode::OnlySkills | FilterMode::OnlyAgents => &[],
+        };
+        for &(field, names) in lists {
+            for (index, name) in names.iter().enumerate() {
+                if !items.iter().any(|item| field.names(name, item)) {
+                    unmatched.push(UnmatchedName {
+                        package: request.name.clone(),
+                        field,
+                        index,
+                        name: name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    unmatched
+}
+
+/// The message of an [`UnmatchedName`]. It says only what the request does: another package's
+/// Agent may still install a skill of that name through its skill ref.
+pub fn unmatched_name_message(unmatched: &UnmatchedName) -> String {
+    let UnmatchedName {
+        package,
+        field,
+        name,
+        ..
+    } = unmatched;
+    match field {
+        RequestField::Agents => {
+            format!("agent `{name}` is not in `{package}`; check the name in `agents`")
+        }
+        RequestField::Skills => {
+            format!("skill `{name}` is not in `{package}`; check the name in `skills`")
+        }
+        RequestField::Exclude => format!(
+            "`exclude` names `{name}`, which excludes nothing from `{package}`; check the name or path"
+        ),
+    }
+}
+
+fn unmatched_name_diagnostics(view: &GraphView) -> Vec<SchemaDiagnostic> {
+    unmatched_names(view)
+        .iter()
+        .map(|unmatched| {
+            SchemaDiagnostic::new(
+                ITEM_MISSING,
+                Severity::Warning,
+                vec![
+                    PathSegment::Key("dependencies".into()),
+                    PathSegment::Key(unmatched.package.clone()),
+                    PathSegment::Key(unmatched.field.key().into()),
+                    PathSegment::Index(unmatched.index),
+                ],
+                unmatched_name_message(unmatched),
+            )
+        })
+        .collect()
 }
 
 struct Seed<'a> {

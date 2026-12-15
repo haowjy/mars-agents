@@ -207,7 +207,7 @@ This skill requires `image_generation` to be enabled in your Codex configuration
 
 ## Build plugins for harness marketplaces
 
-Mars can turn a publishable agent package into committed plugin artifacts for Claude, Codex, Grok and OpenCode. The generated files contain the package's published items plus the dependency graph selected by its filters, renames and visibility rules.
+Mars can turn a publishable agent package into committed plugin artifacts for Claude, Codex, Grok, OpenCode and Antigravity. The generated files contain the package's published items plus the dependency graph selected by its filters, renames and visibility rules.
 
 ### Configure the plugin
 
@@ -229,7 +229,7 @@ dir = "plugin"
 name = "example-agents"
 marketplace = "example-agents"
 description = "Example agents and skills"
-harnesses = ["claude", "codex", "grok", "opencode"]
+harnesses = ["claude", "codex", "grok", "opencode", "agy"]
 ```
 
 All `[plugin]` fields are optional. The output directory defaults to `plugin`, identity
@@ -250,17 +250,20 @@ Build the configured output with:
 mars build plugin
 ```
 
-Mars writes up to two trees under the configured directory:
+Mars writes up to three trees under the configured directory:
 
 ```text
 plugin/
   claude/    # Claude, Codex, Grok
   opencode/  # OpenCode
+  agy/       # Antigravity
   .mars-plugin.json
 ```
 
 A configured build also writes the Claude marketplace catalog and the root
-OpenCode `package.json`. Mars records ownership and file hashes in the sentinel; it
+OpenCode `package.json`; Antigravity has no package-root catalog file and installs
+directly from `plugin/agy/` or `https://github.com/<owner>/<repo>/tree/<branch>/plugin/agy`
+with `agy plugin install`. Mars records ownership and file hashes in the sentinel; it
 refuses to replace an unowned non-empty output or conflicting root file.
 
 For CI or inspection, `mars build plugin PATH --out <dir>` writes only the owned nested
@@ -349,7 +352,8 @@ ships nothing for a `local` one.
 
 Each tree receives the whole `mcp/echo/` directory for a server that names the
 token. The Claude/Codex/Grok tree writes
-`${CLAUDE_PLUGIN_ROOT}/mcp/echo/server.js`, and the OpenCode tree keeps
+`${CLAUDE_PLUGIN_ROOT}/mcp/echo/server.js`, the Antigravity tree writes
+`${PLUGIN_ROOT}/mcp/echo/server.js` in `mcp_config.json`, and the OpenCode tree keeps
 `${MARS_MCP_DIR}` in `mcp.json` so its `index.mjs` can resolve the path at
 runtime. Entries that do not use the token are written unchanged and ship no
 directory.
@@ -357,7 +361,7 @@ directory.
 ### Remote MCP servers
 
 A server with `url` (and optional `headers`) instead of `command` ships as a remote
-entry: `type: http` in the Claude/Codex/Grok tree, `type: remote` in the OpenCode `mcp.json`. It has no directory to install.
+entry: `type: http` in the Claude/Codex/Grok tree, `type: remote` in the OpenCode `mcp.json`, and without `type` in the Antigravity `mcp_config.json`. It has no directory to install.
 An env header becomes `prefix${VAR}` (`prefix{env:VAR}` for OpenCode, whose
 `index.mjs` resolves it at runtime and drops a header whose variable is unset).
 Codex 0.164.0 passes `${VAR}` in the shared Claude tree literally, so the build warns
@@ -379,13 +383,23 @@ that value literally, so the plugin build warns once for the affected server.
 
 ### Hooks in a plugin build
 
-A hook that declares `[hooks]` in its `hook.toml` reaches the Claude/Codex/Grok tree
-only: Mars writes `hooks/hooks.json` there, cut down to what Codex can parse, since Codex
-reads that file too. The OpenCode tree gets the TypeScript adapter `mars sync` writes to
-`.opencode/plugins/mars-<name>.hooks.ts`, placed in the hook's directory and loaded by `index.mjs`
-next to the hook's `opencode.ts` native hook, if it has one. For each hook that gets nothing in a tree (no native hook, and `[hooks]` render nothing
+A hook that declares `[hooks]` in its `hook.toml` renders for every tree whose harness supports
+hooks:
+
+- The Claude/Codex/Grok tree gets `hooks/hooks.json`, cut down to what Codex can parse, since Codex
+  reads that file too.
+- The OpenCode tree gets the TypeScript adapter `mars sync` writes to
+  `.opencode/plugins/mars-<name>.hooks.ts`, placed in the hook's directory and loaded by `index.mjs`
+  next to the hook's `opencode.ts` native hook, if it has one.
+- The Antigravity tree gets a keyed `hooks.json` at the plugin root for native Antigravity hooks
+  (`[targets.".agy"]`, see [Antigravity hooks](config/mcp-and-hooks.md#antigravity-agy)), which
+  `agy` runs directly. Translated `[hooks]` need `mars hook run` at runtime, so they are left out
+  of the `agy` plugin tree with a `plugin-agy-translated-hooks` warning; `mars sync` to `.agy`
+  still translates them.
+
+For each hook that gets nothing in a tree (no native hook, and `[hooks]` render nothing
 there), the build warns `plugin-native-hook-dropped` and names the harnesses that lose it. Inside a plugin build, `${MARS_HOOK_TARGET}` is
-`plugin` in the Claude tree and `.opencode` in the OpenCode tree, in native hooks and generated
+`plugin` in the Claude tree, `.opencode` in the OpenCode tree, and `.agy` in the Antigravity tree, in native hooks and generated
 adapters alike. A hook file may not be named like the generated adapter (`mars-<name>.hooks.ts`);
 the build fails. Events the adapter cannot carry are reported as `hook-event-skipped`.
 

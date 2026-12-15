@@ -19,6 +19,7 @@ use super::model::{ModelFallbackReason, ResolvedModel, resolve_model};
 use super::references::{qualify_body_references, qualify_document};
 use super::spec::{Finish, TreeProfile};
 
+pub(in crate::build::plugin) mod agy;
 pub(in crate::build::plugin) mod claude;
 pub(in crate::build::plugin) mod opencode;
 
@@ -40,6 +41,8 @@ pub(super) struct WrittenTreeContents<'a> {
 pub(super) struct BuiltTree {
     pub(super) profile: &'static TreeProfile,
     pub components: PluginComponents,
+    /// Selected native-only hooks whose `[hooks]` still had unreplaced translated events.
+    pub(super) omitted_translated_hooks: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -67,18 +70,61 @@ pub(super) fn pretty_json_bytes(
     Ok(bytes)
 }
 
-/// Render servers through the sync target's own MCP spec, keyed by name.
+/// Render servers through the sync target's own MCP spec, keyed by name, reporting any lossy
+/// fields.
 pub(super) fn render_servers(
     target: &crate::target::TargetSpec,
     servers: &[McpServerEntry],
+    diag: &mut DiagnosticCollector,
 ) -> serde_json::Map<String, serde_json::Value> {
     let file = target
         .mcp
         .expect("a plugin tree profile renders through a target that takes MCP servers");
     servers
         .iter()
-        .map(|server| (server.name.clone(), (file.render)(server).value))
+        .map(|server| {
+            let rendered = (file.render)(server);
+            report_mcp_lossy(server, rendered.lossy, diag);
+            (server.name.clone(), rendered.value)
+        })
         .collect()
+}
+
+/// Write an `{"mcpServers": {...}}` file using `render`, optionally reporting lossy fields.
+pub(super) fn write_mcp_servers_json(
+    path: &Path,
+    servers: &[McpServerEntry],
+    render: impl Fn(&McpServerEntry) -> mars_schema::mcp_servers::McpRender,
+    report_lossy: bool,
+    diag: &mut DiagnosticCollector,
+) -> Result<(), MarsError> {
+    let mut root = serde_json::json!({ "mcpServers": {} });
+    let mcp_servers = root["mcpServers"]
+        .as_object_mut()
+        .expect("new MCP root contains an object");
+
+    for server in servers {
+        let rendered = render(server);
+        if report_lossy {
+            report_mcp_lossy(server, rendered.lossy, diag);
+        }
+        mcp_servers.insert(server.name.clone(), rendered.value);
+    }
+
+    write_pretty_json(path, &root, &format!("plugin MCP file {}", path.display()))
+}
+
+fn report_mcp_lossy(
+    server: &McpServerEntry,
+    lossy: Vec<mars_schema::mcp_servers::McpLoss>,
+    diag: &mut DiagnosticCollector,
+) {
+    for lost in lossy {
+        diag.warn_advisory(
+            "mcp-lossy",
+            format!("MCP server `{}`: {}", server.name, lost.text(true)),
+        );
+    }
 }
 
 pub(super) fn write_pretty_json(
@@ -236,11 +282,15 @@ pub(super) fn check_sources(
     }
     warn_relative_mcp_args(&selected_mcp, diag);
     for profile in profiles {
+        let Some(check_hook) = profile.check_hook else {
+            continue;
+        };
         for (_, hook) in input
             .target
             .selected_hooks_for_target(&profile.harness.target_dir())
+            .filter(|(_, hook)| profile.selects_hook(&hook.def))
         {
-            (profile.check_hook)(hook, diag);
+            check_hook(hook, diag);
         }
     }
     Ok(())
@@ -280,7 +330,10 @@ pub(super) fn write_tree(
         .filter(|item| item.id.kind == ItemKind::Skill)
         .map(|item| {
             let name = item.id.name.to_string();
-            (name.clone(), format!("{}:{name}", input.metadata.name))
+            let formatted = profile
+                .skill_qualification
+                .format(&input.metadata.name, &name);
+            (name, formatted)
         })
         .collect();
     let skill_names = installed_skills.keys().cloned().collect::<Vec<_>>();
@@ -292,7 +345,9 @@ pub(super) fn write_tree(
         match item.id.kind {
             ItemKind::Agent => {
                 let (agent, model) = lower_agent(item, input, profile, &installed_skills, diag)?;
-                model_fallbacks.record(&agent.name, &model);
+                if let Some(model) = model {
+                    model_fallbacks.record(&agent.name, &model);
+                }
                 agents.push(agent);
                 summary.agents += 1;
             }
@@ -305,22 +360,28 @@ pub(super) fn write_tree(
     }
     model_fallbacks.emit(profile, diag);
 
-    // One pass per kind: copy the package-owned directory, then record where
-    // the generated config points at this tree's copy.
+    // One pass per kind: copy each hook selected by this tree's hook contract, then record
+    // where the generated config points at this tree's copy.
+    let hook_target = mars_schema::hooks::targets::target(&target_dir);
     let hooks = input
         .target
         .selected_hooks_for_target(&target_dir)
+        .filter(|(_, hook)| profile.selects_hook(&hook.def))
         .map(|(dir, hook)| {
             let excluded = other_hook_native_hooks(hook, &target_dir);
             crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(dir.native()), &excluded)?;
-            Ok((
+            let native = dir.native();
+            let hook_dir = if hook_target.is_some_and(|t| t.hooks_run_from_target_root()) {
+                native
+            } else {
                 profile
                     .plugin_root
-                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &dir.native()),
-                hook,
-            ))
+                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &native)
+            };
+            Ok((hook_dir, hook))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
+    let target = crate::target::for_harness(profile.harness);
     // A server whose `command`/`args` name no directory ships no copy.
     let mcp = input
         .target
@@ -329,24 +390,18 @@ pub(super) fn write_tree(
             if item.uses_dir_token() {
                 crate::fs::copy_dir_filtered(item.server_dir(), &root.join(dir.native()), &[])?;
             }
-            Ok((
-                crate::target::McpDirs::same(
-                    profile
-                        .plugin_root
-                        .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &dir.native()),
-                ),
-                item,
-            ))
+            let dirs = profile.plugin_root.mcp_dirs(&dir.native());
+            Ok((dirs, item))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
-    let target = crate::target::for_harness(profile.harness);
     let mcp_servers = crate::compiler::config_entries::lower_mcp_servers(&mcp);
-    let hook_entries = crate::compiler::config_entries::render::lower_hook_entries(
-        &hooks,
-        target,
-        profile.shared_hook_profile,
-        diag,
-    );
+    let (hook_entries, omitted_translated_hooks) =
+        crate::compiler::config_entries::render::lower_plugin_hooks(
+            &hooks,
+            target,
+            profile.hooks,
+            diag,
+        );
     (profile.write_config)(
         profile,
         root,
@@ -372,6 +427,7 @@ pub(super) fn write_tree(
     Ok(BuiltTree {
         profile,
         components: summary,
+        omitted_translated_hooks,
     })
 }
 
@@ -450,7 +506,7 @@ fn lower_agent(
     tree_profile: &TreeProfile,
     installed_skills: &IndexMap<String, String>,
     diag: &mut DiagnosticCollector,
-) -> Result<(LoweredAgent, ResolvedModel), MarsError> {
+) -> Result<(LoweredAgent, Option<ResolvedModel>), MarsError> {
     let authored_content = std::fs::read_to_string(&item.source_path)?;
     let content = item.rewritten_content.clone().unwrap_or(authored_content);
     // `check_agent_source` already reported the file's diagnostics, so only a file with no
@@ -486,62 +542,73 @@ fn lower_agent(
     effective
         .name
         .get_or_insert_with(|| item.id.name.to_string());
-    if crate::compiler::lowering::lowering(tree_profile.harness).needs_description
-        && effective.description.is_none()
-    {
+    let lowering = crate::compiler::lowering::lowering(tree_profile.harness);
+    if lowering.needs_description && effective.description.is_none() {
         diag.warn(
             "native-agent-no-description",
             format!(
-                "Claude does not load an Agent without a `description`; add one to: {}",
+                "{} does not load an Agent without a `description`; add one to: {}",
+                tree_profile.harness.display_name(),
                 item.id.name
             ),
         );
     }
     qualify_agent_skills(&mut effective.skills, installed_skills);
-    let layer = raw_overlay.and_then(|overlay| {
-        crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
-    });
-    let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
-    let model = resolve_model(
-        &list,
-        tree_profile.harness,
-        tree_profile.native_model_aliases,
-        input.aliases,
-    );
-    // Policies apply only to a model the file names, as in native lowering.
-    let token = model.token.as_deref();
-    let alias = token.and_then(|token| input.aliases.get(token));
-    let model_ref = token.map(|token| crate::build::policy::ModelRef {
-        token,
-        canonical_id: alias
-            .and_then(|alias| alias.pinned_model_id())
-            .unwrap_or(token),
-        alias,
-    });
-    // A package build has no catalog: only the harness's own levels apply, which is also right
-    // for a plugin other people install.
-    let resolved = crate::build::policy::profile_for_model(
-        &effective,
-        overlay,
-        &list,
-        input.settings_policies,
-        model_ref,
-        &crate::build::policy::EffortRoute {
-            harness: tree_profile.harness,
-            catalog: &crate::models::catalog::Catalog::default(),
-        },
-    );
-    effective = resolved.profile;
-    if let Some(moved) = resolved.effort_moved {
-        diag.record_effort_move(
-            item.id.name.as_str(),
-            tree_profile.harness.as_str(),
-            &moved,
-            &[],
+    // Policies apply only to a model the file names, as in native lowering; skip model
+    // resolution and model policies altogether when the harness's agent file has no model field.
+    let model = if lowering.agent.has_model_field() {
+        let layer = raw_overlay.and_then(|overlay| {
+            crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
+        });
+        let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
+        let model = resolve_model(
+            &list,
+            tree_profile.harness,
+            tree_profile.native_model_aliases,
+            input.aliases,
         );
-    }
+        let token = model.token.as_deref();
+        let alias = token.and_then(|token| input.aliases.get(token));
+        let model_ref = token.map(|token| crate::build::policy::ModelRef {
+            token,
+            canonical_id: alias
+                .and_then(|alias| alias.pinned_model_id())
+                .unwrap_or(token),
+            alias,
+        });
+        // A package build has no catalog: only the harness's own levels apply, which is also right
+        // for a plugin other people install.
+        let resolved = crate::build::policy::profile_for_model(
+            &effective,
+            overlay,
+            &list,
+            input.settings_policies,
+            model_ref,
+            &crate::build::policy::EffortRoute {
+                harness: tree_profile.harness,
+                catalog: &crate::models::catalog::Catalog::default(),
+            },
+        );
+        effective = resolved.profile;
+        if let Some(moved) = resolved.effort_moved {
+            diag.record_effort_move(
+                item.id.name.as_str(),
+                tree_profile.harness.as_str(),
+                &moved,
+                &[],
+            );
+        }
+        Some(model)
+    } else {
+        None
+    };
+    let native_model = model
+        .as_ref()
+        .map_or(&crate::compiler::agents::lower::NativeModel::Clear, |m| {
+            &m.native
+        });
     let lowered =
-        lower_for_harness_with_model(tree_profile.harness, &effective, &body, &model.native);
+        lower_for_harness_with_model(tree_profile.harness, &effective, &body, native_model);
     diag.record_lossy_fields("agent", item.id.name.as_str(), &lowered.lossy_fields, &[]);
 
     let lowered = String::from_utf8(lowered.bytes).map_err(|error| {
@@ -656,6 +723,7 @@ fn body_reference_map(
             references.insert(original, qualified.clone());
         }
     }
+    references.retain(|from, to| from != to);
     references
 }
 

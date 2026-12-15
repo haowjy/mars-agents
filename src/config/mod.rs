@@ -926,6 +926,7 @@ mod tests {
             ("codex", "bad--name", "Codex names"),
             ("grok", "bad/name", "Grok reads the Claude tree"),
             ("opencode", "_bad-name", "OpenCode names"),
+            ("agy", "bad/name", "Antigravity names"),
         ] {
             let dir = TempDir::new().unwrap();
             std::fs::write(

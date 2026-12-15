@@ -180,7 +180,7 @@ dir = "plugin"
 name = "meridian-base"
 marketplace = "meridian-base"
 description = "Core agents and skills for Meridian"
-harnesses = ["claude", "codex", "grok", "opencode"]
+harnesses = ["claude", "codex", "grok", "opencode", "agy"]
 ```
 
 | Field | Type | Default | Description |
@@ -190,7 +190,7 @@ harnesses = ["claude", "codex", "grok", "opencode"]
 | `marketplace` | string | `[package].name` | Marketplace/catalog identifier used with `name@marketplace` installs |
 | `description` | string | `[package].description` | Plugin-facing description |
 | `marketplace-repository` | string | unset | Repository that hosts the package (`owner/repo` for GitHub, or an `https://` or `ssh://` URL). Set, the Claude marketplace entry's `source` becomes `{ "source": "git-subdir", "url": <this>, "path": "<dir>/claude", "ref": "v<[package].version>" }`, so a marketplace install serves the release tag instead of `main`. Needs `claude` among the harnesses. |
-| `harnesses` | string[] | every supported harness | Harnesses the build serves: `claude`, `codex`, `grok`, and `opencode`. Harnesses added in later releases join the default |
+| `harnesses` | string[] | every supported harness | Harnesses the build serves: `claude`, `codex`, `grok`, `opencode`, and `agy`. Harnesses added in later releases join the default |
 
 `dir` must stay inside the package and cannot be `.`, `..`, a dot directory, or an
 `agents`, `skills`, `hooks`, or `bootstrap` source directory. Absolute paths and parent
@@ -199,6 +199,9 @@ components are rejected. Pi has no plugin format and cannot be listed.
 `name` must satisfy every listed harness. Codex requires lowercase identifiers
 made from letters, digits, dots, and hyphens; OpenCode requires an npm-compatible package
 name. Claude-compatible names cannot contain spaces, `@`, `:`, or path separators.
+Antigravity installs any name without path separators, but lists only strict lowercase
+kebab-case names (letters, digits, single hyphens) on its own Marketplace; `agy plugin validate`
+warns about any other name.
 
 Config loading preserves the raw `plugin` value and the plugin-only package fields `authors`,
 `homepage`, and `license` as raw TOML. Defaults and semantic checks run only when building a plugin

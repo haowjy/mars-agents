@@ -273,7 +273,7 @@ pub(super) fn expected_root_paths(
 ) -> BTreeSet<&'static str> {
     harnesses
         .iter()
-        .map(|harness| harness.tree.root_file.path())
+        .filter_map(|harness| harness.tree.root_file.map(super::spec::RootFile::path))
         .collect()
 }
 

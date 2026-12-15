@@ -1,6 +1,6 @@
 //! Declarative plugin harness and generated-tree specifications.
 //!
-//! One row per consumer harness (tree, naming, display, README note) and one row per generated tree (`TREE_PROFILES`, defined beside the
+//! One row per consumer harness (tree, naming, display, agent support) and one row per generated tree (`TREE_PROFILES`, defined beside the
 //! writer that emits it). Harness rows point at their tree row directly, so a
 //! harness and its tree cannot disagree and no lookup falls back to a search.
 //! Adding a harness is one row here; adding a tree is one profile in `tree/` plus
@@ -10,11 +10,12 @@
 use std::path::Path;
 
 use super::metadata::PackageMetadata;
-use super::tree::{claude, opencode};
+use super::tree::{agy, claude, opencode};
+use crate::compiler::config_entries::render::PluginHooks;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::sync::target::TargetItem;
-use crate::target::{HookEntry, McpServerEntry};
+use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::plugin_metadata::GeneratedRootFile;
 
@@ -30,7 +31,7 @@ pub(super) type ConfigWriter = fn(
     &TreeProfile,
     &Path,
     &[McpServerEntry],
-    &[HookEntry],
+    &PluginHooks,
     &[&'static PluginHarnessSpec],
     &mut DiagnosticCollector,
 ) -> Result<(), MarsError>;
@@ -120,8 +121,12 @@ pub(super) enum Finish {
 /// How a tree's generated files refer to the tree's own package root.
 #[derive(Clone, Copy)]
 pub(super) enum PluginRoot {
-    /// The harness substitutes this token at load time; the tree writes it literally.
+    /// The harness substitutes this token in both commands and arguments; the tree writes it
+    /// literally.
     Token(&'static str),
+    /// The harness runs commands from the plugin root (`./<relative>`) and substitutes `args`
+    /// in arguments (`<args>/<relative>`).
+    CommandRelative { args: &'static str },
     /// The tree's own runtime code resolves its root at load time, so the Mars
     /// token stays in the generated file for that runtime to substitute.
     RuntimeResolved,
@@ -133,7 +138,40 @@ impl PluginRoot {
     pub(super) fn resolve(self, mars_token: &str, relative: &str) -> String {
         match self {
             Self::Token(token) => format!("{token}/{relative}"),
+            Self::CommandRelative { .. } => format!("./{relative}"),
             Self::RuntimeResolved => mars_token.to_string(),
+        }
+    }
+
+    /// What `${MARS_MCP_DIR}` becomes for a server installed at `native` inside this tree.
+    pub(super) fn mcp_dirs(self, native: &str) -> crate::target::McpDirs {
+        match self {
+            Self::Token(token) => crate::target::McpDirs::same(format!("{token}/{native}")),
+            Self::CommandRelative { args } => crate::target::McpDirs {
+                command: format!("./{native}"),
+                args: format!("{args}/{native}"),
+            },
+            Self::RuntimeResolved => {
+                crate::target::McpDirs::same(mars_schema::mcp_server::MCP_DIR_TOKEN)
+            }
+        }
+    }
+}
+
+/// How a tree names its shipped skills in agent bodies, skill prose, and agent skill lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SkillQualification {
+    /// `<plugin>:<skill>`.
+    PluginPrefixed,
+    /// `<skill>` (the harness lists plugin skills under their bare name).
+    Bare,
+}
+
+impl SkillQualification {
+    pub(super) fn format(self, plugin: &str, skill: &str) -> String {
+        match self {
+            Self::PluginPrefixed => format!("{plugin}:{skill}"),
+            Self::Bare => skill.to_string(),
         }
     }
 }
@@ -143,18 +181,23 @@ pub(super) struct TreeProfile {
     /// Staged directory name and the report's tree key.
     pub(super) key: &'static str,
     pub(super) harness: HarnessId,
-    pub(super) root_file: RootFile,
-    pub(super) dropped_agent_fields: &'static [&'static str],
+    pub(super) root_file: Option<RootFile>,
     /// `None` keeps the native lowering as is.
     pub(super) agents: Option<AgentPolicy>,
     pub(super) native_model_aliases: &'static [&'static str],
+    pub(super) skill_qualification: SkillQualification,
     pub(super) plugin_root: PluginRoot,
-    /// Set when another harness also reads this tree's hook file: the profile the file is
-    /// rendered under (see `HookDef::plugin_output`).
-    pub(super) shared_hook_profile: Option<&'static mars_schema::hooks::targets::Profile>,
-    pub(super) check_hook: HookCheck,
+    pub(super) hooks: mars_schema::hooks::TreeHooks,
+    pub(super) check_hook: Option<HookCheck>,
     pub(super) write_config: ConfigWriter,
     pub(super) finish: Finish,
+}
+
+impl TreeProfile {
+    /// Whether `hook` ships in this plugin tree.
+    pub(super) fn selects_hook(&self, hook: &mars_schema::hooks::HookDef) -> bool {
+        hook.ships_in_plugin_tree(&self.harness.target_dir(), self.hooks)
+    }
 }
 
 pub(crate) struct PluginHarnessSpec {
@@ -182,9 +225,14 @@ const OPENCODE_NAME: NameRule = NameRule {
     validate: valid_npm_package_name,
     message: "OpenCode names must be valid lowercase npm package names",
 };
+const AGY_NAME: NameRule = NameRule {
+    validate: valid_agy_plugin_name,
+    message: "Antigravity names cannot be empty, `.`, `..`, or contain path separators (`agy plugin install` refuses them)",
+};
 
 /// Every generated tree. Adding a tree starts here and in its `tree/` module.
-pub(super) static TREE_PROFILES: &[&TreeProfile] = &[&claude::PROFILE, &opencode::PROFILE];
+pub(super) static TREE_PROFILES: &[&TreeProfile] =
+    &[&claude::PROFILE, &opencode::PROFILE, &agy::PROFILE];
 
 pub(super) static PLUGIN_HARNESS_SPECS: &[PluginHarnessSpec] = &[
     PluginHarnessSpec {
@@ -215,6 +263,13 @@ pub(super) static PLUGIN_HARNESS_SPECS: &[PluginHarnessSpec] = &[
         display_name: "OpenCode",
         loads_agents: true,
     },
+    PluginHarnessSpec {
+        key: "agy",
+        tree: &agy::PROFILE,
+        name_rule: AGY_NAME,
+        display_name: "Antigravity",
+        loads_agents: true,
+    },
 ];
 
 pub(super) fn harness_specs() -> impl Iterator<Item = &'static PluginHarnessSpec> {
@@ -230,7 +285,10 @@ pub(super) fn trees() -> impl Iterator<Item = &'static TreeProfile> {
 }
 
 pub(super) fn tree_for_root_file(path: &Path) -> Option<&'static TreeProfile> {
-    trees().find(|tree| Path::new(tree.root_file.path()) == path)
+    trees().find(|tree| {
+        tree.root_file
+            .is_some_and(|root_file| Path::new(root_file.path()) == path)
+    })
 }
 
 pub(super) fn unknown_plugin_harness_messages(harnesses: &[String]) -> Vec<String> {
@@ -281,6 +339,12 @@ pub(super) fn valid_codex_plugin_name(name: &str) -> bool {
         && !name.contains("--")
         && !name.contains("..")
         && valid_lowercase_plugin_name(name)
+}
+
+/// What `agy plugin install` accepts. A name that is not strict kebab-case still installs; `agy`
+/// only keeps it off its own Marketplace, which a Mars build does not publish to.
+pub(super) fn valid_agy_plugin_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
 }
 
 pub(super) fn valid_npm_package_name(name: &str) -> bool {

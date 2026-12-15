@@ -9,13 +9,11 @@ use crate::error::MarsError;
 use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::frontmatter::Frontmatter;
-use mars_schema::hooks::{FileOutput, HookOutput, Tokens};
+use mars_schema::hooks::{FileOutput, HookOutput, Tokens, TreeHooks};
 use mars_schema::plugin_metadata::OPENCODE_ROOT_FILE;
 
 use super::super::metadata::PackageMetadata;
-use super::super::spec::{
-    Finish, PluginRoot, RootFile, SkillQualification, TreeHooks, TreeProfile,
-};
+use super::super::spec::{Finish, PluginRoot, RootFile, SkillQualification, TreeProfile};
 use super::{LoweredAgent, WrittenTreeContents};
 use crate::sync::target::TargetItem;
 
@@ -45,7 +43,7 @@ fn check_hook(hook: &ParsedHookItem, diag: &mut DiagnosticCollector) {
         return;
     };
     let target = mars_schema::hooks::targets::target(TARGET_ROOT).expect("OpenCode takes hooks");
-    match load_plugin_output(hook, target, None, &Tokens::default()) {
+    match load_plugin_output(hook, target, TreeHooks::Target, &Tokens::default()) {
         Ok(HookOutput::File(FileOutput {
             native_hook_problem: Some(problem),
             ..

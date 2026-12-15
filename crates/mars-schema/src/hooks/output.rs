@@ -11,6 +11,20 @@ use super::targets::{self, Target};
 use super::{HookDef, Origin, Tokens};
 use crate::ordered::OrderedValue;
 
+/// How a plugin tree takes hooks. One value decides both which hooks a tree ships
+/// ([`HookDef::ships_in_plugin_tree`]) and what each puts in it ([`HookDef::plugin_output`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeHooks {
+    /// Native hooks plus `[hooks]` rendered under this profile, because another harness also
+    /// reads the tree's hook file (Claude: [`targets::PLUGIN_CLAUDE_TREE`], held to Codex's rules).
+    Shared(&'static targets::Profile),
+    /// Native hooks plus `[hooks]` rendered under the target's own profile (OpenCode).
+    Target,
+    /// Native hooks only: the target runs `[hooks]` through `mars hook run`, which a standalone
+    /// plugin cannot count on (Antigravity).
+    NativeOnly,
+}
+
 /// What a hook installs on one target.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -214,60 +228,70 @@ impl HookDef {
         output
     }
 
-    /// What this hook puts in a plugin build's tree for `target`. A tree whose hook file
-    /// another harness also reads passes `shared` (the Claude tree: [`targets::PLUGIN_CLAUDE_TREE`]):
-    /// Codex rejects the whole `hooks/hooks.json` over one handler it cannot parse, so
-    /// everything that reaches the file, `[hooks]` and native hook alike, is rendered under
-    /// `shared` and conformed to Codex's rules while keeping its events. A translated target
-    /// (`.agy`) ships only native hooks in a plugin tree, because translated hooks invoke
-    /// `mars hook run` at runtime. Any other tree passes `None` and takes what [`Self::output`]
-    /// gives.
+    /// Whether this hook ships in a plugin tree for `target_root` that takes hooks as `hooks`.
+    pub fn ships_in_plugin_tree(&self, target_root: &str, hooks: TreeHooks) -> bool {
+        match hooks {
+            TreeHooks::NativeOnly => self.targets.contains_key(target_root),
+            TreeHooks::Shared(_) | TreeHooks::Target => {
+                !self.select(&[target_root.to_owned()]).is_empty()
+            }
+        }
+    }
+
+    /// What this hook puts in a plugin build's tree for `target`, as `hooks` says (see
+    /// [`TreeHooks`]). A shared tree renders everything that reaches the file, `[hooks]` and
+    /// native hook alike, under the shared profile and conforms it to Codex's rules while
+    /// keeping its events: Codex rejects the whole `hooks/hooks.json` over one handler it
+    /// cannot parse.
     pub fn plugin_output(
         &self,
         target: &Target,
-        shared: Option<&targets::Profile>,
+        hooks: TreeHooks,
         native_hook_text: Option<&str>,
         origin: Origin,
         tokens: &Tokens<'_>,
     ) -> Result<HookOutput, NativeHookError> {
-        if let Some(profile) = shared {
-            let mut output =
-                self.merge_output(target, profile, native_hook_text, origin, tokens)?;
-            output.conform_to_codex(profile)?;
-            return Ok(HookOutput::Merge(output));
+        match hooks {
+            TreeHooks::Shared(profile) => {
+                let mut output =
+                    self.merge_output(target, profile, native_hook_text, origin, tokens)?;
+                output.conform_to_codex(profile)?;
+                Ok(HookOutput::Merge(output))
+            }
+            TreeHooks::NativeOnly => {
+                let output = self.lay_native_hook(
+                    MergeOutput::default(),
+                    target,
+                    &target.profile,
+                    native_hook_text,
+                    origin,
+                    tokens,
+                )?;
+                Ok(if target.keyed_path().is_some() {
+                    HookOutput::Keyed(output)
+                } else {
+                    HookOutput::Merge(output)
+                })
+            }
+            TreeHooks::Target => self.output(target, native_hook_text, origin, tokens),
         }
-        if matches!(target.profile.rules, targets::Rules::Translated(_)) {
-            let output = self.lay_native_hook(
-                MergeOutput::default(),
-                target,
-                &target.profile,
-                native_hook_text,
-                origin,
-                tokens,
-            )?;
-            return Ok(HookOutput::Keyed(output));
-        }
-        self.output(target, native_hook_text, origin, tokens)
     }
 
-    /// Whether `[hooks]` translates any event on `target` that `native_events` does not replace.
-    pub fn has_unreplaced_translated_events(
+    /// Whether `[hooks]` renders any event on `target` that `native_events` does not replace:
+    /// what a [`TreeHooks::NativeOnly`] tree leaves out of a hook it ships.
+    pub fn has_unreplaced_portable_events(
         &self,
         target: &Target,
         native_events: &BTreeMap<String, Vec<OrderedValue>>,
     ) -> bool {
-        if !matches!(target.profile.rules, targets::Rules::Translated(_))
-            || !self.generates_for(target.root)
-        {
-            return false;
-        }
-        self.portable.as_ref().is_some_and(|portable| {
-            portable
-                .render(&target.profile, &Tokens::default())
-                .events()
-                .keys()
-                .any(|event| !native_events.contains_key(event))
-        })
+        self.generates_for(target.root)
+            && self.portable.as_ref().is_some_and(|portable| {
+                portable
+                    .render(&target.profile, &Tokens::default())
+                    .events()
+                    .keys()
+                    .any(|event| !native_events.contains_key(event))
+            })
     }
 
     /// Whether the hook's native hook for `target` loads, as [`Self::output`] would lay it. A

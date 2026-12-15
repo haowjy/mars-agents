@@ -176,19 +176,6 @@ impl SkillQualification {
     }
 }
 
-/// How a plugin tree takes hooks: what it selects, copies, counts, warns about, and lowers.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TreeHooks {
-    /// Native hooks plus `[hooks]` rendered under `profile` (Claude: `PLUGIN_CLAUDE_TREE`,
-    /// which conforms to Codex's rules).
-    Shared(&'static mars_schema::hooks::targets::Profile),
-    /// Native hooks plus `[hooks]` rendered under the target's own profile (OpenCode).
-    Target,
-    /// Native `[targets.<root>]` hooks only; `[hooks]` translation is left out because the
-    /// standalone plugin cannot invoke `mars` at runtime (Antigravity).
-    NativeOnly,
-}
-
 /// One generated plugin tree: its format, its lowering policy, and its writers.
 pub(super) struct TreeProfile {
     /// Staged directory name and the report's tree key.
@@ -200,7 +187,7 @@ pub(super) struct TreeProfile {
     pub(super) native_model_aliases: &'static [&'static str],
     pub(super) skill_qualification: SkillQualification,
     pub(super) plugin_root: PluginRoot,
-    pub(super) hooks: TreeHooks,
+    pub(super) hooks: mars_schema::hooks::TreeHooks,
     pub(super) check_hook: Option<HookCheck>,
     pub(super) write_config: ConfigWriter,
     pub(super) finish: Finish,
@@ -209,22 +196,7 @@ pub(super) struct TreeProfile {
 impl TreeProfile {
     /// Whether `hook` ships in this plugin tree.
     pub(super) fn selects_hook(&self, hook: &mars_schema::hooks::HookDef) -> bool {
-        let target_dir = self.harness.target_dir();
-        match self.hooks {
-            TreeHooks::NativeOnly => hook.native_hook(&target_dir).is_some(),
-            TreeHooks::Shared(_) | TreeHooks::Target => {
-                !hook.select(std::slice::from_ref(&target_dir)).is_empty()
-            }
-        }
-    }
-
-    pub(super) fn shared_hook_profile(
-        &self,
-    ) -> Option<&'static mars_schema::hooks::targets::Profile> {
-        match self.hooks {
-            TreeHooks::Shared(profile) => Some(profile),
-            TreeHooks::Target | TreeHooks::NativeOnly => None,
-        }
+        hook.ships_in_plugin_tree(&self.harness.target_dir(), self.hooks)
     }
 }
 

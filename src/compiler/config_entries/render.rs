@@ -13,8 +13,7 @@ use crate::target::plugin::HOOK_ENTRY_KIND;
 use crate::target::{HOOK_KEY_PREFIX, HookEntry, TargetSpec};
 use crate::types::MarsContext;
 use mars_schema::hooks::render::Skip;
-use mars_schema::hooks::targets::Profile;
-use mars_schema::hooks::{HookOutput, MergeOutput, Origin};
+use mars_schema::hooks::{HookOutput, MergeOutput, Origin, TreeHooks};
 
 pub(crate) struct RenderedHooks(HashMap<String, HookOutput>);
 
@@ -360,12 +359,12 @@ pub(crate) fn lower_keyed_output(
 /// The caller supplies each hook's directory token: the replacement for
 /// `${MARS_HOOK_DIR}` in its native hook.
 /// `${MARS_HOOK_TARGET}` is `plugin` when a tree is shared across harnesses, else the target root.
-/// Returns the lowered entries and the names of selected keyed hooks whose `[hooks]` still had
-/// translated events not replaced by a native hook (reported by `build::plugin::support`).
+/// Returns the lowered entries and, for a native-only tree, the names of hooks whose `[hooks]`
+/// events it left out (reported by `build::plugin::support`).
 pub(crate) fn lower_plugin_hooks(
     hooks: &[(String, &ParsedHookItem)],
     target: &TargetSpec,
-    shared: Option<&Profile>,
+    tree_hooks: TreeHooks,
     diag: &mut DiagnosticCollector,
 ) -> (PluginHooks, Vec<String>) {
     let name = target.name();
@@ -374,7 +373,7 @@ pub(crate) fn lower_plugin_hooks(
     else {
         return (PluginHooks::default(), Vec::new());
     };
-    let hook_target = if shared.is_some() {
+    let hook_target = if matches!(tree_hooks, TreeHooks::Shared(_)) {
         "plugin"
     } else {
         target.root
@@ -388,27 +387,21 @@ pub(crate) fn lower_plugin_hooks(
             hook_target,
             ..Default::default()
         };
-        match crate::compiler::hooks::load_plugin_output(item, target, shared, &tokens) {
+        match crate::compiler::hooks::load_plugin_output(item, target, tree_hooks, &tokens) {
             Ok(HookOutput::Merge(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
                 merge_outputs.push((*item, output));
             }
             Ok(HookOutput::Keyed(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
-                if item
-                    .def
-                    .has_unreplaced_translated_events(target, &output.events)
+                if tree_hooks == TreeHooks::NativeOnly
+                    && item
+                        .def
+                        .has_unreplaced_portable_events(target, &output.events)
                 {
                     unreplaced_translated.push(item.def.name.clone());
                 }
-                let entry = lower_keyed_output(item, &output);
-                if !entry
-                    .value
-                    .as_object()
-                    .is_none_or(serde_json::Map::is_empty)
-                {
-                    keyed.push(entry);
-                }
+                keyed.push(lower_keyed_output(item, &output));
             }
             Ok(HookOutput::File(_)) => {}
             Err(error) => crate::compiler::hooks::report_native_hook(item, &error, diag),

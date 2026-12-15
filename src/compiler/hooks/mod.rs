@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use mars_schema::diagnostic::Severity;
-use mars_schema::hooks::targets::{Profile, Target};
+use mars_schema::hooks::targets::Target;
 use mars_schema::hooks::{self, HookDef, HookOutput, NativeHook, Origin, Tokens};
 
 use crate::diagnostic::DiagnosticCollector;
@@ -368,12 +368,12 @@ pub fn load_output(
 pub fn load_plugin_output(
     item: &ParsedHookItem,
     target: &Target,
-    shared: Option<&Profile>,
+    hooks: mars_schema::hooks::TreeHooks,
     tokens: &Tokens<'_>,
 ) -> Result<HookOutput, MarsError> {
     load(item, target, |native_hook| {
         item.def
-            .plugin_output(target, shared, native_hook, item.origin, tokens)
+            .plugin_output(target, hooks, native_hook, item.origin, tokens)
     })
 }
 

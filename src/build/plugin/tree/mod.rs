@@ -399,7 +399,7 @@ pub(super) fn write_tree(
         crate::compiler::config_entries::render::lower_plugin_hooks(
             &hooks,
             target,
-            profile.shared_hook_profile(),
+            profile.hooks,
             diag,
         );
     (profile.write_config)(

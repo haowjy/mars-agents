@@ -2,7 +2,9 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::sync::target::TargetState;
 use mars_schema::item::ItemKind;
 
-use super::spec::{PluginHarnessSpec, TreeHooks};
+use mars_schema::hooks::TreeHooks;
+
+use super::spec::PluginHarnessSpec;
 use super::tree::BuiltTree;
 
 pub(super) fn emit(

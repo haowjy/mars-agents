@@ -5,10 +5,9 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
+use mars_schema::hooks::TreeHooks;
 
-use super::super::spec::{
-    Finish, PluginHarnessSpec, PluginRoot, SkillQualification, TreeHooks, TreeProfile,
-};
+use super::super::spec::{Finish, PluginHarnessSpec, PluginRoot, SkillQualification, TreeProfile};
 
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "agy",

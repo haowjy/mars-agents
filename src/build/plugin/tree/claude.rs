@@ -4,12 +4,13 @@ use crate::error::MarsError;
 use crate::sync::target::TargetItem;
 use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
+use mars_schema::hooks::TreeHooks;
 use mars_schema::mcp_servers::{Flavor, render};
 use mars_schema::plugin_metadata::CLAUDE_ROOT_FILE;
 
 use super::super::spec::{
-    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, SkillQualification, TreeHooks,
-    TreeProfile, valid_claude_plugin_name,
+    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, SkillQualification, TreeProfile,
+    valid_claude_plugin_name,
 };
 
 const NATIVE_MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];

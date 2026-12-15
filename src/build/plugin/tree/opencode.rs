@@ -13,7 +13,7 @@ use mars_schema::hooks::{FileOutput, HookOutput, Tokens};
 use mars_schema::plugin_metadata::OPENCODE_ROOT_FILE;
 
 use super::super::metadata::PackageMetadata;
-use super::super::spec::{Finish, PluginRoot, RootFile, TreeProfile};
+use super::super::spec::{Finish, PluginRoot, RootFile, SkillQualification, TreeProfile};
 use super::{LoweredAgent, WrittenTreeContents};
 use crate::sync::target::TargetItem;
 
@@ -30,6 +30,7 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     dropped_agent_fields: &[],
     agents: Some(keep_plugin_agent_fields),
     native_model_aliases: &[],
+    skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::RuntimeResolved,
     shared_hook_profile: None,
     check_hook,

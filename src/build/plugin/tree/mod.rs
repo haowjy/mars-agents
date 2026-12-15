@@ -280,7 +280,10 @@ pub(super) fn write_tree(
         .filter(|item| item.id.kind == ItemKind::Skill)
         .map(|item| {
             let name = item.id.name.to_string();
-            (name.clone(), format!("{}:{name}", input.metadata.name))
+            let formatted = profile
+                .skill_qualification
+                .format(&input.metadata.name, &name);
+            (name, formatted)
         })
         .collect();
     let skill_names = installed_skills.keys().cloned().collect::<Vec<_>>();
@@ -656,6 +659,7 @@ fn body_reference_map(
             references.insert(original, qualified.clone());
         }
     }
+    references.retain(|from, to| from != to);
     references
 }
 

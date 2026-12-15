@@ -7,7 +7,7 @@ use mars_schema::mcp_servers::{Flavor, render};
 use mars_schema::plugin_metadata::CLAUDE_ROOT_FILE;
 
 use super::super::spec::{
-    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, TreeProfile,
+    Finish, NameRule, PluginHarnessSpec, PluginRoot, RootFile, SkillQualification, TreeProfile,
     valid_claude_plugin_name,
 };
 
@@ -27,6 +27,7 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     dropped_agent_fields: &["hooks", "mcpServers", "permissionMode", "initialPrompt"],
     agents: Some(apply_agent_policy),
     native_model_aliases: NATIVE_MODEL_ALIASES,
+    skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::Token("${CLAUDE_PLUGIN_ROOT}"),
     shared_hook_profile: Some(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
     check_hook,

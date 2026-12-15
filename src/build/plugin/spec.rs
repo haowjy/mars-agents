@@ -138,6 +138,25 @@ impl PluginRoot {
     }
 }
 
+/// How a tree names its shipped skills in agent bodies, skill prose, and agent skill lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SkillQualification {
+    /// `<plugin>:<skill>`.
+    PluginPrefixed,
+    /// `<skill>` (the harness lists plugin skills under their bare name).
+    #[allow(dead_code)]
+    Bare,
+}
+
+impl SkillQualification {
+    pub(super) fn format(self, plugin: &str, skill: &str) -> String {
+        match self {
+            Self::PluginPrefixed => format!("{plugin}:{skill}"),
+            Self::Bare => skill.to_string(),
+        }
+    }
+}
+
 /// One generated plugin tree: its format, its lowering policy, and its writers.
 pub(super) struct TreeProfile {
     /// Staged directory name and the report's tree key.
@@ -148,6 +167,7 @@ pub(super) struct TreeProfile {
     /// `None` keeps the native lowering as is.
     pub(super) agents: Option<AgentPolicy>,
     pub(super) native_model_aliases: &'static [&'static str],
+    pub(super) skill_qualification: SkillQualification,
     pub(super) plugin_root: PluginRoot,
     /// Set when another harness also reads this tree's hook file: the profile the file is
     /// rendered under (see `HookDef::plugin_output`).

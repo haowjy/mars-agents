@@ -67,9 +67,9 @@ fn write_config_entries(
     mcp: &[McpServerEntry],
     _hooks: &PluginHooks,
     _harnesses: &[&'static super::super::spec::PluginHarnessSpec],
-    _diag: &mut DiagnosticCollector,
+    diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    let servers = super::render_servers(crate::target::for_harness(HarnessId::OpenCode), mcp);
+    let servers = super::render_servers(crate::target::for_harness(HarnessId::OpenCode), mcp, diag);
     if servers.is_empty() {
         return Ok(());
     }

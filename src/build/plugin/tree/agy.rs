@@ -38,7 +38,13 @@ fn write_config_entries(
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     if !mcp.is_empty() {
-        write_mcp_config(&root.join("mcp_config.json"), mcp, diag)?;
+        super::write_mcp_servers_json(
+            &root.join("mcp_config.json"),
+            mcp,
+            |server| mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools),
+            true,
+            diag,
+        )?;
     }
     if !hooks.keyed.is_empty() {
         let entries: serde_json::Map<String, serde_json::Value> = hooks
@@ -49,28 +55,4 @@ fn write_config_entries(
         super::write_pretty_json(&root.join("hooks.json"), &entries, "Antigravity hooks")?;
     }
     Ok(())
-}
-
-fn write_mcp_config(
-    path: &Path,
-    servers: &[McpServerEntry],
-    diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
-    let mut root = serde_json::json!({ "mcpServers": {} });
-    let mcp_servers = root["mcpServers"]
-        .as_object_mut()
-        .expect("new MCP root contains an object");
-
-    for server in servers {
-        let rendered = mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools);
-        for lost in rendered.lossy {
-            diag.warn_advisory(
-                "mcp-lossy",
-                format!("MCP server `{}`: {}", server.name, lost.text(true)),
-            );
-        }
-        mcp_servers.insert(server.name.clone(), rendered.value);
-    }
-
-    super::write_pretty_json(path, &root, &format!("plugin MCP file {}", path.display()))
 }

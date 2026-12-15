@@ -1,6 +1,6 @@
 //! Declarative plugin harness and generated-tree specifications.
 //!
-//! One row per consumer harness (tree, naming, display, README note) and one row per generated tree (`TREE_PROFILES`, defined beside the
+//! One row per consumer harness (tree, naming, display, agent support) and one row per generated tree (`TREE_PROFILES`, defined beside the
 //! writer that emits it). Harness rows point at their tree row directly, so a
 //! harness and its tree cannot disagree and no lookup falls back to a search.
 //! Adding a harness is one row here; adding a tree is one profile in `tree/` plus

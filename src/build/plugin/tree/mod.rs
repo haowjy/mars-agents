@@ -70,18 +70,61 @@ pub(super) fn pretty_json_bytes(
     Ok(bytes)
 }
 
-/// Render servers through the sync target's own MCP spec, keyed by name.
+/// Render servers through the sync target's own MCP spec, keyed by name, reporting any lossy
+/// fields.
 pub(super) fn render_servers(
     target: &crate::target::TargetSpec,
     servers: &[McpServerEntry],
+    diag: &mut DiagnosticCollector,
 ) -> serde_json::Map<String, serde_json::Value> {
     let file = target
         .mcp
         .expect("a plugin tree profile renders through a target that takes MCP servers");
     servers
         .iter()
-        .map(|server| (server.name.clone(), (file.render)(server).value))
+        .map(|server| {
+            let rendered = (file.render)(server);
+            report_mcp_lossy(server, rendered.lossy, diag);
+            (server.name.clone(), rendered.value)
+        })
         .collect()
+}
+
+/// Write an `{"mcpServers": {...}}` file using `render`, optionally reporting lossy fields.
+pub(super) fn write_mcp_servers_json(
+    path: &Path,
+    servers: &[McpServerEntry],
+    render: impl Fn(&McpServerEntry) -> mars_schema::mcp_servers::McpRender,
+    report_lossy: bool,
+    diag: &mut DiagnosticCollector,
+) -> Result<(), MarsError> {
+    let mut root = serde_json::json!({ "mcpServers": {} });
+    let mcp_servers = root["mcpServers"]
+        .as_object_mut()
+        .expect("new MCP root contains an object");
+
+    for server in servers {
+        let rendered = render(server);
+        if report_lossy {
+            report_mcp_lossy(server, rendered.lossy, diag);
+        }
+        mcp_servers.insert(server.name.clone(), rendered.value);
+    }
+
+    write_pretty_json(path, &root, &format!("plugin MCP file {}", path.display()))
+}
+
+fn report_mcp_lossy(
+    server: &McpServerEntry,
+    lossy: Vec<mars_schema::mcp_servers::McpLoss>,
+    diag: &mut DiagnosticCollector,
+) {
+    for lost in lossy {
+        diag.warn_advisory(
+            "mcp-lossy",
+            format!("MCP server `{}`: {}", server.name, lost.text(true)),
+        );
+    }
 }
 
 pub(super) fn write_pretty_json(

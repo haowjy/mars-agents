@@ -203,16 +203,26 @@ fn agy_command(command: &str) -> String {
     }
 }
 
+/// Where relative stdio `command` paths resolve from when `agy` starts an MCP server.
+enum AgyCommandBase {
+    /// Synced `.agy/mcp_config.json`: `agy` uses `.agy/` as cwd, so project-relative commands
+    /// move up one directory (`../`).
+    TargetSubdir,
+    /// Standalone plugin `mcp_config.json`: `agy` uses the plugin root as cwd, so relative
+    /// commands stay as written.
+    PluginRoot,
+}
+
 /// An `agy` workspace plugin's `.agy/mcp_config.json` entry (synced inside a project, so relative
 /// commands move up one directory from `.agy/`).
 pub fn render_agy(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
-    render_agy_inner(transport, eager_tools, true)
+    render_agy_inner(transport, eager_tools, AgyCommandBase::TargetSubdir)
 }
 
 /// A standalone `agy` plugin's `mcp_config.json` entry (plugin root is the server's cwd, so
 /// relative commands stay as written).
 pub fn render_agy_plugin(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
-    render_agy_inner(transport, eager_tools, false)
+    render_agy_inner(transport, eager_tools, AgyCommandBase::PluginRoot)
 }
 
 /// An `agy` plugin's `mcp_config.json` entry: the server inherits `agy`'s environment, so a
@@ -222,7 +232,7 @@ pub fn render_agy_plugin(transport: &McpTransport, eager_tools: &[String]) -> Mc
 fn render_agy_inner(
     transport: &McpTransport,
     eager_tools: &[String],
-    from_target_subdir: bool,
+    command_base: AgyCommandBase,
 ) -> McpRender {
     let mut lossy = Vec::new();
     let mut value = match transport {
@@ -235,10 +245,9 @@ fn render_agy_inner(
                     "agy sets a server's env only from a plugin variable, which turns the whole plugin off until the user fills it in; `{key}` is not set from `{variable}`."
                 ))
             }));
-            let command = if from_target_subdir {
-                agy_command(command)
-            } else {
-                command.clone()
+            let command = match command_base {
+                AgyCommandBase::TargetSubdir => agy_command(command),
+                AgyCommandBase::PluginRoot => command.clone(),
             };
             serde_json::json!({ "command": command, "args": args })
         }

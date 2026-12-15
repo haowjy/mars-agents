@@ -50,6 +50,32 @@ fn write_config_entries(
             .collect();
         super::write_pretty_json(&root.join("hooks.json"), &entries, "Antigravity hooks")?;
     }
+    if !hooks.translated.is_empty() {
+        let mut names = hooks.translated.clone();
+        names.sort();
+        names.dedup();
+        let list = names
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (noun, verb) = if names.len() == 1 {
+            ("hook", "runs")
+        } else {
+            ("hooks", "run")
+        };
+        let os_family = if cfg!(windows) {
+            "Windows"
+        } else {
+            "POSIX (Linux/macOS)"
+        };
+        diag.warn(
+            "plugin-agy-translated-hooks",
+            format!(
+                "the `agy` plugin tree: translated {noun} {list} {verb} only where `mars` is on PATH on {os_family} (the build host's OS family); add a native Antigravity hook (`[targets.\".agy\"]`) to run without Mars"
+            ),
+        );
+    }
     Ok(())
 }
 

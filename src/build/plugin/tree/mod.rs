@@ -8,7 +8,7 @@ use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
 use crate::sync::rewrite::RenameIndex;
 use crate::sync::target::{CollisionRename, TargetItem, TargetState};
-use crate::target::McpServerEntry;
+use crate::target::{McpDirs, McpServerEntry};
 use crate::types::SourceName;
 use mars_schema::item::ItemKind;
 use mars_schema::mcp_server::McpTransport;
@@ -318,14 +318,14 @@ pub(super) fn write_tree(
         .map(|(dir, hook)| {
             let excluded = other_hook_native_hooks(hook, &target_dir);
             crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(dir.native()), &excluded)?;
-            // Keyed hooks run with the plugin root as cwd, so their directory is relative to it.
-            let hook_dir = if hook_target.is_some_and(|t| t.keyed_path().is_some()) {
-                dir.native()
-            } else {
+            let native = dir.native();
+            let resolve_token = || {
                 profile
                     .plugin_root
-                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &dir.native())
+                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &native)
             };
+            let hook_dir =
+                hook_target.map_or_else(resolve_token, |t| t.hook_dir(&native, resolve_token));
             Ok((hook_dir, hook))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
@@ -339,10 +339,14 @@ pub(super) fn write_tree(
                 crate::fs::copy_dir_filtered(item.server_dir(), &root.join(dir.native()), &[])?;
             }
             let native = dir.native();
-            let fallback = profile
-                .plugin_root
-                .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &native);
-            Ok((target.plugin_mcp_dirs(&native, &fallback), item))
+            let dirs = target.plugin_mcp_dirs(&native).unwrap_or_else(|| {
+                McpDirs::same(
+                    profile
+                        .plugin_root
+                        .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &native),
+                )
+            });
+            Ok((dirs, item))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
     let mcp_servers = crate::compiler::config_entries::lower_mcp_servers(&mcp);
@@ -401,6 +405,12 @@ impl ModelFallbackCounts {
     }
 
     fn emit(&self, profile: &TreeProfile, diag: &mut DiagnosticCollector) {
+        if !crate::compiler::lowering::lowering(profile.harness)
+            .agent
+            .has_model_field()
+        {
+            return;
+        }
         if !self.via_policy.is_empty() {
             let agents = self
                 .via_policy

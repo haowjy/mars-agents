@@ -98,12 +98,13 @@ impl TargetSpec {
         }
     }
 
-    /// What `${MARS_MCP_DIR}` becomes in a standalone plugin tree: a target whose `args` use
-    /// `${PLUGIN_ROOT}` runs `command` from the plugin root, so `command` is `./<native>`.
-    pub fn plugin_mcp_dirs(&self, native: &str, fallback: &str) -> McpDirs {
+    /// What `${MARS_MCP_DIR}` becomes in a standalone plugin tree when this target's `command`
+    /// and `args` diverge (`./<native>` vs `${PLUGIN_ROOT}/<native>`). `None` when both use the
+    /// tree's own plugin-root token.
+    pub fn plugin_mcp_dirs(&self, native: &str) -> Option<McpDirs> {
         match self.mcp_args {
-            McpArgsDir::Installed => McpDirs::same(fallback),
-            McpArgsDir::PluginRoot => self.mcp_dirs(native, &format!("./{native}")),
+            McpArgsDir::Installed => None,
+            McpArgsDir::PluginRoot => Some(self.mcp_dirs(native, &format!("./{native}"))),
         }
     }
 

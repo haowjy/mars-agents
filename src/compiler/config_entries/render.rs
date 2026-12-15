@@ -154,13 +154,7 @@ pub(crate) fn preflight_config_entries(
             ));
             continue;
         };
-        // A keyed hook's commands run from the plugin directory, so its directory is the
-        // relative path there and the file stays valid wherever the target is.
-        let installed = if target.keyed_path().is_some() {
-            dir.native()
-        } else {
-            installed_token(ctx, dir)
-        };
+        let installed = target.hook_dir(&dir.native(), || installed_token(ctx, dir));
         let tokens = Tokens {
             hook_dir: &installed,
             hook_target: target_name,
@@ -347,6 +341,8 @@ pub(crate) struct PluginHooks {
     pub merge: Vec<HookEntry>,
     pub keyed: Vec<crate::target::keyed_entries::Rendered>,
     pub files: Vec<mars_schema::hooks::OutputFile>,
+    /// Names of hooks that emitted translated runner data (require `mars` on PATH at runtime).
+    pub translated: Vec<String>,
 }
 
 /// Lower one keyed hook output into its config entry.
@@ -385,6 +381,7 @@ pub(crate) fn lower_plugin_hooks(
     let mut merge_outputs = Vec::new();
     let mut keyed = Vec::new();
     let mut files = Vec::new();
+    let mut translated = Vec::new();
     for (dir, item) in hooks {
         let tokens = mars_schema::hooks::Tokens {
             hook_dir: dir,
@@ -399,6 +396,9 @@ pub(crate) fn lower_plugin_hooks(
             }
             Ok(HookOutput::Keyed(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
+                if !output.files.is_empty() {
+                    translated.push(item.def.name.clone());
+                }
                 keyed.push(lower_keyed_output(item, &output));
                 files.extend(output.files);
             }
@@ -414,6 +414,7 @@ pub(crate) fn lower_plugin_hooks(
         merge: lower_merge_outputs(&merge_refs, Vec::new()),
         keyed,
         files,
+        translated,
     }
 }
 
@@ -424,13 +425,13 @@ fn emit_plugin_hook_diagnostics(
     diag: &mut DiagnosticCollector,
 ) {
     let source_label = crate::layer::source_label(&item.source_name);
+    let tree = target_name.trim_start_matches('.');
     for skip in &output.skips {
         diag.warn_advisory(
             "hook-event-skipped",
             format!(
-                "hook `{}` from `{source_label}`: the `{}` plugin tree {}",
+                "hook `{}` from `{source_label}`: the `{tree}` plugin tree {}",
                 item.def.name,
-                target_name.trim_start_matches('.'),
                 skip_text(skip)
             ),
         );
@@ -439,7 +440,7 @@ fn emit_plugin_hook_diagnostics(
         diag.warn_advisory(
             "hook-answer-unsupported",
             format!(
-                "hook `{}` from `{source_label}`: `{target_name}` `{}`: {}",
+                "hook `{}` from `{source_label}`: the `{tree}` plugin tree `{}`: {}",
                 item.def.name,
                 limit.event.as_deref().unwrap_or(""),
                 limit.reason,
@@ -450,7 +451,7 @@ fn emit_plugin_hook_diagnostics(
         diag.warn_advisory(
             "hook-event-unchecked",
             format!(
-                "hook `{}` passes unknown event `{event}` through verbatim to `{target_name}` because `unchecked = true`",
+                "hook `{}` passes unknown event `{event}` through verbatim to the `{tree}` plugin tree because `unchecked = true`",
                 item.def.name
             ),
         );
@@ -459,7 +460,7 @@ fn emit_plugin_hook_diagnostics(
         diag.warn_advisory(
             "hook-event-skipped",
             format!(
-                "hook `{}` from `{source_label}`: skipping unknown event `{event}` for `{target_name}`; its other events are installed",
+                "hook `{}` from `{source_label}`: skipping unknown event `{event}` for the `{tree}` plugin tree; its other events are installed",
                 item.def.name
             ),
         );

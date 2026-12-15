@@ -167,6 +167,17 @@ impl Target {
         }
     }
 
+    /// The `${MARS_HOOK_DIR}` value (and keyed runner `dir`) for a hook at `native` (relative to
+    /// the target or plugin root): keyed hooks run with that root as cwd, so they use `native`
+    /// directly and stay valid wherever the target lives; other targets use `otherwise`.
+    pub fn hook_dir(&self, native: &str, otherwise: impl FnOnce() -> String) -> String {
+        if self.keyed_path().is_some() {
+            native.to_owned()
+        } else {
+            otherwise()
+        }
+    }
+
     /// What is wrong with a file target's native hook, if anything. Warning-only: a file
     /// native hook is otherwise opaque, and the caller words the diagnostic.
     pub fn native_hook_problem(&self, content: &str) -> Option<&'static str> {

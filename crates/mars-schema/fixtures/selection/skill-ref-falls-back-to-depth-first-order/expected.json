@@ -37,7 +37,7 @@
         "agents",
         0
       ],
-      "message": "agent `none` is not in `second`, so it is not installed; check the name in `agents`"
+      "message": "agent `none` is not in `second`; check the name in `agents`"
     },
     {
       "code": "selection.item-missing",
@@ -48,7 +48,7 @@
         "agents",
         0
       ],
-      "message": "agent `none` is not in `first`, so it is not installed; check the name in `agents`"
+      "message": "agent `none` is not in `first`; check the name in `agents`"
     }
   ]
 }

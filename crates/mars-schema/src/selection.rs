@@ -500,7 +500,7 @@ fn unmatched_names(
                                 Severity::Warning,
                                 path(field, index),
                                 format!(
-                                    "{kind} `{name}` is not in `{package}`, so it is not installed; check the name in `{field}`"
+                                    "{kind} `{name}` is not in `{package}`; check the name in `{field}`"
                                 ),
                             ));
                         }
@@ -518,7 +518,7 @@ fn unmatched_names(
                             Severity::Warning,
                             path("exclude", index),
                             format!(
-                                "`exclude` names `{name}`, which is no item of `{package}`, so it excludes nothing; check the name or path"
+                                "`exclude` names `{name}`, which excludes nothing from `{package}`; check the name or path"
                             ),
                         ));
                     }

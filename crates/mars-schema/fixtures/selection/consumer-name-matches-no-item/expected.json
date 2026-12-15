@@ -34,7 +34,7 @@
         "agents",
         0
       ],
-      "message": "agent `ghost` is not in `p`, so it is not installed; check the name in `agents`"
+      "message": "agent `ghost` is not in `p`; check the name in `agents`"
     },
     {
       "code": "selection.item-missing",
@@ -45,7 +45,7 @@
         "skills",
         1
       ],
-      "message": "skill `nope` is not in `p`, so it is not installed; check the name in `skills`"
+      "message": "skill `nope` is not in `p`; check the name in `skills`"
     },
     {
       "code": "selection.item-missing",
@@ -56,7 +56,7 @@
         "exclude",
         1
       ],
-      "message": "`exclude` names `zzz`, which is no item of `q`, so it excludes nothing; check the name or path"
+      "message": "`exclude` names `zzz`, which excludes nothing from `q`; check the name or path"
     }
   ]
 }

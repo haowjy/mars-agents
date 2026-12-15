@@ -332,7 +332,7 @@ A filter applies to the entry that declares it. Your own entries select items; a
 An `exclude` entry matches an item by name or by its path in the package (`skills/planning`). One that matches nothing warns the same way, because the item you meant to keep out may still be installed:
 
 ```
-warning: `exclude` names `planing`, which is no item of `base`, so it excludes nothing; check the name or path
+warning: `exclude` names `planing`, which excludes nothing from `base`; check the name or path
 ```
 
 #### Include mode behavior
@@ -344,7 +344,7 @@ When `agents` and/or `skills` lists are provided:
 - A name the source has no agent or skill for installs nothing, and the sync that first meets it warns, so a typo doesn't go unnoticed:
 
   ```
-  warning: skill `deploy-flw` is not in `ops`, so it is not installed; check the name in `skills`
+  warning: skill `deploy-flw` is not in `ops`; check the name in `skills`
   ```
 
   The warning appears on the sync that adds the dependency or changes what it installs, and on every `mars sync --verbose`. A sync that changes nothing stays quiet, and so does one where you only change the wrong name to another wrong name: run `mars sync --verbose` to check every filter.

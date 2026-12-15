@@ -23,7 +23,7 @@
         "exclude",
         0
       ],
-      "message": "`exclude` names `agents\\coder.md`, which is no item of `p`, so it excludes nothing; check the name or path"
+      "message": "`exclude` names `agents\\coder.md`, which excludes nothing from `p`; check the name or path"
     }
   ]
 }

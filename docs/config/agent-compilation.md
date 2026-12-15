@@ -228,7 +228,7 @@ The table follows
 | `read` | read a file | `Read` | no switch | `read` | `read` | `read_file` |
 | `write` | create or overwrite a file | `Write` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `write` | `write_to_file` |
 | `edit` | change a file (on Claude and Pi this also covers writing) | `Edit`, `Write`, `NotebookEdit` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `edit`, `write` | `replace_file_content`, `multi_replace_file_content`, `write_to_file` |
-| `agent` | start or message sub-agents | `Agent`, `SendMessage`, `ListAgents` | `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` | `task` | absent | no switch |
+| `agent` | start or message sub-agents | `Agent`, `SendMessage`, `ListAgents` | `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` | `task` | absent | `invoke_subagent` |
 | `task` | the task list (todo tools) | `TaskCreate`, `TaskGet`, `TaskList`, `TaskOutput`¹, `TaskUpdate`, `TaskStop`, `TodoWrite` | `update_plan` | `todowrite` | absent | absent |
 | `skill` | load a skill on demand | `Skill` | no switch | `skill` | no switch | no switch |
 | `workflow` | Claude's multi-agent workflow tool | `Workflow` | absent | absent | absent | absent |
@@ -262,7 +262,7 @@ vocabulary; the consumer that knows the running OpenCode version translates to v
 `write` and patch, so `write` and `edit` share a name there. Codex `bash` names `exec_command`
 alone: `write_stdin` only feeds a session `exec_command` opened. Each row is pinned by a test
 against the harness's real tool list, with the source (docs, binary, probe) written beside the
-table. Antigravity (`agy` 1.5.12) lists only names a probe loaded as agent tools: `absent` there means Mars knows no name to write, not that `agy` has no such tool. `agy` has a subagent tool (`invoke_subagent` in permission requests) that no probe listed in an agent's `tools`, so `agent` is no switch until one does. `view_file` is the same tool as `read_file`, and Mars never writes both.
+table. Antigravity (`agy` 1.5.31) lists only names a probe loaded as agent tools, including `invoke_subagent` for subagent delegation (verified on `agy` 1.5.31): `absent` there means Mars knows no name to write, not that `agy` has no such tool. `view_file` is the same tool as `read_file`, and Mars never writes both.
 
 The table shows bare Claude tool rules. Claude uses permission categories for scoped file
 rules instead: `write(path)`, `edit(path)` and `notebook(path)` project to `Edit(path)`;

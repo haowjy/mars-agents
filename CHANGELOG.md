@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.48.1] - 2026-12-15
+
+### Fixed
+- `mars sync` now warns when a dependency's `agents`, `skills` or `exclude` names an item the package doesn't have (`selection.item-missing`), as the docs already said it did; before, the name was dropped without a word. `selectItems` in `@meridian-flow/mars-schema` returns the same warning in `diagnostics`. (#565)
+- `@meridian-flow/mars-schema` now loads in Cloudflare Workers. A `workerd` export condition instantiates the WebAssembly on import, so a Worker uses `import { inspect } from "@meridian-flow/mars-schema"` with no `init`, typed like the Node build. `./web` and `./mars_schema_bg.wasm` are also exported, for a bundler that sets `workerd` but cannot import a `.wasm` file as a `WebAssembly.Module`. (#564)
+
 ## [0.48.0] - 2026-12-15
 
 ### Added

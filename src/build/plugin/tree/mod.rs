@@ -299,7 +299,9 @@ pub(super) fn write_tree(
         match item.id.kind {
             ItemKind::Agent => {
                 let (agent, model) = lower_agent(item, input, profile, &installed_skills, diag)?;
-                model_fallbacks.record(&agent.name, &model);
+                if let Some(model) = model {
+                    model_fallbacks.record(&agent.name, &model);
+                }
                 agents.push(agent);
                 summary.agents += 1;
             }
@@ -411,12 +413,6 @@ impl ModelFallbackCounts {
     }
 
     fn emit(&self, profile: &TreeProfile, diag: &mut DiagnosticCollector) {
-        if !crate::compiler::lowering::lowering(profile.harness)
-            .agent
-            .has_model_field()
-        {
-            return;
-        }
         if !self.via_policy.is_empty() {
             let agents = self
                 .via_policy
@@ -471,7 +467,7 @@ fn lower_agent(
     tree_profile: &TreeProfile,
     installed_skills: &IndexMap<String, String>,
     diag: &mut DiagnosticCollector,
-) -> Result<(LoweredAgent, ResolvedModel), MarsError> {
+) -> Result<(LoweredAgent, Option<ResolvedModel>), MarsError> {
     let authored_content = std::fs::read_to_string(&item.source_path)?;
     let content = item.rewritten_content.clone().unwrap_or(authored_content);
     // `check_agent_source` already reported the file's diagnostics, so only a file with no
@@ -507,9 +503,8 @@ fn lower_agent(
     effective
         .name
         .get_or_insert_with(|| item.id.name.to_string());
-    if crate::compiler::lowering::lowering(tree_profile.harness).needs_description
-        && effective.description.is_none()
-    {
+    let lowering = crate::compiler::lowering::lowering(tree_profile.harness);
+    if lowering.needs_description && effective.description.is_none() {
         diag.warn(
             "native-agent-no-description",
             format!(
@@ -520,50 +515,61 @@ fn lower_agent(
         );
     }
     qualify_agent_skills(&mut effective.skills, installed_skills);
-    let layer = raw_overlay.and_then(|overlay| {
-        crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
-    });
-    let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
-    let model = resolve_model(
-        &list,
-        tree_profile.harness,
-        tree_profile.native_model_aliases,
-        input.aliases,
-    );
-    // Policies apply only to a model the file names, as in native lowering.
-    let token = model.token.as_deref();
-    let alias = token.and_then(|token| input.aliases.get(token));
-    let model_ref = token.map(|token| crate::build::policy::ModelRef {
-        token,
-        canonical_id: alias
-            .and_then(|alias| alias.pinned_model_id())
-            .unwrap_or(token),
-        alias,
-    });
-    // A package build has no catalog: only the harness's own levels apply, which is also right
-    // for a plugin other people install.
-    let resolved = crate::build::policy::profile_for_model(
-        &effective,
-        overlay,
-        &list,
-        input.settings_policies,
-        model_ref,
-        &crate::build::policy::EffortRoute {
-            harness: tree_profile.harness,
-            catalog: &crate::models::catalog::Catalog::default(),
-        },
-    );
-    effective = resolved.profile;
-    if let Some(moved) = resolved.effort_moved {
-        diag.record_effort_move(
-            item.id.name.as_str(),
-            tree_profile.harness.as_str(),
-            &moved,
-            &[],
+    // Policies apply only to a model the file names, as in native lowering; skip model
+    // resolution and model policies altogether when the harness's agent file has no model field.
+    let model = if lowering.agent.has_model_field() {
+        let layer = raw_overlay.and_then(|overlay| {
+            crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
+        });
+        let list = crate::build::policy::ModelList::build(&profile, layer.as_slice(), None);
+        let model = resolve_model(
+            &list,
+            tree_profile.harness,
+            tree_profile.native_model_aliases,
+            input.aliases,
         );
-    }
+        let token = model.token.as_deref();
+        let alias = token.and_then(|token| input.aliases.get(token));
+        let model_ref = token.map(|token| crate::build::policy::ModelRef {
+            token,
+            canonical_id: alias
+                .and_then(|alias| alias.pinned_model_id())
+                .unwrap_or(token),
+            alias,
+        });
+        // A package build has no catalog: only the harness's own levels apply, which is also right
+        // for a plugin other people install.
+        let resolved = crate::build::policy::profile_for_model(
+            &effective,
+            overlay,
+            &list,
+            input.settings_policies,
+            model_ref,
+            &crate::build::policy::EffortRoute {
+                harness: tree_profile.harness,
+                catalog: &crate::models::catalog::Catalog::default(),
+            },
+        );
+        effective = resolved.profile;
+        if let Some(moved) = resolved.effort_moved {
+            diag.record_effort_move(
+                item.id.name.as_str(),
+                tree_profile.harness.as_str(),
+                &moved,
+                &[],
+            );
+        }
+        Some(model)
+    } else {
+        None
+    };
+    let native_model = model
+        .as_ref()
+        .map_or(&crate::compiler::agents::lower::NativeModel::Clear, |m| {
+            &m.native
+        });
     let lowered =
-        lower_for_harness_with_model(tree_profile.harness, &effective, &body, &model.native);
+        lower_for_harness_with_model(tree_profile.harness, &effective, &body, native_model);
     diag.record_lossy_fields("agent", item.id.name.as_str(), &lowered.lossy_fields, &[]);
 
     let lowered = String::from_utf8(lowered.bytes).map_err(|error| {

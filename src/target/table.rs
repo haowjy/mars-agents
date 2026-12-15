@@ -98,16 +98,6 @@ impl TargetSpec {
         }
     }
 
-    /// What `${MARS_MCP_DIR}` becomes in a standalone plugin tree when this target's `command`
-    /// and `args` diverge (`./<native>` vs `${PLUGIN_ROOT}/<native>`). `None` when both use the
-    /// tree's own plugin-root token.
-    pub fn plugin_mcp_dirs(&self, native: &str) -> Option<McpDirs> {
-        match self.mcp_args {
-            McpArgsDir::Installed => None,
-            McpArgsDir::PluginRoot => Some(self.mcp_dirs(native, &format!("./{native}"))),
-        }
-    }
-
     /// The keyed-entry sections Mars owns entries in for this target: one per [`KeyedKind`] the
     /// target declares. Reconcile and unlink drive from this.
     pub fn keyed_sections(&self) -> Vec<(KeyedKind, KeyedSection)> {

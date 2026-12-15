@@ -29,13 +29,12 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     root_file: Some(RootFile::NpmPackage {
         file: OPENCODE_ROOT_FILE,
     }),
-    dropped_agent_fields: &[],
     agents: Some(keep_plugin_agent_fields),
     native_model_aliases: &[],
     skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::RuntimeResolved,
     hooks: TreeHooks::Target,
-    check_hook,
+    check_hook: Some(check_hook),
     write_config: write_config_entries,
     finish: Finish::Custom(write_package),
 };

@@ -13,6 +13,7 @@ use super::super::spec::{
 };
 
 const NATIVE_MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
+const DROPPED_AGENT_FIELDS: &[&str] = &["hooks", "mcpServers", "permissionMode", "initialPrompt"];
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "claude",
     harness: HarnessId::Claude,
@@ -25,21 +26,18 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
             message: "Claude marketplace names cannot contain spaces, `@`, `:`, path separators, control characters, or bidirectional formatting characters",
         },
     }),
-    dropped_agent_fields: &["hooks", "mcpServers", "permissionMode", "initialPrompt"],
     agents: Some(apply_agent_policy),
     native_model_aliases: NATIVE_MODEL_ALIASES,
     skill_qualification: SkillQualification::PluginPrefixed,
     plugin_root: PluginRoot::Token("${CLAUDE_PLUGIN_ROOT}"),
     hooks: TreeHooks::Shared(&mars_schema::hooks::targets::PLUGIN_CLAUDE_TREE),
-    check_hook,
+    check_hook: None,
     write_config: write_config_entries,
     finish: Finish::StandardManifest {
         path: ".claude-plugin/plugin.json",
         description: "Claude plugin manifest",
     },
 };
-
-fn check_hook(_hook: &crate::compiler::hooks::ParsedHookItem, _diag: &mut DiagnosticCollector) {}
 
 fn write_config_entries(
     _profile: &TreeProfile,
@@ -111,7 +109,7 @@ fn apply_agent_policy(
         }
     }
 
-    for &field in PROFILE.dropped_agent_fields {
+    for &field in DROPPED_AGENT_FIELDS {
         if source.get(field).is_some() {
             super::warn_agent_field_dropped(diag, item.id.name.as_str(), field, "Claude");
         }

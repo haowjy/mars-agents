@@ -121,8 +121,12 @@ pub(super) enum Finish {
 /// How a tree's generated files refer to the tree's own package root.
 #[derive(Clone, Copy)]
 pub(super) enum PluginRoot {
-    /// The harness substitutes this token at load time; the tree writes it literally.
+    /// The harness substitutes this token in both commands and arguments; the tree writes it
+    /// literally.
     Token(&'static str),
+    /// The harness runs commands from the plugin root (`./<relative>`) and substitutes `args`
+    /// in arguments (`<args>/<relative>`).
+    CommandRelative { args: &'static str },
     /// The tree's own runtime code resolves its root at load time, so the Mars
     /// token stays in the generated file for that runtime to substitute.
     RuntimeResolved,
@@ -134,7 +138,22 @@ impl PluginRoot {
     pub(super) fn resolve(self, mars_token: &str, relative: &str) -> String {
         match self {
             Self::Token(token) => format!("{token}/{relative}"),
+            Self::CommandRelative { .. } => format!("./{relative}"),
             Self::RuntimeResolved => mars_token.to_string(),
+        }
+    }
+
+    /// What `${MARS_MCP_DIR}` becomes for a server installed at `native` inside this tree.
+    pub(super) fn mcp_dirs(self, native: &str) -> crate::target::McpDirs {
+        match self {
+            Self::Token(token) => crate::target::McpDirs::same(format!("{token}/{native}")),
+            Self::CommandRelative { args } => crate::target::McpDirs {
+                command: format!("./{native}"),
+                args: format!("{args}/{native}"),
+            },
+            Self::RuntimeResolved => {
+                crate::target::McpDirs::same(mars_schema::mcp_server::MCP_DIR_TOKEN)
+            }
         }
     }
 }
@@ -176,14 +195,13 @@ pub(super) struct TreeProfile {
     pub(super) key: &'static str,
     pub(super) harness: HarnessId,
     pub(super) root_file: Option<RootFile>,
-    pub(super) dropped_agent_fields: &'static [&'static str],
     /// `None` keeps the native lowering as is.
     pub(super) agents: Option<AgentPolicy>,
     pub(super) native_model_aliases: &'static [&'static str],
     pub(super) skill_qualification: SkillQualification,
     pub(super) plugin_root: PluginRoot,
     pub(super) hooks: TreeHooks,
-    pub(super) check_hook: HookCheck,
+    pub(super) check_hook: Option<HookCheck>,
     pub(super) write_config: ConfigWriter,
     pub(super) finish: Finish,
 }

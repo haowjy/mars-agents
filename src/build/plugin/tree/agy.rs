@@ -14,21 +14,20 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "agy",
     harness: HarnessId::Agy,
     root_file: None,
-    dropped_agent_fields: &[],
     agents: None,
     native_model_aliases: &[],
     skill_qualification: SkillQualification::Bare,
-    plugin_root: PluginRoot::Token("${PLUGIN_ROOT}"),
+    plugin_root: PluginRoot::CommandRelative {
+        args: "${PLUGIN_ROOT}",
+    },
     hooks: TreeHooks::NativeOnly,
-    check_hook,
+    check_hook: None,
     write_config: write_config_entries,
     finish: Finish::StandardManifest {
         path: "plugin.json",
         description: "Antigravity plugin manifest",
     },
 };
-
-fn check_hook(_hook: &crate::compiler::hooks::ParsedHookItem, _diag: &mut DiagnosticCollector) {}
 
 fn write_config_entries(
     _profile: &TreeProfile,

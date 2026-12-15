@@ -8,7 +8,7 @@ use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
 use crate::sync::rewrite::RenameIndex;
 use crate::sync::target::{CollisionRename, TargetItem, TargetState};
-use crate::target::{McpDirs, McpServerEntry};
+use crate::target::McpServerEntry;
 use crate::types::SourceName;
 use mars_schema::item::ItemKind;
 use mars_schema::mcp_server::McpTransport;
@@ -239,12 +239,15 @@ pub(super) fn check_sources(
     }
     warn_relative_mcp_args(&selected_mcp, diag);
     for profile in profiles {
+        let Some(check_hook) = profile.check_hook else {
+            continue;
+        };
         for (_, hook) in input
             .target
             .selected_hooks_for_target(&profile.harness.target_dir())
             .filter(|(_, hook)| profile.selects_hook(&hook.def))
         {
-            (profile.check_hook)(hook, diag);
+            check_hook(hook, diag);
         }
     }
     Ok(())
@@ -344,14 +347,7 @@ pub(super) fn write_tree(
             if item.uses_dir_token() {
                 crate::fs::copy_dir_filtered(item.server_dir(), &root.join(dir.native()), &[])?;
             }
-            let native = dir.native();
-            let dirs = target.plugin_mcp_dirs(&native).unwrap_or_else(|| {
-                McpDirs::same(
-                    profile
-                        .plugin_root
-                        .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &native),
-                )
-            });
+            let dirs = profile.plugin_root.mcp_dirs(&dir.native());
             Ok((dirs, item))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;

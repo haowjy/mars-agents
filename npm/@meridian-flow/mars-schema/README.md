@@ -36,6 +36,8 @@ export default {
 
 The types are Node's (`index.d.ts`). The `.wasm` adds about 2.4 MB to the Worker, 0.9 MB gzipped, which counts against Cloudflare's compressed Worker size limit.
 
+If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Module`, import the web build from `@meridian-flow/mars-schema/web` and pass its `init` the `.wasm` from `@meridian-flow/mars-schema/mars_schema_bg.wasm`, loaded the way your bundler loads `.wasm`.
+
 ## API
 
 | Function | Does |

@@ -214,7 +214,7 @@ pub(crate) fn materialize_local_prepared(
     skill_overrides: &IndexMap<String, SkillOverlay>,
     staging_root: &Path,
     item_key: &str,
-    filter: &crate::fs::SkillContentFilter,
+    excluded_paths: &[PathBuf],
 ) -> Result<PathBuf, MarsError> {
     let destination = staging_root.join("_local").join(safe_component(item_key));
     if destination.symlink_metadata().is_ok() {
@@ -279,7 +279,10 @@ pub(crate) fn materialize_local_prepared(
                         .expect("skill payload belongs to selected skill")
                         .to_path_buf()
                 };
-                if filter.is_excluded(&relative) {
+                if excluded_paths
+                    .iter()
+                    .any(|excluded| relative.starts_with(excluded))
+                {
                     continue;
                 }
                 let source = crate::fs::strict_authored_file(

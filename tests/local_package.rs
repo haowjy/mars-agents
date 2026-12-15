@@ -576,6 +576,13 @@ fn skill_folder_ships_only_non_ignored_files_in_sync_and_plugin_build() {
     // 3. Same package outside git falls back to the tooling directory list.
     fs::remove_dir_all(pkg.child(".git").path()).unwrap();
     fs::remove_file(pkg.child(".gitignore").path()).unwrap();
+    // A skill named like a tooling directory keeps its files.
+    let target_skill = pkg.child("skills").child("target");
+    target_skill
+        .child("SKILL.md")
+        .write_str("---\nname: target\ndescription: Named like a tooling dir\n---\nHi.\n")
+        .unwrap();
+    target_skill.child("ref.md").write_str("ref").unwrap();
     let consumer_nogit = dir.child("consumer-nogit");
     consumer_nogit.create_dir_all().unwrap();
     consumer_nogit
@@ -594,4 +601,68 @@ fn skill_folder_ships_only_non_ignored_files_in_sync_and_plugin_build() {
     assert!(nogit_skill.child("tracked.log").exists());
     assert!(!nogit_skill.child(".venv").exists());
     assert!(!nogit_skill.child("node_modules").exists());
+    assert!(consumer_nogit.child(".mars/skills/target/ref.md").exists());
+}
+
+#[test]
+fn gitignored_local_items_still_install() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path();
+    let run_git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(project)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    };
+    dir.child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .unwrap();
+    dir.child(".mars-src/agents/shared.md")
+        .write_str("---\nname: shared\ndescription: Committed\n---\nHi.\n")
+        .unwrap();
+    dir.child(".mars-src/agents/mine.md")
+        .write_str("---\nname: mine\ndescription: Personal\n---\nHi.\n")
+        .unwrap();
+    let personal = dir.child(".mars-src/skills/personal");
+    personal
+        .child("SKILL.md")
+        .write_str("---\nname: personal\ndescription: Personal\n---\nHi.\n")
+        .unwrap();
+    personal.child("ref.md").write_str("ref").unwrap();
+    personal
+        .child("node_modules/dep.js")
+        .write_str("dep")
+        .unwrap();
+    dir.child(".gitignore")
+        .write_str(".mars-src/agents/mine.md\n.mars-src/skills/personal/\n")
+        .unwrap();
+    run_git(&["init", "-q"]);
+    run_git(&[
+        "add",
+        "mars.toml",
+        ".gitignore",
+        ".mars-src/agents/shared.md",
+    ]);
+    run_git(&[
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-q",
+        "-m",
+        "init",
+    ]);
+
+    mars()
+        .args(["sync", "--root", project.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(dir.child(".claude/agents/mine.md").exists());
+    let installed = dir.child(".mars/skills/personal");
+    assert!(installed.child("ref.md").exists());
+    assert!(!installed.child("node_modules").exists());
 }

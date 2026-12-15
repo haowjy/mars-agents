@@ -1,9 +1,12 @@
 //! The single owner deciding which entries in an authored skill directory ship.
 //!
 //! - In a git work tree, untracked paths git ignores (respecting nested `.gitignore`,
-//!   `info/exclude`, worktrees, and global excludes) are excluded; tracked files always ship.
-//! - Outside a git work tree (or when `git` is unavailable, or the directory itself sits under a
-//!   gitignored ancestor), [`SKILL_TOOLING_EXCLUDED_DIRS`] are excluded.
+//!   `info/exclude`, worktrees, submodules, and global excludes) are excluded; tracked files
+//!   always ship.
+//! - Outside a git work tree (or when `git` is unavailable, or the skill directory itself is
+//!   gitignored, as a personal skill kept out of the repository is),
+//!   [`SKILL_TOOLING_EXCLUDED_DIRS`] are excluded.
+//! - Only a skill directory's contents are filtered: which items exist is never decided here.
 //! - `.git` is always excluded from skill trees.
 //! - Flat root skills (`is_flat = true`) also exclude [`super::FLAT_SKILL_EXCLUDED_TOP_LEVEL`] at
 //!   the top level, plus any caller-supplied extra prefixes.
@@ -64,9 +67,10 @@ impl SkillContentFilter {
         }
     }
 
-    /// Build the filter for an authored package root directory (not known to be a flat skill).
-    pub(crate) fn for_dir(dir: &Path) -> Self {
-        Self::for_skill(dir, false)
+    /// Build the filter for an authored package root, asked about the skill directories in it
+    /// through [`Self::is_excluded_in_skill`]; git runs once for the whole package.
+    pub(crate) fn for_package(root: &Path) -> Self {
+        Self::for_skill(root, false)
     }
 
     /// Filter for a clean git export (already contains only committed files).
@@ -95,66 +99,59 @@ impl SkillContentFilter {
         self
     }
 
-    pub(crate) fn is_tooling_fallback(&self) -> bool {
-        matches!(self.mode, IgnoreMode::ToolingDirs)
-    }
-
     /// Whether `relative` (relative to the skill directory) is excluded from shipping.
     pub(crate) fn is_excluded(&self, relative: &Path) -> bool {
-        self.is_excluded_in_package(relative, true)
+        self.is_excluded_in_skill(Path::new(""), relative)
     }
 
-    /// Whether `relative` (relative to a package root) is excluded. Outside git, tooling
-    /// directories are excluded only when `in_skill_dir` is true, so a skill itself named
-    /// `skills/build` or `skills/target` is still discovered.
-    pub(crate) fn is_excluded_in_package(&self, relative: &Path, in_skill_dir: bool) -> bool {
+    /// Whether `relative`, an entry of the skill directory `skill_dir` (relative to this
+    /// filter's root), is excluded from shipping.
+    pub(crate) fn is_excluded_in_skill(&self, skill_dir: &Path, relative: &Path) -> bool {
+        let full = skill_dir.join(relative);
         if self
             .extra_prefixes
             .iter()
-            .any(|prefix| relative.starts_with(prefix))
+            .any(|prefix| full.starts_with(prefix))
         {
             return true;
         }
-        if !matches!(self.mode, IgnoreMode::None)
-            && relative
-                .components()
-                .any(|component| component.as_os_str() == ".git")
-        {
+        if matches!(self.mode, IgnoreMode::None) {
+            return false;
+        }
+        if has_component(relative, |name| name == ".git") {
             return true;
         }
+        let tooling =
+            || has_component(relative, |name| SKILL_TOOLING_EXCLUDED_DIRS.contains(&name));
         match &self.mode {
             IgnoreMode::None | IgnoreMode::CleanExport => false,
-            IgnoreMode::ToolingDirs => {
-                in_skill_dir
-                    && relative.components().any(|component| {
-                        component
-                            .as_os_str()
-                            .to_str()
-                            .is_some_and(|name| SKILL_TOOLING_EXCLUDED_DIRS.contains(&name))
-                    })
-            }
+            IgnoreMode::ToolingDirs => tooling(),
             IgnoreMode::GitIgnored(ignored) => {
-                if ignored.is_empty() {
-                    return false;
+                if under_ignored(ignored, &slash_relative(skill_dir)) {
+                    tooling()
+                } else {
+                    under_ignored(ignored, &slash_relative(&full))
                 }
-                let slash = slash_relative(relative);
-                if slash.is_empty() {
-                    return false;
-                }
-                if ignored.contains(&slash) {
-                    return true;
-                }
-                let mut rest = slash.as_str();
-                while let Some((parent, _)) = rest.rsplit_once('/') {
-                    if ignored.contains(parent) {
-                        return true;
-                    }
-                    rest = parent;
-                }
-                false
             }
         }
     }
+}
+
+fn has_component(path: &Path, matches: impl Fn(&str) -> bool) -> bool {
+    path.components()
+        .any(|component| component.as_os_str().to_str().is_some_and(&matches))
+}
+
+/// Whether `path` or one of its ancestors is in `ignored`; the root (`""`) never is.
+fn under_ignored(ignored: &HashSet<String>, path: &str) -> bool {
+    let mut rest = path;
+    while !rest.is_empty() {
+        if ignored.contains(rest) {
+            return true;
+        }
+        rest = rest.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    false
 }
 
 fn slash_relative(path: &Path) -> String {

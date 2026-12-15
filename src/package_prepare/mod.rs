@@ -52,30 +52,38 @@ impl DiskTreeSource {
         })
     }
 
-    fn is_entry_excluded(&self, actual_dir: &Path, entry_name: &std::ffi::OsStr) -> bool {
+    /// Whether the skill filter leaves `entry_name` out of `actual_dir`, a directory inside
+    /// the skill directory `skill_dir`.
+    fn is_entry_excluded(
+        &self,
+        skill_dir: &Path,
+        actual_dir: &Path,
+        entry_name: &std::ffi::OsStr,
+    ) -> bool {
         let mut slot = self.filter.borrow_mut();
-        let filter = slot
-            .get_or_insert_with(|| crate::fs::SkillContentFilter::for_dir(&self.canonical_root));
-        let actual_rel = actual_dir
-            .strip_prefix(&self.canonical_root)
-            .unwrap_or(Path::new(""));
-        let in_skill_dir = filter.is_tooling_fallback() && self.inside_skill_dir(actual_dir);
-        filter.is_excluded_in_package(&actual_rel.join(entry_name), in_skill_dir)
+        let filter = slot.get_or_insert_with(|| {
+            crate::fs::SkillContentFilter::for_package(&self.canonical_root)
+        });
+        let (Ok(skill_rel), Ok(dir_rel)) = (
+            skill_dir.strip_prefix(&self.canonical_root),
+            actual_dir.strip_prefix(skill_dir),
+        ) else {
+            return false;
+        };
+        filter.is_excluded_in_skill(skill_rel, &dir_rel.join(entry_name))
     }
 
-    fn inside_skill_dir(&self, actual_dir: &Path) -> bool {
+    /// The nearest directory at or above `actual_dir`, within the root, that holds a `SKILL.md`.
+    fn skill_dir_of<'p>(&self, actual_dir: &'p Path) -> Option<&'p Path> {
         let mut cursor = actual_dir;
         loop {
             if cursor.join("SKILL.md").is_file() {
-                return true;
+                return Some(cursor);
             }
             if cursor == self.canonical_root {
-                return false;
+                return None;
             }
-            let Some(parent) = cursor.parent() else {
-                return false;
-            };
-            cursor = parent;
+            cursor = cursor.parent()?;
         }
     }
 
@@ -205,6 +213,7 @@ impl TreeSource for DiskTreeSource {
                 return Vec::new();
             }
         };
+        let skill_dir = self.skill_dir_of(&actual);
         let mut children = Vec::new();
         for entry in entries {
             match entry {
@@ -212,7 +221,9 @@ impl TreeSource for DiskTreeSource {
                     let raw_name = entry.file_name();
                     // Skip ignored entries before UTF-8 or confinement checks so ignored tooling
                     // directories (e.g. `.venv/` with symlinks to system Python) are never walked.
-                    if self.is_entry_excluded(&actual, &raw_name) {
+                    if skill_dir.is_some_and(|skill_dir| {
+                        self.is_entry_excluded(skill_dir, &actual, &raw_name)
+                    }) {
                         continue;
                     }
                     let Some(name) = raw_name.to_str().map(str::to_owned) else {

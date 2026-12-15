@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::metadata::PackageMetadata;
-use super::tree::{claude, opencode};
+use super::tree::{agy, claude, opencode};
 use crate::compiler::config_entries::render::PluginHooks;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
@@ -145,7 +145,6 @@ pub(super) enum SkillQualification {
     /// `<plugin>:<skill>`.
     PluginPrefixed,
     /// `<skill>` (the harness lists plugin skills under their bare name).
-    #[allow(dead_code)]
     Bare,
 }
 
@@ -163,7 +162,7 @@ pub(super) struct TreeProfile {
     /// Staged directory name and the report's tree key.
     pub(super) key: &'static str,
     pub(super) harness: HarnessId,
-    pub(super) root_file: RootFile,
+    pub(super) root_file: Option<RootFile>,
     pub(super) dropped_agent_fields: &'static [&'static str],
     /// `None` keeps the native lowering as is.
     pub(super) agents: Option<AgentPolicy>,
@@ -203,9 +202,14 @@ const OPENCODE_NAME: NameRule = NameRule {
     validate: valid_npm_package_name,
     message: "OpenCode names must be valid lowercase npm package names",
 };
+const AGY_NAME: NameRule = NameRule {
+    validate: valid_agy_plugin_name,
+    message: "Antigravity names must be lowercase kebab-case (letters, digits, and single hyphens)",
+};
 
 /// Every generated tree. Adding a tree starts here and in its `tree/` module.
-pub(super) static TREE_PROFILES: &[&TreeProfile] = &[&claude::PROFILE, &opencode::PROFILE];
+pub(super) static TREE_PROFILES: &[&TreeProfile] =
+    &[&claude::PROFILE, &opencode::PROFILE, &agy::PROFILE];
 
 pub(super) static PLUGIN_HARNESS_SPECS: &[PluginHarnessSpec] = &[
     PluginHarnessSpec {
@@ -236,6 +240,13 @@ pub(super) static PLUGIN_HARNESS_SPECS: &[PluginHarnessSpec] = &[
         display_name: "OpenCode",
         loads_agents: true,
     },
+    PluginHarnessSpec {
+        key: "agy",
+        tree: &agy::PROFILE,
+        name_rule: AGY_NAME,
+        display_name: "Antigravity",
+        loads_agents: true,
+    },
 ];
 
 pub(super) fn harness_specs() -> impl Iterator<Item = &'static PluginHarnessSpec> {
@@ -251,7 +262,10 @@ pub(super) fn trees() -> impl Iterator<Item = &'static TreeProfile> {
 }
 
 pub(super) fn tree_for_root_file(path: &Path) -> Option<&'static TreeProfile> {
-    trees().find(|tree| Path::new(tree.root_file.path()) == path)
+    trees().find(|tree| {
+        tree.root_file
+            .is_some_and(|root_file| Path::new(root_file.path()) == path)
+    })
 }
 
 pub(super) fn unknown_plugin_harness_messages(harnesses: &[String]) -> Vec<String> {
@@ -302,6 +316,16 @@ pub(super) fn valid_codex_plugin_name(name: &str) -> bool {
         && !name.contains("--")
         && !name.contains("..")
         && valid_lowercase_plugin_name(name)
+}
+
+pub(super) fn valid_agy_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('-').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
 }
 
 pub(super) fn valid_npm_package_name(name: &str) -> bool {

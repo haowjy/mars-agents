@@ -16,7 +16,7 @@ const NATIVE_MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "claude",
     harness: HarnessId::Claude,
-    root_file: RootFile::Marketplace {
+    root_file: Some(RootFile::Marketplace {
         file: CLAUDE_ROOT_FILE,
         source_prefix: "./",
         tag_pin: true,
@@ -24,7 +24,7 @@ pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
             validate: valid_claude_plugin_name,
             message: "Claude marketplace names cannot contain spaces, `@`, `:`, path separators, control characters, or bidirectional formatting characters",
         },
-    },
+    }),
     dropped_agent_fields: &["hooks", "mcpServers", "permissionMode", "initialPrompt"],
     agents: Some(apply_agent_policy),
     native_model_aliases: NATIVE_MODEL_ALIASES,

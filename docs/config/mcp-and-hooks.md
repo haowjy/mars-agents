@@ -994,8 +994,11 @@ installed gets no entries (`hook-not-installed`).
 which Claude, Codex and Grok read, gets a `hooks/hooks.json` reduced to what
 Codex can parse, with drops reported. The OpenCode tree gets the same generated
 adapter `mars sync` writes, in the hook's directory, loaded by `index.mjs` beside any
-OpenCode native hook; `${MARS_HOOK_TARGET}` is `.opencode` there. For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
-render nothing there), sync reports `plugin-native-hook-dropped`, naming the harnesses that
+OpenCode native hook; `${MARS_HOOK_TARGET}` is `.opencode` there. The Antigravity tree
+gets a root `hooks.json` keyed by hook name and `hooks/mars-<name>.hooks.json` beside
+`hooks/<name>/`, running `mars hook run` from `PATH` with relative hook directories and
+`${MARS_HOOK_TARGET}` set to `.agy`. For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
+render nothing there), the build reports `plugin-native-hook-dropped`, naming the harnesses that
 won't get it. A native hook for another target also reports it.
 
 ### Antigravity (`agy`)

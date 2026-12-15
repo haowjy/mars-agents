@@ -24,9 +24,9 @@ const DATA_PLACEHOLDER: &str = "/*__MARS_PLUGIN_DATA__*/";
 pub(in crate::build::plugin) static PROFILE: TreeProfile = TreeProfile {
     key: "opencode",
     harness: HarnessId::OpenCode,
-    root_file: RootFile::NpmPackage {
+    root_file: Some(RootFile::NpmPackage {
         file: OPENCODE_ROOT_FILE,
-    },
+    }),
     dropped_agent_fields: &[],
     agents: Some(keep_plugin_agent_fields),
     native_model_aliases: &[],

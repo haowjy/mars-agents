@@ -345,9 +345,7 @@ fn hook_key(item: &ParsedHookItem) -> String {
 #[derive(Default)]
 pub(crate) struct PluginHooks {
     pub merge: Vec<HookEntry>,
-    #[allow(dead_code)]
     pub keyed: Vec<crate::target::keyed_entries::Rendered>,
-    #[allow(dead_code)]
     pub files: Vec<mars_schema::hooks::OutputFile>,
 }
 

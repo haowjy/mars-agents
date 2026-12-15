@@ -487,7 +487,10 @@ generated `/name` references resolvable.
 
 YAML frontmatter + markdown body, in an `agy` plugin: `agy` reads `.agy/` through the project's
 `.agents/plugins.json` (see [mcp-and-hooks.md](mcp-and-hooks.md#antigravity-agy)), and tolerates
-frontmatter keys it does not know.
+frontmatter keys it does not know. `mars build plugin` writes the same lowered agent files to
+`plugin/agy/agents/<name>.md`, with bare `/<skill>` references (since `agy` lists plugin skills
+under their bare name). `agy` skips any agent whose frontmatter has no `description`, so Mars warns
+(`native-agent-no-description`) when one is missing.
 Under Meridian with `MERIDIAN_DELIVERS_AGENTS=agy`, none is written ([Emission Control](#emission-control)).
 
 | Source field | Antigravity native | Classification |

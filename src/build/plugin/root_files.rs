@@ -96,7 +96,9 @@ pub(super) fn plan(
     let expected = inspect::expected_root_paths(harnesses);
     let mut writes = BTreeMap::new();
     for tree in spec::trees() {
-        let root_file = tree.root_file;
+        let Some(root_file) = tree.root_file else {
+            continue;
+        };
         if !expected.contains(root_file.path()) {
             continue;
         }
@@ -107,8 +109,11 @@ pub(super) fn plan(
     }
 
     if metadata.author().is_none()
-        && spec::trees()
-            .any(|tree| tree.root_file.is_marketplace() && expected.contains(tree.root_file.path()))
+        && spec::trees().any(|tree| {
+            tree.root_file.is_some_and(|root_file| {
+                root_file.is_marketplace() && expected.contains(root_file.path())
+            })
+        })
     {
         diag.warn(
             "plugin-catalog-owner-fallback",

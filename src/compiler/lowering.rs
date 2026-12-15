@@ -130,6 +130,6 @@ const AGY: Lowering = Lowering {
         model_off: ModelOff::Lost,
         user_off: UserOff::Key("disable-slash-command", true),
     },
-    needs_description: false,
+    needs_description: true,
     skill_body_limit: Some(24_000),
 };

@@ -203,11 +203,27 @@ fn agy_command(command: &str) -> String {
     }
 }
 
+/// An `agy` workspace plugin's `.agy/mcp_config.json` entry (synced inside a project, so relative
+/// commands move up one directory from `.agy/`).
+pub fn render_agy(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
+    render_agy_inner(transport, eager_tools, true)
+}
+
+/// A standalone `agy` plugin's `mcp_config.json` entry (plugin root is the server's cwd, so
+/// relative commands stay as written).
+pub fn render_agy_plugin(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
+    render_agy_inner(transport, eager_tools, false)
+}
+
 /// An `agy` plugin's `mcp_config.json` entry: the server inherits `agy`'s environment, so a
 /// variable passed through by name is left out and a renamed one cannot be written (a `${VAR}`
 /// that the plugin does not declare in `variables` is passed literally, and declaring one turns
 /// the whole plugin off until the user fills it in), and a remote entry has no `type`.
-pub fn render_agy(transport: &McpTransport, eager_tools: &[String]) -> McpRender {
+fn render_agy_inner(
+    transport: &McpTransport,
+    eager_tools: &[String],
+    from_target_subdir: bool,
+) -> McpRender {
     let mut lossy = Vec::new();
     let mut value = match transport {
         McpTransport::Stdio { command, args, env } => {
@@ -219,7 +235,12 @@ pub fn render_agy(transport: &McpTransport, eager_tools: &[String]) -> McpRender
                     "agy sets a server's env only from a plugin variable, which turns the whole plugin off until the user fills it in; `{key}` is not set from `{variable}`."
                 ))
             }));
-            serde_json::json!({ "command": agy_command(command), "args": args })
+            let command = if from_target_subdir {
+                agy_command(command)
+            } else {
+                command.clone()
+            };
+            serde_json::json!({ "command": command, "args": args })
         }
         McpTransport::Http { url, headers } => {
             let mut literals = Map::new();

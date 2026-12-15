@@ -19,6 +19,7 @@ use super::model::{ModelFallbackReason, ResolvedModel, resolve_model};
 use super::references::{qualify_body_references, qualify_document};
 use super::spec::{Finish, TreeProfile};
 
+pub(in crate::build::plugin) mod agy;
 pub(in crate::build::plugin) mod claude;
 pub(in crate::build::plugin) mod opencode;
 
@@ -328,6 +329,7 @@ pub(super) fn write_tree(
             Ok((hook_dir, hook))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
+    let target = crate::target::for_harness(profile.harness);
     // A server whose `command`/`args` name no directory ships no copy.
     let mcp = input
         .target
@@ -336,17 +338,13 @@ pub(super) fn write_tree(
             if item.uses_dir_token() {
                 crate::fs::copy_dir_filtered(item.server_dir(), &root.join(dir.native()), &[])?;
             }
-            Ok((
-                crate::target::McpDirs::same(
-                    profile
-                        .plugin_root
-                        .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &dir.native()),
-                ),
-                item,
-            ))
+            let native = dir.native();
+            let fallback = profile
+                .plugin_root
+                .resolve(mars_schema::mcp_server::MCP_DIR_TOKEN, &native);
+            Ok((target.plugin_mcp_dirs(&native, &fallback), item))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
-    let target = crate::target::for_harness(profile.harness);
     let mcp_servers = crate::compiler::config_entries::lower_mcp_servers(&mcp);
     let hook_entries = crate::compiler::config_entries::render::lower_plugin_hooks(
         &hooks,
@@ -499,7 +497,8 @@ fn lower_agent(
         diag.warn(
             "native-agent-no-description",
             format!(
-                "Claude does not load an Agent without a `description`; add one to: {}",
+                "{} does not load an Agent without a `description`; add one to: {}",
+                tree_profile.harness.display_name(),
                 item.id.name
             ),
         );

@@ -12,6 +12,10 @@
   "types": "./index.d.ts",
   "exports": {
     ".": {
+      "workerd": {
+        "types": "./index.d.ts",
+        "default": "./workerd.mjs"
+      },
       "node": {
         "types": "./index.d.ts",
         "default": "./node/mars_schema_wasm.js"
@@ -28,6 +32,7 @@
     "node",
     "web",
     "fixtures",
+    "workerd.mjs",
     "index.d.ts",
     "index.web.d.ts",
     "README.md"

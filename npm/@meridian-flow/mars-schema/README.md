@@ -12,7 +12,7 @@ reading.fields?.effort;            // "high" | ... | "auto" | null
 reading.diagnostics;               // [{ code, severity, path, message }]
 ```
 
-The package selects the Node or browser build through conditional exports. The Node build is synchronous. The web build is an ES module and must be instantiated first:
+The package selects the Node, browser or Cloudflare Workers build through conditional exports. The Node build is synchronous. The web build is an ES module and must be instantiated first:
 
 ```ts
 import init, { read } from "@meridian-flow/mars-schema"; // browser condition
@@ -20,6 +20,21 @@ await init();
 ```
 
 `init` is typed only under the `browser` export condition (`index.web.d.ts`); with TypeScript's `bundler` resolution, set `customConditions: ["browser"]` for the web build.
+
+In a Cloudflare Worker, import it as in Node, with no `init`. Wrangler resolves the `workerd` condition, whose entry imports the `.wasm` as a module and instantiates it when the Worker loads:
+
+```ts
+import { inspect } from "@meridian-flow/mars-schema"; // workerd condition
+
+export default {
+  async fetch() {
+    const tree = new Map([["mars.toml", new TextEncoder().encode('[package]\nname = "p"\nversion = "0.1.0"\nschema = 1\n')]]);
+    return Response.json(inspect({ tree }));
+  },
+};
+```
+
+The types are Node's (`index.d.ts`). The `.wasm` adds about 2.4 MB to the Worker, 0.9 MB gzipped, which counts against Cloudflare's compressed Worker size limit.
 
 ## API
 

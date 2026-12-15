@@ -12,6 +12,10 @@
   "types": "./index.d.ts",
   "exports": {
     ".": {
+      "workerd": {
+        "types": "./index.d.ts",
+        "default": "./workerd.mjs"
+      },
       "node": {
         "types": "./index.d.ts",
         "default": "./node/mars_schema_wasm.js"
@@ -22,12 +26,18 @@
       },
       "types": "./index.d.ts",
       "default": "./node/mars_schema_wasm.js"
-    }
+    },
+    "./web": {
+      "types": "./index.web.d.ts",
+      "default": "./web/mars_schema_wasm.js"
+    },
+    "./mars_schema_bg.wasm": "./web/mars_schema_wasm_bg.wasm"
   },
   "files": [
     "node",
     "web",
     "fixtures",
+    "workerd.mjs",
     "index.d.ts",
     "index.web.d.ts",
     "README.md"

@@ -329,13 +329,28 @@ When no filter fields are set, all agents and skills from the source are install
 
 A filter applies to the entry that declares it. Your own entries select items; an entry in a dependency's `mars.toml` selects nothing when it has a filter, and its `exclude` blocks nothing for you. Only an unfiltered entry of a dependency pulls that package's items in. Bootstrap documents travel with any requested part of a package. Your `exclude` also keeps an item out when an Agent's skill ref would pull it in.
 
+An `exclude` entry matches an item by name or by its path in the package (`skills/planning`).
+
 #### Include mode behavior
 
 When `agents` and/or `skills` lists are provided:
 
 - Only named agents and named skills are installed
 - If a named agent's **frontmatter** (the YAML metadata block at the top of the Markdown file) declares skill dependencies, those transitive skills are also installed automatically
-- Items not found in the source are silently absent (warning at sync time)
+- A name the source has no agent or skill for selects nothing from it (see [Names that match nothing](#names-that-match-nothing))
+
+#### Names that match nothing
+
+A name in `agents` or `skills` that the source has no item for, or an `exclude` entry that matches no item by name or path, does nothing, so Mars warns about it:
+
+```
+warning: skill `deploy-flw` is not in `ops`; check the name in `skills`
+warning: `exclude` names `planing`, which excludes nothing from `base`; check the name or path
+```
+
+For `exclude` this matters most: the item you meant to keep out is still installed.
+
+Mars warns on the sync that adds the dependency or changes what it installs, and on every `mars sync --verbose`. `mars.lock` records no filter, so a sync where you only add or change a name that installs nothing stays quiet. After you edit a filter, run `mars sync --verbose` to list every name that matches nothing.
 
 #### `only_agents` behavior
 

@@ -8,23 +8,21 @@ use indexmap::IndexMap;
 use mars_schema::filter::FilterMode;
 use mars_schema::item::ItemKind;
 use mars_schema::prepare::Prepared;
-use mars_schema::selection::{
-    GraphView, Item, PackageView, Request, SelectionFacts, SelectionResult, select,
-};
+use mars_schema::selection::{GraphView, Item, PackageView, Request, SelectionFacts};
 
 use crate::discover::DiscoveredItem;
 use crate::types::SourceName;
 
-/// Select from the registry the resolver settled and the consumer's own entries.
-pub(super) fn select_registry(
+/// The view selection reads of the registry the resolver settled and the consumer's own entries.
+pub(super) fn registry_view(
     config: &crate::config::EffectiveConfig,
     registry: &IndexMap<SourceName, super::RegisteredPackage>,
-) -> SelectionResult {
+) -> GraphView {
     let packages = registry
         .iter()
         .map(|(name, package)| (name, &package.node, extra_items(package.items())))
         .collect();
-    select_packages(consumer_requests(config), packages)
+    graph_view(consumer_requests(config), packages)
 }
 
 /// Selection for a hand-built graph, whose bootstrap documents and hooks are found on disk.
@@ -32,7 +30,7 @@ pub(super) fn select_registry(
 pub(crate) fn select_for_test(
     config: &crate::config::EffectiveConfig,
     nodes: &IndexMap<SourceName, super::ResolvedNode>,
-) -> SelectionResult {
+) -> mars_schema::selection::SelectionResult {
     let packages = nodes
         .iter()
         .map(|(name, node)| {
@@ -47,22 +45,22 @@ pub(crate) fn select_for_test(
             (name, node, extra_items(items.iter()))
         })
         .collect();
-    select_packages(consumer_requests(config), packages)
+    mars_schema::selection::select(&graph_view(consumer_requests(config), packages))
 }
 
-fn select_packages(
+fn graph_view(
     requests: Vec<Request>,
     packages: Vec<(&SourceName, &super::ResolvedNode, Vec<Item>)>,
-) -> SelectionResult {
+) -> GraphView {
     let packages: HashMap<_, _> = packages
         .into_iter()
         .map(|(name, node, extras)| (name.to_string(), package_view(&node.prepared, extras)))
         .collect();
-    select(&GraphView {
+    GraphView {
         requests,
         root: None,
         packages,
-    })
+    }
 }
 
 fn consumer_requests(config: &crate::config::EffectiveConfig) -> Vec<Request> {

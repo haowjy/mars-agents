@@ -309,26 +309,24 @@ pub(super) fn write_tree(
     }
     model_fallbacks.emit(profile, diag);
 
-    // One pass per kind: copy the package-owned directory, then record where
-    // the generated config points at this tree's copy.
+    // Lower hooks before copying their directories so a hook left out of a keyed plugin tree
+    // (such as a translated-only `[hooks]` hook in `agy`) ships no dead directory or count.
     let hook_target = mars_schema::hooks::targets::target(&target_dir);
-    let hooks = input
+    let selected_hooks: Vec<_> = input
         .target
         .selected_hooks_for_target(&target_dir)
         .map(|(dir, hook)| {
-            let excluded = other_hook_native_hooks(hook, &target_dir);
-            crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(dir.native()), &excluded)?;
             let native = dir.native();
-            let resolve_token = || {
+            let hook_dir = if hook_target.is_some_and(|t| t.hooks_run_from_target_root()) {
+                native.clone()
+            } else {
                 profile
                     .plugin_root
                     .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &native)
             };
-            let hook_dir =
-                hook_target.map_or_else(resolve_token, |t| t.hook_dir(&native, resolve_token));
-            Ok((hook_dir, hook))
+            (native, hook_dir, hook)
         })
-        .collect::<Result<Vec<_>, MarsError>>()?;
+        .collect();
     let target = crate::target::for_harness(profile.harness);
     // A server whose `command`/`args` name no directory ships no copy.
     let mcp = input
@@ -350,12 +348,31 @@ pub(super) fn write_tree(
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
     let mcp_servers = crate::compiler::config_entries::lower_mcp_servers(&mcp);
+    let hook_inputs: Vec<_> = selected_hooks
+        .iter()
+        .map(|(_, hook_dir, hook)| (hook_dir.clone(), *hook))
+        .collect();
     let hook_entries = crate::compiler::config_entries::render::lower_plugin_hooks(
-        &hooks,
+        &hook_inputs,
         target,
         profile.shared_hook_profile,
         diag,
     );
+    let keyed_tree = hook_target.is_some_and(|t| t.keyed_path().is_some());
+    let mut hook_items = Vec::new();
+    for (native, _, hook) in &selected_hooks {
+        if keyed_tree
+            && !hook_entries
+                .keyed
+                .iter()
+                .any(|entry| entry.name == hook.def.name)
+        {
+            continue;
+        }
+        let excluded = other_hook_native_hooks(hook, &target_dir);
+        crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(native), &excluded)?;
+        hook_items.push(*hook);
+    }
     (profile.write_config)(
         profile,
         root,
@@ -364,7 +381,6 @@ pub(super) fn write_tree(
         input.harnesses,
         diag,
     )?;
-    let hook_items = hooks.iter().map(|(_, hook)| *hook).collect::<Vec<_>>();
     let contents = WrittenTreeContents {
         skills: &skill_names,
         agents: &agents,

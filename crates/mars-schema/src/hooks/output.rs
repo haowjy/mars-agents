@@ -218,8 +218,10 @@ impl HookDef {
     /// another harness also reads passes `shared` (the Claude tree: [`targets::PLUGIN_CLAUDE_TREE`]):
     /// Codex rejects the whole `hooks/hooks.json` over one handler it cannot parse, so
     /// everything that reaches the file, `[hooks]` and native hook alike, is rendered under
-    /// `shared` and conformed to Codex's rules while keeping its events. Any other
-    /// tree passes `None` and takes what [`Self::output`] gives.
+    /// `shared` and conformed to Codex's rules while keeping its events. A translated target
+    /// (`.agy`) ships only native hooks in a plugin tree, because translated hooks invoke
+    /// `mars hook run` at runtime. Any other tree passes `None` and takes what [`Self::output`]
+    /// gives.
     pub fn plugin_output(
         &self,
         target: &Target,
@@ -228,12 +230,44 @@ impl HookDef {
         origin: Origin,
         tokens: &Tokens<'_>,
     ) -> Result<HookOutput, NativeHookError> {
-        let Some(profile) = shared else {
-            return self.output(target, native_hook_text, origin, tokens);
-        };
-        let mut output = self.merge_output(target, profile, native_hook_text, origin, tokens)?;
-        output.conform_to_codex(profile)?;
-        Ok(HookOutput::Merge(output))
+        if let Some(profile) = shared {
+            let mut output =
+                self.merge_output(target, profile, native_hook_text, origin, tokens)?;
+            output.conform_to_codex(profile)?;
+            return Ok(HookOutput::Merge(output));
+        }
+        if matches!(target.profile.rules, targets::Rules::Translated(_)) {
+            let output = self.lay_native_hook(
+                MergeOutput::default(),
+                target,
+                &target.profile,
+                native_hook_text,
+                origin,
+                tokens,
+            )?;
+            return Ok(HookOutput::Keyed(output));
+        }
+        self.output(target, native_hook_text, origin, tokens)
+    }
+
+    /// Whether `[hooks]` translates any event on `target` that `native_events` does not replace.
+    pub fn has_unreplaced_translated_events(
+        &self,
+        target: &Target,
+        native_events: &BTreeMap<String, Vec<OrderedValue>>,
+    ) -> bool {
+        if !matches!(target.profile.rules, targets::Rules::Translated(_))
+            || !self.generates_for(target.root)
+        {
+            return false;
+        }
+        self.portable.as_ref().is_some_and(|portable| {
+            portable
+                .render(&target.profile, &Tokens::default())
+                .events()
+                .keys()
+                .any(|event| !native_events.contains_key(event))
+        })
     }
 
     /// Whether the hook's native hook for `target` loads, as [`Self::output`] would lay it. A

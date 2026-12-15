@@ -154,7 +154,11 @@ pub(crate) fn preflight_config_entries(
             ));
             continue;
         };
-        let installed = target.hook_dir(&dir.native(), || installed_token(ctx, dir));
+        let installed = if target.hooks_run_from_target_root() {
+            dir.native()
+        } else {
+            installed_token(ctx, dir)
+        };
         let tokens = Tokens {
             hook_dir: &installed,
             hook_target: target_name,
@@ -334,15 +338,12 @@ fn hook_key(item: &ParsedHookItem) -> String {
     format!("{}/{}", item.source_name, item.def.name)
 }
 
-/// Lowered hooks for a plugin tree: merge entries (Claude), keyed entries and companion files
-/// (Antigravity), or empty for a file-based tree (OpenCode renders its own hook adapters).
+/// Lowered hooks for a plugin tree: merge entries (Claude), keyed entries (Antigravity), or empty
+/// for a file-based tree (OpenCode renders its own hook adapters).
 #[derive(Default)]
 pub(crate) struct PluginHooks {
     pub merge: Vec<HookEntry>,
     pub keyed: Vec<crate::target::keyed_entries::Rendered>,
-    pub files: Vec<mars_schema::hooks::OutputFile>,
-    /// Names of hooks that emitted translated runner data (require `mars` on PATH at runtime).
-    pub translated: Vec<String>,
 }
 
 /// Lower one keyed hook output into its config entry.
@@ -357,7 +358,7 @@ pub(crate) fn lower_keyed_output(
 }
 
 /// The caller supplies each hook's directory token: the replacement for
-/// `${MARS_HOOK_DIR}` in its native hook (and `dir` in a keyed hook's runner data).
+/// `${MARS_HOOK_DIR}` in its native hook.
 /// `${MARS_HOOK_TARGET}` is `plugin` when a tree is shared across harnesses, else the target root.
 pub(crate) fn lower_plugin_hooks(
     hooks: &[(String, &ParsedHookItem)],
@@ -376,17 +377,13 @@ pub(crate) fn lower_plugin_hooks(
     } else {
         target.root
     };
-    // A published plugin has no machine-local `mars` path; translated hooks invoke `mars` on PATH.
-    let mars_command = [String::from("mars")];
     let mut merge_outputs = Vec::new();
     let mut keyed = Vec::new();
-    let mut files = Vec::new();
-    let mut translated = Vec::new();
+    let mut skipped_translated = Vec::new();
     for (dir, item) in hooks {
         let tokens = mars_schema::hooks::Tokens {
             hook_dir: dir,
             hook_target,
-            mars_command: &mars_command,
             ..Default::default()
         };
         match crate::compiler::hooks::load_plugin_output(item, target, shared, &tokens) {
@@ -396,15 +393,45 @@ pub(crate) fn lower_plugin_hooks(
             }
             Ok(HookOutput::Keyed(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
-                if !output.files.is_empty() {
-                    translated.push(item.def.name.clone());
+                if item
+                    .def
+                    .has_unreplaced_translated_events(target, &output.events)
+                {
+                    skipped_translated.push(item.def.name.clone());
                 }
-                keyed.push(lower_keyed_output(item, &output));
-                files.extend(output.files);
+                let entry = lower_keyed_output(item, &output);
+                if !entry
+                    .value
+                    .as_object()
+                    .is_none_or(serde_json::Map::is_empty)
+                {
+                    keyed.push(entry);
+                }
             }
             Ok(HookOutput::File(_)) => {}
             Err(error) => crate::compiler::hooks::report_native_hook(item, &error, diag),
         }
+    }
+    if !skipped_translated.is_empty() {
+        skipped_translated.sort();
+        skipped_translated.dedup();
+        let list = skipped_translated
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (noun, verb, pronoun) = if skipped_translated.len() == 1 {
+            ("hook", "is", "it")
+        } else {
+            ("hooks", "are", "them")
+        };
+        let tree = name.trim_start_matches('.');
+        diag.warn(
+            "plugin-agy-translated-hooks",
+            format!(
+                "the `{tree}` plugin tree: translated {noun} {list} {verb} left out because translated `[hooks]` need `mars` at runtime; add a native Antigravity hook (`[targets.\".agy\"]`) to ship {pronoun} in the plugin"
+            ),
+        );
     }
     let merge_refs: Vec<_> = merge_outputs
         .iter()
@@ -413,8 +440,6 @@ pub(crate) fn lower_plugin_hooks(
     PluginHooks {
         merge: lower_merge_outputs(&merge_refs, Vec::new()),
         keyed,
-        files,
-        translated,
     }
 }
 

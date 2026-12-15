@@ -981,6 +981,7 @@ reorder its file-mode artifact.
 | `hook-invalid-kept` | warning | a dependency's hook failed validation; its last good install stays, or nothing installs if none exists. The line names the installer's way out: `mars upgrade <source>` for a release (`mars --user upgrade <name>` for a user-level one, updating the host for a host's), or the folder a path source is fixed in |
 | `codex-hooks-need-trust` | warning | `.codex/hooks.json` has new or moved handlers Codex will want reviewed |
 | `plugin-native-hook-dropped` | warning | `mars build plugin`: a hook's entries do not reach a tree |
+| `plugin-agy-translated-hooks` | warning | `mars build plugin`: translated `[hooks]` are left out of the `agy` plugin tree because they need `mars` at runtime; add `[targets.".agy"]` to ship them |
 
 `mars sync` and `mars upgrade` print `info` lines only with `--verbose`; warnings
 and errors always print. Other commands that run a sync (`add`, `remove`, `rename`,
@@ -994,11 +995,10 @@ installed gets no entries (`hook-not-installed`).
 which Claude, Codex and Grok read, gets a `hooks/hooks.json` reduced to what
 Codex can parse, with drops reported. The OpenCode tree gets the same generated
 adapter `mars sync` writes, in the hook's directory, loaded by `index.mjs` beside any
-OpenCode native hook; `${MARS_HOOK_TARGET}` is `.opencode` there. The Antigravity tree
-gets a root `hooks.json` keyed by hook name and `hooks/mars-<name>.hooks.json` beside
-`hooks/<name>/`, running `mars hook run` from `PATH` with relative hook directories and
-`${MARS_HOOK_TARGET}` set to `.agy`; a user without Mars installed gets no translated hook there,
-while an `.agy` native hook runs without Mars. For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
+OpenCode native hook; `${MARS_HOOK_TARGET}` is `.opencode` there. The Antigravity tree gets a root `hooks.json` keyed by hook name for native Antigravity hooks
+(`[targets.".agy"]`), with relative hook directories and `${MARS_HOOK_TARGET}` set to `.agy`.
+Translated `[hooks]` need `mars` at runtime and are left out of the `agy` plugin tree with a
+`plugin-agy-translated-hooks` warning (they still translate on `mars sync` to `.agy`). For each hook that gets nothing in a tree (no native hook for it, and `[hooks]`
 render nothing there), the build reports `plugin-native-hook-dropped`, naming the harnesses that
 won't get it. A native hook for another target also reports it.
 

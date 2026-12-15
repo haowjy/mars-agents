@@ -8,9 +8,9 @@ use common::*;
 
 /// The Antigravity (`agy`) plugin tree emits one root `plugin.json` (no `.antigravity-plugin/`),
 /// agents with explicit `tools` and no `model`, bare `/skill` references in skills and agent
-/// bodies, `mcp_config.json` with `./mcp/<name>/...` commands and `${PLUGIN_ROOT}` args, keyed
-/// `hooks.json` plus companion runner data files, and build-time warnings naming the `agy` tree
-/// and the runtime `mars`/OS constraints of translated hooks.
+/// bodies, `mcp_config.json` with `./mcp/<name>/...` commands and `${PLUGIN_ROOT}` args, and
+/// keyed `hooks.json` for native `[targets.".agy"]` hooks only — leaving translated `[hooks]`
+/// (and runner data files) out with a single warning per build.
 #[test]
 fn agy_plugin_tree_shape_and_warnings() {
     let dir = TempDir::new().unwrap();
@@ -22,6 +22,8 @@ fn agy_plugin_tree_shape_and_warnings() {
     fs::create_dir_all(root.join("mcp/helper")).unwrap();
     fs::create_dir_all(root.join("hooks/audit")).unwrap();
     fs::create_dir_all(root.join("hooks/native-only")).unwrap();
+    fs::create_dir_all(root.join("hooks/both-replaced")).unwrap();
+    fs::create_dir_all(root.join("hooks/both-partial")).unwrap();
 
     fs::write(
         root.join("mars.toml"),
@@ -79,6 +81,7 @@ fn agy_plugin_tree_shape_and_warnings() {
     .unwrap();
     fs::write(root.join("mcp/helper/run.sh"), "#!/bin/sh\n").unwrap();
 
+    // Pure translated `[hooks]`: left out of the agy tree and named in the warning.
     fs::write(
         root.join("hooks/audit/hook.toml"),
         concat!(
@@ -93,6 +96,7 @@ fn agy_plugin_tree_shape_and_warnings() {
     .unwrap();
     fs::write(root.join("hooks/audit/run.sh"), "#!/bin/sh\n").unwrap();
 
+    // Native-only agy hook: ships in hooks.json, not named in the warning.
     fs::write(
         root.join("hooks/native-only/hook.toml"),
         concat!(
@@ -104,9 +108,59 @@ fn agy_plugin_tree_shape_and_warnings() {
     .unwrap();
     fs::write(
         root.join("hooks/native-only/agy.json"),
-        r#"{"SessionStart":[{"type":"command","command":"echo native"}]}"#,
+        r#"{"SessionStart":[{"type":"command","command":"bash ${MARS_HOOK_DIR}/run.sh"}]}"#,
     )
     .unwrap();
+    fs::write(root.join("hooks/native-only/run.sh"), "#!/bin/sh\n").unwrap();
+
+    // Both `[hooks]` and `[targets.".agy"]` where the native hook replaces every translated event:
+    // ships its native entry and is NOT named in the warning.
+    fs::write(
+        root.join("hooks/both-replaced/hook.toml"),
+        concat!(
+            "visibility = \"exported\"\n",
+            "[[hooks.PreToolUse]]\n",
+            "matcher = \"Bash\"\n",
+            "[[hooks.PreToolUse.hooks]]\n",
+            "type = \"command\"\n",
+            "command = \"bash ${MARS_HOOK_DIR}/run.sh\"\n",
+            "\n",
+            "[targets.\".agy\"]\n",
+            "native-hook = \"agy.json\"\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("hooks/both-replaced/agy.json"),
+        r#"{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"bash ${MARS_HOOK_DIR}/run.sh"}]}]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("hooks/both-replaced/run.sh"), "#!/bin/sh\n").unwrap();
+
+    // Both `[hooks]` and `[targets.".agy"]` where the native hook covers a different event:
+    // ships only the native event, leaves out the translated event, and IS named in the warning.
+    fs::write(
+        root.join("hooks/both-partial/hook.toml"),
+        concat!(
+            "visibility = \"exported\"\n",
+            "[[hooks.PreToolUse]]\n",
+            "matcher = \"Bash\"\n",
+            "[[hooks.PreToolUse.hooks]]\n",
+            "type = \"command\"\n",
+            "command = \"bash ${MARS_HOOK_DIR}/run.sh\"\n",
+            "\n",
+            "[targets.\".agy\"]\n",
+            "native-hook = \"agy.json\"\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("hooks/both-partial/agy.json"),
+        r#"{"SessionStart":[{"type":"command","command":"bash ${MARS_HOOK_DIR}/native.sh"}]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("hooks/both-partial/run.sh"), "#!/bin/sh\n").unwrap();
+    fs::write(root.join("hooks/both-partial/native.sh"), "#!/bin/sh\n").unwrap();
 
     let out = dir.path().join("out");
     let output = offline_mars(dir.path())
@@ -167,50 +221,61 @@ fn agy_plugin_tree_shape_and_warnings() {
         serde_json::json!(["--dir", "${PLUGIN_ROOT}/mcp/helper"])
     );
 
-    // 5. Keyed `hooks.json` plus companion runner data file for the translated hook.
+    // 5. Keyed `hooks.json` contains native agy hooks only; no translated entries or runner data files.
     let hooks_json: Value =
         serde_json::from_str(&fs::read_to_string(agy.join("hooks.json")).unwrap()).unwrap();
-    assert!(hooks_json.get("audit").is_some(), "{hooks_json}");
+    assert!(hooks_json.get("audit").is_none(), "{hooks_json}");
     assert!(hooks_json.get("native-only").is_some(), "{hooks_json}");
-    let audit_data: Value =
-        serde_json::from_str(&fs::read_to_string(agy.join("hooks/mars-audit.hooks.json")).unwrap())
-            .unwrap();
-    assert_eq!(audit_data["name"], "audit");
-    assert_eq!(audit_data["dir"], "hooks/audit");
-    assert!(audit_data["events"].get("PreToolUse").is_some());
-    assert!(!agy.join("hooks/mars-native-only.hooks.json").exists());
+    assert_eq!(
+        hooks_json["native-only"]["SessionStart"][0]["command"],
+        "bash hooks/native-only/run.sh"
+    );
+    assert!(
+        hooks_json["both-replaced"].get("PreToolUse").is_some(),
+        "{hooks_json}"
+    );
+    assert!(
+        hooks_json["both-partial"].get("SessionStart").is_some(),
+        "{hooks_json}"
+    );
+    assert!(
+        hooks_json["both-partial"].get("PreToolUse").is_none(),
+        "{hooks_json}"
+    );
+    assert!(!agy.join("hooks/audit").exists());
+    for name in ["audit", "native-only", "both-replaced", "both-partial"] {
+        assert!(
+            !agy.join(format!("hooks/mars-{name}.hooks.json")).exists(),
+            "agy plugin tree must not ship runner data file for {name}"
+        );
+    }
 
-    // 6. Diagnostics: translated-hook warning, plugin-tree naming (not `.agy`), and no bogus
-    //    Antigravity model-default info message.
+    // 6. Diagnostics: one translated-hook warning naming only hooks with unreplaced translated
+    //    events, no OS-family wording, and no bogus Antigravity model-default info message.
     let text = String::from_utf8_lossy(&output.stderr).into_owned()
         + &String::from_utf8_lossy(&output.stdout);
-    let expected_os = if cfg!(windows) {
-        "Windows"
-    } else {
-        "POSIX (Linux/macOS)"
-    };
     let translated_warning = text
         .lines()
-        .find(|line| line.contains("the `agy` plugin tree: translated hook"))
+        .find(|line| line.contains("the `agy` plugin tree: translated hooks"))
         .unwrap_or_else(|| panic!("expected translated-hook warning in:\n{text}"));
     assert!(
         translated_warning.contains("`audit`")
-            && translated_warning.contains("`mars` is on PATH")
-            && translated_warning.contains(expected_os)
+            && translated_warning.contains("`both-partial`")
             && translated_warning.contains("[targets.\".agy\"]"),
         "unexpected translated-hook warning:\n{translated_warning}"
     );
     assert!(
-        !translated_warning.contains("native-only"),
-        "native-only agy hook must not be listed as a translated hook:\n{translated_warning}"
+        !translated_warning.contains("native-only")
+            && !translated_warning.contains("both-replaced"),
+        "fully native agy hooks must not be listed in translated-hook warning:\n{translated_warning}"
     );
     assert!(
-        text.contains("hook `audit` from `demo-pkg`: the `agy` plugin tree `PreToolUse`:"),
-        "expected hook-answer-unsupported warning to name the `agy` plugin tree:\n{text}"
+        !translated_warning.contains("POSIX") && !translated_warning.contains("Windows"),
+        "translated-hook warning must not mention OS family:\n{translated_warning}"
     );
     assert!(
-        !text.contains("`.agy` `PreToolUse`"),
-        "plugin build warning must not name `.agy`:\n{text}"
+        !text.contains("the `agy` plugin tree `PreToolUse`:"),
+        "unshipped translated hooks must not emit hook-answer-unsupported for the agy tree:\n{text}"
     );
     assert!(
         !text.contains("no deterministic Antigravity id"),

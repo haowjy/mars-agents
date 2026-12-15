@@ -63,8 +63,7 @@ fn write_mcp_config(
         .expect("new MCP root contains an object");
 
     for server in servers {
-        let rendered =
-            mars_schema::mcp_servers::render_agy_plugin(&server.transport, &server.eager_tools);
+        let rendered = mars_schema::mcp_servers::render_agy(&server.transport, &server.eager_tools);
         for lost in rendered.lossy {
             diag.warn_advisory(
                 "mcp-lossy",

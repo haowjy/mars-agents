@@ -11,10 +11,11 @@ use std::path::Path;
 
 use super::metadata::PackageMetadata;
 use super::tree::{claude, opencode};
+use crate::compiler::config_entries::render::PluginHooks;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::sync::target::TargetItem;
-use crate::target::{HookEntry, McpServerEntry};
+use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::plugin_metadata::GeneratedRootFile;
 
@@ -30,7 +31,7 @@ pub(super) type ConfigWriter = fn(
     &TreeProfile,
     &Path,
     &[McpServerEntry],
-    &[HookEntry],
+    &PluginHooks,
     &[&'static PluginHarnessSpec],
     &mut DiagnosticCollector,
 ) -> Result<(), MarsError>;

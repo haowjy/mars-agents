@@ -2,11 +2,11 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::compiler::config_entries::render::skip_text;
+use crate::compiler::config_entries::render::{PluginHooks, skip_text};
 use crate::compiler::hooks::{ParsedHookItem, load_plugin_output, report_native_hook};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
-use crate::target::{HookEntry, McpServerEntry};
+use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::frontmatter::Frontmatter;
 use mars_schema::hooks::{FileOutput, HookOutput, Tokens};
@@ -64,7 +64,7 @@ fn write_config_entries(
     _profile: &TreeProfile,
     root: &Path,
     mcp: &[McpServerEntry],
-    _hooks: &[HookEntry],
+    _hooks: &PluginHooks,
     _harnesses: &[&'static super::super::spec::PluginHarnessSpec],
     _diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {

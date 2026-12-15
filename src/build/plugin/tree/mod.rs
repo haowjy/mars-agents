@@ -310,18 +310,22 @@ pub(super) fn write_tree(
 
     // One pass per kind: copy the package-owned directory, then record where
     // the generated config points at this tree's copy.
+    let hook_target = mars_schema::hooks::targets::target(&target_dir);
     let hooks = input
         .target
         .selected_hooks_for_target(&target_dir)
         .map(|(dir, hook)| {
             let excluded = other_hook_native_hooks(hook, &target_dir);
             crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(dir.native()), &excluded)?;
-            Ok((
+            // Keyed hooks run with the plugin root as cwd, so their directory is relative to it.
+            let hook_dir = if hook_target.is_some_and(|t| t.keyed_path().is_some()) {
+                dir.native()
+            } else {
                 profile
                     .plugin_root
-                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &dir.native()),
-                hook,
-            ))
+                    .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &dir.native())
+            };
+            Ok((hook_dir, hook))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
     // A server whose `command`/`args` name no directory ships no copy.
@@ -344,7 +348,7 @@ pub(super) fn write_tree(
         .collect::<Result<Vec<_>, MarsError>>()?;
     let target = crate::target::for_harness(profile.harness);
     let mcp_servers = crate::compiler::config_entries::lower_mcp_servers(&mcp);
-    let hook_entries = crate::compiler::config_entries::render::lower_hook_entries(
+    let hook_entries = crate::compiler::config_entries::render::lower_plugin_hooks(
         &hooks,
         target,
         profile.shared_hook_profile,

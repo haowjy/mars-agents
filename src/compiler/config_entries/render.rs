@@ -340,53 +340,132 @@ fn hook_key(item: &ParsedHookItem) -> String {
     format!("{}/{}", item.source_name, item.def.name)
 }
 
+/// Lowered hooks for a plugin tree: merge entries (Claude), keyed entries and companion files
+/// (Antigravity), or empty for a file-based tree (OpenCode renders its own hook adapters).
+#[derive(Default)]
+pub(crate) struct PluginHooks {
+    pub merge: Vec<HookEntry>,
+    #[allow(dead_code)]
+    pub keyed: Vec<crate::target::keyed_entries::Rendered>,
+    #[allow(dead_code)]
+    pub files: Vec<mars_schema::hooks::OutputFile>,
+}
+
+/// Lower one keyed hook output into its config entry.
+pub(crate) fn lower_keyed_output(
+    item: &ParsedHookItem,
+    output: &MergeOutput,
+) -> crate::target::keyed_entries::Rendered {
+    crate::target::keyed_entries::Rendered {
+        name: item.def.name.clone(),
+        value: output.keyed_value(),
+    }
+}
+
 /// The caller supplies each hook's directory token: the replacement for
-/// `${MARS_HOOK_DIR}` in its native hook. `${MARS_HOOK_TARGET}` is `plugin` there: the
-/// tree is shared by every harness that reads it.
-pub(crate) fn lower_hook_entries(
+/// `${MARS_HOOK_DIR}` in its native hook (and `dir` in a keyed hook's runner data).
+/// `${MARS_HOOK_TARGET}` is `plugin` when a tree is shared across harnesses, else the target root.
+pub(crate) fn lower_plugin_hooks(
     hooks: &[(String, &ParsedHookItem)],
     target: &TargetSpec,
     shared: Option<&Profile>,
     diag: &mut DiagnosticCollector,
-) -> Vec<HookEntry> {
+) -> PluginHooks {
     let name = target.name();
-    let Some(target) =
-        mars_schema::hooks::targets::target(&name).filter(|t| t.merge_file().is_some())
+    let Some(target) = mars_schema::hooks::targets::target(&name)
+        .filter(|t| t.merge_file().is_some() || t.keyed_path().is_some())
     else {
-        return Vec::new();
+        return PluginHooks::default();
     };
-    let mut outputs = Vec::new();
+    let hook_target = if shared.is_some() {
+        "plugin"
+    } else {
+        target.root
+    };
+    // A published plugin has no machine-local `mars` path; translated hooks invoke `mars` on PATH.
+    let mars_command = [String::from("mars")];
+    let mut merge_outputs = Vec::new();
+    let mut keyed = Vec::new();
+    let mut files = Vec::new();
     for (dir, item) in hooks {
         let tokens = mars_schema::hooks::Tokens {
             hook_dir: dir,
-            hook_target: "plugin",
+            hook_target,
+            mars_command: &mars_command,
             ..Default::default()
         };
         match crate::compiler::hooks::load_plugin_output(item, target, shared, &tokens) {
             Ok(HookOutput::Merge(output)) => {
-                for skip in &output.skips {
-                    diag.warn_advisory(
-                        "hook-event-skipped",
-                        format!(
-                            "hook `{}` from `{}`: the `{}` plugin tree {}",
-                            item.def.name,
-                            crate::layer::source_label(&item.source_name),
-                            name.trim_start_matches('.'),
-                            skip_text(skip)
-                        ),
-                    );
-                }
-                outputs.push((*item, output));
+                emit_plugin_hook_diagnostics(item, &name, &output, diag);
+                merge_outputs.push((*item, output));
             }
-            Ok(HookOutput::File(_) | HookOutput::Keyed(_)) => {}
+            Ok(HookOutput::Keyed(output)) => {
+                emit_plugin_hook_diagnostics(item, &name, &output, diag);
+                keyed.push(lower_keyed_output(item, &output));
+                files.extend(output.files);
+            }
+            Ok(HookOutput::File(_)) => {}
             Err(error) => crate::compiler::hooks::report_native_hook(item, &error, diag),
         }
     }
-    let outputs: Vec<_> = outputs
+    let merge_refs: Vec<_> = merge_outputs
         .iter()
         .map(|(item, output)| (*item, output))
         .collect();
-    lower_merge_outputs(&outputs, Vec::new())
+    PluginHooks {
+        merge: lower_merge_outputs(&merge_refs, Vec::new()),
+        keyed,
+        files,
+    }
+}
+
+fn emit_plugin_hook_diagnostics(
+    item: &ParsedHookItem,
+    target_name: &str,
+    output: &MergeOutput,
+    diag: &mut DiagnosticCollector,
+) {
+    let source_label = crate::layer::source_label(&item.source_name);
+    for skip in &output.skips {
+        diag.warn_advisory(
+            "hook-event-skipped",
+            format!(
+                "hook `{}` from `{source_label}`: the `{}` plugin tree {}",
+                item.def.name,
+                target_name.trim_start_matches('.'),
+                skip_text(skip)
+            ),
+        );
+    }
+    for limit in &output.answer_limits {
+        diag.warn_advisory(
+            "hook-answer-unsupported",
+            format!(
+                "hook `{}` from `{source_label}`: `{target_name}` `{}`: {}",
+                item.def.name,
+                limit.event.as_deref().unwrap_or(""),
+                limit.reason,
+            ),
+        );
+    }
+    for event in &output.unchecked_events {
+        diag.warn_advisory(
+            "hook-event-unchecked",
+            format!(
+                "hook `{}` passes unknown event `{event}` through verbatim to `{target_name}` because `unchecked = true`",
+                item.def.name
+            ),
+        );
+    }
+    for event in &output.skipped_events {
+        diag.warn_advisory(
+            "hook-event-skipped",
+            format!(
+                "hook `{}` from `{source_label}`: skipping unknown event `{event}` for `{target_name}`; its other events are installed",
+                item.def.name
+            ),
+        );
+    }
 }
 
 /// Order validated merge outputs, and the entries of kept hooks (each with the rank it

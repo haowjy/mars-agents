@@ -1,7 +1,8 @@
+use crate::compiler::config_entries::render::PluginHooks;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::sync::target::TargetItem;
-use crate::target::{HookEntry, McpServerEntry};
+use crate::target::McpServerEntry;
 use mars_schema::HarnessId;
 use mars_schema::mcp_servers::{Flavor, render};
 use mars_schema::plugin_metadata::CLAUDE_ROOT_FILE;
@@ -44,15 +45,15 @@ fn write_config_entries(
     _profile: &TreeProfile,
     root: &std::path::Path,
     mcp: &[McpServerEntry],
-    hooks: &[HookEntry],
+    hooks: &PluginHooks,
     harnesses: &[&'static PluginHarnessSpec],
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     if !mcp.is_empty() {
         write_plugin_mcp_json(&root.join(".mcp.json"), mcp, harnesses, diag)?;
     }
-    if !hooks.is_empty() {
-        crate::target::hook_file::write(&root.join("hooks/hooks.json"), hooks)?;
+    if !hooks.merge.is_empty() {
+        crate::target::hook_file::write(&root.join("hooks/hooks.json"), &hooks.merge)?;
     }
     Ok(())
 }

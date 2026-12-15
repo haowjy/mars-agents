@@ -855,7 +855,14 @@ export interface SelectionResult {
   /** In registry order (below), the root first, then each package's own item order. */
   items: SelectedItem[];
   missing_skills: MissingSkill[];
-  /** `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug. */
+  /**
+   * `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug.
+   * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
+   * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
+   * the package does not ship, or an `exclude` name that matches no item by slug or path. Its
+   * `path` is `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`. A
+   * dependency's own filtered entry is not checked, nor is a package `prepare` could not read.
+   */
   diagnostics: Diagnostic[];
 }
 

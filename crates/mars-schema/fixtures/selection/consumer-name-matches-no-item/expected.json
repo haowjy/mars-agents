@@ -1,0 +1,62 @@
+{
+  "items": [
+    {
+      "package": "p",
+      "kind": "skill",
+      "slug": "a",
+      "path": "skills/a",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "q",
+      "kind": "skill",
+      "slug": "b",
+      "path": "skills/b",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "diagnostics": [
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "p",
+        "agents",
+        0
+      ],
+      "message": "agent `ghost` is not in `p`, so it is not installed; check the name in `agents`"
+    },
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "p",
+        "skills",
+        1
+      ],
+      "message": "skill `nope` is not in `p`, so it is not installed; check the name in `skills`"
+    },
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "q",
+        "exclude",
+        1
+      ],
+      "message": "`exclude` names `zzz`, which is no item of `q`, so it excludes nothing; check the name or path"
+    }
+  ]
+}

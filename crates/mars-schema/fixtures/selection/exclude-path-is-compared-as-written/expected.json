@@ -13,5 +13,17 @@
     }
   ],
   "missing_skills": [],
-  "diagnostics": []
+  "diagnostics": [
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "p",
+        "exclude",
+        0
+      ],
+      "message": "`exclude` names `agents\\coder.md`, which is no item of `p`, so it excludes nothing; check the name or path"
+    }
+  ]
 }

@@ -27,5 +27,28 @@
     }
   ],
   "missing_skills": [],
-  "diagnostics": []
+  "diagnostics": [
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "second",
+        "agents",
+        0
+      ],
+      "message": "agent `none` is not in `second`, so it is not installed; check the name in `agents`"
+    },
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "first",
+        "agents",
+        0
+      ],
+      "message": "agent `none` is not in `first`, so it is not installed; check the name in `agents`"
+    }
+  ]
 }

@@ -24,6 +24,11 @@
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
 //!    declares the provider, and is a [`MissingSkill`] otherwise.
 //!
+//! Each name in one of the consumer's own requests that no item of its package has is a
+//! [`ITEM_MISSING`] warning: an `agents` or `skills` entry the package does not ship, or an
+//! `exclude` entry that excludes nothing. A dependency's filtered entry seeds nothing, so its
+//! names are not checked.
+//!
 //! **Registry order** is computed here, not supplied: a depth-first walk from the root package
 //! (if any), then each request in order, descending each package's manifest entries in
 //! declaration order. [`GraphView::packages`] is a set. A package no request reaches is never
@@ -34,7 +39,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostic::{SchemaDiagnostic, Severity};
+use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::filter::FilterMode;
 use crate::item::{DefinitionKind, ItemKind};
 use crate::names::ItemName;
@@ -197,7 +202,9 @@ pub struct SelectionResult {
     pub items: Vec<SelectedItem>,
     pub missing_skills: Vec<MissingSkill>,
     /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, which
-    /// installs under one name only after a rename or a collision suffix.
+    /// installs under one name only after a rename or a collision suffix. [`ITEM_MISSING`]: a
+    /// name in the consumer's own request that no item of the package has; its path is
+    /// `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`.
     pub diagnostics: Vec<SchemaDiagnostic>,
 }
 
@@ -383,7 +390,8 @@ pub fn select(view: &GraphView) -> SelectionResult {
             }
         }
     }
-    let diagnostics = duplicate_slug_diagnostics(&items);
+    let mut diagnostics = unmatched_names(view, &graph, &entries);
+    diagnostics.extend(duplicate_slug_diagnostics(&items));
     SelectionResult {
         items,
         missing_skills,
@@ -445,6 +453,81 @@ fn duplicate_slug_diagnostics(items: &[SelectedItem]) -> Vec<SchemaDiagnostic> {
             )
         })
         .collect()
+}
+
+/// The code of a name in the consumer's own request that no item of the package has.
+pub const ITEM_MISSING: &str = "selection.item-missing";
+
+/// Each name of the consumer's own requests (the root's entries and `requests`) that no item of
+/// its package has. A package that could not be read has no items to judge against.
+fn unmatched_names(
+    view: &GraphView,
+    graph: &Graph,
+    entries: &HashMap<&str, Vec<Entry>>,
+) -> Vec<SchemaDiagnostic> {
+    let root_edges = view.root.iter().flat_map(|root| &root.facts.edges);
+    let mut diagnostics = Vec::new();
+    for request in root_edges.chain(&view.requests) {
+        let package = request.name.as_str();
+        let Some(view) = graph.packages.get(package) else {
+            continue;
+        };
+        if view.facts.unreadable {
+            continue;
+        }
+        let items = &entries[package];
+        let path = |field: &str, index: usize| {
+            vec![
+                PathSegment::Key("dependencies".into()),
+                PathSegment::Key(package.into()),
+                PathSegment::Key(field.into()),
+                PathSegment::Index(index),
+            ]
+        };
+        match &request.filter {
+            FilterMode::Include { agents, skills } => {
+                for (field, kind, names) in [
+                    ("agents", ItemKind::Agent, agents),
+                    ("skills", ItemKind::Skill, skills),
+                ] {
+                    for (index, name) in names.iter().enumerate() {
+                        let found = items.iter().any(|entry| {
+                            entry.item.kind == kind && entry.item.slug == name.as_str()
+                        });
+                        if !found {
+                            diagnostics.push(SchemaDiagnostic::new(
+                                ITEM_MISSING,
+                                Severity::Warning,
+                                path(field, index),
+                                format!(
+                                    "{kind} `{name}` is not in `{package}`, so it is not installed; check the name in `{field}`"
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            FilterMode::Exclude(names) => {
+                for (index, name) in names.iter().enumerate() {
+                    if !items
+                        .iter()
+                        .any(|entry| names_item(std::slice::from_ref(name), &entry.item))
+                    {
+                        diagnostics.push(SchemaDiagnostic::new(
+                            ITEM_MISSING,
+                            Severity::Warning,
+                            path("exclude", index),
+                            format!(
+                                "`exclude` names `{name}`, which is no item of `{package}`, so it excludes nothing; check the name or path"
+                            ),
+                        ));
+                    }
+                }
+            }
+            FilterMode::All | FilterMode::OnlySkills | FilterMode::OnlyAgents => {}
+        }
+    }
+    diagnostics
 }
 
 struct Seed<'a> {

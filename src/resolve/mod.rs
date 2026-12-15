@@ -42,6 +42,7 @@ use crate::discover;
 use crate::error::MarsError;
 use crate::lock::{LockFile, RecordRef};
 use crate::types::{CommitHash, SourceId, SourceName, SourceUrl};
+use mars_schema::diagnostic::PathSegment;
 use mars_schema::item::ItemKind;
 use mars_schema::names::ItemName;
 
@@ -266,6 +267,27 @@ fn finish(
     // Selection places the skills an Agent names and never judges a ref: sync judges against
     // what it installs (`sync::validate`), `mars check` against the package (`mars_schema::check`).
     let selection = select::select_registry(config, &registry);
+    // The lock records no filter, so a change of only the wrong name is not news (`AGENTS.md`).
+    for found in &selection.diagnostics {
+        if found.code != mars_schema::selection::ITEM_MISSING {
+            continue;
+        }
+        let [_, PathSegment::Key(package), ..] = found.path.as_slice() else {
+            continue;
+        };
+        if crate::layer::Layer::of(package) == crate::layer::Layer::Project {
+            diag.hold_any(
+                vec![
+                    RecordRef::Dependency(package.clone()),
+                    RecordRef::Source(package.clone()),
+                ],
+                crate::diagnostic::Diagnostic {
+                    category: Some(crate::diagnostic::DiagnosticCategory::Advisory),
+                    ..crate::diagnostic::Diagnostic::from_schema(found, found.message.clone())
+                },
+            );
+        }
+    }
 
     let nodes: IndexMap<SourceName, ResolvedNode> = registry
         .into_iter()

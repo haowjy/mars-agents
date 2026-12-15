@@ -4,6 +4,8 @@ Which version of which source is decided in `mars_schema::resolve`, a pure funct
 
 Consumers use `mars_schema::selection`'s result rather than applying filters again. Selection places skill refs and resolution never judges them: its graph lacks the project's own `.mars-src` items and the host's skills, so a ref it cannot place is judged after install by `sync::validate` (a Warning, whoever wrote the Agent) and by `mars_schema::check` for `mars check`. References deferred to a declared provider are judged without host state; sync reports whether the provider is actually available.
 
+Of selection's `diagnostics`, `finish` reports only `selection.item-missing`, and only for the project's own entries: a user-level entry is its own sync's to report, and a host bundle's `exclude` is the host's. It is held on the dependency's lock row and its items, because the lock records no filter: a change of only the wrong name is not news. `selection.duplicate-slug` is not reported here, because sync reports the collision when it renames.
+
 A later constraint can change an earlier version choice, so resolution restarts. Engine-incompatible versions stay excluded across restarts, and diagnostics must describe the final graph, not a discarded pass. Semver sources can fall back to a compatible version; sources without alternative versions fail.
 
 Keep the authored root distinct from the staged package root: relative dependencies and diagnostics use the authored root. Publication uses `PublishLens`, which excludes local and user configuration so a package is assessed as its consumers see it.

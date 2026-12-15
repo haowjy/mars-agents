@@ -1,0 +1,21 @@
+{
+  "requests": [
+    {
+      "name": "p",
+      "agents": [
+        "ghost"
+      ],
+      "skills": [
+        "a",
+        "nope"
+      ]
+    },
+    {
+      "name": "q",
+      "exclude": [
+        "c",
+        "zzz"
+      ]
+    }
+  ]
+}

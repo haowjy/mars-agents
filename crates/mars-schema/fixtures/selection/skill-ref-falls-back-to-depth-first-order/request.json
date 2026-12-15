@@ -5,15 +5,11 @@
     },
     {
       "name": "second",
-      "agents": [
-        "none"
-      ]
+      "agents": []
     },
     {
       "name": "first",
-      "agents": [
-        "none"
-      ]
+      "agents": []
     }
   ]
 }

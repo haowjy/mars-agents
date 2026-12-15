@@ -27,28 +27,5 @@
     }
   ],
   "missing_skills": [],
-  "diagnostics": [
-    {
-      "code": "selection.item-missing",
-      "severity": "warning",
-      "path": [
-        "dependencies",
-        "second",
-        "agents",
-        0
-      ],
-      "message": "agent `none` is not in `second`; check the name in `agents`"
-    },
-    {
-      "code": "selection.item-missing",
-      "severity": "warning",
-      "path": [
-        "dependencies",
-        "first",
-        "agents",
-        0
-      ],
-      "message": "agent `none` is not in `first`; check the name in `agents`"
-    }
-  ]
+  "diagnostics": []
 }

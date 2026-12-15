@@ -413,3 +413,384 @@ fn sync_reads_mars_src_local_items_without_package_section() {
     assert!(lock_content.contains("[dependencies._self]"));
     assert!(lock_content.contains("[items.\"skill/local-only\"]"));
 }
+
+#[test]
+fn skill_folder_ships_only_non_ignored_files_in_sync_and_plugin_build() {
+    let dir = TempDir::new().unwrap();
+    let pkg = dir.child("pkg");
+    let skill = pkg.child("skills").child("x");
+    fs::create_dir_all(skill.child(".venv").child("bin").path()).unwrap();
+    fs::create_dir_all(skill.child("node_modules").child("dep").path()).unwrap();
+
+    pkg.child("mars.toml")
+        .write_str("[package]\nname = \"demo-pkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    pkg.child(".gitignore")
+        .write_str(".venv/\nnode_modules/\ngenerated.txt\n*.log\n")
+        .unwrap();
+    skill
+        .child(".gitignore")
+        .write_str("local.tmp\n!keep.log\n")
+        .unwrap();
+    skill
+        .child("SKILL.md")
+        .write_str("---\nname: x\ndescription: Demo skill\n---\nHello.\n")
+        .unwrap();
+    skill
+        .child("node_modules")
+        .child("dep")
+        .child("index.js")
+        .write_str("dep")
+        .unwrap();
+    skill.child("generated.txt").write_str("gen").unwrap();
+    skill.child("local.tmp").write_str("tmp").unwrap();
+    skill.child("drop.log").write_str("drop").unwrap();
+    skill.child("keep.log").write_str("keep").unwrap();
+    skill.child("tracked.log").write_str("tracked").unwrap();
+
+    let outside_target = dir.child("outside.txt");
+    outside_target.write_str("outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside_target.path(),
+        skill.child(".venv").child("bin").child("python").path(),
+    )
+    .unwrap();
+    #[cfg(not(unix))]
+    skill
+        .child(".venv")
+        .child("bin")
+        .child("python")
+        .write_str("stub")
+        .unwrap();
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    };
+    run_git(pkg.path(), &["init", "-q"]);
+    run_git(pkg.path(), &["config", "user.email", "test@example.com"]);
+    run_git(pkg.path(), &["config", "user.name", "Test"]);
+    run_git(
+        pkg.path(),
+        &[
+            "add",
+            "mars.toml",
+            ".gitignore",
+            "skills/x/.gitignore",
+            "skills/x/SKILL.md",
+            "skills/x/keep.log",
+        ],
+    );
+    run_git(pkg.path(), &["add", "-f", "skills/x/tracked.log"]);
+    run_git(pkg.path(), &["commit", "-q", "-m", "init"]);
+
+    // 1. Sync a consumer project referencing the dirty local-path git checkout.
+    let consumer = dir.child("consumer");
+    consumer.create_dir_all().unwrap();
+    let pkg_path = pkg.path().to_string_lossy().replace('\\', "/");
+    consumer
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\"]\n\n[dependencies.demo-pkg]\npath = \"{pkg_path}\"\n"
+        ))
+        .unwrap();
+
+    mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    for root in [
+        consumer.child(".mars").child("skills").child("x"),
+        consumer.child(".claude").child("skills").child("x"),
+    ] {
+        assert!(root.child("SKILL.md").exists());
+        assert!(root.child("tracked.log").exists());
+        assert!(root.child("keep.log").exists());
+        assert!(root.child(".gitignore").exists());
+        assert!(!root.child(".venv").exists());
+        assert!(!root.child("node_modules").exists());
+        assert!(!root.child("generated.txt").exists());
+        assert!(!root.child("local.tmp").exists());
+        assert!(!root.child("drop.log").exists());
+    }
+
+    // 2. Plugin build sentinel matches a clean git clone.
+    let out_dirty = dir.child("out-dirty");
+    mars()
+        .args([
+            "build",
+            "plugin",
+            pkg.path().to_str().unwrap(),
+            "--out",
+            out_dirty.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let built_skill = out_dirty.child("claude").child("skills").child("x");
+    assert!(built_skill.child("SKILL.md").exists());
+    assert!(built_skill.child("tracked.log").exists());
+    assert!(built_skill.child("keep.log").exists());
+    assert!(!built_skill.child(".venv").exists());
+    assert!(!built_skill.child("node_modules").exists());
+    assert!(!built_skill.child("generated.txt").exists());
+
+    let clean_clone = dir.child("clean-clone");
+    run_git(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            pkg.path().to_str().unwrap(),
+            clean_clone.path().to_str().unwrap(),
+        ],
+    );
+    let out_clean = dir.child("out-clean");
+    mars()
+        .args([
+            "build",
+            "plugin",
+            clean_clone.path().to_str().unwrap(),
+            "--out",
+            out_clean.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let dirty_sentinel: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out_dirty.child(".mars-plugin.json")).unwrap())
+            .unwrap();
+    let clean_sentinel: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out_clean.child(".mars-plugin.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        dirty_sentinel["inputs_hash"], clean_sentinel["inputs_hash"],
+        "dirty work tree and clean clone must produce identical plugin inputs_hash"
+    );
+
+    // 3. Same package outside git falls back to the tooling directory list.
+    fs::remove_dir_all(pkg.child(".git").path()).unwrap();
+    fs::remove_file(pkg.child(".gitignore").path()).unwrap();
+    // A skill named like a tooling directory keeps its files.
+    let target_skill = pkg.child("skills").child("target");
+    target_skill
+        .child("SKILL.md")
+        .write_str("---\nname: target\ndescription: Named like a tooling dir\n---\nHi.\n")
+        .unwrap();
+    target_skill.child("ref.md").write_str("ref").unwrap();
+    let consumer_nogit = dir.child("consumer-nogit");
+    consumer_nogit.create_dir_all().unwrap();
+    consumer_nogit
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\"]\n\n[dependencies.demo-pkg]\npath = \"{pkg_path}\"\n"
+        ))
+        .unwrap();
+    mars()
+        .args(["sync", "--root", consumer_nogit.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    let nogit_skill = consumer_nogit.child(".mars").child("skills").child("x");
+    assert!(nogit_skill.child("SKILL.md").exists());
+    assert!(nogit_skill.child("tracked.log").exists());
+    assert!(!nogit_skill.child(".venv").exists());
+    assert!(!nogit_skill.child("node_modules").exists());
+    assert!(consumer_nogit.child(".mars/skills/target/ref.md").exists());
+}
+
+#[test]
+fn gitignored_local_items_still_install() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path();
+    let run_git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(project)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    };
+    dir.child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .unwrap();
+    dir.child(".mars-src/agents/shared.md")
+        .write_str("---\nname: shared\ndescription: Committed\n---\nHi.\n")
+        .unwrap();
+    dir.child(".mars-src/agents/mine.md")
+        .write_str("---\nname: mine\ndescription: Personal\n---\nHi.\n")
+        .unwrap();
+    let personal = dir.child(".mars-src/skills/personal");
+    personal
+        .child("SKILL.md")
+        .write_str("---\nname: personal\ndescription: Personal\n---\nHi.\n")
+        .unwrap();
+    personal.child("ref.md").write_str("ref").unwrap();
+    personal
+        .child("node_modules/dep.js")
+        .write_str("dep")
+        .unwrap();
+    dir.child(".gitignore")
+        .write_str(".mars-src/agents/mine.md\n.mars-src/skills/personal/\n")
+        .unwrap();
+    run_git(&["init", "-q"]);
+    run_git(&[
+        "add",
+        "mars.toml",
+        ".gitignore",
+        ".mars-src/agents/shared.md",
+    ]);
+    run_git(&[
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-q",
+        "-m",
+        "init",
+    ]);
+
+    mars()
+        .args(["sync", "--root", project.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(dir.child(".claude/agents/mine.md").exists());
+    let installed = dir.child(".mars/skills/personal");
+    assert!(installed.child("ref.md").exists());
+    assert!(!installed.child("node_modules").exists());
+}
+
+#[test]
+fn submodule_skill_and_uninitialized_submodule_work() {
+    let dir = TempDir::new().unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} in {:?} failed", args, cwd);
+    };
+
+    let sub_origin = dir.child("sub-origin");
+    sub_origin
+        .child("SKILL.md")
+        .write_str("---\nname: subskill\ndescription: Submodule skill\n---\nHi.\n")
+        .unwrap();
+    sub_origin.child("guide.md").write_str("guide").unwrap();
+    sub_origin
+        .child(".gitignore")
+        .write_str(".venv/\n")
+        .unwrap();
+    run_git(sub_origin.path(), &["init", "-q"]);
+    run_git(
+        sub_origin.path(),
+        &["add", "SKILL.md", "guide.md", ".gitignore"],
+    );
+    run_git(
+        sub_origin.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    let pkg = dir.child("pkg");
+    pkg.child("mars.toml")
+        .write_str(
+            r#"[package]
+name = "sub-pkg"
+version = "0.1.0"
+schema = 1
+requires-mars = ">=0.20.0"
+
+[plugin]
+dir = "plugin"
+name = "sub-pkg"
+marketplace = "sub-pkg"
+description = "Submodule test"
+harnesses = ["claude"]
+"#,
+        )
+        .unwrap();
+    pkg.child("skills/normal/SKILL.md")
+        .write_str("---\nname: normal\ndescription: Normal skill\n---\nHi.\n")
+        .unwrap();
+    run_git(pkg.path(), &["init", "-q"]);
+    run_git(
+        pkg.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub_origin.path().to_str().unwrap(),
+            "skills/subskill",
+        ],
+    );
+    run_git(pkg.path(), &["add", "mars.toml", "skills/normal/SKILL.md"]);
+    run_git(
+        pkg.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    // Put an ignored .venv with an escaping symlink inside the initialized submodule skill.
+    let sub_venv = pkg.child("skills/subskill/.venv/bin");
+    sub_venv.create_dir_all().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/usr/bin/env", sub_venv.child("python").path()).unwrap();
+    #[cfg(not(unix))]
+    sub_venv.child("python").write_str("stub").unwrap();
+
+    mars()
+        .args(["build", "plugin", pkg.path().to_str().unwrap()])
+        .assert()
+        .success();
+    mars()
+        .args(["check", pkg.path().to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(pkg.child("plugin/claude/skills/subskill/guide.md").exists());
+    assert!(!pkg.child("plugin/claude/skills/subskill/.venv").exists());
+
+    // A clone with an uninitialized submodule must not recurse infinitely in git_ignored_paths.
+    let uninit = dir.child("pkg-uninit");
+    run_git(
+        dir.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "-q",
+            pkg.path().to_str().unwrap(),
+            uninit.path().to_str().unwrap(),
+        ],
+    );
+    mars()
+        .args(["check", uninit.path().to_str().unwrap()])
+        .assert()
+        .success();
+}

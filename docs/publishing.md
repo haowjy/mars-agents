@@ -36,6 +36,14 @@ without launching anything. Every `[package]` key (`description`, `license`, `re
 An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
 Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
 
+### What a skill folder ships
+
+From any skill folder — both nested `skills/<name>/` folders and flat root skills (`SKILL.md` at the package root) — Mars copies, hashes, fingerprints, and builds only what a clean clone of the package would contain:
+
+- **In a git work tree:** untracked paths git ignores (via `.gitignore` at any level, including inside the skill folder itself, `info/exclude`, worktrees, and global excludes) are skipped without being walked, so local environments such as `.venv/` or `node_modules/` never ship or trip symlink confinement. A skill folder that is a submodule follows its own repository's ignore rules. Files git tracks still ship even if an ignore rule matches them.
+- **Without git:** Mars skips common tooling directories at any depth inside skill folders (`.direnv`, `.venv`, `__pycache__`, `build`, `dist`, `node_modules`, `target`), so local directories outside git still work. The same list applies to a skill folder git ignores as a whole, such as a personal skill in `.mars-src/` you keep out of the repository: it still installs.
+- **Always:** `.git` is skipped; flat root skills also skip package-root files (`.mars`, `mars.toml`, `mars.lock`, `mars.local.toml`, `mars.curated.toml`, `mars.curated.local.toml`, `.gitignore`).
+
 ## Check it, then release it
 
 ```text

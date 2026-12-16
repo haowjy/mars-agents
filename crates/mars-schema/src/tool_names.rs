@@ -399,7 +399,7 @@ pub fn is_mcp_wire_token(name: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp__"))
 }
 
-fn canonicalize_head(head: &str) -> Capability {
+pub(crate) fn canonicalize_head(head: &str) -> Capability {
     if is_mcp_wire_token(head) {
         return Capability::Unknown(head.to_string());
     }

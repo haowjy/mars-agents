@@ -2237,3 +2237,48 @@ fn a_user_level_agent_naming_a_skill_nothing_ships_warns_once_and_syncs() {
     ));
     sync_project(&dir, &project).stderr(predicate::str::contains("work__meridian").not());
 }
+
+#[test]
+fn user_level_copies_renamed_within_their_layer_still_yield_to_the_project() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    // `review` is the project's own skill; two user-level packages both ship one.
+    let user = dir.child(".mars/test-env/mars-home");
+    let mut deps = String::new();
+    for name in ["ua", "ub"] {
+        let package = dir.child(name);
+        package
+            .child("mars.toml")
+            .write_str(&format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nschema = 1\n"
+            ))
+            .unwrap();
+        package
+            .child("skills/review/SKILL.md")
+            .write_str("---\nname: review\ndescription: d\n---\nUser copy\n")
+            .unwrap();
+        deps.push_str(&format!(
+            "[dependencies.{name}]\npath = \"{}\"\n",
+            package.path().display()
+        ));
+    }
+    user.child("mars.toml").write_str(&deps).unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    sync_project(&dir, &project).stderr(
+        predicate::str::contains("skill `review` from ua (user level)").or(
+            predicate::str::contains("skill `review` from ub (user level)"),
+        ),
+    );
+    let skills: Vec<String> = fs::read_dir(project.child(".claude/skills").path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        skills.iter().all(|name| !name.starts_with("review_")),
+        "a renamed user-level copy reached the project: {skills:?}"
+    );
+}

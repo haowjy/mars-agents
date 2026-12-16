@@ -188,6 +188,7 @@ impl TargetState {
         &mut self,
         collected: &mut Vec<TargetItem>,
         renamed_claims: &[(crate::sync::machine_local::ClaimKey, crate::layer::Layer)],
+        collision_renames: &[CollisionRename],
         claims: Vec<HookClaim>,
         project: &crate::sync::machine_local::ProjectClaims<'_>,
         diag: &mut DiagnosticCollector,
@@ -196,11 +197,30 @@ impl TargetState {
         use crate::sync::machine_local::ClaimKey;
         use DiagnosticLevel::{Info, Warning};
 
+        // An item contends under the name it had before a within-layer collision renamed it, so
+        // a better layer's claim on that name still drops every renamed copy. The one exception
+        // is a project package's renamed copy, which yields to the host only under its own name:
+        // other items may reference it, and only the host can be better than it here.
+        let original_names: HashMap<(&SourceName, ItemKind, &ItemName), &ItemName> =
+            collision_renames
+                .iter()
+                .filter(|rename| Layer::of(&rename.source_name) != Layer::Project)
+                .map(|rename| {
+                    (
+                        (&rename.source_name, rename.kind, &rename.new_name),
+                        &rename.original_name,
+                    )
+                })
+                .collect();
         let item_key = |item: &TargetItem| -> ClaimKey {
+            let name = match original_names.get(&(&item.source_name, item.id.kind, &item.id.name)) {
+                Some(original) => original.to_string(),
+                None => item.dest_path.item_name(item.id.kind),
+            };
             (
                 item.id.kind,
                 crate::lock::CANONICAL_TARGET_ROOT.to_string(),
-                item.dest_path.item_name(item.id.kind),
+                name,
             )
         };
         let own_names: HashSet<&ClaimKey> = project.names().collect();
@@ -254,7 +274,7 @@ impl TargetState {
                 diag,
                 &key,
                 &item.source_name,
-                format!("{} `{}`", item.id.kind, item.id.name),
+                format!("{} `{}`", item.id.kind, key.2),
                 level,
                 why,
             );
@@ -399,7 +419,7 @@ impl TargetState {
                 diag,
                 &key,
                 &item.source_name,
-                format!("{} `{}`", item.id.kind, item.id.name),
+                format!("{} `{}`", item.id.kind, key.2),
                 level,
                 why,
             );
@@ -961,6 +981,7 @@ pub(crate) fn build_with_collisions_and_diag(
     target.select_and_yield(
         &mut collected_items,
         &renamed_claims,
+        &collision_renames,
         hook_claims,
         project,
         diag,

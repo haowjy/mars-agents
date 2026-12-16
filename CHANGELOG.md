@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.49.4] - 2026-12-16
+
+### Added
+- Give every enum option in `fieldCatalog(kind)` a one-line summary. Add `toolCatalog(host)` and `effortOptions(host)` so editors can offer tool keys and reasoning levels from Mars instead of maintaining their own lists.
+
 ## [0.49.3] - 2026-12-16
 
 ### Added

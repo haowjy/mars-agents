@@ -144,7 +144,7 @@ pub(crate) fn push_invalid(
     diags: &mut Vec<SchemaDiagnostic>,
     path: Vec<PathSegment>,
     value: impl Into<String>,
-    allowed: &'static str,
+    allowed: &str,
 ) {
     let value = value.into();
     let severity = if matches!(path.first(), Some(PathSegment::Key(key)) if key == "harness-overrides")

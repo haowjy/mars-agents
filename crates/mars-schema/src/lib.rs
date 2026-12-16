@@ -11,6 +11,7 @@ pub mod dependency;
 pub mod dialect;
 pub mod discover;
 mod dispatch;
+pub mod field_catalog;
 pub mod filter;
 pub mod git_url;
 pub mod harness;

@@ -15,12 +15,20 @@ pub enum ToolAction {
 }
 
 impl ToolAction {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-            Self::Ask => "ask",
-        }
+    crate::field_catalog::field_values! { (), self;
+        Allow => "allow",
+        Deny => "deny",
+        Ask => "ask",
+    }
+
+    fn allowed() -> &'static str {
+        static ALLOWED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            let (last, prefix) = ToolAction::VALUES
+                .split_last()
+                .expect("tool actions are defined");
+            format!("{}, or {last}", prefix.join(", "))
+        });
+        &ALLOWED
     }
 
     /// How restrictive the action is; the stricter action of two rules that match a call wins.
@@ -29,15 +37,6 @@ impl ToolAction {
             Self::Allow => 0,
             Self::Ask => 1,
             Self::Deny => 2,
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "allow" => Some(Self::Allow),
-            "deny" => Some(Self::Deny),
-            "ask" => Some(Self::Ask),
-            _ => None,
         }
     }
 }
@@ -367,11 +366,15 @@ fn parse_tools_field(val: &Value, on_invalid: OnInvalid<'_>) -> Vec<ToolRule> {
                 let mut entry_path = field.clone();
                 entry_path.push(PathSegment::Key(tool_name.to_owned()));
                 let Some(policy) = value.as_str() else {
-                    on_invalid(entry_path, &crate::ordered::plain(value), ACTIONS_ALLOWED);
+                    on_invalid(
+                        entry_path,
+                        &crate::ordered::plain(value),
+                        ToolAction::allowed(),
+                    );
                     continue;
                 };
                 let Some(action) = ToolAction::parse(policy) else {
-                    on_invalid(entry_path, policy, ACTIONS_ALLOWED);
+                    on_invalid(entry_path, policy, ToolAction::allowed());
                     continue;
                 };
                 if let Some(rule) = parse_tool_rule(entry_path, tool_name, action, on_invalid) {
@@ -407,8 +410,6 @@ fn permission_replace_entries(value: &Value) -> Option<&Value> {
         .then(|| mapping.get(Value::String("replace".to_string())))
         .flatten()
 }
-
-const ACTIONS_ALLOWED: &str = "allow, deny, or ask";
 
 #[cfg(test)]
 mod tests {

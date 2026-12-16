@@ -224,11 +224,18 @@ impl Serialize for Host {
 }
 
 /// The harness names in `ALL`'s order, as error messages list them.
+pub(crate) const VALUES: &[&str] = &{
+    let mut values = [""; ALL.len()];
+    let mut i = 0;
+    while i < ALL.len() {
+        values[i] = ALL[i].as_str();
+        i += 1;
+    }
+    values
+};
+
 pub fn names() -> String {
-    ALL.iter()
-        .map(|harness| harness.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
+    VALUES.join(", ")
 }
 
 /// Consumer namespaces under `harness-overrides` that are not harnesses: the consumer

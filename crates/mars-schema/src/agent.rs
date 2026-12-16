@@ -3,7 +3,8 @@
 use crate::HarnessId;
 use serde_yaml::Value;
 
-use crate::diagnostic::{push_invalid, unrecognized_field};
+use crate::diagnostic::{SchemaDiagnostic, Severity, key_path, push_invalid, unrecognized_field};
+use crate::field_catalog::{Field, FieldDef, FieldShape, FieldStatus};
 use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::harness_overrides::{HarnessOverrides, parse_harness_overrides};
 use crate::invocability::parse_invocability_axis;
@@ -12,6 +13,8 @@ use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule, Mod
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::permission_set::PermissionSet;
 use crate::tool_policy::{self, EffectiveToolPolicy};
+use serde_json::json;
+use std::sync::LazyLock;
 
 /// The Agent keys Mars lowers into a harness's native file itself, by the field that owns them.
 /// A `harness-overrides` entry never replaces one (native lowering keeps Mars's value and reports
@@ -68,11 +71,9 @@ pub enum AgentMode {
 }
 
 impl AgentMode {
-    pub fn as_str(&self) -> &str {
-        match self {
-            AgentMode::Primary => "primary",
-            AgentMode::Subagent => "subagent",
-        }
+    crate::field_catalog::field_values! { (&), self;
+        Primary => "primary",
+        Subagent => "subagent",
     }
 }
 
@@ -93,26 +94,13 @@ pub enum ApprovalMode {
 }
 
 impl ApprovalMode {
-    /// The values `parse` accepts, as the invalid-value errors list them.
-    pub const ALLOWED: &'static str = "default, auto, confirm, never";
+    crate::field_catalog::allowed_values_alias!();
 
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "default" => Some(Self::Default),
-            "auto" => Some(Self::Auto),
-            "confirm" => Some(Self::Confirm),
-            "never" => Some(Self::Never),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Default => "default",
-            Self::Auto => "auto",
-            Self::Confirm => "confirm",
-            Self::Never => "never",
-        }
+    crate::field_catalog::field_values! { (&), self;
+        Default => "default",
+        Auto => "auto",
+        Confirm => "confirm",
+        Never => "never",
     }
 }
 
@@ -127,26 +115,13 @@ pub enum SandboxMode {
 }
 
 impl SandboxMode {
-    /// The values `parse` accepts, as the invalid-value errors list them.
-    pub const ALLOWED: &'static str = "default, read-only, workspace-write, danger-full-access";
+    crate::field_catalog::allowed_values_alias!();
 
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "default" => Some(Self::Default),
-            "read-only" => Some(Self::ReadOnly),
-            "workspace-write" => Some(Self::WorkspaceWrite),
-            "danger-full-access" => Some(Self::DangerFullAccess),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Default => "default",
-            Self::ReadOnly => "read-only",
-            Self::WorkspaceWrite => "workspace-write",
-            Self::DangerFullAccess => "danger-full-access",
-        }
+    crate::field_catalog::field_values! { (&), self;
+        Default => "default",
+        ReadOnly => "read-only",
+        WorkspaceWrite => "workspace-write",
+        DangerFullAccess => "danger-full-access",
     }
 }
 
@@ -208,11 +183,21 @@ pub enum EffortRequest {
 }
 
 impl EffortRequest {
+    crate::field_catalog::allowed_values_alias!();
+
     /// The values `parse` accepts, as the invalid-value errors list them.
-    pub const ALLOWED: &'static str = "auto, none, minimal, low, medium, high, xhigh, max";
+    pub const VALUES: &'static [&'static str] = &{
+        let mut values = [Self::Default.as_str(); EffortLevel::LADDER.len() + 1];
+        let mut i = 0;
+        while i < EffortLevel::LADDER.len() {
+            values[i + 1] = EffortLevel::LADDER[i].as_str();
+            i += 1;
+        }
+        values
+    };
 
     pub fn parse(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("auto") {
+        if s.eq_ignore_ascii_case(Self::Default.as_str()) {
             return Some(Self::Default);
         }
         EffortLevel::parse(s).map(Self::Level)
@@ -240,7 +225,7 @@ impl<'de> serde::Deserialize<'de> for EffortRequest {
         Self::parse(&text).ok_or_else(|| {
             serde::de::Error::custom(format!(
                 "`effort` has invalid value `{text}`; allowed: {}",
-                Self::ALLOWED
+                Self::VALUES.join(", ")
             ))
         })
     }
@@ -254,19 +239,11 @@ pub enum CrossFamilyCategory {
 }
 
 impl CrossFamilyCategory {
-    pub const KNOWN: &'static [&'static str] = &["lab"];
+    #[deprecated(note = "Use VALUES or field_catalog::field_catalog instead")]
+    pub const KNOWN: &'static [&'static str] = Self::VALUES;
 
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "lab" => Some(Self::Lab),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Lab => "lab",
-        }
+    crate::field_catalog::field_values! { (), self;
+        Lab => "lab",
     }
 }
 
@@ -303,7 +280,7 @@ pub fn cross_family_unknown_diagnostics(
             path,
             format!(
                 "{prefix} has unknown category `{value}` (known: {}); ignoring it",
-                CrossFamilyCategory::KNOWN.join(", ")
+                CrossFamilyCategory::VALUES.join(", ")
             ),
         ));
     }
@@ -388,7 +365,7 @@ fn push_agent_invalid(
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
     path: Vec<crate::diagnostic::PathSegment>,
     value: impl Into<String>,
-    allowed: &'static str,
+    allowed: &str,
 ) {
     push_invalid("agent", diags, path, value, allowed);
 }
@@ -807,12 +784,393 @@ fn read_skills(value: &Value, diags: &mut Vec<crate::diagnostic::SchemaDiagnosti
     }
 }
 
+fn read_enum<T>(
+    key: &'static str,
+    value: &Value,
+    values: &[&str],
+    parse: fn(&str) -> Option<T>,
+    diags: &mut Vec<SchemaDiagnostic>,
+) -> Option<T> {
+    let value = read_string(value, key, false, diags)?;
+    parse(&value).or_else(|| {
+        push_agent_invalid(diags, key_path(key), value, &values.join(", "));
+        None
+    })
+}
+
+fn model_overrides() -> Vec<FieldDef> {
+    [
+        (
+            "effort",
+            EffortRequest::VALUES,
+            "Reasoning effort for this model.",
+        ),
+        (
+            "sandbox",
+            SandboxMode::VALUES,
+            "Filesystem access for this model.",
+        ),
+        (
+            "approval",
+            ApprovalMode::VALUES,
+            "When this model's tool calls need approval.",
+        ),
+        (
+            "network",
+            NetworkPolicy::VALUES,
+            "Shell network access for this model.",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, values, summary)| {
+        FieldDef::new(key, FieldShape::choices(values), json!(null), summary)
+    })
+    .collect()
+}
+
+pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::new(|| {
+    use FieldShape as Shape;
+    let mut model = Field::new(
+        "model",
+        Shape::string(true, false),
+        json!(null),
+        "The default model (use models in new profiles).",
+        |key, value, profile: &mut AgentProfile, diags| {
+            profile.model = read_string(value, key, true, diags)
+        },
+    );
+    model.def.status = FieldStatus::Deprecated { r#use: "models" };
+    let mut model_entry = vec![
+        FieldDef::new(
+            "model",
+            Shape::string(true, false),
+            json!(null),
+            "Model alias or ID.",
+        ),
+        FieldDef::new(
+            "when",
+            Shape::string(true, false),
+            json!(null),
+            "A one-line hint for when to pick this model.",
+        ),
+        FieldDef::new(
+            "no-fallback",
+            Shape::Bool,
+            json!(null),
+            "Pick this model only when it is asked for.",
+        ),
+    ];
+    model_entry.extend(model_overrides());
+    [
+        Field::new(
+            "name",
+            Shape::string(true, false),
+            json!(null),
+            "The name used to refer to this agent.",
+            |key, value, profile, diags| profile.name = read_string(value, key, true, diags),
+        ),
+        Field::new(
+            "description",
+            Shape::string(false, true),
+            json!(null),
+            "What this agent does and when to use it.",
+            |key, value, profile, diags| {
+                profile.description = read_string(value, key, false, diags);
+            },
+        ),
+        Field::new(
+            "harness",
+            Shape::choices(crate::harness::VALUES),
+            json!(null),
+            "The harness that runs this agent.",
+            |key, value, profile, diags| {
+                profile.harness = read_string(value, key, false, diags).and_then(|name| {
+                    crate::harness::parse(&name).or_else(|| {
+                        match crate::retired::harness_diagnostic(&name, key_path(key)) {
+                            Some(retired) => diags.push(retired),
+                            None => push_unknown_harness(diags, &name),
+                        }
+                        None
+                    })
+                });
+            },
+        ),
+        Field::new(
+            "mode",
+            Shape::choices(AgentMode::VALUES),
+            json!(null),
+            "Whether this agent is primary or a subagent.",
+            |key, value, profile, diags| {
+                profile.mode = read_enum(key, value, AgentMode::VALUES, AgentMode::parse, diags);
+            },
+        ),
+        Field::new(
+            "model-invocable",
+            Shape::Bool,
+            json!(true),
+            "Whether other agents can call this agent.",
+            |key, value, profile, diags| {
+                (profile.model_invocable, profile.had_model_invocable_field) =
+                    parse_invocability_field(key, Some(value), diags);
+            },
+        ),
+        Field::new(
+            "user-invocable",
+            Shape::Bool,
+            json!(true),
+            "Whether users can invoke this agent directly.",
+            |key, value, profile, diags| {
+                (profile.user_invocable, profile.had_user_invocable_field) =
+                    parse_invocability_field(key, Some(value), diags);
+            },
+        ),
+        model,
+        Field::new(
+            "models",
+            Shape::Object {
+                fields: model_entry,
+            }
+            .list(),
+            json!(null),
+            "Models in preference order, starting with the default.",
+            |_, value, profile, diags| profile.models = Some(parse_models(value, diags)),
+        ),
+        Field::new(
+            "model-policies",
+            Shape::Object {
+                fields: vec![
+                    FieldDef::new(
+                        "match",
+                        Shape::Object {
+                            fields: [
+                                ("model", "An exact model ID."),
+                                ("alias", "An exact model alias."),
+                                ("model-glob", "A glob pattern for model IDs."),
+                            ]
+                            .into_iter()
+                            .map(|(key, summary)| {
+                                FieldDef::new(key, Shape::string(true, false), json!(null), summary)
+                            })
+                            .collect(),
+                        },
+                        json!(null),
+                        "Match by exactly one of model, alias, or model-glob.",
+                    ),
+                    FieldDef::new(
+                        "override",
+                        Shape::Object {
+                            fields: model_overrides(),
+                        },
+                        json!({}),
+                        "Settings for models that match the rule.",
+                    ),
+                    FieldDef::new(
+                        "no-fallback",
+                        Shape::Bool,
+                        json!(false),
+                        "Keep matching models out of the backup list.",
+                    ),
+                    FieldDef::new(
+                        "when",
+                        Shape::string(true, false),
+                        json!(null),
+                        "A one-line hint for a named model or alias.",
+                    ),
+                ],
+            }
+            .list(),
+            json!([]),
+            "Rules that override settings for matching models.",
+            |_, value, profile, diags| profile.model_policies = parse_model_policies(value, diags),
+        ),
+        Field::new(
+            "cross-family",
+            Shape::choices(CrossFamilyCategory::VALUES).list(),
+            json!(null),
+            "Ways to prefer a backup model that differs from the caller's model.",
+            |key, value, profile, diags| {
+                let path = key_path(key);
+                let values = match value {
+                    Value::String(text) => {
+                        if text.trim().is_empty() {
+                            diags.push(SchemaDiagnostic::new(
+                                "field.value",
+                                Severity::Error,
+                                path.clone(),
+                                "`cross-family` must be a non-empty category or list of categories",
+                            ));
+                            Vec::new()
+                        } else {
+                            vec![text.clone()]
+                        }
+                    }
+                    Value::Sequence(_) => read_string_list(Some(value), path.clone(), diags),
+                    Value::Null | Value::Bool(_) => {
+                        diags.push(SchemaDiagnostic::new(
+                            "cross-family.invalid",
+                            Severity::Warning,
+                            path.clone(),
+                            format!(
+                                "`cross-family` expects a category or list of categories (known: {}); treating as off",
+                                CrossFamilyCategory::VALUES.join(", ")
+                            ),
+                        ));
+                        Vec::new()
+                    }
+                    _ => {
+                        diags.push(SchemaDiagnostic::new(
+                            "field.type",
+                            Severity::Error,
+                            path.clone(),
+                            "`cross-family` must be a category or list of categories",
+                        ));
+                        Vec::new()
+                    }
+                };
+                diags.extend(cross_family_unknown_diagnostics(&values, &path, None));
+                profile.cross_family = values;
+            },
+        ),
+        Field::new(
+            "effort",
+            Shape::choices(EffortRequest::VALUES),
+            json!(null),
+            "How much reasoning effort to request from the model.",
+            |key, value, profile, diags| {
+                profile.effort = if value.is_null() {
+                    Some(EffortRequest::Default)
+                } else {
+                    read_enum(
+                        key,
+                        value,
+                        EffortRequest::VALUES,
+                        EffortRequest::parse,
+                        diags,
+                    )
+                };
+            },
+        ),
+        Field::new(
+            "approval",
+            Shape::choices(ApprovalMode::VALUES),
+            json!(null),
+            "When tool calls need approval.",
+            |key, value, profile, diags| {
+                profile.approval =
+                    read_enum(key, value, ApprovalMode::VALUES, ApprovalMode::parse, diags);
+            },
+        ),
+        Field::new(
+            "sandbox",
+            Shape::choices(SandboxMode::VALUES),
+            json!(null),
+            "How much filesystem access to give the agent.",
+            |key, value, profile, diags| {
+                profile.sandbox =
+                    read_enum(key, value, SandboxMode::VALUES, SandboxMode::parse, diags);
+            },
+        ),
+        Field::new(
+            "network",
+            Shape::choices(NetworkPolicy::VALUES),
+            json!(null),
+            "Whether shell commands can reach the network.",
+            |key, value, profile, diags| {
+                profile.network = read_enum(
+                    key,
+                    value,
+                    NetworkPolicy::VALUES,
+                    NetworkPolicy::parse,
+                    diags,
+                );
+            },
+        ),
+        Field::new(
+            "network-allow",
+            Shape::string(true, false).list(),
+            json!([]),
+            "Hosts shell commands may reach; use {replace: [...]} to replace inherited hosts.",
+            |key, value, profile, diags| {
+                profile.network_allow = read_host_set(key, value, true, diags);
+            },
+        ),
+        Field::new(
+            "network-deny",
+            Shape::string(true, false).list(),
+            json!([]),
+            "Hosts shell commands may not reach.",
+            |key, value, profile, diags| {
+                profile.network_deny = read_host_set(key, value, false, diags);
+            },
+        ),
+        Field::new(
+            "skills",
+            Shape::Object {
+                fields: vec![
+                    FieldDef::new(
+                        "load",
+                        Shape::string(true, false).list(),
+                        json!([]),
+                        "Skills to load into context at startup.",
+                    ),
+                    FieldDef::new(
+                        "available",
+                        Shape::string(true, false).list(),
+                        json!([]),
+                        "Skills the agent can load when needed.",
+                    ),
+                ],
+            },
+            json!({"available": [], "load": []}),
+            "Skills this agent loads or can use.",
+            |_, value, profile, diags| profile.skills = read_skills(value, diags),
+        ),
+        Field::new(
+            "subagents",
+            Shape::string(true, false).list(),
+            json!([]),
+            "Other agents this agent can call.",
+            |key, value, profile, diags| {
+                profile.subagents = read_string_list(Some(value), key_path(key), diags);
+            },
+        ),
+        Field::new(
+            "tools",
+            Shape::choices(tool_policy::ToolAction::VALUES).map(),
+            json!([]),
+            "Allow, deny, or ask before using tools that match a rule.",
+            |key, value, profile, diags| {
+                if value.is_sequence() {
+                    diags.push(SchemaDiagnostic::new(
+                        "tools.list-form",
+                        Severity::Error,
+                        key_path(key),
+                        "`tools` must be an action map; list form was removed",
+                    ));
+                } else {
+                    let mut invalid = |path, value: &str, allowed: &str| {
+                        push_agent_invalid(diags, path, value, allowed);
+                    };
+                    profile.tools = tool_policy::parse_tool_policy(Some(value), &mut invalid);
+                }
+            },
+        ),
+        Field::new(
+            "harness-overrides",
+            Shape::Any.map().map(),
+            json!({}),
+            "Native settings passed through to the named harness.",
+            |_, value, profile, diags| {
+                profile.harness_overrides = parse_harness_overrides("agent", value, diags);
+            },
+        ),
+    ]
+});
+
 pub(crate) fn read_fields(
     fm: &Frontmatter,
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
 ) -> AgentProfile {
-    use crate::diagnostic::{SchemaDiagnostic, Severity, key_path};
-
     let mut profile = AgentProfile {
         name: None,
         description: None,
@@ -840,174 +1198,10 @@ pub(crate) fn read_fields(
 
     for key in fm.keys() {
         let value = fm.get(&key).expect("frontmatter key came from mapping");
-        match key.as_str() {
-            "name" => profile.name = read_string(value, "name", true, diags),
-            "description" => {
-                profile.description = read_string(value, "description", false, diags);
-            }
-            "harness" => {
-                profile.harness = read_string(value, "harness", false, diags).and_then(|name| {
-                    crate::harness::parse(&name).or_else(|| {
-                        match crate::retired::harness_diagnostic(&name, key_path("harness")) {
-                            Some(retired) => diags.push(retired),
-                            None => push_unknown_harness(diags, &name),
-                        }
-                        None
-                    })
-                });
-            }
-            "model" => profile.model = read_string(value, "model", true, diags),
-            "mode" => {
-                profile.mode =
-                    read_string(value, "mode", false, diags).and_then(|mode| match mode.as_str() {
-                        "primary" => Some(AgentMode::Primary),
-                        "subagent" => Some(AgentMode::Subagent),
-                        other => {
-                            push_agent_invalid(
-                                diags,
-                                key_path("mode"),
-                                other.to_string(),
-                                "primary, subagent",
-                            );
-                            None
-                        }
-                    });
-            }
-            "model-invocable" => {
-                (profile.model_invocable, profile.had_model_invocable_field) =
-                    parse_invocability_field("model-invocable", Some(value), diags);
-            }
-            "user-invocable" => {
-                (profile.user_invocable, profile.had_user_invocable_field) =
-                    parse_invocability_field("user-invocable", Some(value), diags);
-            }
-            "approval" => {
-                profile.approval =
-                    read_string(value, "approval", false, diags).and_then(|approval| {
-                        ApprovalMode::parse(&approval).or_else(|| {
-                            push_agent_invalid(
-                                diags,
-                                key_path("approval"),
-                                approval,
-                                ApprovalMode::ALLOWED,
-                            );
-                            None
-                        })
-                    });
-            }
-            "sandbox" => {
-                profile.sandbox = read_string(value, "sandbox", false, diags).and_then(|sandbox| {
-                    SandboxMode::parse(&sandbox).or_else(|| {
-                        push_agent_invalid(
-                            diags,
-                            key_path("sandbox"),
-                            sandbox,
-                            SandboxMode::ALLOWED,
-                        );
-                        None
-                    })
-                });
-            }
-            "network" => {
-                profile.network = read_string(value, "network", false, diags).and_then(|network| {
-                    NetworkPolicy::parse(&network).or_else(|| {
-                        push_agent_invalid(
-                            diags,
-                            key_path("network"),
-                            network,
-                            NetworkPolicy::ALLOWED,
-                        );
-                        None
-                    })
-                });
-            }
-            "network-allow" => {
-                profile.network_allow = read_host_set("network-allow", value, true, diags);
-            }
-            "network-deny" => {
-                profile.network_deny = read_host_set("network-deny", value, false, diags);
-            }
-            "effort" if value.is_null() => profile.effort = Some(EffortRequest::Default),
-            "effort" => {
-                profile.effort = read_string(value, "effort", false, diags).and_then(|effort| {
-                    EffortRequest::parse(&effort).or_else(|| {
-                        push_agent_invalid(
-                            diags,
-                            key_path("effort"),
-                            effort,
-                            EffortRequest::ALLOWED,
-                        );
-                        None
-                    })
-                });
-            }
-            "skills" => profile.skills = read_skills(value, diags),
-            "subagents" => {
-                profile.subagents = read_string_list(Some(value), key_path("subagents"), diags);
-            }
-            "tools" => {
-                if value.is_sequence() {
-                    diags.push(SchemaDiagnostic::new(
-                        "tools.list-form",
-                        Severity::Error,
-                        key_path("tools"),
-                        "`tools` must be an action map; list form was removed",
-                    ));
-                } else {
-                    let mut invalid = |path, value: &str, allowed: &'static str| {
-                        push_agent_invalid(diags, path, value, allowed);
-                    };
-                    profile.tools = tool_policy::parse_tool_policy(Some(value), &mut invalid);
-                }
-            }
-            "harness-overrides" => {
-                profile.harness_overrides = parse_harness_overrides("agent", value, diags);
-            }
-            "model-policies" => profile.model_policies = parse_model_policies(value, diags),
-            "models" => profile.models = Some(parse_models(value, diags)),
-            "cross-family" => {
-                let path = key_path("cross-family");
-                let values = match value {
-                    Value::String(text) => {
-                        if text.trim().is_empty() {
-                            diags.push(SchemaDiagnostic::new(
-                                "field.value",
-                                Severity::Error,
-                                path.clone(),
-                                "`cross-family` must be a non-empty category or list of categories",
-                            ));
-                            Vec::new()
-                        } else {
-                            vec![text.clone()]
-                        }
-                    }
-                    Value::Sequence(_) => read_string_list(Some(value), path.clone(), diags),
-                    Value::Null | Value::Bool(_) => {
-                        diags.push(SchemaDiagnostic::new(
-                            "cross-family.invalid",
-                            Severity::Warning,
-                            path.clone(),
-                            format!(
-                                "`cross-family` expects a category or list of categories (known: {}); treating as off",
-                                CrossFamilyCategory::KNOWN.join(", ")
-                            ),
-                        ));
-                        Vec::new()
-                    }
-                    _ => {
-                        diags.push(SchemaDiagnostic::new(
-                            "field.type",
-                            Severity::Error,
-                            path.clone(),
-                            "`cross-family` must be a category or list of categories",
-                        ));
-                        Vec::new()
-                    }
-                };
-                diags.extend(cross_family_unknown_diagnostics(&values, &path, None));
-                profile.cross_family = values;
-            }
-            _ => diags.push(unrecognized_field(DefinitionKind::Agent, &key)),
+        if let Some(field) = AGENT_FIELDS.iter().find(|field| field.def.key == key) {
+            (field.read)(field.def.key, value, &mut profile, diags);
+        } else {
+            diags.push(unrecognized_field(DefinitionKind::Agent, &key));
         }
     }
 

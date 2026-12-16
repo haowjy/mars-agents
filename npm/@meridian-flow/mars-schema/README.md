@@ -43,6 +43,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | Function | Does |
 |---|---|
 | `read(path, text)` | Reads one file. The package-relative `path` picks the reader: `mars.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`. Any other path throws `read.unrecognized-path`. |
+| `fieldCatalog(kind)` | The frontmatter keys Mars reads for an `"agent"` or `"skill"`: preferred value shapes, defaults, status and author help. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
 | `emitValue(value, indent)` | YAML for one value, to splice after a key. |
@@ -82,6 +83,28 @@ interface DefinitionRead<Fields> {
 - `frontmatter` omits a key whose value has no JSON form (a YAML tag, a non-string key, an integer beyond ±(2^53 − 1), a `__proto__` key) and reports it as `yaml.non-json-value` (`toml.non-json-value` for `mars.toml`). Mapping keys keep file order at every depth; JavaScript objects list integer-like keys such as `"1"` first.
 - An Agent whose first line is not `---` has no frontmatter, so every field takes its default and the file reads as the widest Agent. `read("agents/<slug>.md", text)` reports it as the error `frontmatter.missing`, with the defaults in `fields` and the whole file in `body`; `prepare` reports it the same way for a schema 1 package. A foreign package's body-only Agent is not an error, and a skill with no frontmatter keeps its `skill.no-frontmatter` warning.
 - Frontmatter has two limits, because the YAML scanners take time that grows with the square of the nesting depth and a server that reads untrusted files must not stall: a block over 64 KiB is `frontmatter.too-large`, and one that opens `[` or `{` more than 64 deep (counted over the raw text) is `frontmatter.too-deep`. Either gives `fields: null` and no other diagnostic. Real frontmatter is under 2 KiB and nests a few levels; the limits apply to `read`, `prepare` and `normalize` alike.
+
+### `fieldCatalog`
+
+Use the catalog to choose an editor control for a key and show its default without
+writing the key. Use `read` to validate what the author actually writes.
+
+```ts
+import { fieldCatalog } from "@meridian-flow/mars-schema";
+
+const fields = fieldCatalog("agent");
+fields.find(({ key }) => key === "user-invocable");
+// { key: "user-invocable", shape: { type: "bool" }, default: true,
+//   status: "current", summary: "Whether users can invoke this agent directly." }
+```
+
+The shape describes the preferred **authored** value, not every shortcut the parser
+accepts or how it normalizes the result. For example, `tools` is an action map in
+frontmatter and a rule list under `read(...).fields`. The default is the reader's
+value when the key is absent; `null` also represents omitted fields, such as a
+skill's `harness-overrides`. The catalog lists deprecated keys that Mars still
+reads, such as `model`, but not retired keys. Use the reading's diagnostics to mark
+unknown and retired keys. The catalog does not describe what each harness supports.
 
 ### Editing without losing the rest of the file
 

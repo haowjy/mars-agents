@@ -168,6 +168,18 @@ pub fn read(path: JsValue, text: JsValue) -> Result<JsValue, JsValue> {
     to_js(&reading)
 }
 
+/// The fields Mars reads on an Agent or skill.
+#[wasm_bindgen(js_name = fieldCatalog)]
+pub fn field_catalog(kind: JsValue) -> Result<JsValue, JsValue> {
+    use mars_schema::item::DefinitionKind;
+    let kind = match text_arg(&kind, "kind")?.as_str() {
+        "agent" => DefinitionKind::Agent,
+        "skill" => DefinitionKind::Skill,
+        _ => return Err(fail("input.invalid", "`kind` must be `agent` or `skill`")),
+    };
+    to_js(&mars_schema::field_catalog::field_catalog(kind))
+}
+
 /// YAML for the value of the key at column `indent`; see `index.d.ts`.
 #[wasm_bindgen(js_name = emitValue)]
 pub fn emit_value(value: JsValue, indent: u32) -> Result<String, JsValue> {
@@ -677,7 +689,7 @@ pub fn resolve_effort(
                 "input.invalid",
                 format!(
                     "unknown effort `{text}`; allowed: {}, or null",
-                    EffortRequest::ALLOWED
+                    EffortRequest::VALUES.join(", ")
                 ),
             )
         })?,

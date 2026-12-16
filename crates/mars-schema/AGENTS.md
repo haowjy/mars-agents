@@ -32,6 +32,16 @@ and rules, so never add a binary-side copy.
 - Report wrong-transport MCP server fields as ignored rather than failing the parse,
   so a usable server can still install.
 
+## Field catalog
+
+For a new Agent or skill frontmatter key, add a row to `AGENT_FIELDS` or `SKILL_FIELDS`,
+not a separate reader branch. The row is both the dispatch rule and the source of
+`fieldCatalog`. Describe the preferred authored shape, not the serialized field or
+all accepted shortcuts; the default comes from the reading with the key omitted.
+Keep enum spellings in the list the parser uses. A retired key belongs in
+`retired.rs`, not in the catalog; a deprecated key still has a reader and a row.
+Update the matching `fixtures/catalog/` case and review it as a contract change.
+
 ## Resolution
 
 `resolve::resolve` is one pure function over an `Answers` lookup: it decides versions and never fetches, so `mars sync` (answering each lookup as it is asked) and Flow (answering from a map) cannot choose differently. Keep it free of I/O and of any map whose iteration order reaches the result: `BTreeMap` or sorted, so the same answers give the same outcome, restarts included. A tree answer is a `TreeSource` read on demand, never a copy of the files, and `bounds.bytes` counts what is read through it. `Failure::message` is the one formatter of a failure's text; the CLI maps a failure to its own error type and keeps the text. `Answer::Failed(FailedFetch)` says why a lookup failed: a fetch's text, or a wrong `subpath`, which the core reports as `Failure::Subpath` itself, so no answerer rebuilds a failure from a side map. A version chosen before a restart (`Chosen`) and an engine exclusion belong to the `SourceId` they were made for; a kept choice is reused only while it meets every current constraint, and an edge back to a package still being walked is held to its constraint like any other. A path dependency a fetched (git) package declares is a `Failure::Path` the core returns without asking (`path_answer`): its path names its author's disk, so no answerer decides it, and `Answers::path` is asked only for the root's, a path package's and an override's. A new failure kind needs its message there and its mapping in the CLI's `answers.rs`.

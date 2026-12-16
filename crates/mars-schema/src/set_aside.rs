@@ -48,18 +48,15 @@ pub(crate) const EXECUTION_IGNORED: &str = "field.execution-ignored";
 fn execution_allowed(key: &str) -> Option<String> {
     use crate::agent::{ApprovalMode, EffortRequest, SandboxMode};
     use crate::network::NetworkPolicy;
-    Some(
-        match key {
-            "harness" => return Some(crate::harness::names()),
-            "mode" => "primary, subagent",
-            "effort" => EffortRequest::ALLOWED,
-            "approval" => ApprovalMode::ALLOWED,
-            "sandbox" => SandboxMode::ALLOWED,
-            "network" => NetworkPolicy::ALLOWED,
-            _ => return None,
-        }
-        .to_owned(),
-    )
+    Some(match key {
+        "harness" => crate::harness::names(),
+        "mode" => crate::agent::AgentMode::VALUES.join(", "),
+        "effort" => EffortRequest::VALUES.join(", "),
+        "approval" => ApprovalMode::VALUES.join(", "),
+        "sandbox" => SandboxMode::VALUES.join(", "),
+        "network" => NetworkPolicy::VALUES.join(", "),
+        _ => return None,
+    })
 }
 
 /// Keys that restrict what an agent may do; losing one widens the agent.

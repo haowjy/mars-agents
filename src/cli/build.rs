@@ -53,7 +53,7 @@ fn parse_effort(value: &str) -> Result<EffortRequest, String> {
     EffortRequest::parse(value).ok_or_else(|| {
         format!(
             "unknown effort `{value}`; expected one of: {}",
-            EffortRequest::ALLOWED
+            EffortRequest::VALUES.join(", ")
         )
     })
 }

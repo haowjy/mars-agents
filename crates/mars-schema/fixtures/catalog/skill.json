@@ -1,0 +1,91 @@
+[
+  {
+    "key": "name",
+    "shape": {
+      "type": "string",
+      "nonEmpty": true,
+      "multiline": false
+    },
+    "default": null,
+    "status": "current",
+    "summary": "The name used to refer to this skill."
+  },
+  {
+    "key": "description",
+    "shape": {
+      "type": "string",
+      "nonEmpty": true,
+      "multiline": true
+    },
+    "default": null,
+    "status": "current",
+    "summary": "What this skill teaches and when to use it."
+  },
+  {
+    "key": "license",
+    "shape": {
+      "type": "string",
+      "nonEmpty": false,
+      "multiline": false
+    },
+    "default": null,
+    "status": "current",
+    "summary": "The license that applies to this skill."
+  },
+  {
+    "key": "compatibility",
+    "shape": {
+      "type": "string",
+      "nonEmpty": false,
+      "multiline": false
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Requirements for using this skill."
+  },
+  {
+    "key": "metadata",
+    "shape": {
+      "type": "map",
+      "value": {
+        "type": "any"
+      }
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Author-defined metadata; the optional type entry must be a string."
+  },
+  {
+    "key": "model-invocable",
+    "shape": {
+      "type": "bool"
+    },
+    "default": true,
+    "status": "current",
+    "summary": "Whether agents can load this skill."
+  },
+  {
+    "key": "user-invocable",
+    "shape": {
+      "type": "bool"
+    },
+    "default": true,
+    "status": "current",
+    "summary": "Whether users can invoke this skill directly."
+  },
+  {
+    "key": "harness-overrides",
+    "shape": {
+      "type": "map",
+      "value": {
+        "type": "map",
+        "value": {
+          "type": "any"
+        }
+      }
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Native settings passed through to the named harness."
+  }
+]

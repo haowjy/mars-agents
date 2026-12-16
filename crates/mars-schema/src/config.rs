@@ -86,7 +86,7 @@ fn overlay_effort<'de, D: serde::Deserializer<'de>>(
     }
     Err(serde::de::Error::custom(format!(
         "`effort` has invalid value `{value}`; allowed: {}",
-        EffortRequest::ALLOWED
+        EffortRequest::VALUES.join(", ")
     )))
 }
 
@@ -98,7 +98,7 @@ fn overlay_approval<'de, D: serde::Deserializer<'de>>(
         deserializer,
         "approval",
         |value| ApprovalMode::parse(value).is_some(),
-        ApprovalMode::ALLOWED,
+        &ApprovalMode::VALUES.join(", "),
     )
 }
 
@@ -110,7 +110,7 @@ fn overlay_sandbox<'de, D: serde::Deserializer<'de>>(
         deserializer,
         "sandbox",
         |value| SandboxMode::parse(value).is_some(),
-        SandboxMode::ALLOWED,
+        &SandboxMode::VALUES.join(", "),
     )
 }
 
@@ -792,7 +792,7 @@ fn cross_family_bool_notes(table: &toml::Table) -> Vec<SchemaDiagnostic> {
                     key_path(&path),
                     format!(
                         "`{dotted}.{key}` expects a category or list of categories (known: {}); treating as off",
-                        crate::agent::CrossFamilyCategory::KNOWN.join(", ")
+                        crate::agent::CrossFamilyCategory::VALUES.join(", ")
                     ),
                 ));
             }

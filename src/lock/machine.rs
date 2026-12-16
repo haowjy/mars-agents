@@ -39,6 +39,30 @@ pub(crate) fn split(lock: LockFile, project_targets: &BTreeSet<String>) -> (Lock
     (committed, local)
 }
 
+/// Inverse of [`split`]: merges `machine.lock` (`local`) on top of `mars.lock` (`committed`).
+/// When `local` holds a machine-local item from a different source than `committed` (a host or
+/// user-own item displacing a project-package item), `local`'s item wins and `committed`'s
+/// project item moves to `displaced_committed`, which [`split`] folds back into `mars.lock`.
+pub(crate) fn join(mut committed: LockFile, mut local: LockFile) -> LockFile {
+    let mut remaining = indexmap::IndexMap::new();
+    for (key, item) in std::mem::take(&mut local.items) {
+        if let Some(mine) = committed.items.get_mut(&key)
+            && mine.source != item.source
+            && is_machine_local(&item.source)
+        {
+            let displaced = std::mem::replace(mine, item);
+            if !is_machine_local(&displaced.source) {
+                committed.displaced_committed.insert(key, displaced);
+            }
+        } else {
+            remaining.insert(key, item);
+        }
+    }
+    local.items = remaining;
+    committed.join(local);
+    committed
+}
+
 impl LockFile {
     pub(super) fn is_empty(&self) -> bool {
         self.items.is_empty() && self.dependencies.is_empty() && self.config_entries.is_empty()

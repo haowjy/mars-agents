@@ -29,7 +29,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
 use mars_schema::hooks::HookOutput;
 use mars_schema::item::ItemKind;
 
@@ -37,7 +36,7 @@ use crate::compiler::config_entries::render::RenderedHooks;
 use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layer::Layer;
 use crate::layout::Layout;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItemV2, RecordRef};
+use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, RecordRef};
 use crate::sync::kept_hooks::InvalidDependencyHook;
 use crate::sync::package_dir::PackageDir;
 use crate::sync::target::{HookClaim, SelectedMcp, TargetItem, TargetState};
@@ -221,17 +220,18 @@ impl ProjectClaims {
 }
 
 /// Inputs needed to compute the one machine-local [`Decision`] before the claim rule runs.
-pub(crate) struct Context<'a> {
+pub(crate) struct Context<'a, 'b> {
     pub layout: &'a Layout,
     pub facts: &'a Facts,
     pub managed_targets: &'a [String],
     pub project_targets: &'a BTreeSet<String>,
     pub native_agents: &'a crate::compiler::NativeAgentsPolicy,
+    pub model_router: &'a mut crate::compiler::native_agents::NativeModelRoutingRuntime<'b>,
     pub old_lock: &'a LockFile,
     pub force: bool,
 }
 
-impl Context<'_> {
+impl Context<'_, '_> {
     fn is_machine_local(&self, source: &str, target_root: &str) -> bool {
         is_machine_local(self.project_targets, source, target_root)
     }
@@ -246,17 +246,15 @@ fn is_machine_local(project_targets: &BTreeSet<String>, source: &str, target_roo
 
 /// The one machine-local decision for a sync, computed once before layer ranking:
 /// - withheld candidates have already been removed from the candidate lists,
-/// - `held_out_outputs` are git-tracked outputs whose records are dropped from `old_lock` and
-///   whose writes are skipped (via `adopted_paths` and `TargetItem::skip_targets`),
-/// - `kept_held_folders` are prior `old_lock` records for held-out directories Mars previously
-///   installed, carried back into `machine.lock` in `finalize` so `info/exclude` keeps hiding
-///   Mars's untracked files in those folders,
+/// - `held_out_outputs` are git-tracked outputs whose records are dropped from `old_lock` (with
+///   non-agent folder records carried on `loaded.carried` so `info/exclude` keeps hiding Mars's
+///   untracked files in those folders) and whose writes are skipped (via `adopted_paths` and
+///   `TargetItem::skip_targets`),
 /// - `shared_exclude_files` are unignored, untracked shared config files holding only
 ///   machine-local entries, read directly by [`exclude_paths`].
 #[derive(Debug, Default)]
 pub(crate) struct Decision {
     pub held_out_outputs: HashSet<(String, String)>,
-    pub kept_held_folders: IndexMap<String, LockedItemV2>,
     pub shared_exclude_files: BTreeSet<PathBuf>,
     pub held_back_skills: HashSet<String>,
 }
@@ -267,19 +265,40 @@ struct Output {
     path: PathBuf,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn outputs(
     layout: &Layout,
     kind: ItemKind,
     dest: &DestPath,
     source: &str,
+    item: Option<&TargetItem>,
     managed_targets: &[String],
     native_agents: &crate::compiler::NativeAgentsPolicy,
+    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
 ) -> Vec<Output> {
     let mut out = vec![Output {
         target: CANONICAL_TARGET_ROOT.to_string(),
         dest_rel: dest.to_string(),
         path: dest.resolve(layout.store()),
     }];
+    let agent_harnesses: Vec<mars_schema::HarnessId> = if kind == ItemKind::Agent {
+        let offered: Vec<mars_schema::HarnessId> = managed_targets
+            .iter()
+            .filter(|target| crate::layer::offered_to(source, kind, target))
+            .filter_map(|target| crate::harness::registry::harness_for_target(target))
+            .collect();
+        match item {
+            Some(item) => crate::compiler::native_agents::qualifying_agent_harnesses_for_item(
+                item,
+                native_agents,
+                &offered,
+                model_router,
+            ),
+            None => native_agents.partition_harnesses(&offered).0,
+        }
+    } else {
+        Vec::new()
+    };
     for target in managed_targets {
         if !crate::layer::offered_to(source, kind, target) {
             continue;
@@ -298,7 +317,7 @@ fn outputs(
         };
         if kind == ItemKind::Agent {
             if let Some(harness) = crate::harness::registry::harness_for_target(target) {
-                if native_agents.is_required(harness) || native_agents.selected.contains(&harness) {
+                if agent_harnesses.contains(&harness) {
                     let ext = crate::compiler::lowering::lowering(harness)
                         .agent
                         .extension();
@@ -315,21 +334,26 @@ fn outputs(
 }
 
 fn tracked_outputs(
-    ctx: &Context<'_>,
+    ctx: &mut Context<'_, '_>,
     kind: ItemKind,
     dest: &DestPath,
     source: &str,
+    item: Option<&TargetItem>,
 ) -> Vec<Output> {
     outputs(
         ctx.layout,
         kind,
         dest,
         source,
+        item,
         ctx.managed_targets,
         ctx.native_agents,
+        ctx.model_router,
     )
     .into_iter()
-    .filter(|out| ctx.is_machine_local(source, &out.target) && ctx.facts.tracked(&out.path))
+    .filter(|out| {
+        is_machine_local(ctx.project_targets, source, &out.target) && ctx.facts.tracked(&out.path)
+    })
     .collect()
 }
 
@@ -351,44 +375,6 @@ struct SharedFileInfo {
     candidates: Vec<(ItemKind, String, String, String, &'static str)>,
 }
 
-fn hold_out_output(
-    ctx: &Context<'_>,
-    decision: &mut Decision,
-    kind: ItemKind,
-    target: &str,
-    dest_rel: &str,
-) {
-    decision
-        .held_out_outputs
-        .insert((target.to_string(), dest_rel.to_string()));
-    if kind == ItemKind::Agent {
-        return;
-    }
-    for (key, item) in &ctx.old_lock.items {
-        if let Some(output) = item
-            .outputs
-            .iter()
-            .find(|o| o.target_root == target && o.dest_path.as_str() == dest_rel)
-        {
-            let entry = decision
-                .kept_held_folders
-                .entry(key.clone())
-                .or_insert_with(|| LockedItemV2 {
-                    outputs: Vec::new(),
-                    ..item.clone()
-                });
-            if !entry
-                .outputs
-                .iter()
-                .any(|o| o.target_root == output.target_root && o.dest_path == output.dest_path)
-            {
-                entry.outputs.push(output.clone());
-            }
-            break;
-        }
-    }
-}
-
 fn display_path(facts: &Facts, path: &Path) -> String {
     facts
         .relative(path)
@@ -397,7 +383,7 @@ fn display_path(facts: &Facts, path: &Path) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn record_tracked_leave_out(
-    ctx: &Context<'_>,
+    ctx: &Context<'_, '_>,
     decision: &mut Decision,
     records: &mut Vec<crate::lock::YieldedRecord>,
     diag: &mut DiagnosticCollector,
@@ -409,7 +395,9 @@ fn record_tracked_leave_out(
 ) {
     if !project_claims {
         for out in tracked {
-            hold_out_output(ctx, decision, key.0, &out.target, &out.dest_rel);
+            decision
+                .held_out_outputs
+                .insert((out.target.clone(), out.dest_rel.clone()));
         }
     }
     records.push(leave_out(
@@ -429,7 +417,7 @@ fn record_tracked_leave_out(
 /// Compute the one machine-local [`Decision`] BEFORE the layer claim rule (`layer::yielded`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decide(
-    ctx: &Context<'_>,
+    ctx: &mut Context<'_, '_>,
     collected_items: &mut Vec<TargetItem>,
     hook_claims: &mut Vec<HookClaim>,
     selected_mcp: &mut Vec<SelectedMcp>,
@@ -505,7 +493,13 @@ pub(super) fn decide(
         if shadowed.contains(&(key.clone(), Layer::of(&item.source_name))) {
             return true;
         }
-        let tracked = tracked_outputs(ctx, item.id.kind, &item.dest_path, &item.source_name);
+        let tracked = tracked_outputs(
+            ctx,
+            item.id.kind,
+            &item.dest_path,
+            &item.source_name,
+            Some(item),
+        );
         if !tracked.is_empty() {
             let canonical_tracked = tracked.iter().any(|o| o.target == CANONICAL_TARGET_ROOT);
             let project_claims = project_keys.contains(&key);
@@ -567,7 +561,13 @@ pub(super) fn decide(
         if shadowed.contains(&(key.clone(), Layer::of(source))) {
             return true;
         }
-        let tracked = tracked_outputs(ctx, ItemKind::Hook, &claim.item.dest_path, source);
+        let tracked = tracked_outputs(
+            ctx,
+            ItemKind::Hook,
+            &claim.item.dest_path,
+            source,
+            Some(&claim.item),
+        );
         if !tracked.is_empty() {
             let project_claims = project_keys.contains(&key);
             record_tracked_leave_out(
@@ -604,7 +604,7 @@ pub(super) fn decide(
             return true;
         }
         let canonical = sel.dir.canonical();
-        let tracked = tracked_outputs(ctx, ItemKind::McpServer, &canonical, source);
+        let tracked = tracked_outputs(ctx, ItemKind::McpServer, &canonical, source, None);
         if !tracked.is_empty() {
             let project_claims = project_keys.contains(&key);
             record_tracked_leave_out(
@@ -845,28 +845,31 @@ pub(super) fn decide(
 /// Drop any previously-recorded machine-local output that git now tracks (even when the source
 /// no longer offers the item, e.g. `--exclude-provided`), so removal passes never delete it.
 pub(crate) fn hold_out_tracked_old_records(
-    ctx: &Context<'_>,
+    ctx: &mut Context<'_, '_>,
     target: &TargetState,
     decision: &mut Decision,
 ) {
-    let project_owned: HashSet<(String, String)> = target
+    let mut project_owned: HashSet<(String, String)> = HashSet::new();
+    for i in target
         .items
         .values()
         .filter(|i| !crate::layer::is_machine_local(&i.source_name))
-        .flat_map(|i| {
-            outputs(
-                ctx.layout,
-                i.id.kind,
-                &i.dest_path,
-                &i.source_name,
-                ctx.managed_targets,
-                ctx.native_agents,
-            )
-            .into_iter()
-            .filter(|o| !ctx.is_machine_local(&i.source_name, &o.target))
-            .map(|o| (o.target, o.dest_rel))
-        })
-        .collect();
+    {
+        for o in outputs(
+            ctx.layout,
+            i.id.kind,
+            &i.dest_path,
+            &i.source_name,
+            Some(i),
+            ctx.managed_targets,
+            ctx.native_agents,
+            ctx.model_router,
+        ) {
+            if !is_machine_local(ctx.project_targets, &i.source_name, &o.target) {
+                project_owned.insert((o.target, o.dest_rel));
+            }
+        }
+    }
     for item in ctx.old_lock.items.values() {
         for out in &item.outputs {
             let key = (out.target_root.clone(), out.dest_path.as_str().to_string());
@@ -877,7 +880,7 @@ pub(crate) fn hold_out_tracked_old_records(
                     .facts
                     .tracked(&out.dest_path.resolve(&ctx.layout.target(&out.target_root)))
             {
-                hold_out_output(ctx, decision, item.kind, &key.0, &key.1);
+                decision.held_out_outputs.insert(key);
             }
         }
     }
@@ -890,11 +893,13 @@ pub(crate) fn exclude_paths<'s>(
     layout: &Layout,
     facts: &Facts,
     decision: &Decision,
+    carried: &LockFile,
     target: &TargetState,
     rendered: &RenderedHooks,
     managed_targets: &[String],
     project_targets: &BTreeSet<String>,
     native_agents: &crate::compiler::NativeAgentsPolicy,
+    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
     sources: impl Iterator<Item = &'s str>,
 ) -> BTreeSet<PathBuf> {
     let machine_local =
@@ -925,8 +930,10 @@ pub(crate) fn exclude_paths<'s>(
             item.id.kind,
             &item.dest_path,
             &item.source_name,
+            Some(item),
             managed_targets,
             native_agents,
+            model_router,
         ) {
             if machine_local(&item.source_name, &out.target)
                 && !decision
@@ -937,9 +944,11 @@ pub(crate) fn exclude_paths<'s>(
             }
         }
     }
-    for kept in decision.kept_held_folders.values() {
+    for kept in carried.items.values() {
         for out in &kept.outputs {
-            exclude.insert(out.dest_path.resolve(&layout.target(&out.target_root)));
+            if machine_local(&kept.source, &out.target_root) {
+                exclude.insert(out.dest_path.resolve(&layout.target(&out.target_root)));
+            }
         }
     }
 

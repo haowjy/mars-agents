@@ -344,7 +344,7 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
         crate::compiler::agents::lower::NativeModel::Clear
     ));
     let selective = router
-        .resolve_selective(agent, &list, &[HarnessId::Claude])
+        .resolve_selective(agent, &list, &[HarnessId::Claude], true)
         .unwrap();
     assert!(matches!(
         selective.model,

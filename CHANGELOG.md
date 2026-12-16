@@ -7,6 +7,18 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-16
+
+### Changed
+- A host bundle's **agents** (`--provided-root`; Meridian's built-in `explorer`, `session-miner`, `web-researcher`, `inbox-router`) now outrank installed project packages and the user level, in `mars sync` and in lookups (`mars agents`, `mars build launch-bundle`). The project's own `.mars-src` items and files it committed in a target still win. Skills, hooks and MCP servers keep packages and the user level ahead of the host. Pass `--exclude-provided <name>` to keep a package's or user-level agent of the same name.
+- `mars sync --provided-root` installs a host's agents into every managed target (such as `.claude/agents/`), not only plugin-hosted targets like `.agy`, and loads the host whenever one is given. Host skills, hooks and MCP servers still go only to `.agy`.
+- `mars.lock` stays the same with and without a host: a displaced package agent's record is kept in `mars.lock` by every command that writes the lock (`sync`, `unlink`, `rename`, `repair`, `upgrade`, …), and `.mars/machine.lock` overrides it on read.
+- `mars rename` on an agent a host shadows renames the package's copy; renaming a host-only or user-level item fails with a message naming where it comes from.
+
+### Fixed
+- `mars sync --force --provided-root` no longer overwrites a committed target agent file (such as a tracked `.claude/agents/<name>.md`) with the host's copy, and lookup serves the committed copy too.
+- A user-level agent renamed in a collision (`<name>___user-<pkg>`) no longer escapes the project's claim on its original name.
+
 ## [0.48.1] - 2026-12-15
 
 ### Fixed

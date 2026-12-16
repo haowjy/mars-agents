@@ -4,7 +4,7 @@
 //! (`Project`), and the user level's installed packages (`User`). Every kind uses one rank order
 //! ([`Layer::rank`]): `Own < UserOwn < Host < Project < User`. This table is the one place a
 //! layer's properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at
-//! sync, `content::ContentRoots::lookup` at launch), the machine-local split (`lock::machine`)
+//! sync; `content::ContentRoots::lookup` reads what sync recorded), the machine-local split (`lock::machine`)
 //! and target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source

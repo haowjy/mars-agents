@@ -86,8 +86,8 @@ struct AgentDetail<'a> {
 /// Arguments for `mars agents`.
 #[derive(Debug, clap::Args)]
 pub struct AgentsArgs {
-    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
-    /// it outranks installed packages and the user level, not the project's own `.mars-src`.
+    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 

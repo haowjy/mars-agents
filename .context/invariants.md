@@ -6,8 +6,8 @@ current choices, open to rewriting; the rule is what they serve.
 
 ## Your files stay yours
 
-**How.** Mars owns a file when `mars.lock` records an installed output for it, or
-`.mars/provided.lock` lists it (`src/sync/ownership.rs`, `Ownership::owns`). In linked
+**How.** Mars owns a file when `mars.lock` (merged with `.mars/machine.lock`) records an
+installed output for it (`LockIndex::contains_installed_output`). In linked
 targets, a copy proceeds only with an installed checksum claim or `--force`, and a
 delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook entries
 are removed or replaced only when recorded and unchanged (`src/target/keyed_entries.rs`,
@@ -41,12 +41,9 @@ hooks), `tests/sync_recovery.rs`, `tests/sync_behavior.rs`, and the compile-fail
 in `tests/write_capability_compile_fail.rs`: a pending-deletion record exposes no
 installed checksum.
 
-**Gaps.** Nothing tests the `.mars/provided.lock` half or
-`mars provide`. The journal doesn't cover native and config outputs, so an
-interrupted write there has no recovery. `mars provide` replaces a skill's `.mars` copy outside
-a sync, so the target-write record has no file list for it: a provided update that drops a file
-reads as an edit (`conflict-overwrite`) and the dropped file stays in the target. Three ownership predicates exist on purpose
-(`LockIndex`, `Ownership`, `surface_ownership`); don't merge them.
+**Gaps.** The journal doesn't cover native and config outputs, so an
+interrupted write there has no recovery. Two ownership predicates exist on purpose
+(`LockIndex` for canonical `.mars`, `surface_ownership` for linked targets); don't merge them.
 
 ## Only what it was given
 

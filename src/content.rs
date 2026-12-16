@@ -1,7 +1,6 @@
 //! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order:
 //! - Agents: the project's own items (`.mars-src` / `_self`), a host's provided root, the
-//!   project's installed packages, then the user level (a fallback root, or the primary root
-//!   outside a project).
+//!   project's installed packages, then the user level (the primary root outside a project).
 //! - Skills: the project's own items and installed packages, then the user level, then a host's
 //!   provided root.
 //!
@@ -17,24 +16,20 @@
 //! whole, with a warning ([`ContentRoots::warnings`]): its files without its renames would let a
 //! renamed name fall through.
 //!
-//! The primary root remains the sole authority for project configuration. A fallback root
-//! contributes only files from its canonical store. A nonexistent or manifest-less fallback is
-//! intentionally ignored because callers may pass the user content root before it has been
-//! initialized. Harness-specific skill variants resolve beside the selected skill, including
-//! when that skill came from the fallback or provided root.
+//! Harness-specific skill variants resolve beside the selected skill, including when that skill
+//! came from the provided root.
 //!
 //! A host's content is read only in place. Its copies in a store (records of a `_provided-*`
-//! source, and skills `mars provide` recorded in `provided.lock` that no record owns) are
-//! invisible here, so a copy an older host installed never outranks the host's own bundle.
+//! source) are invisible here, so a copy an older host installed never outranks the host's own
+//! bundle.
 //!
-//! A provided root is a host's bundle directory, read in place in the layout `mars provide`
-//! reads (`agents/<name>.md`, `skills/<name>/SKILL.md`), under its entry rule
-//! ([`crate::provided::is_entry_name`]) and refusing what it refuses: a symlink anywhere in the
-//! entry, and leaving out what the host excluded (`--exclude-provided`, by slug or path as sync's
-//! exclusion reads it), so an excluded item is missing unless an installed layer has its own.
-//! Nothing from it is installed or recorded. A rename is read from the layer's lock,
-//! never from the file name: `mars provide`'s `<skill>__<provider>` and a package's own `a__b`
-//! look the same on disk.
+//! A provided root is a host's bundle directory, read in place (`agents/<name>.md`,
+//! `skills/<name>/SKILL.md`), under [`crate::provided::is_entry_name`], refusing a symlink
+//! anywhere in the entry, and leaving out what the host excluded (`--exclude-provided`, by slug or
+//! path as sync's exclusion reads it), so an excluded item is missing unless an installed layer has
+//! its own. Nothing from it is installed or recorded. A rename is read from the layer's lock,
+//! never from the file name: `<skill>__<provider>` and a package's own `a__b` look the same on
+//! disk.
 
 use crate::layout::Layout;
 use std::collections::{BTreeMap, HashSet};
@@ -48,7 +43,6 @@ use mars_schema::names::ItemName;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentScope {
     Root,
-    Fallback,
     Provided,
 }
 
@@ -56,7 +50,6 @@ impl ContentScope {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Root => "root",
-            Self::Fallback => "fallback",
             Self::Provided => "provided",
         }
     }
@@ -80,14 +73,14 @@ impl ContentRoot {
 
 #[derive(Debug)]
 pub(crate) struct ContentRoots {
-    /// The installed layers whose lock loaded: the primary root, then the fallback root.
-    roots: Vec<InstalledLayer>,
+    /// The primary root, when its lock loaded.
+    root: Option<InstalledLayer>,
     /// The primary root's store, whether or not its lock loaded.
     primary_store: PathBuf,
     provided_root: Option<PathBuf>,
     /// The provided root's items the host left out.
     provided_exclude: Vec<ItemName>,
-    /// The installed layers skipped because their lock did not load.
+    /// Warnings emitted when loading the primary root's lock failed.
     warnings: Vec<Diagnostic>,
 }
 
@@ -198,7 +191,6 @@ impl ContentRoots {
     /// provided root, which the global lookup flags cannot leave to clap.
     pub(crate) fn new(
         primary: &Layout,
-        fallback_root: Option<&Path>,
         provided_root: Option<&Path>,
         provided_exclude: &[String],
     ) -> Result<Self, MarsError> {
@@ -209,21 +201,6 @@ impl ContentRoots {
             .into());
         }
         let provided_exclude = crate::provided::excluded_items(provided_exclude)?;
-        let mut layers = vec![ContentRoot {
-            layout: primary.clone(),
-            scope: ContentScope::Root,
-        }];
-
-        if let Some(fallback_root) = fallback_root {
-            let fallback = Layout::project(absolute_path(fallback_root));
-            if fallback.root() != primary.root() && fallback.manifest().is_file() {
-                layers.push(ContentRoot {
-                    layout: fallback,
-                    scope: ContentScope::Fallback,
-                });
-            }
-        }
-
         let provided_root = provided_root
             .map(|root| {
                 if root.is_dir() {
@@ -236,26 +213,34 @@ impl ContentRoots {
             })
             .transpose()?;
 
-        let mut roots = Vec::new();
         let mut warnings = Vec::new();
-        for root in layers {
-            match crate::lock::load(&root.layout) {
-                Ok(lock) => {
-                    let claims = Claims::read(&root, &lock);
-                    roots.push(InstalledLayer { root, lock, claims });
-                }
-                Err(err) => warnings.push(Diagnostic::warning(
+        let primary_root = ContentRoot {
+            layout: primary.clone(),
+            scope: ContentScope::Root,
+        };
+        let root = match crate::lock::load(&primary_root.layout) {
+            Ok(lock) => {
+                let claims = Claims::read(&primary_root, &lock);
+                Some(InstalledLayer {
+                    root: primary_root,
+                    lock,
+                    claims,
+                })
+            }
+            Err(err) => {
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!(
                         "skipping the agents and skills installed in {}: {err}",
-                        root.layout.root().display()
+                        primary_root.layout.root().display()
                     ),
-                )),
+                ));
+                None
             }
-        }
+        };
 
         Ok(Self {
-            roots,
+            root,
             primary_store: primary.store().to_path_buf(),
             provided_root,
             provided_exclude,
@@ -283,29 +268,25 @@ impl ContentRoots {
 
     /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
     /// - Agents: the project's own items (`_self` or unlocked local files), then the host's
-    ///   provided root, then the project's packages and collision renames, then the fallback/user
-    ///   level. A name the project's sync held from the host ranks the host last, so launch gets
-    ///   the copy the targets got.
-    /// - Skills: every installed layer (project own, packages, collision renames, fallback/user
-    ///   level), then the host's provided root.
+    ///   provided root, then the project's packages and collision renames (or the user level
+    ///   outside a project). A name the project's sync held from the host ranks the host last, so
+    ///   launch gets the copy the targets got.
+    /// - Skills: the installed root (project own, packages, collision renames, or user level),
+    ///   then the host's provided root.
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
         let host_before_packages = kind == ItemKind::Agent
-            && !self.roots.iter().any(|layer| {
+            && !self.root.as_ref().is_some_and(|layer| {
                 layer
                     .claims
                     .held_from_host
                     .contains(&(kind, name.to_string()))
             });
         if host_before_packages {
-            // Rank 1: the project's own items (never a fallback or user-level root, and never a
-            // package item).
-            for layer in &self.roots {
-                if layer.root.scope() != ContentScope::Root
-                    || layer.root.layout.kind() != crate::layout::RootKind::Project
-                {
-                    continue;
-                }
+            // Rank 1: the project's own items (never the user level, and never a package item).
+            if let Some(layer) = &self.root
+                && layer.root.layout.kind() == crate::layout::RootKind::Project
+            {
                 let path = layer.root.mars_dir().join(&relative);
                 let item = match kind {
                     ItemKind::Agent => Some(path.as_path()),
@@ -324,9 +305,9 @@ impl ContentRoots {
                 return Lookup::Found(path);
             }
         }
-        // Remaining installed layers: project (own if not checked above, packages, collision
-        // renames), then fallback/user level.
-        for layer in &self.roots {
+        // Remaining installed root: project (own if not checked above, packages, collision
+        // renames) or user level.
+        if let Some(layer) = &self.root {
             let path = layer.root.mars_dir().join(&relative);
             let item = match kind {
                 ItemKind::Agent => Some(path.as_path()),
@@ -380,7 +361,7 @@ impl ContentRoots {
     pub(crate) fn visible_items(&self, kind: ItemKind) -> Result<VisibleItems, MarsError> {
         let mut items = Vec::new();
 
-        for layer in &self.roots {
+        if let Some(layer) = &self.root {
             let mars_dir = layer.root.mars_dir();
             for (dest_path, item) in layer.lock.canonical_flat_items() {
                 if item.kind != kind {
@@ -436,8 +417,7 @@ impl Claims {
     /// A layer's collision renames, as sync records them: an item at
     /// `<name><collision_suffix(source)>` in the lock, with at least two in the layer, because
     /// sync renames every dependency on a collision and the consumer's own package keeps the
-    /// bare name. And its host copies: a host source's records, and the skills `mars provide`
-    /// recorded that no record owns.
+    /// bare name. And its host copies: a host source's records.
     fn read(root: &ContentRoot, lock: &crate::lock::LockFile) -> Self {
         let mut claims = Self::default();
         let mut owned = HashSet::new();
@@ -468,12 +448,6 @@ impl Claims {
                     .entry(original.to_string())
                     .or_default()
                     .push(renamed);
-            }
-        }
-        for name in crate::provided::recorded_skills(&root.layout) {
-            let dir = root.mars_dir().join("skills").join(name);
-            if !owned.contains(&dir) {
-                claims.hidden.insert(dir);
             }
         }
         for (into, from) in [(&mut claims.agents, agents), (&mut claims.skills, skills)] {
@@ -590,66 +564,6 @@ mod tests {
         dunce::canonicalize(path).unwrap()
     }
 
-    fn make_fallback(root: &Path) {
-        fs::create_dir_all(root).unwrap();
-        fs::write(root.join("mars.toml"), "").unwrap();
-    }
-
-    #[test]
-    fn primary_content_shadows_fallback_content() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
-
-        let primary_agent = write_agent(&primary, "reviewer");
-        write_agent(&fallback, "reviewer");
-        let primary_skill = write_skill(&primary, "planning");
-        write_skill(&fallback, "planning");
-
-        let roots =
-            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
-
-        assert_eq!(roots.agent("reviewer"), Lookup::Found(primary_agent));
-        assert_eq!(roots.skill("planning"), Lookup::Found(primary_skill));
-    }
-
-    #[test]
-    fn fallback_fills_missing_agent_and_skill() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
-
-        let fallback_agent = write_agent(&fallback, "reviewer");
-        let fallback_skill = write_skill(&fallback, "planning");
-
-        let roots =
-            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
-
-        assert_eq!(roots.agent("reviewer"), Lookup::Found(fallback_agent));
-        assert_eq!(roots.skill("planning"), Lookup::Found(fallback_skill));
-    }
-
-    #[test]
-    fn absent_or_manifestless_fallback_contributes_nothing() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let absent = temp.path().join("absent");
-        let manifestless = temp.path().join("manifestless");
-        write_agent(&manifestless, "reviewer");
-
-        for fallback in [&absent, &manifestless] {
-            let roots =
-                ContentRoots::new(&Layout::project(&primary), Some(fallback), None, &[]).unwrap();
-            assert_eq!(roots.roots.len(), 1);
-            assert_eq!(roots.agent("reviewer"), Lookup::Missing);
-        }
-    }
-
     fn locked_agent(name: &str, source: &str) -> String {
         format!(
             "[items.\"agent/{name}\"]\nsource = \"{source}\"\nkind = \"agent\"\n\
@@ -661,14 +575,13 @@ mod tests {
     }
 
     /// A host bundle outranks project-package collision renames, while locked collision renames
-    /// still shadow a fallback/user-level copy (and a lone `a__b` does not).
+    /// report the renamed copies when the host excludes or lacks the name (and a lone `a__b` is
+    /// not a rename).
     #[test]
-    fn host_beats_package_renames_while_locked_renames_shadow_fallback() {
+    fn host_beats_package_renames_and_excluded_renames_report_renamed() {
         let temp = TempDir::new().unwrap();
         // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
         let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
         let provided = temp.path().join("provided");
         for name in ["dup__pkg-a", "dup__pkg-b", "solo__pkg-a"] {
             write_agent(&primary, name);
@@ -684,21 +597,14 @@ mod tests {
             ),
         )
         .unwrap();
-        let fallback_dup = write_agent(&fallback, "dup");
-        let fallback_solo = write_agent(&fallback, "solo");
         let provided_dup = write_agent(&provided, "dup");
         let provided_solo = write_agent(&provided, "solo");
         let provided_sessions = write_skill(&provided, "sessions");
         // The provided root has the bundle layout, not a `.mars` store.
         let provided_root = provided.join(".mars");
 
-        let roots = ContentRoots::new(
-            &Layout::project(&primary),
-            Some(&fallback),
-            Some(&provided_root),
-            &[],
-        )
-        .unwrap();
+        let roots =
+            ContentRoots::new(&Layout::project(&primary), Some(&provided_root), &[]).unwrap();
 
         assert_eq!(roots.agent("dup"), Lookup::Found(provided_dup.clone()));
         assert_eq!(roots.agent("solo"), Lookup::Found(provided_solo));
@@ -711,12 +617,11 @@ mod tests {
             .map(|item| item.disk_path)
             .collect();
         assert!(listed.contains(&provided_dup));
-        assert!(!listed.contains(&fallback_dup));
 
-        // Without the host's copy (or when excluded), primary's collision renames shadow fallback.
+        // When the host excludes `dup` and `solo`, `dup` reports its collision renames and `solo`
+        // is missing (a lone `solo__pkg-a` is not a collision rename).
         let excluded = ContentRoots::new(
             &Layout::project(&primary),
-            Some(&fallback),
             Some(&provided_root),
             &["dup".to_string(), "solo".to_string()],
         )
@@ -725,6 +630,6 @@ mod tests {
             excluded.agent("dup"),
             Lookup::Renamed(vec!["dup__pkg-a".into(), "dup__pkg-b".into()])
         );
-        assert_eq!(excluded.agent("solo"), Lookup::Found(fallback_solo));
+        assert_eq!(excluded.agent("solo"), Lookup::Missing);
     }
 }

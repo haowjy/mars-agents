@@ -9,10 +9,9 @@ use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector, DiagnosticLevel
 use crate::discover;
 use crate::error::MarsError;
 use crate::hash;
-use crate::lock::ItemId;
+use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
 use crate::resolve::ResolvedGraph;
 use crate::sync::kept_hooks::{InvalidDependencyHook, KeptHook};
-use crate::sync::ownership::Ownership;
 use crate::sync::package_dir::PackageDir;
 use crate::types::{ContentHash, DestPath, SourceName};
 use mars_schema::names::{ItemName, RenameMap};
@@ -1050,7 +1049,7 @@ pub struct UnmanagedCollision {
 
 pub(crate) fn check_unmanaged_collisions(
     install_target: &Path,
-    owns: &Ownership,
+    owns: &LockIndex,
     target: &TargetState,
     force: bool,
 ) -> Vec<UnmanagedCollision> {
@@ -1067,11 +1066,11 @@ pub(crate) fn check_unmanaged_collisions(
 
 fn unmanaged_collision(
     install_target: &Path,
-    owns: &Ownership,
+    owns: &LockIndex,
     target_item: &TargetItem,
     force: bool,
 ) -> bool {
-    if owns.owns(&target_item.dest_path) {
+    if owns.contains_installed_output(CANONICAL_TARGET_ROOT, &target_item.dest_path) {
         return false;
     }
 

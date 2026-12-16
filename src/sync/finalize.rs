@@ -66,7 +66,7 @@ pub(crate) fn finalize(
             old_lock,
             state.config_entries,
             provided_entries,
-            &state.applied.planned.targeted.resolved.loaded.provided,
+            &state.applied.planned.targeted.resolved.loaded.hosts,
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
         new_lock.displaced_committed = state.displaced_committed;
@@ -90,12 +90,6 @@ pub(crate) fn finalize(
             .collect();
         confirmed_output_removals.extend(state.removed_config_entry_outputs.iter().cloned());
         confirmed_output_removals.extend(state.native_removals.dropped_records().cloned());
-        crate::lock::record_provided_skills(
-            &mut new_lock,
-            old_lock,
-            &state.provided_skills,
-            &state.target_outcomes,
-        );
         crate::lock::apply_target_sync_outputs(&mut new_lock, &state.target_outcomes);
         crate::lock::apply_removed_native_outputs(
             &mut new_lock,
@@ -157,8 +151,6 @@ pub(crate) fn finalize(
         for warning in recovery::publish(layout, &new_lock, &project_targets, &completed)? {
             diag.warn("recovery-publish", warning);
         }
-        // A path has one owner: a provided copy this sync's lock now records is the sync's.
-        crate::provided::retire_claimed(layout, &new_lock)?;
     }
 
     dropped_outputs.retain(|(root, _)| root != crate::lock::CANONICAL_TARGET_ROOT);

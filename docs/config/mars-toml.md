@@ -131,7 +131,7 @@ requires-meridian = ">=0.15.0"                       # optional
 
 #### Provided skills and `uses-providers`
 
-A host program (Meridian) can install skills of its own with [`mars provide`](../cli/commands.md#mars-provide). They are named `<skill>__<provider>` and live in `.mars/skills/`, recorded in a machine-local `.mars/provided.lock`, outside `mars.toml`, `mars.lock` and the dependency graph. A package whose agents list such a skill under `skills:` declares the provider so the ref is valid on every machine:
+A host program (Meridian) can supply skills of its own via `mars sync --provided-root`. They are named `<skill>__<provider>` and recorded in machine-local `.mars/machine.lock`, outside `mars.toml` and `mars.lock`. A package whose agents list such a skill under `skills:` declares the provider so the ref is valid on every machine:
 
 ```toml
 [package]
@@ -153,9 +153,9 @@ A dependency's agent that lists `x__meridian`, when no package ships it:
 
 Sync never fails on a skill ref. `mars check` ignores what is provided here, so it fails an undeclared ref on every machine, naming `uses-providers`.
 
-A skill is provided here when a host's bundle the sync knows ships it (`mars sync --provided-root`, or the bundle an earlier sync recorded in `.mars/machine.lock`), whatever the managed targets take. A sync records the bundle it was given, so a later sync without the flag keeps it while its directory exists. A skill `mars provide` installed is provided here too. Whether a ref is deferred to a provider reads only the requesting package's own list, never what the machine has provided, so a package means the same everywhere and a typo such as `x__meridain` stays a missing skill. A package skill named `x__meridian` is always found first, and wins its destination from a provided copy: the next `mars sync` replaces it and the next `mars provide` drops its record. `mars.lock` is the same with or without the provider.
+A skill is provided here when a host's bundle the sync knows ships it (`mars sync --provided-root`, or the bundle an earlier sync recorded in `.mars/machine.lock`), whatever the managed targets take. A sync records the bundle it was given, so a later sync without the flag keeps it while its directory exists. Whether a ref is deferred to a provider reads only the requesting package's own list, never what the machine has provided, so a package means the same everywhere and a typo such as `x__meridain` stays a missing skill. A package skill named `x__meridian` is always found first, and wins its destination from a provided copy. `mars.lock` is the same with or without the provider.
 
-Project-local agents (`.mars-src/`, or a package repository's own items) are checked by sync against what is provided here. A consumer project needs no `[package]` table and no declaration. In a package repository, a ref to a skill that is provided here but whose provider is not listed warns `provided-skill-undeclared`, so the author sees what consumers will hit, and `mars check` (the publish gate, which ignores `.mars/provided.lock`) fails naming `uses-providers`. A package that sets `uses-providers` also sets `requires-mars` to a Mars that understands it; an older Mars fails on the requirement instead of not finding the skill. `mars build plugin` never ships a provided skill and reports `provided-skill-unavailable` for an agent that lists a declared provider's skill.
+Project-local agents (`.mars-src/`, or a package repository's own items) are checked by sync against what is provided here. A consumer project needs no `[package]` table and no declaration. In a package repository, a ref to a skill that is provided here but whose provider is not listed warns `provided-skill-undeclared`, so the author sees what consumers will hit, and `mars check` (the publish gate) fails naming `uses-providers`. A package that sets `uses-providers` also sets `requires-mars` to a Mars that understands it; an older Mars fails on the requirement instead of not finding the skill. `mars build plugin` never ships a provided skill and reports `provided-skill-unavailable` for an agent that lists a declared provider's skill.
 
 Bare engine versions such as `"0.11"` mean a minimum (`">=0.11.0"`).
 Full semver ranges are also accepted. During dependency resolution Mars skips
@@ -1011,5 +1011,5 @@ See [Your own agents and skills](../project-items.md) and [Writing and publishin
 
 ## Reserved Names
 
-- `_provided-<provider>` is reserved: it is the source name the records of a host's provided hooks, MCP servers and skills carry (see [`mars provide`](../cli/commands.md#mars-provide)). A `[dependencies]` or `[local-dependencies]` name starting `_provided-` is a config error.
+- `_provided-<provider>` is reserved: it is the source name the records of a host's provided hooks, MCP servers and skills carry (see [`mars sync --provided-root`](../cli/commands.md#mars-sync)). A `[dependencies]` or `[local-dependencies]` name starting `_provided-` is a config error.
 - `_self` is reserved for project-local items, including `.mars-src/` and the declared package's own agents and skills. `_self` is the synthetic source name used in the lock file and in `mars list --status` output for these items.

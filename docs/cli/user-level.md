@@ -83,8 +83,7 @@ is an error.
 - `--user` works with `sync`, `add`, `remove`, `upgrade`, `outdated`, `list`, `why`,
   `rename`, `override`, `adopt`, `repair`, `doctor`, `validate`, `agents`, `skills`,
   `models`, `resolve`, `export` and `build launch-bundle`. It is refused, with the reason, by
-  `init`, `link`, `unlink` (the user level has no targets), `provide` (a host provides to
-  projects) and `version`, `check` and `build plugin` (they author a package).
+  `init`, `link`, `unlink` (the user level has no targets), and `version`, `check` and `build plugin` (they author a package).
 
 The user level never restricts routing: it has no `targets`, so every harness is allowed.
 

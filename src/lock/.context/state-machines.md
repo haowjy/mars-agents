@@ -39,9 +39,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   writable again without a fresh install.
 - **Lookups are scoped by `(target_root, dest_path)`.** A `.mars` record never authorizes a
   `.claude` mutation.
-- **Three ownership predicates exist on purpose**: `LockIndex`, `sync::ownership::Ownership` and
-  `surface_ownership`. Each counts a different proof (journal-narrow, lock-or-provided, lock-only);
-  merging them changes what is proof. See [invariants](../../../.context/invariants.md).
+- **Two ownership predicates exist on purpose**: `LockIndex` (canonical `.mars` ownership) and
+  `surface_ownership` (target-directory copy/delete authority). See [invariants](../../../.context/invariants.md).
 
 ## `mars.lock` schema lifecycle
 

@@ -86,10 +86,6 @@ struct AgentDetail<'a> {
 /// Arguments for `mars agents`.
 #[derive(Debug, clap::Args)]
 pub struct AgentsArgs {
-    /// Deprecated (removed in the next minor). Secondary Mars project used only for missing agents.
-    #[arg(long, global = true)]
-    pub fallback_root: Option<PathBuf>,
-
     /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
     /// it outranks installed packages and the user level, not the project's own `.mars-src`.
     #[arg(long, value_name = "DIR", global = true)]
@@ -288,7 +284,6 @@ fn visible_agents(
 fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -386,7 +381,6 @@ fn run_show(
 ) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -630,7 +624,7 @@ pub(super) fn installed_agents(
     config: &EffectiveProjectConfig,
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
-    let roots = ContentRoots::new(&ctx.layout, None, None, &[])?;
+    let roots = ContentRoots::new(&ctx.layout, None, &[])?;
     let mut warnings = Vec::new();
     let visible = visible_agents(&roots, config, None, &mut warnings)?;
     output::print_diagnostics(&warnings, false);

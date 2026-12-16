@@ -29,7 +29,6 @@ mod models_prompting;
 pub mod outdated;
 pub mod output;
 pub mod override_cmd;
-pub mod provide;
 pub mod remove;
 pub mod rename;
 pub mod repair;
@@ -49,7 +48,6 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::error::{ConfigError, LockError, MarsError};
 pub use crate::types::MarsContext;
-use crate::types::managed_cmd;
 
 pub const WELL_KNOWN: &[&str] = &[".agents"];
 
@@ -185,9 +183,6 @@ pub enum Command {
     /// Add a managed target directory (e.g. .claude).
     Link(link::LinkArgs),
 
-    /// Install a host program's own skills into `.mars/skills/`.
-    Provide(provide::ProvideArgs),
-
     /// Remove a managed target directory.
     Unlink(unlink::UnlinkArgs),
 
@@ -298,15 +293,6 @@ fn dispatch_result(cli: Cli) -> Result<i32, MarsError> {
             ),
         }));
     }
-    if fallback_root(&cli.command).is_some() {
-        output::warn(
-            "fallback-root-deprecated",
-            format!(
-                "`--fallback-root` is deprecated and goes in the next minor release: install those items at your user level (`{}`), which a lookup outside a project reads",
-                managed_cmd("mars --user add <source>")
-            ),
-        );
-    }
     dispatch_with_root(&cli, &ctx)
 }
 
@@ -355,22 +341,18 @@ fn open_root(cli: &Cli, opens: &Opens) -> Result<MarsContext, MarsError> {
     Ok(ctx)
 }
 
-/// The user level and the home project share `~/.mars` until the home project is moved: a write
-/// to either could take the other's files as its own. The user level is refused every write
-/// while the home project is there, and the home project every write but `unlink`.
+/// The user level and a legacy home project share `~/.mars` until the home project is moved:
+/// refuse user-level writes while `~/mars.toml` or `~/mars.lock` exists so the user level does
+/// not adopt the old project's store.
 fn refuse_shared_folder_write(layout: &crate::layout::Layout) -> Result<(), MarsError> {
-    use crate::home_project::HomeProject;
-    let refusal = if layout.kind() == crate::layout::RootKind::User {
-        HomeProject::in_user_folder().map(|home| home.blocks_user_level())
-    } else if crate::home_project::is_home_project(layout) {
-        HomeProject::find().map(|home| home.refuses_writes())
-    } else {
-        None
-    };
-    match refusal {
-        Some(message) => Err(MarsError::Config(ConfigError::Invalid { message })),
-        None => Ok(()),
+    if layout.kind() == crate::layout::RootKind::User
+        && let Some(home) = crate::home_project::HomeProject::in_user_folder()
+    {
+        return Err(MarsError::Config(ConfigError::Invalid {
+            message: home.blocks_user_level(),
+        }));
     }
+    Ok(())
 }
 
 fn is_project_not_found(err: &MarsError) -> bool {
@@ -402,9 +384,6 @@ struct Opens {
 enum Effect {
     /// Writes no root file.
     Reads,
-    /// Removes a target's outputs and records, and nothing its lock does not record: what the
-    /// home project is opened for.
-    Unlinks,
     /// Writes the root's manifest, lock, own items or store.
     Writes,
 }
@@ -423,7 +402,7 @@ enum WithoutProject {
 
 impl Shape {
     fn of(cmd: &Command) -> Self {
-        use Effect::{Reads, Unlinks, Writes};
+        use Effect::{Reads, Writes};
         use WithoutProject::{Fails, InPlace, InitsProject, UserLevel};
         let authors = || Some("it authors a package, which the user level is not".to_string());
         let opens = |effect, without_project| {
@@ -439,12 +418,8 @@ impl Shape {
                 Some("it checks a package you are authoring, which the user level is not".into()),
             ),
             Command::Cache(_) | Command::Hook(_) => (None, None),
-            Command::Provide(_) => (
-                opens(Writes, Fails),
-                Some("a host's content is provided to projects, not the user level".into()),
-            ),
             Command::Link(_) => (opens(Writes, InitsProject), no_targets()),
-            Command::Unlink(_) => (opens(Unlinks, Fails), no_targets()),
+            Command::Unlink(_) => (opens(Writes, Fails), no_targets()),
             Command::Add(_) => (opens(Writes, InitsProject), None),
             Command::Version(_) => (opens(Writes, Fails), authors()),
             Command::Adopt(_)
@@ -500,22 +475,10 @@ fn no_targets() -> Option<String> {
     Some("the user level has no targets; its items are installed by each project's sync".into())
 }
 
-fn fallback_root(cmd: &Command) -> Option<&Path> {
-    match cmd {
-        Command::Agents(args) => args.fallback_root.as_deref(),
-        Command::Skills(args) => args.fallback_root.as_deref(),
-        Command::Build(build::BuildArgs {
-            command: build::BuildCommand::LaunchBundle(args),
-        }) => args.fallback_root.as_deref(),
-        _ => None,
-    }
-}
-
 fn dispatch_with_root(cli: &Cli, ctx: &MarsContext) -> Result<i32, MarsError> {
     let json = cli.json;
     let explicit_root = cli.root.is_some().then_some(ctx.layout.root());
     match &cli.command {
-        Command::Provide(args) => provide::run(args, ctx, cli.root.as_deref(), json),
         Command::Validate(args) => validate::run(args, ctx, json),
         Command::Export(args) => export::run(args, ctx, json),
         Command::Add(args) => add::run(args, ctx, explicit_root, json),
@@ -633,10 +596,8 @@ pub fn is_symlink(path: &Path) -> bool {
 ///
 /// If `--root` is provided, it sets the walk-up start path, not a direct target.
 ///
-/// The home directory is never a project by walk-up: its `mars.toml` was the user level before
-/// Mars had one. For one minor release (`.context/TODO`) a `--root` naming home exactly still
-/// opens it (its `mars.toml` or, once that is gone, its `mars.lock`: `crate::home_project`) to
-/// read it and to `unlink` its targets; each run that meets one ends with how to move it.
+/// The home directory is never a project: its `mars.toml` was the user level before Mars had one.
+/// Passing `--root ~` is refused; each run that meets a legacy home project ends with how to move it.
 pub fn find_agents_root(explicit: Option<&Path>) -> Result<MarsContext, MarsError> {
     let start = if let Some(root) = explicit {
         if let Some(basename) = root.file_name().and_then(|f| f.to_str())
@@ -660,7 +621,6 @@ pub fn find_agents_root(explicit: Option<&Path>) -> Result<MarsContext, MarsErro
     let user = crate::layout::Layout::user_level();
     find_agents_root_from(
         &start,
-        explicit.is_some(),
         crate::platform::home::canonical_home().as_deref(),
         user.as_ref().map(|user| user.root()),
     )
@@ -670,7 +630,6 @@ pub fn find_agents_root(explicit: Option<&Path>) -> Result<MarsContext, MarsErro
 /// that reaches it is at the user level, not in a project.
 fn find_agents_root_from(
     start: &Path,
-    explicit: bool,
     home: Option<&Path>,
     user_root: Option<&Path>,
 ) -> Result<MarsContext, MarsError> {
@@ -684,9 +643,6 @@ fn find_agents_root_from(
         if Some(dir) == home {
             if crate::home_project::holds_project(dir) {
                 crate::home_project::raise_notice();
-                if explicit && dir == start_canon {
-                    return MarsContext::new(dir.to_path_buf());
-                }
             }
         } else if crate::layout::Layout::project(dir).manifest().exists() {
             return MarsContext::new(dir.to_path_buf());
@@ -756,7 +712,7 @@ mod tests {
         let inner = outer.join("inner");
         std::fs::create_dir_all(inner.join(".git")).unwrap();
 
-        let ctx = find_agents_root_from(&inner, false, None, None).unwrap();
+        let ctx = find_agents_root_from(&inner, None, None).unwrap();
         assert_eq!(
             ctx.layout.root(),
             dunce::canonicalize(&outer).unwrap(),
@@ -774,7 +730,7 @@ mod tests {
         let subdir = root.join("src").join("lib");
         std::fs::create_dir_all(&subdir).unwrap();
 
-        let ctx = find_agents_root_from(&subdir, false, None, None).unwrap();
+        let ctx = find_agents_root_from(&subdir, None, None).unwrap();
         assert_eq!(ctx.layout.root(), dunce::canonicalize(&root).unwrap());
     }
 
@@ -793,7 +749,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = find_agents_root_from(&child, false, None, None).unwrap();
+        let ctx = find_agents_root_from(&child, None, None).unwrap();
         assert_eq!(ctx.layout.root(), dunce::canonicalize(&child).unwrap());
     }
 
@@ -807,7 +763,7 @@ mod tests {
         let deep = root.join("src").join("foo").join("bar");
         std::fs::create_dir_all(&deep).unwrap();
 
-        let ctx = find_agents_root_from(&deep, false, None, None).unwrap();
+        let ctx = find_agents_root_from(&deep, None, None).unwrap();
         assert_eq!(ctx.layout.root(), dunce::canonicalize(&root).unwrap());
     }
 
@@ -826,7 +782,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = find_agents_root_from(&submodule, false, None, None).unwrap();
+        let ctx = find_agents_root_from(&submodule, None, None).unwrap();
         assert_eq!(
             ctx.layout.root(),
             dunce::canonicalize(&outer).unwrap(),
@@ -840,7 +796,7 @@ mod tests {
         let deep = dir.path().join("a").join("b").join("c");
         std::fs::create_dir_all(&deep).unwrap();
 
-        let result = find_agents_root_from(&deep, false, None, None);
+        let result = find_agents_root_from(&deep, None, None);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(

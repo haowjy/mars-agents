@@ -402,12 +402,6 @@ mars link .agy --local       # Sync .agy on this machine only
 
 ---
 
-## `mars provide`
-
-Deprecated; use `--provided-root` on `sync` and lookups. See [what changed](../config/retired-keys.md#mars-provide).
-
----
-
 ## `mars unlink`
 
 Stop managing a target and remove Mars-owned content from it.
@@ -503,7 +497,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
 | `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a `name` that differs from the file or folder, a value quoted so YAML could read it |
 
-Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores `.mars/provided.lock`, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
+Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 
 `mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
 - Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
@@ -821,7 +815,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Uses no agent profile; routing is driven by `--model` and the installed harness environment
 
 **Agent/profile mode** (`--agent <name>`):
-- Reads `.mars/agents/<name>.md` in layer order: the project's own `.mars-src` (`_self`), then `agents/<name>.md` from `--provided-root` ([Provided content](json-output.md#provided-content)), then the project's installed packages, then `--fallback-root` / user level
+- Reads `.mars/agents/<name>.md` in layer order: the project's own `.mars-src` (`_self`), then `agents/<name>.md` from `--provided-root` ([Provided content](json-output.md#provided-content)), then the project's installed packages (or the user level outside a project)
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
 - Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
@@ -832,9 +826,8 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | Flag | Description |
 |---|---|
 | `--agent <name>` | Agent name from `.mars/agents/<name>.md`. Omit for ad-hoc mode. |
-| `--fallback-root <path>` | A secondary Mars project consulted for agents and skills the project lacks. |
 | `--provided-root <dir>` | A host's bundle directory, ranked after the project's own `.mars-src` items and before installed packages and the user level; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
-| `--exclude-provided <name>` | Repeatable, with `--provided-root`: the bundle's agent or skill with this name or path is not found, unless the project or fallback has its own. |
+| `--exclude-provided <name>` | Repeatable, with `--provided-root`: the bundle's agent or skill with this name or path is not found, unless the project or user level has its own. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |
 | `--harness <name>` | Override harness target (`claude`, `codex`, `opencode`, `pi`, `agy`). `agy` can also be selected without a pin. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; the bundle's `harness_model` is one `agy` slug that carries the effort too ([Antigravity slugs](../config/agent-compilation.md#agy-model-and-effort)). |
@@ -866,11 +859,11 @@ The bundle is JSON, described field by field in [JSON output](json-output.md#the
 Inspect the installed agents or skills, after variants and overrides are applied.
 
 ```bash
-mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--spawner-model MODEL] [--fallback-root PATH] [--provided-root DIR [--exclude-provided NAME]...]
+mars agents [list] [--mode MODE] [--model-invocable] [--source NAME] [--exclude-harness HARNESS]... [--spawner-model MODEL] [--provided-root DIR [--exclude-provided NAME]...]
 mars agents show NAME [--exclude-harness HARNESS]... [--spawner-model MODEL]
 mars agents [list | show NAME] --as-config[=user|project|local]
 mars agents set NAME --models A,B,C [--user-config]
-mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--fallback-root PATH] [--provided-root DIR [--exclude-provided NAME]...]
+mars skills [list] [--type TYPE] [--model-invocable] [--source NAME] [--provided-root DIR [--exclude-provided NAME]...]
 mars skills show NAME
 ```
 
@@ -883,11 +876,10 @@ mars skills show NAME
 | `--exclude-harness HARNESS` | Agents only, repeatable: route as `build launch-bundle --exclude-harness` does. Cannot widen the project's targets |
 | `--spawner-model MODEL` | Agents only: spawning session's model ID, routed as `build launch-bundle --spawner-model` does when an agent sets `cross-family` |
 | `--as-config[=FILE]` | Agents only: print each agent's list of models as the `[agents.NAME]` lines to paste into `FILE`: `project` (`mars.toml`, the default), `user` (your user config, read by every project) or `local` (`mars.local.toml`). Write it with `=`. Not with `--json` |
-| `--fallback-root PATH` | Deprecated, removed in the next minor release: a secondary Mars project consulted only for items the project lacks |
 | `--provided-root DIR` | A host's bundle directory, read in place after the project's own `.mars-src` items and before installed packages and the user level; see [Provided content](json-output.md#provided-content) |
 | `--exclude-provided NAME` | Repeatable: hide the `--provided-root` bundle's item with this name or path from `list` and `show`. Accepted before or after `list`/`show`; without `--provided-root` the command fails |
 
-The table shows name, mode or type, `M-INV` (model-invocable), scope (`root`, `fallback` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add these fields:
+The table shows name, mode or type, `M-INV` (model-invocable), scope (`root` or `provided`) and description. `--json` prints `{"agents": [...]}` or `{"skills": [...]}`; each entry has `name`, `description`, `mode` (agents; `subagent` when the profile omits it, and `--mode subagent` matches such agents) or `type` (skills), `model-invocable`, `scope` and `source_path`. Agent entries add these fields:
 
 - `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `agent_emission = "always"` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.

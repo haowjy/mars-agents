@@ -28,7 +28,7 @@ The rules that go wrong in practice:
   place. Matching bytes are enough evidence on their own: the canonical write journal no longer
   refuses because `mars.lock` changed since the crash.
 - **A marker records what the dead run intended and could touch**, so recovery has authority over
-  exactly that and nothing else (the provided lock's pre-record lists planned and previous names).
+  exactly that and nothing else.
 
 Machines with a crash window and no marker, so recovery is a later run that notices:
 
@@ -53,5 +53,4 @@ Machines with a crash window and no marker, so recovery is a later run that noti
 | [Staging generation](../../src/platform/.context/state-machines.md) | `.mars/.staging.pending` |
 | [Generated-tree marker](../../crates/mars-schema/.context/state-machines.md) and [generated root files](../../src/build/.context/state-machines.md) | `.mars-plugin.json`, with `root_files_previous` |
 | [Plugin output tree](../../src/build/.context/state-machines.md) | `.mars-new` and `.mars-old` siblings |
-| [Provided lock record](../../src/provided/.context/state-machines.md) | the digest `pending` inside `.mars/provided.lock` |
 | [Release](../../src/cli/.context/state-machines.md) | the plugin staging tree only |

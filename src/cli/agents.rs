@@ -90,8 +90,8 @@ pub struct AgentsArgs {
     #[arg(long, global = true)]
     pub fallback_root: Option<PathBuf>,
 
-    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
-    /// for agents no installed layer has.
+    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
+    /// it outranks installed packages and the user level, not the project's own `.mars-src`.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 

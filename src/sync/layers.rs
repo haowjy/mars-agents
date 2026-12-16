@@ -10,8 +10,9 @@
 //! own items enter as `_user-self`, a path dependency on its `.mars-src/`. A user level whose lock
 //! does not load, or that was never synced, contributes nothing, with a warning.
 //!
-//! A host enters as `_provided-<host>`, a path dependency on its bundle directory, offered only
-//! to the targets that take a host's content. The bundle comes from `--provided-root`, else from
+//! A host enters as `_provided-<host>`, a path dependency on its bundle directory. Its agents
+//! are offered to every managed target; its skills, hooks and MCP servers go only to targets that
+//! take a host's content (`layer::offered_to`). The bundle comes from `--provided-root`, else from
 //! the lock row an earlier sync recorded while that directory exists, else from what
 //! `mars provide` staged (`.mars/provided/<host>/`, hooks and MCP servers only). A bundle is
 //! installed without the items the host excluded (`--exclude-provided`); the lock row records
@@ -119,9 +120,12 @@ pub(crate) fn load(
     // level used to be, never syncs: `--root ~` opens it only to unlink (`crate::home_project`).
     if layout.kind() == crate::layout::RootKind::Project {
         user_layer(&mut layers, diag)?;
-    }
-    if crate::provided::takes_provided_any(managed_targets) {
-        host_layer(&mut layers, layout, host_bundles(layout, old_lock, host))?;
+        host_layer(
+            &mut layers,
+            layout,
+            managed_targets,
+            host_bundles(layout, old_lock, host),
+        )?;
     }
     Ok(layers)
 }
@@ -278,6 +282,7 @@ fn host_bundles(
 fn host_layer(
     layers: &mut Layers,
     layout: &Layout,
+    managed_targets: &[String],
     bundles: BTreeMap<String, HostBundle>,
 ) -> Result<(), MarsError> {
     for (provider, HostBundle { dir, record }) in bundles {
@@ -291,9 +296,11 @@ fn host_layer(
         ));
         layers.hosts.insert(provider, record);
     }
-    for (name, dependency) in crate::provided::staged_dependencies(layout)? {
-        if !layers.dependencies.iter().any(|(held, _)| *held == name) {
-            layers.dependencies.push((name, dependency));
+    if crate::provided::takes_provided_any(managed_targets) {
+        for (name, dependency) in crate::provided::staged_dependencies(layout)? {
+            if !layers.dependencies.iter().any(|(held, _)| *held == name) {
+                layers.dependencies.push((name, dependency));
+            }
         }
     }
     Ok(())

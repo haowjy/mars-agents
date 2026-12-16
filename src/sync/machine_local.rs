@@ -294,7 +294,7 @@ fn outputs(
         path: dest.resolve(layout.store()),
     }];
     for target in managed_targets {
-        if !crate::layer::offered_to(source, target) {
+        if !crate::layer::offered_to(source, kind, target) {
             continue;
         }
         let relative = match PackageDir::parse_canonical(kind, dest) {
@@ -657,10 +657,12 @@ pub(crate) fn settled(
             .collect()
     };
     let committed_files = locked_files(layout, &committed);
+    let machine = paths(&local);
     // Whether the project commits its store is its own choice, not a path to check.
+    // A committed record displaced on this machine by a host item is owned by `machine` here.
     let mut project: BTreeSet<PathBuf> = paths(&committed)
         .into_iter()
-        .filter(|path| !path.starts_with(layout.store()))
+        .filter(|path| !path.starts_with(layout.store()) && !machine.contains(path))
         .collect();
     project.extend(committed_files.iter().cloned());
     let mut files: BTreeSet<PathBuf> = locked_files(layout, &local)
@@ -678,7 +680,7 @@ pub(crate) fn settled(
     );
     files.extend(layout.machine_lock().filter(|path| path.exists()));
     crate::sync::exclude::Settled {
-        machine: paths(&local),
+        machine,
         files,
         project,
     }

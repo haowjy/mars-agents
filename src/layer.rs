@@ -1,8 +1,11 @@
-//! The content layers a project's sync and a launch read, in rank order: the project's own
-//! packages, the user level, and a host's bundle. This table is the one place a layer's
-//! properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at sync,
-//! `content::ContentRoots::lookup` at launch), the machine-local split (`lock::machine`) and
-//! target projection ([`offered_to`]) all read it.
+//! The content layers a project's sync and a launch read: the project's own `.mars-src` and paths
+//! on disk it holds (`Own`), a host's bundle (`Host`), the project's dependencies (`Project`), and
+//! the user level (`User`). Rank depends on kind ([`Layer::rank`]): a host's agents outrank project
+//! packages and the user level (`Own < Host < Project < User`), while its skills, hooks, MCP
+//! servers and bootstrap docs rank after them (`Own < Project < User < Host`). This table is the
+//! one place a layer's properties live; sync injection (`sync::load_config`), the claim rule
+//! ([`yielded`] at sync, `content::ContentRoots::lookup` at launch), the machine-local split
+//! (`lock::machine`) and target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source
 //! it brings into a project's graph is named `<prefix><name>`, and no manifest may name a
@@ -11,15 +14,19 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-/// A content layer. The derive order is the rank: a lower layer is claimed first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+use mars_schema::item::ItemKind;
+
+/// A content layer. Use [`Layer::rank`] for precedence, which depends on [`ItemKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Layer {
-    /// The project's dependencies and `.mars-src` (rank 1).
-    Project,
-    /// The user level, pinned to its own lock (rank 2).
-    User,
-    /// A host's bundle, `_provided-<host>` (rank 3).
+    /// The project's own `.mars-src` (`_self`) and paths on disk it holds.
+    Own,
+    /// A host's bundle, `_provided-<host>`.
     Host,
+    /// The project's dependencies in `mars.toml`.
+    Project,
+    /// The user level, pinned to its own lock.
+    User,
 }
 
 pub(crate) use mars_schema::dependency::{HOST_PREFIX, USER_PREFIX};
@@ -30,32 +37,41 @@ struct Row {
     layer: Layer,
     /// `None` for the project, whose sources are named as `mars.toml` names them.
     prefix: Option<&'static str>,
-    /// Whether the layer's content goes to every managed target, or only to those that take a
-    /// host's content (`harness::registry::takes_provided`).
-    every_target: bool,
+    /// Whether non-agent content goes to every managed target, or only to those that take a
+    /// host's content (`harness::registry::takes_provided`). Agents go to every managed target
+    /// for every layer.
+    every_target_non_agent: bool,
 }
 
-const LAYERS: [Row; 3] = [
+const LAYERS: [Row; 4] = [
     Row {
-        layer: Layer::Project,
+        layer: Layer::Own,
         prefix: None,
-        every_target: true,
-    },
-    Row {
-        layer: Layer::User,
-        prefix: Some(USER_PREFIX),
-        every_target: true,
+        every_target_non_agent: true,
     },
     Row {
         layer: Layer::Host,
         prefix: Some(HOST_PREFIX),
-        every_target: false,
+        every_target_non_agent: false,
+    },
+    Row {
+        layer: Layer::Project,
+        prefix: None,
+        every_target_non_agent: true,
+    },
+    Row {
+        layer: Layer::User,
+        prefix: Some(USER_PREFIX),
+        every_target_non_agent: true,
     },
 ];
 
 impl Layer {
     /// The layer a source belongs to, by its name.
     pub(crate) fn of(source_name: &str) -> Self {
+        if source_name == "_self" {
+            return Self::Own;
+        }
         LAYERS
             .iter()
             .find(|row| {
@@ -82,6 +98,20 @@ impl Layer {
     pub(crate) fn machine_local(self) -> bool {
         self.prefix().is_some()
     }
+
+    /// Claim rank for `kind` (lower wins). A host's agents outrank project packages and the user
+    /// level; its skills, hooks, MCP servers and bootstrap docs rank after them.
+    pub(crate) fn rank(self, kind: ItemKind) -> u8 {
+        match (self, kind) {
+            (Self::Own, _) => 0,
+            (Self::Host, ItemKind::Agent) => 1,
+            (Self::Project, ItemKind::Agent) => 2,
+            (Self::User, ItemKind::Agent) => 3,
+            (Self::Project, _) => 1,
+            (Self::User, _) => 2,
+            (Self::Host, _) => 3,
+        }
+    }
 }
 
 /// Whether `source_name` came from a layer other than the project's.
@@ -94,29 +124,51 @@ pub(crate) fn is_host(source_name: &str) -> bool {
     Layer::of(source_name) == Layer::Host
 }
 
-/// Whether content of `source_name` is offered to `target`.
-pub(crate) fn offered_to(source_name: &str, target: &str) -> bool {
-    Layer::of(source_name).row().every_target || crate::harness::registry::takes_provided(target)
+/// Whether content of `kind` from `source_name` is offered to `target`.
+///
+/// A host's agents go to every managed target; its skills, hooks, MCP servers and bootstrap docs
+/// go only to targets that take provided content (`takes_provided`). Every other layer goes to
+/// every managed target.
+pub(crate) fn offered_to(source_name: &str, kind: ItemKind, target: &str) -> bool {
+    kind == ItemKind::Agent
+        || Layer::of(source_name).row().every_target_non_agent
+        || crate::harness::registry::takes_provided(target)
+}
+
+/// Whether content of `kind` from `source_name` enters the project's canonical store (`.mars/`).
+///
+/// A host's agents always enter; its other kinds enter only when at least one managed target
+/// takes them, so a `.claude`-only project gains the built-in agents without staging host skills
+/// in `.mars/skills/`.
+pub(crate) fn offered_to_store(
+    source_name: &str,
+    kind: ItemKind,
+    managed_targets: &[String],
+) -> bool {
+    offered_to(source_name, kind, "")
+        || managed_targets
+            .iter()
+            .any(|target| offered_to(source_name, kind, target))
 }
 
 /// The claim rule: for each key, the claims of a layer ranked after the best layer that claims
-/// it give way. Returns `(key, layer)` for every claim that yields. Within one layer nothing
-/// yields: a collision there renames every side (`sync::target`). Sync keys a claim by the
-/// item's name before collision renames, so a name a better layer renamed still blocks the
-/// worse layer's copy, as launch lookup does (`content::ContentRoots::lookup`).
+/// it (`Layer::rank`) give way. Returns `(key, layer)` for every claim that yields. Within one
+/// layer nothing yields: a collision there renames every side (`sync::target`).
 pub(crate) fn yielded<K: Eq + Hash + Clone>(
     claims: impl IntoIterator<Item = (K, Layer)>,
+    kind_of: impl Fn(&K) -> ItemKind,
 ) -> HashSet<(K, Layer)> {
     let claims: Vec<(K, Layer)> = claims.into_iter().collect();
-    let mut best: HashMap<&K, Layer> = HashMap::new();
+    let mut best: HashMap<&K, u8> = HashMap::new();
     for (key, layer) in &claims {
+        let rank = layer.rank(kind_of(key));
         best.entry(key)
-            .and_modify(|held| *held = (*held).min(*layer))
-            .or_insert(*layer);
+            .and_modify(|held| *held = (*held).min(rank))
+            .or_insert(rank);
     }
     claims
         .iter()
-        .filter(|(key, layer)| best[key] < *layer)
+        .filter(|(key, layer)| best[key] < layer.rank(kind_of(key)))
         .cloned()
         .collect()
 }
@@ -125,7 +177,7 @@ pub(crate) fn yielded<K: Eq + Hash + Clone>(
 /// level)` for the user level's, the host's name (`meridian`) for a host's.
 pub(crate) fn source_label(source_name: &str) -> String {
     match Layer::of(source_name) {
-        Layer::Project => source_name.to_string(),
+        Layer::Own | Layer::Project => source_name.to_string(),
         Layer::User if source_name == USER_SELF => "user level".to_string(),
         Layer::User => format!("{} (user level)", &source_name[USER_PREFIX.len()..]),
         Layer::Host => source_name[HOST_PREFIX.len()..].to_string(),

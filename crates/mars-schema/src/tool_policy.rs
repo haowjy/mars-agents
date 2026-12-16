@@ -16,9 +16,9 @@ pub enum ToolAction {
 
 impl ToolAction {
     crate::field_catalog::field_values! { (), self;
-        Allow => "allow",
-        Deny => "deny",
-        Ask => "ask",
+        Allow => "allow", "Make matching tool calls available.";
+        Deny => "deny", "Block matching tool calls.";
+        Ask => "ask", "Request approval for matching tool calls.";
     }
 
     fn allowed() -> &'static str {

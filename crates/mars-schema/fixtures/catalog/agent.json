@@ -28,23 +28,23 @@
       "values": [
         {
           "value": "claude",
-          "summary": null
+          "summary": "Prefer Claude Code for this Agent."
         },
         {
           "value": "codex",
-          "summary": null
+          "summary": "Prefer Codex for this Agent."
         },
         {
           "value": "pi",
-          "summary": null
+          "summary": "Prefer Pi for this Agent."
         },
         {
           "value": "opencode",
-          "summary": null
+          "summary": "Prefer OpenCode for this Agent."
         },
         {
           "value": "agy",
-          "summary": null
+          "summary": "Prefer Antigravity for this Agent."
         }
       ]
     },
@@ -59,11 +59,11 @@
       "values": [
         {
           "value": "primary",
-          "summary": null
+          "summary": "Launch as the main Agent for a session."
         },
         {
           "value": "subagent",
-          "summary": null
+          "summary": "Run as a subagent launched by another Agent."
         }
       ]
     },
@@ -149,35 +149,35 @@
               "values": [
                 {
                   "value": "auto",
-                  "summary": null
+                  "summary": "Use the host’s default reasoning effort."
                 },
                 {
                   "value": "none",
-                  "summary": null
+                  "summary": "Turn reasoning off."
                 },
                 {
                   "value": "minimal",
-                  "summary": null
+                  "summary": "Use the lowest reasoning level above off."
                 },
                 {
                   "value": "low",
-                  "summary": null
+                  "summary": "Use a small reasoning budget."
                 },
                 {
                   "value": "medium",
-                  "summary": null
+                  "summary": "Use a moderate reasoning budget."
                 },
                 {
                   "value": "high",
-                  "summary": null
+                  "summary": "Use a large reasoning budget."
                 },
                 {
                   "value": "xhigh",
-                  "summary": null
+                  "summary": "Use more reasoning than high."
                 },
                 {
                   "value": "max",
-                  "summary": null
+                  "summary": "Use the highest reasoning level."
                 }
               ]
             },
@@ -192,19 +192,19 @@
               "values": [
                 {
                   "value": "default",
-                  "summary": null
+                  "summary": "Use the harness’s default filesystem access."
                 },
                 {
                   "value": "read-only",
-                  "summary": null
+                  "summary": "Read files without writing them."
                 },
                 {
                   "value": "workspace-write",
-                  "summary": null
+                  "summary": "Allow writes within the project workspace."
                 },
                 {
                   "value": "danger-full-access",
-                  "summary": null
+                  "summary": "Allow unrestricted filesystem access."
                 }
               ]
             },
@@ -219,19 +219,19 @@
               "values": [
                 {
                   "value": "default",
-                  "summary": null
+                  "summary": "Use the harness’s default approval policy."
                 },
                 {
                   "value": "auto",
-                  "summary": null
+                  "summary": "Approve safe operations automatically and prompt for destructive ones."
                 },
                 {
                   "value": "confirm",
-                  "summary": null
+                  "summary": "Prompt before every tool call."
                 },
                 {
                   "value": "never",
-                  "summary": null
+                  "summary": "Run tool calls without prompting for approval."
                 }
               ]
             },
@@ -246,15 +246,15 @@
               "values": [
                 {
                   "value": "allow",
-                  "summary": null
+                  "summary": "Allow shell network access."
                 },
                 {
                   "value": "deny",
-                  "summary": null
+                  "summary": "Block shell network access."
                 },
                 {
                   "value": "allowlist",
-                  "summary": null
+                  "summary": "Allow shell network access only to listed hosts."
                 }
               ]
             },
@@ -332,35 +332,35 @@
                     "values": [
                       {
                         "value": "auto",
-                        "summary": null
+                        "summary": "Use the host’s default reasoning effort."
                       },
                       {
                         "value": "none",
-                        "summary": null
+                        "summary": "Turn reasoning off."
                       },
                       {
                         "value": "minimal",
-                        "summary": null
+                        "summary": "Use the lowest reasoning level above off."
                       },
                       {
                         "value": "low",
-                        "summary": null
+                        "summary": "Use a small reasoning budget."
                       },
                       {
                         "value": "medium",
-                        "summary": null
+                        "summary": "Use a moderate reasoning budget."
                       },
                       {
                         "value": "high",
-                        "summary": null
+                        "summary": "Use a large reasoning budget."
                       },
                       {
                         "value": "xhigh",
-                        "summary": null
+                        "summary": "Use more reasoning than high."
                       },
                       {
                         "value": "max",
-                        "summary": null
+                        "summary": "Use the highest reasoning level."
                       }
                     ]
                   },
@@ -375,19 +375,19 @@
                     "values": [
                       {
                         "value": "default",
-                        "summary": null
+                        "summary": "Use the harness’s default filesystem access."
                       },
                       {
                         "value": "read-only",
-                        "summary": null
+                        "summary": "Read files without writing them."
                       },
                       {
                         "value": "workspace-write",
-                        "summary": null
+                        "summary": "Allow writes within the project workspace."
                       },
                       {
                         "value": "danger-full-access",
-                        "summary": null
+                        "summary": "Allow unrestricted filesystem access."
                       }
                     ]
                   },
@@ -402,19 +402,19 @@
                     "values": [
                       {
                         "value": "default",
-                        "summary": null
+                        "summary": "Use the harness’s default approval policy."
                       },
                       {
                         "value": "auto",
-                        "summary": null
+                        "summary": "Approve safe operations automatically and prompt for destructive ones."
                       },
                       {
                         "value": "confirm",
-                        "summary": null
+                        "summary": "Prompt before every tool call."
                       },
                       {
                         "value": "never",
-                        "summary": null
+                        "summary": "Run tool calls without prompting for approval."
                       }
                     ]
                   },
@@ -429,15 +429,15 @@
                     "values": [
                       {
                         "value": "allow",
-                        "summary": null
+                        "summary": "Allow shell network access."
                       },
                       {
                         "value": "deny",
-                        "summary": null
+                        "summary": "Block shell network access."
                       },
                       {
                         "value": "allowlist",
-                        "summary": null
+                        "summary": "Allow shell network access only to listed hosts."
                       }
                     ]
                   },
@@ -487,7 +487,7 @@
         "values": [
           {
             "value": "lab",
-            "summary": null
+            "summary": "Choose a model from a different lab than the spawning Agent’s model."
           }
         ]
       }
@@ -503,35 +503,35 @@
       "values": [
         {
           "value": "auto",
-          "summary": null
+          "summary": "Use the host’s default reasoning effort."
         },
         {
           "value": "none",
-          "summary": null
+          "summary": "Turn reasoning off."
         },
         {
           "value": "minimal",
-          "summary": null
+          "summary": "Use the lowest reasoning level above off."
         },
         {
           "value": "low",
-          "summary": null
+          "summary": "Use a small reasoning budget."
         },
         {
           "value": "medium",
-          "summary": null
+          "summary": "Use a moderate reasoning budget."
         },
         {
           "value": "high",
-          "summary": null
+          "summary": "Use a large reasoning budget."
         },
         {
           "value": "xhigh",
-          "summary": null
+          "summary": "Use more reasoning than high."
         },
         {
           "value": "max",
-          "summary": null
+          "summary": "Use the highest reasoning level."
         }
       ]
     },
@@ -546,19 +546,19 @@
       "values": [
         {
           "value": "default",
-          "summary": null
+          "summary": "Use the harness’s default approval policy."
         },
         {
           "value": "auto",
-          "summary": null
+          "summary": "Approve safe operations automatically and prompt for destructive ones."
         },
         {
           "value": "confirm",
-          "summary": null
+          "summary": "Prompt before every tool call."
         },
         {
           "value": "never",
-          "summary": null
+          "summary": "Run tool calls without prompting for approval."
         }
       ]
     },
@@ -573,19 +573,19 @@
       "values": [
         {
           "value": "default",
-          "summary": null
+          "summary": "Use the harness’s default filesystem access."
         },
         {
           "value": "read-only",
-          "summary": null
+          "summary": "Read files without writing them."
         },
         {
           "value": "workspace-write",
-          "summary": null
+          "summary": "Allow writes within the project workspace."
         },
         {
           "value": "danger-full-access",
-          "summary": null
+          "summary": "Allow unrestricted filesystem access."
         }
       ]
     },
@@ -600,15 +600,15 @@
       "values": [
         {
           "value": "allow",
-          "summary": null
+          "summary": "Allow shell network access."
         },
         {
           "value": "deny",
-          "summary": null
+          "summary": "Block shell network access."
         },
         {
           "value": "allowlist",
-          "summary": null
+          "summary": "Allow shell network access only to listed hosts."
         }
       ]
     },
@@ -709,15 +709,15 @@
         "values": [
           {
             "value": "allow",
-            "summary": null
+            "summary": "Make matching tool calls available."
           },
           {
             "value": "deny",
-            "summary": null
+            "summary": "Block matching tool calls."
           },
           {
             "value": "ask",
-            "summary": null
+            "summary": "Request approval for matching tool calls."
           }
         ]
       }

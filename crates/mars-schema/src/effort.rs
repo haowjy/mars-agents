@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use crate::agent::{EffortLevel, EffortRequest};
+use crate::field_catalog::EnumValue;
 use crate::harness::Host;
 use crate::models::{ModelReasoningRow, ReasoningOption};
 
@@ -183,6 +184,16 @@ pub fn harness_levels(host: Host) -> Levels {
     host.spec()
         .effort
         .map_or(Levels::Any, |levels| Levels::only(levels.iter().copied()))
+}
+
+/// The host's effort choices in catalog order, including `auto`. A model can narrow them further.
+pub fn effort_options(host: Host) -> Vec<EnumValue> {
+    let levels = harness_levels(host);
+    EffortRequest::choices(
+        EffortLevel::LADDER
+            .into_iter()
+            .filter(|level| levels.contains(*level)),
+    )
 }
 
 /// Which way a request equally far from two levels moves. The one place the direction is set.

@@ -38,7 +38,11 @@ For a new Agent or skill frontmatter key, add a row to `AGENT_FIELDS` or `SKILL_
 not a separate reader branch. The row is both the dispatch rule and the source of
 `fieldCatalog`. Describe the preferred authored shape, not the serialized field or
 all accepted shortcuts; the default comes from the reading with the key omitted.
-Keep enum spellings in the list the parser uses. A retired key belongs in
+Keep enum spellings and summaries in the list the parser uses. Keep the field
+catalog independent of hosts: `toolCatalog` takes the capability vocabulary and
+lowering facts from `tool_names`, `tool_natives` and `HostSpec`; `effortOptions`
+uses the same host levels as effort resolution. Neither lookup changes what the
+reader accepts. A retired key belongs in
 `retired.rs`, not in the catalog; a deprecated key still has a reader and a row.
 Update the matching `fixtures/catalog/` case and review it as a contract change.
 
@@ -73,7 +77,7 @@ per-project provider filter are the binary's.
 
 `effort.rs` is the one effort rule (`resolve_effort`, `harness_levels`): a request moves to the nearest level on the ladder (a tie goes up, set by `TIES_GO_UP`)
 the model's row and the host both take, and the move is reported. Both the CLI and the WASM
-`resolveEffort` call it; a host's accepted levels are recorded there, not in an adapter. A model's
+`resolveEffort` call it; a host's accepted levels come from its `HostSpec`, not from an adapter. A model's
 reasoning is `ModelReasoning`: unknown, does not reason, or reasons with whether it can be switched off
 and the levels its row names, if any. A model that reasons with no named levels takes the whole ladder,
 less `none` when it cannot be switched off; the listing shows the shape, never that set.

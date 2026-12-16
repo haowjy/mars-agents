@@ -177,10 +177,19 @@ export interface FieldDef {
   summary: string;
 }
 
+export interface EnumValue {
+  value: string;
+  /** One line of author help. */
+  summary: string | null;
+}
+
+/** Authored effort choices for this host, before model constraints. Throws `input.invalid` for unknown hosts. */
+export function effortOptions(host: Host): { value: Effort | "auto"; summary: string }[];
+
 export type FieldShape =
   | { type: "string"; nonEmpty: boolean; multiline: boolean }
   | { type: "bool" }
-  | { type: "enum"; values: { value: string; summary: string | null }[] }
+  | { type: "enum"; values: EnumValue[] }
   | { type: "list"; of: FieldShape }
   | { type: "map"; value: FieldShape }
   | { type: "object"; fields: FieldDef[] }
@@ -403,6 +412,33 @@ export interface Vocabulary {
 }
 
 export function vocabulary(): Vocabulary;
+
+/** Known authored tool keys and how Mars can lower them. Throws `input.invalid` for unknown hosts. */
+export function toolCatalog(host: Host): ToolCatalog;
+
+export interface ToolCatalog {
+  capabilities: {
+    name: string;
+    aliases: string[];
+    /** Null means Mars has no row. A row of kind "absent" has no native tool to write. */
+    native: NativeEntry | null;
+    /** Whether Mars can lower a scoped rule for this capability, not a guarantee of enforcement. */
+    takesPattern: boolean;
+  }[];
+  /** Human-readable syntax for a scoped capability. */
+  patternSyntax: string;
+  /** The key for the default action on tools not otherwise named; it takes no pattern. */
+  wildcard: "*";
+  mcp: {
+    /** Human-readable syntax for the authored MCP reference. */
+    syntax: string;
+    support:
+      | { kind: "per-reference"; singleToolAcrossServers: boolean }
+      | { kind: "connection-tools"; tools: string[] }
+      | { kind: "no-name"; note: string }
+      | { kind: "ungated" };
+  };
+}
 
 // ---------------------------------------------------------------------------------------
 // project

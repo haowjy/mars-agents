@@ -20,9 +20,9 @@ impl NetworkPolicy {
     crate::field_catalog::allowed_values_alias!();
 
     crate::field_catalog::field_values! { (&), self;
-        Allow => "allow",
-        Deny => "deny",
-        Allowlist => "allowlist",
+        Allow => "allow", "Allow shell network access.";
+        Deny => "deny", "Block shell network access.";
+        Allowlist => "allowlist", "Allow shell network access only to listed hosts.";
     }
 }
 

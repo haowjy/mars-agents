@@ -45,10 +45,19 @@ pub enum FieldShape {
     Any,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct EnumValue {
     pub value: &'static str,
     pub summary: Option<&'static str>,
+}
+
+impl EnumValue {
+    pub(crate) const fn described(value: &'static str, summary: &'static str) -> Self {
+        Self {
+            value,
+            summary: Some(summary),
+        }
+    }
 }
 
 impl FieldShape {
@@ -59,15 +68,9 @@ impl FieldShape {
         }
     }
 
-    pub(crate) fn choices(values: &[&'static str]) -> Self {
+    pub(crate) fn choices(choices: &[EnumValue]) -> Self {
         Self::Enum {
-            values: values
-                .iter()
-                .map(|&value| EnumValue {
-                    value,
-                    summary: None,
-                })
-                .collect(),
+            values: choices.to_vec(),
         }
     }
 
@@ -137,8 +140,11 @@ pub fn field_catalog(kind: DefinitionKind) -> Vec<&'static FieldDef> {
 
 /// Define the canonical spellings once, irrespective of how a type serializes.
 macro_rules! field_values {
-    (($($borrow:tt)*), $receiver:ident; $($variant:ident => $text:literal),+ $(,)?) => {
+    (($($borrow:tt)*), $receiver:ident; $($variant:ident => $text:literal, $summary:literal);+ $(;)?) => {
         pub const VALUES: &'static [&'static str] = &[$($text),+];
+        pub(crate) const CHOICES: &[$crate::field_catalog::EnumValue] = &[
+            $($crate::field_catalog::EnumValue::described($text, $summary)),+
+        ];
 
         pub fn parse(value: &str) -> Option<Self> {
             match value {

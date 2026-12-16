@@ -27,20 +27,15 @@ pub struct TargetState {
     // target takes it: plugin diagnostics and the sync's skip report need that omission.
     accepted_hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
     // `(target, source name, hook name)` of a hook that gave way to a better-ranked layer on
-    // that target (or was withheld by `machine_local::decide`). The hook stays accepted for the
-    // targets it yields on nowhere else.
+    // that target (or was withheld by `machine_local::withhold_before_claim`). The hook stays
+    // accepted for the targets it yields on nowhere else.
     yielded_hooks: HashSet<(String, String, String)>,
-    // What the yield pass and `machine_local::decide` left out, for `.mars/machine.lock`.
+    // What the yield pass and `machine_local` left out, for `.mars/machine.lock`.
     yielded_items: Vec<crate::lock::YieldedRecord>,
-    // Project-package items (agents, skills, hooks) that yielded to a host bundle, kept so
-    // `mars.lock` retains their canonical `.mars` records while `machine.lock` holds the host's.
+    // Project-package items (agents, skills, hooks, dir-backed MCP servers) that yielded to a
+    // machine-local layer, kept so `mars.lock` retains their canonical `.mars` records while
+    // `machine.lock` holds the machine-local winner's.
     displaced_items: Vec<TargetItem>,
-    // Parsed definitions for host-displaced project hooks (keyed by canonical `DestPath`), so
-    // `withhold` can restore them if `machine_local::decide` withholds the host's hook.
-    displaced_hooks: HashMap<DestPath, (String, crate::compiler::hooks::ParsedHookItem)>,
-    // Project-package MCP servers that yielded to a host bundle, kept so `mars.lock` retains
-    // their config-entry records while `machine.lock` holds the host's.
-    displaced_mcp: Vec<SelectedMcp>,
     pub(super) kept_hooks: Vec<KeptHook>,
     // A dependency's MCP scan failed, so its servers are unknown: MCP records of the last
     // sync stay installed instead of being read as "wants no servers".
@@ -48,10 +43,10 @@ pub struct TargetState {
 }
 
 /// A hook a source offers one target, before the yield pass decides it.
-struct HookClaim {
-    target_name: String,
-    item: TargetItem,
-    parsed: crate::compiler::hooks::ParsedHookItem,
+pub(super) struct HookClaim {
+    pub(super) target_name: String,
+    pub(super) item: TargetItem,
+    pub(super) parsed: crate::compiler::hooks::ParsedHookItem,
 }
 
 #[derive(Debug, Clone)]
@@ -61,9 +56,9 @@ struct SelectedHook {
 }
 
 #[derive(Debug, Clone)]
-struct SelectedMcp {
-    dir: PackageDir,
-    item: crate::compiler::mcp::ParsedMcpItem,
+pub(super) struct SelectedMcp {
+    pub(super) dir: PackageDir,
+    pub(super) item: crate::compiler::mcp::ParsedMcpItem,
 }
 
 impl TargetState {
@@ -89,24 +84,10 @@ impl TargetState {
         for item in &mut self.displaced_items {
             rebase(&mut item.source_path, from, to);
         }
-        for (_, hook) in self.displaced_hooks.values_mut() {
-            rebase(&mut hook.hook_dir, from, to);
-        }
-        for mcp in &mut self.displaced_mcp {
-            rebase(&mut mcp.item.source_path, from, to);
-        }
     }
 
     pub(crate) fn displaced_items(&self) -> &[TargetItem] {
         &self.displaced_items
-    }
-
-    pub(crate) fn displaced_mcp(
-        &self,
-    ) -> impl Iterator<Item = (&PackageDir, &crate::compiler::mcp::ParsedMcpItem)> {
-        self.displaced_mcp
-            .iter()
-            .map(|selected| (&selected.dir, &selected.item))
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -193,7 +174,7 @@ impl TargetState {
         claims: Vec<HookClaim>,
         project: &crate::sync::machine_local::ProjectClaims,
         diag: &mut DiagnosticCollector,
-    ) {
+    ) -> Result<(), MarsError> {
         use crate::layer::{Layer, yielded};
         use crate::sync::machine_local::ClaimKey;
         use DiagnosticLevel::{Info, Warning};
@@ -336,10 +317,6 @@ impl TargetState {
                 ));
                 report(diag, &key, source, format!("hook `{name}` on `.{target}`"));
                 if Layer::of(source) == Layer::Project && !own_keys.contains(&key) {
-                    self.displaced_hooks.insert(
-                        claim.item.dest_path.clone(),
-                        (claim.target_name, claim.parsed),
-                    );
                     self.displaced_items.push(claim.item);
                 }
                 continue;
@@ -374,145 +351,34 @@ impl TargetState {
                 &selected.item.source_name,
                 format!("MCP server `{}` on `{target}`", selected.item.name),
             );
-            if Layer::of(&selected.item.source_name) == Layer::Project && !own_keys.contains(&key) {
-                self.displaced_mcp.push(selected);
+            if Layer::of(&selected.item.source_name) == Layer::Project
+                && !own_keys.contains(&key)
+                && selected.item.uses_dir_token()
+            {
+                let source_hash = ContentHash::from(hash::compute_hash(
+                    selected.item.server_dir(),
+                    ItemKind::McpServer,
+                )?);
+                let source_name = SourceName::from(selected.item.source_name.clone());
+                self.displaced_items.push(package_dir_target_item(
+                    &selected.dir,
+                    selected.item.server_dir(),
+                    &source_name,
+                    &source_hash,
+                ));
             }
         }
         self.yielded_items = yielded_items;
+        Ok(())
     }
 
-    /// Withhold a machine-local item whose target file is tracked by git, restoring any
-    /// displaced project-package winner for the same destination so the tracked file keeps
-    /// updating from its package.
-    pub(crate) fn withhold_tracked_item(
-        &mut self,
-        dest: &DestPath,
-        diag: &mut DiagnosticCollector,
-    ) {
-        self.items.shift_remove(dest);
-        if let Some(pos) = self
-            .displaced_items
-            .iter()
-            .position(|item| item.dest_path == *dest)
-        {
-            let restored = self.displaced_items.remove(pos);
-            let name = restored.dest_path.item_name(restored.id.kind);
-            let record = crate::lock::RecordRef::Yielded {
-                kind: restored.id.kind,
-                target: CANONICAL_TARGET_ROOT.to_string(),
-                name: name.clone(),
-                source: restored.source_name.to_string(),
-            };
-            self.yielded_items.retain(|yielded| {
-                !(yielded.kind == restored.id.kind
-                    && yielded.target == CANONICAL_TARGET_ROOT
-                    && yielded.name == name
-                    && yielded.source == restored.source_name)
-            });
-            diag.drop_yielded(
-                &record,
-                "provided-shadowed",
-                &format!("{} `{name}`", restored.id.kind),
-            );
-            self.items.insert(restored.dest_path.clone(), restored);
-        }
-    }
-
-    /// What the claim rule and `machine_local::decide` left out, with why, for the lock.
+    /// What the claim rule and `machine_local` left out, with why, for the lock.
     pub(crate) fn yielded_items(&self) -> &[crate::lock::YieldedRecord] {
         &self.yielded_items
     }
 
     pub(crate) fn record_yielded(&mut self, records: Vec<crate::lock::YieldedRecord>) {
         self.yielded_items.extend(records);
-    }
-
-    /// Drop the hooks and MCP servers of `dirs`, whose config entries are withheld
-    /// (`machine_local::decide`): nothing of them is installed, so no loss is recorded for them.
-    /// Any project-package hook or MCP server that yielded to a withheld host item is restored.
-    pub(crate) fn withhold(&mut self, dirs: &[PackageDir], diag: &mut DiagnosticCollector) -> bool {
-        let mut restored_hook = false;
-        for dir in dirs {
-            let canonical = dir.canonical();
-            self.items.shift_remove(&canonical);
-            if let Some(hook) = self.selected_hooks.shift_remove(&canonical) {
-                self.yielded_hooks.insert((
-                    dir.target().to_string(),
-                    hook.item.source_name.to_string(),
-                    hook.item.def.name.to_string(),
-                ));
-            }
-            if let Some(pos) = self
-                .displaced_items
-                .iter()
-                .position(|item| item.dest_path == canonical)
-            {
-                let restored = self.displaced_items.remove(pos);
-                if let Some((target_name, parsed)) = self.displaced_hooks.remove(&canonical) {
-                    let name = parsed.def.name.clone();
-                    let target_trim = target_name.trim_start_matches('.');
-                    self.yielded_hooks.remove(&(
-                        target_name.clone(),
-                        parsed.source_name.to_string(),
-                        name.clone(),
-                    ));
-                    self.yielded_items.retain(|yielded| {
-                        !(yielded.kind == ItemKind::Hook
-                            && yielded.target == target_name
-                            && yielded.name == name
-                            && yielded.source == parsed.source_name)
-                    });
-                    diag.drop_yielded(
-                        &crate::lock::RecordRef::Yielded {
-                            kind: ItemKind::Hook,
-                            target: target_name.clone(),
-                            name: name.clone(),
-                            source: parsed.source_name.to_string(),
-                        },
-                        "provided-shadowed",
-                        &format!("hook `{name}` on `.{target_trim}`"),
-                    );
-                    self.select_hook(&target_name, &restored, parsed);
-                    self.items.insert(restored.dest_path.clone(), restored);
-                    restored_hook = true;
-                }
-            }
-        }
-        self.selected_mcp.retain(|selected| {
-            !dirs
-                .iter()
-                .any(|dir| dir.lock_key() == selected.dir.lock_key())
-        });
-        for dir in dirs {
-            if let Some(pos) = self
-                .displaced_mcp
-                .iter()
-                .position(|selected| selected.dir.lock_key() == dir.lock_key())
-            {
-                let restored = self.displaced_mcp.remove(pos);
-                let target = restored.dir.target().to_string();
-                let name = restored.item.name.clone();
-                let source = restored.item.source_name.clone();
-                self.yielded_items.retain(|yielded| {
-                    !(yielded.kind == ItemKind::McpServer
-                        && yielded.target == target
-                        && yielded.name == name
-                        && yielded.source == source)
-                });
-                diag.drop_yielded(
-                    &crate::lock::RecordRef::Yielded {
-                        kind: ItemKind::McpServer,
-                        target: target.clone(),
-                        name: name.clone(),
-                        source: source.to_string(),
-                    },
-                    "provided-shadowed",
-                    &format!("MCP server `{name}` on `{target}`"),
-                );
-                self.selected_mcp.push(restored);
-            }
-        }
-        restored_hook
     }
 
     pub(crate) fn accept_hook(&mut self, hook: &crate::compiler::hooks::ParsedHookItem) {
@@ -662,8 +528,6 @@ impl TargetState {
             yielded_hooks: HashSet::new(),
             yielded_items: Vec::new(),
             displaced_items: Vec::new(),
-            displaced_hooks: HashMap::new(),
-            displaced_mcp: Vec::new(),
             kept_hooks: Vec::new(),
             mcp_scan_failed: false,
         }
@@ -679,6 +543,8 @@ pub struct TargetItem {
     pub source_hash: ContentHash,
     pub is_flat_skill: bool,
     pub rewritten_content: Option<String>,
+    /// Targets held out by `machine_local` because git tracks this item's output there.
+    pub skip_targets: Vec<String>,
 }
 
 impl TargetItem {
@@ -724,6 +590,7 @@ pub(crate) type CollectedTarget = (
     Vec<ExplicitRename>,
     Vec<CollisionRename>,
     Vec<InvalidDependencyHook>,
+    crate::sync::machine_local::Decision,
 );
 
 /// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
@@ -785,6 +652,7 @@ pub(crate) fn build_with_collisions_and_diag(
     config: &EffectiveConfig,
     local_source: &SourceName,
     project: &crate::sync::machine_local::ProjectClaims,
+    machine_local: Option<&crate::sync::machine_local::Context<'_>>,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();
@@ -798,8 +666,6 @@ pub(crate) fn build_with_collisions_and_diag(
         yielded_hooks: HashSet::new(),
         yielded_items: Vec::new(),
         displaced_items: Vec::new(),
-        displaced_hooks: HashMap::new(),
-        displaced_mcp: Vec::new(),
         kept_hooks: Vec::new(),
         mcp_scan_failed: false,
     };
@@ -1013,6 +879,7 @@ pub(crate) fn build_with_collisions_and_diag(
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                skip_targets: Vec::new(),
             };
 
             collected_items.push(target_item);
@@ -1098,6 +965,22 @@ pub(crate) fn build_with_collisions_and_diag(
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
 
+    let (decision, withheld_records) = if let Some(ml) = machine_local {
+        crate::sync::machine_local::decide(
+            ml,
+            &mut collected_items,
+            &mut hook_claims,
+            &mut target.selected_mcp,
+            &mut target.yielded_hooks,
+            project,
+            &invalid_hooks,
+            target.mcp_scan_failed,
+            diag,
+        )
+    } else {
+        (crate::sync::machine_local::Decision::default(), Vec::new())
+    };
+
     target.select_and_yield(
         &mut collected_items,
         &renamed_claims,
@@ -1105,7 +988,8 @@ pub(crate) fn build_with_collisions_and_diag(
         hook_claims,
         project,
         diag,
-    );
+    )?;
+    target.record_yielded(withheld_records);
     target.record_yielded(reserved_skipped);
 
     let mut items: IndexMap<DestPath, TargetItem> = IndexMap::new();
@@ -1126,7 +1010,13 @@ pub(crate) fn build_with_collisions_and_diag(
 
     target.items = items;
 
-    Ok((target, explicit_renames, collision_renames, invalid_hooks))
+    Ok((
+        target,
+        explicit_renames,
+        collision_renames,
+        invalid_hooks,
+        decision,
+    ))
 }
 
 pub(crate) fn mcp_config_targets(managed_targets: &[String]) -> Vec<String> {
@@ -1188,6 +1078,7 @@ pub(crate) fn package_dir_target_item(
         source_hash: source_hash.clone(),
         is_flat_skill: false,
         rewritten_content: None,
+        skip_targets: Vec::new(),
     }
 }
 
@@ -1299,7 +1190,7 @@ pub(crate) fn check_unmanaged_collisions(
         .collect()
 }
 
-fn unmanaged_collision(
+pub(crate) fn unmanaged_collision(
     install_target: &Path,
     owns: &LockIndex,
     target_item: &TargetItem,

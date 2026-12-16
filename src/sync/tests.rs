@@ -226,7 +226,9 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    let targeted = build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
+    let policy =
+        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
+    let targeted = build_target(&ctx, resolved, Vec::new(), &request, &policy, &mut diag).unwrap();
 
     assert!(!targeted.target.items.contains_key("skills/planning"));
     let rewritten = targeted.target.items["agents/coder.md"]
@@ -291,7 +293,9 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
+    let policy =
+        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
+    build_target(&ctx, resolved, Vec::new(), &request, &policy, &mut diag).unwrap();
 
     let dangles: Vec<String> = diag
         .drain()
@@ -478,11 +482,12 @@ fn local_modification_preserved() {
 
     let (graph, config) = make_graph_config(&fixture, vec![("base", src_idx, FilterMode::All)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -507,11 +512,12 @@ fn local_modification_preserved() {
     )
     .unwrap();
 
-    let (target2, _, _, _) = target::build_with_collisions_and_diag(
+    let (target2, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -537,11 +543,12 @@ fn dry_run_produces_plan_without_changes() {
 
     let (graph, config) = make_graph_config(&fixture, vec![("base", src_idx, FilterMode::All)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -573,11 +580,12 @@ fn pipeline_only_skills_filter() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlySkills)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -600,11 +608,12 @@ fn pipeline_only_agents_filter() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlyAgents)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -622,11 +631,12 @@ fn pipeline_only_agents_no_agents_source() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlyAgents)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _, _, _) = target::build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();

@@ -115,6 +115,7 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
         _ => true,
     };
     if !takes_copy
+        || outcome.skip_targets.iter().any(|t| t == target_name)
         || !crate::layer::offered_to(
             outcome.source_name.as_ref(),
             outcome.item_id.kind,
@@ -388,7 +389,6 @@ fn sync_one_target(
 ) -> Result<TargetSyncOutcome, MarsError> {
     let mars_dir = layout.store();
     let target_root = layout.target(target_name);
-    let old_lock = ctx.old_lock;
     let mut items_synced = 0;
     let mut errors = Vec::new();
     let mut synced_outputs = Vec::new();
@@ -458,7 +458,7 @@ fn sync_one_target(
         layout,
         target_name,
         &expected_paths,
-        old_lock,
+        ctx,
         &mut pending,
         &mut removed_dest_paths,
         &mut errors,
@@ -677,7 +677,7 @@ fn cleanup_orphans(
     layout: &Layout,
     target_name: &str,
     expected: &HashSet<String>,
-    old_lock: &LockFile,
+    ctx: &TargetSyncContext<'_>,
     pending: &mut PendingTargets,
     removed_dest_paths: &mut Vec<String>,
     errors: &mut Vec<String>,
@@ -685,20 +685,21 @@ fn cleanup_orphans(
 ) -> usize {
     use removal::Removal;
     let target_root = layout.target(target_name);
-    let mut judged: Vec<removal::Judged> = old_lock
+    let mut judged: Vec<removal::Judged> = Vec::new();
+    for (kind, record) in ctx
+        .old_lock
         .output_records_for_target(target_name)
         .filter(|(_, record)| !expected.contains(record.dest_path.as_str()))
-        .map(|(kind, record)| {
-            removal::judge(
-                layout.store(),
-                &target_root,
-                target_name,
-                kind,
-                record,
-                pending,
-            )
-        })
-        .collect();
+    {
+        judged.push(removal::judge(
+            layout.store(),
+            &target_root,
+            target_name,
+            kind,
+            record,
+            pending,
+        ));
+    }
     if let Err(error) = removal::journal_removals(layout, pending, &mut judged) {
         errors.push(format!(
             "failed to record the removals in progress: {error}"
@@ -749,6 +750,7 @@ mod tests {
             source_name: "test-source".into(),
             source_checksum: None,
             installed_checksum: None,
+            skip_targets: Vec::new(),
         }
     }
 
@@ -899,11 +901,12 @@ mod tests {
         );
         let mut removed_dest_paths = Vec::new();
         let mut diag = DiagnosticCollector::new();
+        let ctx = target_sync_ctx(&previous, false, dir.path());
         let removed = cleanup_orphans(
             &crate::layout::Layout::project(dir.path()),
             ".agents",
             &expected,
-            &previous,
+            &ctx,
             &mut PendingTargets::default(),
             &mut removed_dest_paths,
             &mut Vec::new(),

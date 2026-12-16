@@ -38,10 +38,6 @@ pub struct LockFile {
     /// output only (never recording native target outputs that were not written) while
     /// `machine.lock` overrides them on read.
     pub(crate) displaced_committed: IndexMap<String, LockedItemV2>,
-    /// Project-package MCP config entries displaced on this machine by a host server: never
-    /// serialized directly, folded into `mars.lock` by `machine::split` while `machine.lock`
-    /// overrides them on read.
-    pub(crate) displaced_committed_entries: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
 }
 
 /// One thing a sync left out for the project's sake, as `machine.lock` records it.
@@ -94,7 +90,6 @@ impl LockFile {
             yielded: wire.yielded,
             dependency_model_aliases: wire.dependency_model_aliases,
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         (lock, orphaned)
     }
@@ -109,7 +104,6 @@ impl LockFile {
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         }
     }
 
@@ -1039,7 +1033,6 @@ pub(crate) fn build(
         yielded: Vec::new(),
         dependency_model_aliases: IndexMap::new(),
         displaced_committed: IndexMap::new(),
-        displaced_committed_entries: BTreeMap::new(),
     })
 }
 
@@ -1702,7 +1695,6 @@ mod tests {
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         }
     }
 
@@ -2030,6 +2022,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2127,7 +2120,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2148,6 +2140,7 @@ installed_checksum = "sha256:bbb"
                     source_name: "base".into(),
                     source_checksum: None,
                     installed_checksum: None,
+                    skip_targets: Vec::new(),
                 },
                 ActionOutcome {
                     item_id: ItemId {
@@ -2159,6 +2152,7 @@ installed_checksum = "sha256:bbb"
                     source_name: "base".into(),
                     source_checksum: None,
                     installed_checksum: None,
+                    skip_targets: Vec::new(),
                 },
             ],
         };
@@ -2214,7 +2208,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2234,6 +2227,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2295,7 +2289,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         let mut lock = old_lock.clone();
 
@@ -2312,6 +2305,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         );
 
@@ -2350,6 +2344,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         );
 
@@ -2390,6 +2385,7 @@ installed_checksum = "sha256:bbb"
             source_name: "base".into(),
             source_checksum: Some("sha256:src".into()),
             installed_checksum: Some("sha256:mars".into()),
+            skip_targets: Vec::new(),
         }];
         let view = ownership_lock_for_native_emission(
             &old_lock,
@@ -2591,7 +2587,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
 
         let new_lock = build(
@@ -2726,7 +2721,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {
@@ -2739,6 +2733,7 @@ installed_checksum = "sha256:bbb"
                 source_name: local_source_name.clone(),
                 source_checksum: None,
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2790,6 +2785,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:source".into()),
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2839,7 +2835,6 @@ installed_checksum = "sha256:bbb"
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: BTreeMap::new(),
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {
@@ -2852,6 +2847,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: None,
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 

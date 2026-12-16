@@ -204,7 +204,6 @@ mod tests {
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
-            displaced_committed_entries: std::collections::BTreeMap::new(),
         }
     }
 

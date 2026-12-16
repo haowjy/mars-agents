@@ -143,11 +143,12 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
     )]);
     let mut diag = DiagnosticCollector::new();
 
-    let (target, _, _, _) = build_with_collisions_and_diag(
+    let (target, _, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut diag,
     )
     .unwrap();
@@ -190,6 +191,7 @@ fn build_with_invalid_rename_destination_returns_error() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -219,6 +221,7 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -243,6 +246,7 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -277,6 +281,7 @@ fn duplicate_source_in_cross_source_group_stays_hard_error_without_auto_warning(
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut diag,
     )
     .unwrap_err();
@@ -307,11 +312,12 @@ fn build_with_agents_filter_pulls_transitive_skills() {
         },
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -333,11 +339,12 @@ fn build_with_exclude_filter() {
         FilterMode::Exclude(vec!["deprecated".into()]),
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -356,11 +363,12 @@ fn unmanaged_disk_path_collision_reported() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -393,11 +401,12 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -427,11 +436,12 @@ fn unmanaged_collision_reported_on_different_content() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -463,11 +473,12 @@ fn unmanaged_collision_skipped_under_force() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();

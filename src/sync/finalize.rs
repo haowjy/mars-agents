@@ -71,14 +71,6 @@ pub(crate) fn finalize(
         new_lock.dependency_model_aliases = dep_model_aliases;
         new_lock.displaced_committed =
             displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
-        new_lock.displaced_committed_entries =
-            crate::compiler::config_entries::displaced_committed_mcp_entries(
-                ctx,
-                &state.applied.planned.targeted.target,
-                &crate::config::targets::project_targets(
-                    &state.applied.planned.targeted.resolved.loaded.config,
-                ),
-            );
         new_lock.yielded = state
             .applied
             .planned
@@ -132,6 +124,23 @@ pub(crate) fn finalize(
             ),
         )?);
         diag.settle(old_lock, &new_lock);
+        for (key, kept) in &state.applied.planned.targeted.decision.kept_held_folders {
+            match new_lock.items.get_mut(key) {
+                None => {
+                    new_lock.items.insert(key.clone(), kept.clone());
+                }
+                Some(existing) if existing.source == kept.source => {
+                    for out in &kept.outputs {
+                        if !existing.outputs.iter().any(|e| {
+                            e.target_root == out.target_root && e.dest_path == out.dest_path
+                        }) {
+                            existing.outputs.push(out.clone());
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
         let loaded = &state.applied.planned.targeted.resolved.loaded;
         new_lock.join(loaded.carried.clone());
         let removed = crate::target_sync::removal::remove_served(
@@ -211,13 +220,14 @@ pub(crate) fn finalize(
 }
 
 /// Build the committed `mars.lock` records for project-package items displaced on this machine
-/// by a host bundle, with their canonical `.mars` output only.
+/// by a machine-local layer, with their canonical `.mars` output only.
 fn displaced_committed_records(
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
 ) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
     let mut displaced = IndexMap::new();
     for item in target.displaced_items() {
+        let key = crate::lock::item_key(&item.id);
         let installed_checksum = item.expected_installed_hash()?;
         let version = graph
             .nodes
@@ -231,7 +241,7 @@ fn displaced_committed_records(
             })
             .flatten();
         displaced.insert(
-            crate::lock::item_key(&item.id),
+            key,
             crate::lock::LockedItemV2 {
                 source: item.source_name.clone(),
                 kind: item.id.kind,

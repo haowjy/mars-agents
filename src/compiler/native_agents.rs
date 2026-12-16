@@ -70,8 +70,9 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
-    /// `(target_root, "agents/<file>.md")` pairs adopted in place from managed targets: native
-    /// emission leaves them untouched and unowned in `mars.lock`.
+    /// `(target_root, "agents/<file>.md")` pairs left untouched and unowned in the lock:
+    /// unstamped target agent files adopted in place, plus git-tracked outputs held out by
+    /// `machine_local`.
     pub adopted_paths: &'a HashSet<(String, String)>,
     /// Where an edited file is saved before it is replaced.
     pub saves: &'a crate::conflict_saves::ConflictSaves,
@@ -920,8 +921,8 @@ fn emit_lowered_native_agent(
     let dest_rel = format!("agents/{file_name}");
     let target_dir = &agent.harness.target_dir();
 
-    // An unstamped target agent file adopted in place is the source of truth: never move,
-    // rewrite, warn on, or claim it in `mars.lock`.
+    // An unstamped target agent file adopted in place, or a git-tracked output held out by
+    // `machine_local`, is left untouched and unowned in the lock.
     if ctx
         .adopted_paths
         .contains(&(target_dir.to_string(), dest_rel.clone()))

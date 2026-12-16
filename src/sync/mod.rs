@@ -158,8 +158,10 @@ pub(crate) struct ResolvedState {
 pub(crate) struct TargetedState {
     pub resolved: ResolvedState,
     pub target: TargetState,
-    /// What git and the exclude block said about this sync's paths, for `machine_local::decide`.
+    /// What git and the exclude block said about this sync's paths, for `machine_local::exclude_paths`.
     pub facts: machine_local::Facts,
+    /// The one machine-local decision computed before layer ranking.
+    pub decision: machine_local::Decision,
 }
 
 pub(crate) struct PlannedState {
@@ -471,6 +473,7 @@ pub(crate) struct BuiltTarget {
     pub target: target::TargetState,
     pub explicit_renames: Vec<target::ExplicitRename>,
     pub collision_renames: Vec<target::CollisionRename>,
+    pub decision: machine_local::Decision,
 }
 
 /// Build one resolved graph target and settle everything that decides which
@@ -486,17 +489,26 @@ pub(crate) struct BuiltTarget {
 ///
 /// A dependency hook whose `hook.toml` is invalid keeps what `old_lock` installed; a
 /// build with no previous install passes `None` and keeps nothing.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_target_state(
     graph: &crate::resolve::ResolvedGraph,
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
     project: &machine_local::ProjectClaims,
+    machine_local: Option<&machine_local::Context<'_>>,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
-    let (mut target, explicit_renames, collision_renames, invalid_hooks) =
-        target::build_with_collisions_and_diag(graph, effective, local_source, project, diag)?;
+    let (mut target, explicit_renames, collision_renames, invalid_hooks, decision) =
+        target::build_with_collisions_and_diag(
+            graph,
+            effective,
+            local_source,
+            project,
+            machine_local,
+            diag,
+        )?;
     extend(&mut target, diag)?;
     let managed_targets = crate::config::targets::managed_targets(&effective.project.settings);
     target.kept_hooks = kept_hooks::settle(
@@ -512,6 +524,7 @@ pub(crate) fn build_target_state(
         target,
         explicit_renames,
         collision_renames,
+        decision,
     })
 }
 
@@ -530,6 +543,7 @@ pub(crate) fn apply_target_renames(
         mut target,
         explicit_renames,
         collision_renames,
+        ..
     } = built;
     let rename_index = rewrite::RenameIndex::new(&explicit_renames, &collision_renames, &target);
     let dep_precedence: Vec<SourceName> = effective.dependencies.keys().cloned().collect();
@@ -549,36 +563,64 @@ pub(crate) fn apply_target_renames(
 
 pub(crate) fn build_target(
     ctx: &MarsContext,
-    resolved: ResolvedState,
+    mut resolved: ResolvedState,
     local_items: Vec<crate::local_source::LocalDiscoveredItem>,
     request: &SyncRequest,
+    native_agents: &crate::compiler::NativeAgentsPolicy,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetedState, MarsError> {
     let mars_dir = ctx.layout.store();
     let local_source = crate::types::SourceOrigin::LocalPackage.to_string().into();
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
+    let project_targets = crate::config::targets::project_targets(&resolved.loaded.config);
     let facts = machine_local::Facts::load(&ctx.layout, &managed);
     let project = machine_local::ProjectClaims::new(&local_items, &managed);
+    let mut built = {
+        let ml_ctx = machine_local::Context {
+            layout: &ctx.layout,
+            facts: &facts,
+            managed_targets: &managed,
+            project_targets: &project_targets,
+            native_agents,
+            old_lock: &resolved.loaded.old_lock,
+            force: request.options.force,
+        };
+        let mut built = build_target_state(
+            &resolved.graph,
+            &resolved.loaded.effective,
+            &local_source,
+            Some(&resolved.loaded.old_lock),
+            &project,
+            Some(&ml_ctx),
+            diag,
+            |target_state, diag| {
+                local_items::merge_local_items(
+                    ctx,
+                    &resolved,
+                    &local_items,
+                    request,
+                    target_state,
+                    diag,
+                )
+            },
+        )?;
+        machine_local::hold_out_tracked_old_records(&ml_ctx, &built.target, &mut built.decision);
+        built
+    };
 
-    let mut built = build_target_state(
-        &resolved.graph,
-        &resolved.loaded.effective,
-        &local_source,
-        Some(&resolved.loaded.old_lock),
-        &project,
-        diag,
-        |target_state, diag| {
-            local_items::merge_local_items(
-                ctx,
-                &resolved,
-                &local_items,
-                request,
-                target_state,
-                diag,
-            )
-        },
-    )?;
+    // Drop held-out output records from the in-memory `old_lock` so removal passes (which act
+    // only on lock records) leave tracked files untouched without per-pass skips.
+    if !built.decision.held_out_outputs.is_empty() {
+        for item in resolved.loaded.old_lock.items.values_mut() {
+            item.outputs.retain(|out| {
+                !built
+                    .decision
+                    .held_out_outputs
+                    .contains(&(out.target_root.clone(), out.dest_path.as_str().to_string()))
+            });
+        }
+    }
 
     // Prevent managed installs from overwriting unmanaged files. This runs over
     // every item, hook and MCP directories included, and before renames rewrite
@@ -586,47 +628,26 @@ pub(crate) fn build_target(
     // exists on disk, and the collision says why it is not Mars's: an agent that names it is
     // not also reported as missing it.
     let old_lock_index = crate::lock::LockIndex::new(&resolved.loaded.old_lock);
-    let mut held_back_skills = std::collections::HashSet::new();
+    let mut held_back_skills = std::mem::take(&mut built.decision.held_back_skills);
     for collision in target::check_unmanaged_collisions(
         mars_dir,
         &old_lock_index,
         &built.target,
         request.options.force,
     ) {
-        // `--force` cannot replace a wrong-shaped destination (a directory where an agent file
-        // goes), so name it only where it works.
-        let force_works = built.target.items.get(&collision.path).is_none_or(|item| {
-            !matches!(
-                item.id.kind,
-                mars_schema::item::ItemKind::Agent | mars_schema::item::ItemKind::Skill
-            ) || local_items::force_adoptable_self_destination(
-                &collision.path.resolve(mars_dir),
-                mars_dir,
-                item.id.kind,
-            )
-        });
-        let item = if force_works {
-            format!("`{}`", collision.path)
+        if let Some(item) = built.target.items.get(&collision.path) {
+            report_unmanaged_collision(mars_dir, item, diag);
         } else {
-            format!(
-                "`{}` (`--force` cannot replace it; remove it by hand)",
-                collision.path
-            )
-        };
-        diag.warn_each(
-            ItemGroup {
-                code: "unmanaged-collision",
-                subject: collision.source_name.as_str(),
-                describe: describe_unmanaged_collisions,
-            },
-            item,
-        );
+            report_unmanaged_collision_path(&collision.source_name, &collision.path, true, diag);
+        }
         if let Some(pruned) = built.target.items.shift_remove(&collision.path)
             && pruned.id.kind == mars_schema::item::ItemKind::Skill
         {
             held_back_skills.insert(pruned.id.name.to_string());
         }
     }
+
+    let decision = std::mem::take(&mut built.decision);
 
     // The project's own package ships its `.mars-src/` agents; a project with no `[package]`
     // ships none.
@@ -682,7 +703,52 @@ pub(crate) fn build_target(
         resolved,
         target: target_state,
         facts,
+        decision,
     })
+}
+
+pub(crate) fn report_unmanaged_collision(
+    mars_dir: &std::path::Path,
+    item: &target::TargetItem,
+    diag: &mut DiagnosticCollector,
+) {
+    // `--force` cannot replace a wrong-shaped destination (a directory where an agent file
+    // goes), so name it only where it works.
+    let force_works = !matches!(
+        item.id.kind,
+        mars_schema::item::ItemKind::Agent | mars_schema::item::ItemKind::Skill
+    ) || local_items::force_adoptable_self_destination(
+        &item.dest_path.resolve(mars_dir),
+        mars_dir,
+        item.id.kind,
+    );
+    report_unmanaged_collision_path(
+        item.source_name.as_str(),
+        &item.dest_path,
+        force_works,
+        diag,
+    );
+}
+
+pub(crate) fn report_unmanaged_collision_path(
+    source_name: &str,
+    path: &crate::types::DestPath,
+    force_works: bool,
+    diag: &mut DiagnosticCollector,
+) {
+    let item = if force_works {
+        format!("`{path}`")
+    } else {
+        format!("`{path}` (`--force` cannot replace it; remove it by hand)")
+    };
+    diag.warn_each(
+        ItemGroup {
+            code: "unmanaged-collision",
+            subject: source_name,
+            describe: describe_unmanaged_collisions,
+        },
+        item,
+    );
 }
 
 fn describe_disk_divergence(_: &str, count: usize, names: &str) -> String {

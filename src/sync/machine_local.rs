@@ -220,13 +220,14 @@ struct Output {
 }
 
 /// Every place the item of `source` at canonical `dest` writes: its store copy, and its copy in
-/// each managed target the source is offered to, an agent's native file included.
+/// each managed target the source is offered to, honoring `native_agents` for agent targets.
 fn outputs(
     layout: &Layout,
     kind: ItemKind,
     dest: &DestPath,
     source: &str,
     managed_targets: &[String],
+    native_agents: &crate::compiler::NativeAgentsPolicy,
 ) -> Vec<Output> {
     let mut outputs = vec![Output {
         target: CANONICAL_TARGET_ROOT.to_string(),
@@ -247,14 +248,19 @@ fn outputs(
                 target: target.clone(),
             })
         };
-        push(&relative);
-        if kind == ItemKind::Agent
-            && let Some(harness) = crate::harness::registry::harness_for_target(target)
-        {
-            let extension = crate::compiler::lowering::lowering(harness)
-                .agent
-                .extension();
-            push(&format!("agents/{}.{extension}", dest.item_name(kind)));
+        if kind == ItemKind::Agent {
+            if let Some(harness) = crate::harness::registry::harness_for_target(target) {
+                if native_agents.is_required(harness) || native_agents.selected.contains(&harness) {
+                    let extension = crate::compiler::lowering::lowering(harness)
+                        .agent
+                        .extension();
+                    push(&format!("agents/{}.{extension}", dest.item_name(kind)));
+                }
+            } else if native_agents.every_agent {
+                push(&relative);
+            }
+        } else {
+            push(&relative);
         }
     }
     outputs
@@ -287,10 +293,11 @@ pub(crate) fn decide<'s>(
     rendered: &RenderedHooks,
     managed_targets: &[String],
     project_targets: &BTreeSet<String>,
+    native_agents: &crate::compiler::NativeAgentsPolicy,
     sources: impl Iterator<Item = &'s str>,
     old_lock: &LockFile,
     diag: &mut DiagnosticCollector,
-) -> BTreeSet<PathBuf> {
+) -> (BTreeSet<PathBuf>, bool) {
     let machine_local = |source: &str, target_root: &str| {
         crate::layer::is_machine_local(source) || !project_targets.contains(target_root)
     };
@@ -456,7 +463,52 @@ pub(crate) fn decide<'s>(
             ));
         }
     }
-    target.withhold(&withheld);
+    let restored_hook = target.withhold(&withheld, diag);
+
+    // Host or user-level content never overwrites a git-tracked file: withhold the machine-local
+    // item and restore any displaced project-package winner so the tracked file keeps updating
+    // from its package.
+    let mut tracked_items: Vec<(DestPath, String, ItemKind, String, String)> = Vec::new();
+    for (dest, item) in &target.items {
+        if !crate::layer::is_machine_local(&item.source_name) {
+            continue;
+        }
+        if let Some(tracked) = outputs(
+            layout,
+            item.id.kind,
+            &item.dest_path,
+            &item.source_name,
+            managed_targets,
+            native_agents,
+        )
+        .into_iter()
+        .find(|output| facts.tracked(&output.path))
+        {
+            let file = facts
+                .relative(&tracked.path)
+                .unwrap_or_else(|| tracked.path.to_string_lossy().into_owned());
+            tracked_items.push((
+                dest.clone(),
+                item.source_name.to_string(),
+                item.id.kind,
+                item.id.name.to_string(),
+                file,
+            ));
+        }
+    }
+    for (dest, source, kind, name, file) in tracked_items {
+        target.withhold_tracked_item(&dest, diag);
+        records.push(leave_out(
+            diag,
+            DiagnosticLevel::Warning,
+            "machine-local-tracked-target",
+            (kind, CANONICAL_TARGET_ROOT.to_string(), name.clone()),
+            &source,
+            format!("{kind} `{name}`"),
+            format!("`{file}` is tracked by git"),
+        ));
+    }
+
     target.record_yielded(records);
 
     for item in target.items.values() {
@@ -466,6 +518,7 @@ pub(crate) fn decide<'s>(
             &item.dest_path,
             &item.source_name,
             managed_targets,
+            native_agents,
         ) {
             if machine_local(&item.source_name, &output.target) {
                 exclude.insert(output.path);
@@ -486,7 +539,7 @@ pub(crate) fn decide<'s>(
         store.pop();
     }
     exclude.extend(store.into_iter().filter(|path| !ignored.contains(path)));
-    exclude
+    (exclude, restored_hook)
 }
 
 /// Joins a source's label and the reason in a [`leave_out`] group's subject.

@@ -65,9 +65,11 @@ dependency, or `mars validate` reports `skill-ref.missing`.
 ## Bring a file you already have under Mars
 
 An agent `.md` file you wrote straight into a target `mars.toml` names (such as
-`.claude/agents/mine.md`) that Mars did not install is adopted in place on sync: Mars leaves
-your file where it is, treats it as the project's own agent (`_self`, winning over the host, packages and user level),
-and copies it to `.mars/` and your other managed targets so every harness runs the same copy.
+`.claude/agents/mine.md`) is adopted in place on sync: Mars stamps every target agent file it
+writes with a `# managed by mars` comment line, and leaves any unstamped file (without a lock
+record) where it is, treating it as the project's own agent (`_self`, winning over the host,
+packages and user level) and copying it to `.mars/` and your other managed targets so every
+harness runs the same copy.
 If you would rather move the file into `.mars-src/` (or adopt a skill directory such as
 `.claude/skills/my-skill`), run `mars adopt`:
 

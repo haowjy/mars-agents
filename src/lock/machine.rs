@@ -28,6 +28,13 @@ pub(crate) fn split(lock: LockFile, project_targets: &BTreeSet<String>) -> (Lock
         committed.items.entry(key).or_insert(item);
     }
     local.displaced_committed.clear();
+    for (target, records) in std::mem::take(&mut committed.displaced_committed_entries) {
+        let entry = committed.config_entries.entry(target).or_default();
+        for (key, record) in records {
+            entry.entry(key).or_insert(record);
+        }
+    }
+    local.displaced_committed_entries.clear();
     committed.items.sort_keys();
     local.yielded = std::mem::take(&mut committed.yielded);
     // `_self` names the project's own package in the file whose items use it.

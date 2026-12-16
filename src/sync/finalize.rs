@@ -71,6 +71,14 @@ pub(crate) fn finalize(
         new_lock.dependency_model_aliases = dep_model_aliases;
         new_lock.displaced_committed =
             displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
+        new_lock.displaced_committed_entries =
+            crate::compiler::config_entries::displaced_committed_mcp_entries(
+                ctx,
+                &state.applied.planned.targeted.target,
+                &crate::config::targets::project_targets(
+                    &state.applied.planned.targeted.resolved.loaded.config,
+                ),
+            );
         new_lock.yielded = state
             .applied
             .planned
@@ -215,6 +223,13 @@ fn displaced_committed_records(
             .nodes
             .get(&item.source_name)
             .and_then(|node| node.resolved_ref.version_tag.clone());
+        let source_path = (item.id.kind == ItemKind::Hook)
+            .then(|| {
+                graph.nodes.get(&item.source_name).and_then(|node| {
+                    kept_hooks::lock_source_path(&node.rooted_ref.package_root, &item.source_path)
+                })
+            })
+            .flatten();
         displaced.insert(
             crate::lock::item_key(&item.id),
             crate::lock::LockedItemV2 {
@@ -222,7 +237,7 @@ fn displaced_committed_records(
                 kind: item.id.kind,
                 version,
                 source_checksum: item.source_hash.clone(),
-                source_path: None,
+                source_path,
                 outputs: vec![crate::lock::OutputRecord::installed(
                     crate::lock::CANONICAL_TARGET_ROOT.to_string(),
                     item.dest_path.clone(),

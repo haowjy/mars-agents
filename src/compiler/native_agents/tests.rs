@@ -108,15 +108,13 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     let policy = crate::compiler::native_agents_policy(&effective, None, &mut diag);
     let agents = [agent];
     let emitting = agent_emissions(&agents, &policy, &[HarnessId::Claude], &mut router);
-    let (records, _) = compile_native_agents(
+    let records = compile_native_agents(
         &NativeAgentCompileCtx {
             layout: &crate::layout::Layout::project(dir.path()),
             old_lock: &lock,
             configured_emit_harnesses: &[HarnessId::Claude],
             changed_canonical: &HashSet::new(),
             adopted_paths: &HashSet::new(),
-            facts: &crate::sync::machine_local::Facts::default(),
-            project_targets: &BTreeSet::from([".claude".to_string()]),
             saves: &crate::conflict_saves::ConflictSaves::new(
                 &crate::layout::Layout::project(dir.path()),
                 false,
@@ -208,11 +206,6 @@ fn compile_with_policy(
     let mut diag = DiagnosticCollector::new();
     let models_cache = empty_models_cache();
     let layout = crate::layout::Layout::project(dir);
-    let project_targets: BTreeSet<String> = configured_harnesses
-        .iter()
-        .map(|h| h.target_dir())
-        .collect();
-    let facts = crate::sync::machine_local::Facts::default();
     let adopted_paths = HashSet::new();
     let ctx = NativeAgentCompileCtx {
         layout: &layout,
@@ -220,8 +213,6 @@ fn compile_with_policy(
         configured_emit_harnesses: configured_harnesses,
         changed_canonical: &HashSet::new(),
         adopted_paths: &adopted_paths,
-        facts: &facts,
-        project_targets: &project_targets,
         saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),
         options: NativeAgentSurfaceCompileOptions {
             force: false,
@@ -244,7 +235,7 @@ fn compile_with_policy(
         ctx.configured_emit_harnesses,
         &mut router,
     );
-    compile_native_agents(&ctx, &emitting, &mut router, &mut diag).0
+    compile_native_agents(&ctx, &emitting, &mut router, &mut diag)
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,

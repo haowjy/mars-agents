@@ -139,7 +139,25 @@ impl LockFile {
         self.displaced_committed.sort_keys();
         self.dependencies.extend(rest.dependencies);
         for (target, records) in rest.config_entries {
-            self.config_entries
+            let mine = self.config_entries.entry(target.clone()).or_default();
+            for (key, record) in records {
+                if rest
+                    .provided_entries
+                    .contains(&(target.clone(), key.clone()))
+                {
+                    if let Some(displaced) = mine.insert(key.clone(), record) {
+                        self.displaced_committed_entries
+                            .entry(target.clone())
+                            .or_default()
+                            .insert(key, displaced);
+                    }
+                } else {
+                    mine.insert(key, record);
+                }
+            }
+        }
+        for (target, records) in rest.displaced_committed_entries {
+            self.displaced_committed_entries
                 .entry(target)
                 .or_default()
                 .extend(records);

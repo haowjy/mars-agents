@@ -815,7 +815,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 - Uses no agent profile; routing is driven by `--model` and the installed harness environment
 
 **Agent/profile mode** (`--agent <name>`):
-- Reads `.mars/agents/<name>.md` in layer order: the project's own `.mars-src` (`_self`), then `agents/<name>.md` from `--provided-root` ([Provided content](json-output.md#provided-content)), then the project's installed packages (or the user level outside a project)
+- Reads `.mars/agents/<name>.md` in layer order: the project's own `.mars-src` and adopted target agent files (`_self`), then `agents/<name>.md` from `--provided-root` ([Provided content](json-output.md#provided-content)), then the project's installed packages, then the user level
 - Requires a `mars.toml` project; an agent from `.mars/agents/` needs `mars sync` to have run, and a provided agent does not
 - An agent no layer has fails with exit 3 and the JSON error code `agent_not_found`; a name sync renamed on a collision fails with `agent_renamed`, listing the renamed names
 - Inherits the profile's fields (models, harness, effort, approval, sandbox, network, skills, tools, model-policies)
@@ -826,7 +826,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | Flag | Description |
 |---|---|
 | `--agent <name>` | Agent name from `.mars/agents/<name>.md`. Omit for ad-hoc mode. |
-| `--provided-root <dir>` | A host's bundle directory, ranked after the project's own `.mars-src` items and before installed packages and the user level; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
+| `--provided-root <dir>` | A host's bundle directory, ranked after the project's own `.mars-src` and adopted target agent files (`_self`) and before installed packages and the user level; see [Provided content](json-output.md#provided-content). The `[agents.<name>]` overlay applies to a provided agent as to an installed one. |
 | `--exclude-provided <name>` | Repeatable, with `--provided-root`: the bundle's agent or skill with this name or path is not found, unless the project or user level has its own. |
 | `--model <token>` | Model token or canonical model ID. Required in ad-hoc mode; overrides profile in agent mode. |
 | `--literal-model` | Treat `--model` as a literal model ID and skip alias lookup; an empty ID pins the harness default. |

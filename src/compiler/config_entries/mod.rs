@@ -813,6 +813,49 @@ fn installed_path(ctx: &MarsContext, dir: &PackageDir) -> PathBuf {
     ctx.layout.in_target(dir.target(), dir.native())
 }
 
+/// Render the committed `mars.lock` config-entry records for project-package MCP servers
+/// displaced on this machine by a host bundle, on targets declared in `mars.toml`.
+pub(crate) fn displaced_committed_mcp_entries(
+    ctx: &MarsContext,
+    target: &crate::sync::target::TargetState,
+    project_targets: &std::collections::BTreeSet<String>,
+) -> BTreeMap<String, BTreeMap<String, ConfigEntryRecord>> {
+    let mut displaced: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>> = BTreeMap::new();
+    let mut by_target: BTreeMap<&str, Vec<(&PackageDir, &ParsedMcpItem)>> = BTreeMap::new();
+    for (dir, item) in target.displaced_mcp() {
+        if project_targets.contains(dir.target()) {
+            by_target.entry(dir.target()).or_default().push((dir, item));
+        }
+    }
+    let mut quiet = DiagnosticCollector::new();
+    for (target_root, items) in by_target {
+        let Some(spec) = crate::target::spec(target_root) else {
+            continue;
+        };
+        let Some(file) = spec.mcp else {
+            continue;
+        };
+        let mcp_entries: Vec<_> = items
+            .iter()
+            .map(|(dir, item)| {
+                (
+                    spec.mcp_dirs(&dir.native(), &installed_token(ctx, dir)),
+                    *item,
+                )
+            })
+            .collect();
+        let servers = lower_mcp_servers(&mcp_entries);
+        let rendered = mcp_file::render_all(&file, target_root, &servers, &mut quiet);
+        if !rendered.is_empty() {
+            let records = displaced.entry(target_root.to_string()).or_default();
+            for entry in rendered {
+                records.insert(entry.key(&MCP_KIND), entry.record());
+            }
+        }
+    }
+    displaced
+}
+
 fn installed_token(ctx: &MarsContext, dir: &PackageDir) -> String {
     installed_path(ctx, dir)
         .to_string_lossy()

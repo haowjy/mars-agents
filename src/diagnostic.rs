@@ -607,6 +607,18 @@ impl DiagnosticCollector {
     /// The one rule for when a held loss is news: the sync wrote `new` over `old`, and the
     /// record the loss concerns is new or different in `new`. What does not pass is dropped by
     /// `drain`, so a sync that fails before this reports nothing held.
+    /// Undo a [`Self::hold_each`] call for a yielded record that was later restored (for example,
+    /// a displaced package item restored when the host's copy was held out of a tracked file).
+    pub(crate) fn drop_yielded(&mut self, record: &RecordRef, code: &str, item: &str) {
+        self.held_groups.retain(|(held, _)| held != record);
+        for group in &mut self.grouped {
+            if group.code == code {
+                group.items.retain(|entry| entry != item);
+            }
+        }
+        self.grouped.retain(|group| !group.items.is_empty());
+    }
+
     pub(crate) fn settle(&mut self, old: &LockFile, new: &LockFile) {
         let (news, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
             .into_iter()

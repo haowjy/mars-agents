@@ -73,10 +73,6 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     /// `(target_root, "agents/<file>.md")` pairs adopted in place from managed targets: native
     /// emission leaves them untouched and unowned in `mars.lock`.
     pub adopted_paths: &'a HashSet<(String, String)>,
-    /// What git tracks in this work tree: machine-local agents never overwrite a tracked file.
-    pub facts: &'a crate::sync::machine_local::Facts,
-    /// Targets declared in `mars.toml`: any other target is machine-local.
-    pub project_targets: &'a BTreeSet<String>,
     /// Where an edited file is saved before it is replaced.
     pub saves: &'a crate::conflict_saves::ConflictSaves,
     pub options: NativeAgentSurfaceCompileOptions,
@@ -88,7 +84,6 @@ struct NativeAgentEmit<'a> {
     body: &'a str,
     agent_name: &'a str,
     canonical_dest_path: &'a str,
-    source_name: &'a str,
     model: &'a crate::compiler::agents::lower::NativeModel,
     /// The warning for an effort that moved to a level the model takes.
     effort_moved: Option<&'a crate::models::reasoning::EffortWarning>,
@@ -99,8 +94,6 @@ struct NativeAgentEmitCtx<'a> {
     old_lock: &'a crate::lock::LockFile,
     changed_canonical: &'a HashSet<String>,
     adopted_paths: &'a HashSet<(String, String)>,
-    facts: &'a crate::sync::machine_local::Facts,
-    project_targets: &'a BTreeSet<String>,
     saves: &'a crate::conflict_saves::ConflictSaves,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
@@ -610,28 +603,23 @@ pub(crate) fn compile_native_agents(
     emitting: &[AgentEmissions<'_>],
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
-) -> (Vec<CompiledNativeOutput>, Vec<crate::lock::YieldedRecord>) {
+) -> Vec<CompiledNativeOutput> {
     let emit_ctx = NativeAgentEmitCtx {
         layout: ctx.layout,
         old_lock: ctx.old_lock,
         changed_canonical: ctx.changed_canonical,
         adopted_paths: ctx.adopted_paths,
-        facts: ctx.facts,
-        project_targets: ctx.project_targets,
         saves: ctx.saves,
         options: &ctx.options,
     };
     let mut records = Vec::new();
-    let mut yielded = Vec::new();
     let mut project_losses = ProjectLosses::default();
     let mut undescribed: BTreeMap<mars_schema::HarnessId, BTreeSet<String>> = BTreeMap::new();
     let mut codex_emitted = false;
     let mut codex_concerns = Vec::new();
 
     for AgentEmissions {
-        agent,
-        source_name,
-        emissions,
+        agent, emissions, ..
     } in emitting
     {
         let mut unchecked = UncheckedModel::default();
@@ -643,14 +631,12 @@ pub(crate) fn compile_native_agents(
                     body: &agent.body,
                     agent_name: &agent.agent_name,
                     canonical_dest_path: &agent.canonical_dest_path,
-                    source_name,
                     model: &emission.model,
                     effort_moved: emission.effort_moved.as_ref(),
                 },
                 &emit_ctx,
                 diag,
                 &mut records,
-                &mut yielded,
                 &mut project_losses,
                 &mut undescribed,
             );
@@ -694,7 +680,7 @@ pub(crate) fn compile_native_agents(
         );
     }
 
-    (records, yielded)
+    records
 }
 
 /// The files of one agent that carry a model token Mars could not check.
@@ -821,7 +807,6 @@ impl NativeEmission {
 /// second routing pass would warn a second time and could drift.
 pub(crate) struct AgentEmissions<'a> {
     pub agent: &'a MarsCanonicalAgent,
-    pub source_name: &'a str,
     pub emissions: Vec<NativeEmission>,
 }
 
@@ -836,7 +821,6 @@ pub(crate) fn agent_emissions<'a>(
         .into_iter()
         .map(|agent| AgentEmissions {
             agent,
-            source_name: "_self",
             emissions: qualifying_agent_emissions(
                 AgentRef {
                     name: &agent.agent_name,
@@ -918,24 +902,25 @@ fn emit_lowered_native_agent(
     ctx: &NativeAgentEmitCtx<'_>,
     diag: &mut DiagnosticCollector,
     records: &mut Vec<CompiledNativeOutput>,
-    yielded: &mut Vec<crate::lock::YieldedRecord>,
     project_losses: &mut ProjectLosses,
     undescribed: &mut BTreeMap<mars_schema::HarnessId, BTreeSet<String>>,
 ) -> Option<Vec<RecordRef>> {
     use crate::compiler::agents::lower::lower_for_harness_with_model;
+    use crate::compiler::agents::stamp;
+    use crate::compiler::lowering::AgentFormat;
     use crate::surface_ownership;
 
     let harness_dir = ctx.layout.target(&agent.harness.target_dir());
     let native_agents_dir = harness_dir.join("agents");
-    let extension = crate::compiler::lowering::lowering(*agent.harness)
-        .agent
-        .extension();
+    let format = crate::compiler::lowering::lowering(*agent.harness).agent;
+    let is_toml = matches!(format, AgentFormat::CodexToml);
+    let extension = format.extension();
     let file_name = format!("{}.{extension}", agent.agent_name);
     let native_path = native_agents_dir.join(&file_name);
     let dest_rel = format!("agents/{file_name}");
     let target_dir = &agent.harness.target_dir();
 
-    // An unmanaged target agent file adopted in place is the source of truth: never move,
+    // An unstamped target agent file adopted in place is the source of truth: never move,
     // rewrite, warn on, or claim it in `mars.lock`.
     if ctx
         .adopted_paths
@@ -948,43 +933,13 @@ fn emit_lowered_native_agent(
         .old_lock
         .installed_checksum_for_output(target_dir, &dest_rel);
 
-    // Machine-local content (host or user layer, or a local-only target) must never overwrite a
-    // file git tracks: `info/exclude` cannot hide a tracked path, so it would reach a commit.
-    let is_machine_local = crate::layer::is_machine_local(agent.source_name)
-        || !ctx.project_targets.contains(target_dir);
-    if is_machine_local && ctx.facts.tracked(&native_path) {
-        let file = ctx
-            .facts
-            .relative(&native_path)
-            .unwrap_or_else(|| native_path.to_string_lossy().into_owned());
-        yielded.push(crate::sync::machine_local::leave_out(
-            diag,
-            crate::diagnostic::DiagnosticLevel::Warning,
-            "machine-local-tracked-target",
-            (
-                mars_schema::item::ItemKind::Agent,
-                target_dir.to_string(),
-                agent.agent_name.to_string(),
-            ),
-            agent.source_name,
-            format!("agent `{}` on `{target_dir}`", agent.agent_name),
-            format!("`{file}` is tracked by git"),
-        ));
-        if !ctx.options.dry_run
-            && let Some(recorded) = recorded
-        {
-            records.push(CompiledNativeOutput {
-                owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
-                target_root: target_dir.to_string(),
-                dest_path: dest_rel,
-                installed_checksum: recorded.clone(),
-            });
-        }
-        return None;
-    }
-
-    let lowered =
+    let mut lowered =
         lower_for_harness_with_model(*agent.harness, agent.profile, agent.body, agent.model);
+    lowered.bytes = if is_toml {
+        stamp::apply_toml(&lowered.bytes)
+    } else {
+        stamp::apply_markdown(&lowered.bytes)
+    };
 
     let dest_exists = surface_ownership::target_dest_exists(&native_path);
     let existing_bytes = native_path
@@ -992,6 +947,9 @@ fn emit_lowered_native_agent(
         .ok()
         .filter(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
         .and_then(|_| std::fs::read(&native_path).ok());
+    let existing_stamped = existing_bytes
+        .as_deref()
+        .is_some_and(|bytes| stamp::has_stamp(bytes, is_toml));
     let unchanged = existing_bytes.as_deref() == Some(lowered.bytes.as_slice());
     let checksum = crate::types::ContentHash::from(crate::hash::hash_bytes(&lowered.bytes));
     let actual = existing_bytes
@@ -1007,7 +965,18 @@ fn emit_lowered_native_agent(
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
     use crate::target_sync::classify::TargetAction;
-    let keeps_edit = match state.action(package_changed, ctx.options.force) {
+    // A stamped file is Mars's even when the lock record is missing (e.g. `.mars/` or
+    // `mars.lock` deleted, or an interrupted prior sync): overwrite or record it cleanly.
+    let action = if recorded.is_none() && existing_stamped {
+        if unchanged {
+            TargetAction::Record
+        } else {
+            TargetAction::Write
+        }
+    } else {
+        state.action(package_changed, ctx.options.force)
+    };
+    let keeps_edit = match action {
         TargetAction::Record | TargetAction::Write => false,
         TargetAction::Adopt { matches } => {
             if !surface_ownership::resolve_copy(
@@ -1167,11 +1136,7 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     compile_ctx: &NativeAgentCompileCtx<'_>,
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
-) -> (
-    Vec<CompiledNativeOutput>,
-    NativeRemovals,
-    Vec<crate::lock::YieldedRecord>,
-) {
+) -> (Vec<CompiledNativeOutput>, NativeRemovals) {
     // Resolve per-agent overlays into effective profiles ONCE here, so reconcile and
     // compile qualify against identical state without each re-deriving it (and without
     // threading the overlay map through their contexts).
@@ -1197,7 +1162,6 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
                 .collect();
             Some(AgentEmissions {
                 agent,
-                source_name: locked_item.source.as_ref(),
                 emissions: qualifying_agent_emissions(
                     AgentRef {
                         name: &agent.agent_name,
@@ -1218,13 +1182,8 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
         compile_ctx,
     );
     let removed_native_outputs = reconcile_native_agent_surfaces(reconcile_ctx, &desired, diag);
-    let (compiled_native_outputs, yielded_records) =
-        compile_native_agents(compile_ctx, &emitting, model_router, diag);
-    (
-        compiled_native_outputs,
-        removed_native_outputs,
-        yielded_records,
-    )
+    let compiled_native_outputs = compile_native_agents(compile_ctx, &emitting, model_router, diag);
+    (compiled_native_outputs, removed_native_outputs)
 }
 
 /// Each installed agent's name and effective tool rules, for `mars validate`.

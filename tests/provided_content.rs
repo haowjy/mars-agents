@@ -148,7 +148,8 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_ref
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
 
-    // A package item ending in `__<host>` is refused when that host is present.
+    // A dependency item ending in `__<host>` warns (saying to rename it) and is skipped while
+    // the rest installs; the project's own such item fails with an error (also saying to rename).
     let refused = project(&dir);
     add_package(&refused, package.path());
     let output = mars()
@@ -160,11 +161,44 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_ref
         ])
         .arg(&refused)
         .assert()
-        .failure();
+        .success();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
-        stderr.contains("reserved-host-suffix") && stderr.contains("probe__meridian"),
-        "expected reserved-host-suffix error:\n{stderr}"
+        stderr.contains("probe__meridian")
+            && stderr.contains("was skipped")
+            && stderr.contains("rename it"),
+        "expected reserved-host-suffix warning for dependency:\n{stderr}"
+    );
+    assert!(
+        !refused.join(".mars/skills/probe__meridian").exists()
+            || fs::read_to_string(refused.join(".mars/skills/probe__meridian/SKILL.md"))
+                .unwrap()
+                .contains("probe"),
+    );
+
+    let own_skill = refused.join(".mars-src/skills/mine__meridian");
+    fs::create_dir_all(&own_skill).unwrap();
+    fs::write(
+        own_skill.join("SKILL.md"),
+        "---\nname: mine__meridian\ndescription: Own skill\n---\nBody\n",
+    )
+    .unwrap();
+    let own_output = mars()
+        .args([
+            "sync",
+            "--provided-root",
+            &format!("meridian@0.1={}", bundle.path().display()),
+            "--root",
+        ])
+        .arg(&refused)
+        .assert()
+        .failure();
+    let own_stderr = String::from_utf8_lossy(&own_output.get_output().stderr);
+    assert!(
+        own_stderr.contains("reserved-host-suffix")
+            && own_stderr.contains("mine__meridian")
+            && own_stderr.contains("rename it"),
+        "expected reserved-host-suffix error for project item:\n{own_stderr}"
     );
 
     // Without the reserved suffix, host beats package for hooks and MCP servers too
@@ -208,11 +242,17 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_ref
     let arrival = add_package(&second, package.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
 
-    // The host's copy is the installed one, recorded in machine.lock.
+    // The host's copy is the installed one in machine.lock, and mars.lock keeps the displaced
+    // package hook and MCP records.
     let local = fs::read_to_string(second.join(".mars/machine.lock")).unwrap();
     assert!(
         local.contains("hook/guard@agy") && local.contains("mcp:meridian"),
         "{local}"
+    );
+    let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
+    assert!(
+        committed.contains("hook/guard@agy") && committed.contains("mcp:meridian"),
+        "mars.lock should retain displaced package hook and MCP server:\n{committed}"
     );
 }
 

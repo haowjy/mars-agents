@@ -95,10 +95,11 @@ pub fn discover_local_items(
     Ok(selected)
 }
 
-/// Discover unmanaged agent `.md` files under `targets` (`<target>/agents/<name>.md`)
-/// that Mars did not write (no record in `old_lock` owns that path). Each readable file joins
-/// the project's own `_self` items in place without moving or rewriting it; an unreadable file
-/// stays untouched with one warning naming the problem.
+/// Discover unstamped agent `.md` files under `targets` (`<target>/agents/<name>.md`)
+/// that Mars did not write (neither carrying Mars's managed stamp nor recorded in `old_lock`,
+/// which keeps unstamped files from older Mars builds from being adopted on upgrade). Each
+/// readable file joins the project's own `_self` items in place without moving or rewriting it;
+/// an unreadable file stays untouched with one warning naming the problem.
 ///
 /// Returns `(adopted_items, adopted_target_paths)` where `adopted_target_paths` holds the
 /// `(target_root, "agents/<file>.md")` pairs that native emission must leave untouched and
@@ -159,15 +160,6 @@ pub(crate) fn discover_adopted_target_agents(
             }
 
             let display = format!("{target_name}/{dest_rel}");
-            if let Err(message) = crate::target::validate_agent_filename(stem) {
-                diag.warn(
-                    "adopt-in-place-unreadable",
-                    format!(
-                        "could not read `{display}` as an agent: {message}; leaving it as it is"
-                    ),
-                );
-                continue;
-            }
             let bytes = match std::fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(err) => {
@@ -180,6 +172,18 @@ pub(crate) fn discover_adopted_target_agents(
                     continue;
                 }
             };
+            if crate::compiler::agents::stamp::has_stamp(&bytes, false) {
+                continue;
+            }
+            if let Err(message) = crate::target::validate_agent_filename(stem) {
+                diag.warn(
+                    "adopt-in-place-unreadable",
+                    format!(
+                        "could not read `{display}` as an agent: {message}; leaving it as it is"
+                    ),
+                );
+                continue;
+            }
             let tree = match mars_schema::tree::FileTree::from_files([(dest_rel.clone(), bytes)]) {
                 Ok(tree) => tree,
                 Err(err) => {

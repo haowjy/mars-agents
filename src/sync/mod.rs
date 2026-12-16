@@ -183,8 +183,6 @@ pub(crate) struct SyncedState {
     pub removed_config_entry_outputs: Vec<(String, String)>,
     pub compiled_native_outputs: Vec<crate::lock::CompiledNativeOutput>,
     pub native_removals: crate::compiler::NativeRemovals,
-    /// Project-package records displaced on this machine by a host bundle, kept for `mars.lock`.
-    pub displaced_committed: indexmap::IndexMap<String, crate::lock::LockedItemV2>,
 }
 
 pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, MarsError> {
@@ -493,7 +491,7 @@ pub(crate) fn build_target_state(
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
-    project: &machine_local::ProjectClaims<'_>,
+    project: &machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
@@ -561,13 +559,7 @@ pub(crate) fn build_target(
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let facts = machine_local::Facts::load(&ctx.layout, &managed);
-    let project = machine_local::ProjectClaims::new(
-        &local_items,
-        &ctx.layout,
-        &facts,
-        &resolved.loaded.old_lock,
-        &managed,
-    );
+    let project = machine_local::ProjectClaims::new(&local_items, &managed);
 
     let mut built = build_target_state(
         &resolved.graph,
@@ -902,7 +894,6 @@ pub(crate) fn sync_targets(
             removed_config_entry_outputs: Vec::new(),
             compiled_native_outputs: Vec::new(),
             native_removals: Default::default(),
-            displaced_committed: indexmap::IndexMap::new(),
         };
     }
 
@@ -937,7 +928,6 @@ pub(crate) fn sync_targets(
         removed_config_entry_outputs: Vec::new(),
         compiled_native_outputs: Vec::new(),
         native_removals: Default::default(),
-        displaced_committed: indexmap::IndexMap::new(),
     }
 }
 

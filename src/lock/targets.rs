@@ -97,27 +97,6 @@ impl LockFile {
             .partition(|(target, key)| entry_away(target, key));
         self.provided_entries = stay;
         rest.provided_entries = gone;
-        let mut kept_displaced = IndexMap::new();
-        for (key, mut item) in std::mem::take(&mut self.displaced_committed) {
-            let had_outputs = !item.outputs.is_empty();
-            let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut item.outputs)
-                .into_iter()
-                .partition(|output| target_away(&output.target_root));
-            if !gone.is_empty() {
-                rest.displaced_committed.insert(
-                    key.clone(),
-                    LockedItemV2 {
-                        outputs: gone,
-                        ..item.clone()
-                    },
-                );
-            }
-            if !stay.is_empty() || !had_outputs {
-                item.outputs = stay;
-                kept_displaced.insert(key, item);
-            }
-        }
-        self.displaced_committed = kept_displaced;
         (self, rest)
     }
 
@@ -156,26 +135,29 @@ impl LockFile {
             }
         }
         self.items.sort_keys();
-        for (key, item) in rest.displaced_committed {
-            match self.displaced_committed.get_mut(&key) {
-                Some(mine) if mine.source == item.source => {
-                    mine.outputs.retain(|output| {
-                        item.outputs.iter().all(|other| {
-                            other.target_root != output.target_root
-                                || other.dest_path != output.dest_path
-                        })
-                    });
-                    mine.outputs.extend(item.outputs);
-                }
-                _ => {
-                    self.displaced_committed.insert(key, item);
-                }
-            }
-        }
+        self.displaced_committed.extend(rest.displaced_committed);
         self.displaced_committed.sort_keys();
         self.dependencies.extend(rest.dependencies);
         for (target, records) in rest.config_entries {
-            self.config_entries
+            let mine = self.config_entries.entry(target.clone()).or_default();
+            for (key, record) in records {
+                if rest
+                    .provided_entries
+                    .contains(&(target.clone(), key.clone()))
+                {
+                    if let Some(displaced) = mine.insert(key.clone(), record) {
+                        self.displaced_committed_entries
+                            .entry(target.clone())
+                            .or_default()
+                            .insert(key, displaced);
+                    }
+                } else {
+                    mine.insert(key, record);
+                }
+            }
+        }
+        for (target, records) in rest.displaced_committed_entries {
+            self.displaced_committed_entries
                 .entry(target)
                 .or_default()
                 .extend(records);

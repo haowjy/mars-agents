@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::local_source::LocalDiscoveredItem;
 use crate::sync::ResolvedState;
 
@@ -5,4 +7,6 @@ use crate::sync::ResolvedState;
 pub struct ReaderIr {
     pub resolved: ResolvedState,
     pub local_items: Vec<LocalDiscoveredItem>,
+    /// `(target_root, "agents/<file>.md")` pairs adopted in place from managed targets.
+    pub adopted_target_paths: HashSet<(String, String)>,
 }

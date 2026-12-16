@@ -3,6 +3,7 @@
 //! Both authored roots are prepared through `mars-schema`; shadow selection is
 //! consumer policy applied to those prepared definition lists.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::DiagnosticCollector;
@@ -92,6 +93,169 @@ pub fn discover_local_items(
         }
     }
     Ok(selected)
+}
+
+/// Discover unstamped agent `.md` files under `targets` (`<target>/agents/<name>.md`)
+/// that Mars did not write (neither carrying Mars's managed stamp nor recorded in `old_lock`,
+/// which keeps unstamped files from older Mars builds from being adopted on upgrade). Each
+/// readable file joins the project's own `_self` items in place without moving or rewriting it;
+/// an unreadable file stays untouched with one warning naming the problem.
+///
+/// Returns `(adopted_items, adopted_target_paths)` where `adopted_target_paths` holds the
+/// `(target_root, "agents/<file>.md")` pairs that native emission must leave untouched and
+/// unowned in `mars.lock`.
+pub(crate) fn discover_adopted_target_agents(
+    layout: &Layout,
+    targets: &[String],
+    old_lock: &crate::lock::LockFile,
+    already_selected: &[LocalDiscoveredItem],
+    diag: &mut DiagnosticCollector,
+) -> (Vec<LocalDiscoveredItem>, HashSet<(String, String)>) {
+    let mut adopted = Vec::new();
+    let mut adopted_paths = HashSet::new();
+    if layout.kind() != crate::layout::RootKind::Project {
+        return (adopted, adopted_paths);
+    }
+
+    for target_name in targets {
+        let target_root = layout.target(target_name);
+        let agents_dir = target_root.join("agents");
+        let Ok(read_dir) = std::fs::read_dir(&agents_dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = read_dir.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+
+        for entry in entries {
+            let path = entry.path();
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some(stem) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let dest_rel = format!("agents/{file_name}");
+            if old_lock.contains_output(target_name, &dest_rel) {
+                continue;
+            }
+            let item_id = crate::lock::ItemId {
+                kind: ItemKind::Agent,
+                name: stem.into(),
+            };
+            if already_selected
+                .iter()
+                .chain(&adopted)
+                .any(|item| item.discovered.id == item_id)
+            {
+                continue;
+            }
+
+            let display = format!("{target_name}/{dest_rel}");
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    diag.warn(
+                        "adopt-in-place-unreadable",
+                        format!(
+                            "could not read `{display}` as an agent: {err}; leaving it as it is"
+                        ),
+                    );
+                    continue;
+                }
+            };
+            if crate::compiler::agents::stamp::has_stamp(&bytes, false) {
+                continue;
+            }
+            if let Err(message) = crate::target::validate_agent_filename(stem) {
+                diag.warn(
+                    "adopt-in-place-unreadable",
+                    format!(
+                        "could not read `{display}` as an agent: {message}; leaving it as it is"
+                    ),
+                );
+                continue;
+            }
+            let tree = match mars_schema::tree::FileTree::from_files([(dest_rel.clone(), bytes)]) {
+                Ok(tree) => tree,
+                Err(err) => {
+                    diag.warn(
+                        "adopt-in-place-unreadable",
+                        format!(
+                            "could not read `{display}` as an agent: {err}; leaving it as it is"
+                        ),
+                    );
+                    continue;
+                }
+            };
+            let (context, dialect) = match target_name.as_str() {
+                ".claude" => (
+                    PrepareContext::Package,
+                    Some(mars_schema::dialect::Dialect::Claude),
+                ),
+                ".opencode" => (
+                    PrepareContext::Package,
+                    Some(mars_schema::dialect::Dialect::OpenCode),
+                ),
+                _ => (PrepareContext::AuthoredLocal, None),
+            };
+            let prepared = mars_schema::prepare::prepare(&tree, context, dialect);
+            let first_error = prepared
+                .diagnostics
+                .values()
+                .flatten()
+                .chain(
+                    prepared
+                        .definitions
+                        .first()
+                        .into_iter()
+                        .flat_map(|def| def.reading.diagnostics()),
+                )
+                .find(|d| d.severity == mars_schema::diagnostic::Severity::Error)
+                .map(|d| d.message.clone());
+            let definition = prepared.definitions.into_iter().next();
+            let unreadable = first_error.is_some()
+                || definition.as_ref().is_none_or(|def| {
+                    matches!(
+                        &def.reading,
+                        mars_schema::read::Reading::Agent(read) if read.fields.is_none()
+                    )
+                });
+            if unreadable {
+                let reason = first_error.as_deref().unwrap_or("unreadable agent file");
+                diag.warn(
+                    "adopt-in-place-unreadable",
+                    format!(
+                        "could not read `{display}` as an agent: {reason}; leaving it as it is"
+                    ),
+                );
+                continue;
+            }
+            let definition = definition.expect("checked above");
+            adopted.push(LocalDiscoveredItem {
+                discovered: DiscoveredItem {
+                    id: item_id,
+                    source_path: PathBuf::from(&dest_rel),
+                },
+                root: target_root.clone(),
+                content: LocalItemContent::Prepared {
+                    definition: Box::new(definition),
+                    payload: Vec::new(),
+                },
+            });
+            adopted_paths.insert((target_name.clone(), dest_rel));
+        }
+    }
+
+    (adopted, adopted_paths)
 }
 
 fn binary_items(

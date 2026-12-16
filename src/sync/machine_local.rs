@@ -5,11 +5,11 @@
 //! folder or file, an entry in a shared config file, a file made only to hold such entries) the
 //! sync decides, before it plans or writes anything, exactly one of:
 //!
-//! - **yield**: the project claims the name or the path. Its own `.mars-src` items, its
-//!   dependencies (renamed or not), and any path at the output's location that git tracks or Mars
-//!   did not install, are rank-1 claims in the claim rule (`layer::yielded`, applied in
-//!   `sync::target`), so the item is not installed and `--force` never adopts over the path.
-//!   [`ProjectClaims`] is what the claim rule reads.
+//! - **yield**: the project claims the name. Its own `.mars-src` items and its
+//!   dependencies (renamed or not) are claims in the claim rule (`layer::yielded`, applied in
+//!   `sync::target`), so a worse-ranked layer's item is not installed.
+//!   [`ProjectClaims`] is what the claim rule reads. An unmanaged file on disk at a target path
+//!   blocks only that one path, through `surface_ownership`.
 //! - **withhold**: the entry would go into a shared file that can be committed: git tracks it,
 //!   or, when git does not ignore it, the project's own entries go in it too or it is someone
 //!   else's. One entry of a file cannot be kept out of a commit, so neither it nor its item is
@@ -31,7 +31,7 @@ use mars_schema::item::ItemKind;
 use crate::compiler::config_entries::render::RenderedHooks;
 use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layout::Layout;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, RecordRef};
+use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, RecordRef};
 use crate::sync::package_dir::PackageDir;
 use crate::sync::target::TargetState;
 use crate::target::{HOOK_ENTRY_KIND, HOOK_KEY_PREFIX, mcp_file::MCP_KIND};
@@ -82,12 +82,12 @@ impl Facts {
         }
     }
 
-    fn relative(&self, path: &Path) -> Option<String> {
+    pub(crate) fn relative(&self, path: &Path) -> Option<String> {
         path.strip_prefix(&self.root).ok().map(slash)
     }
 
     /// Whether git tracks `path` or, for a folder, anything in it.
-    fn tracked(&self, path: &Path) -> bool {
+    pub(crate) fn tracked(&self, path: &Path) -> bool {
         let Some(relative) = self.relative(path) else {
             return false;
         };
@@ -98,14 +98,6 @@ impl Facts {
                 .range(folder.clone()..)
                 .next()
                 .is_some_and(|first| first.starts_with(&folder))
-    }
-
-    /// Whether `path` is the project's: git tracks it, or it exists and is neither recorded by
-    /// the lock nor listed in this work tree's block (a path a sync killed midway wrote for a
-    /// machine-local item is listed, since the block is written first).
-    fn claims(&self, path: &Path, recorded: bool) -> bool {
-        self.tracked(path)
-            || (!recorded && path.symlink_metadata().is_ok() && !self.listed.contains(path))
     }
 }
 
@@ -176,30 +168,16 @@ fn git_fields(root: &Path, args: &[&str], specs: &BTreeSet<String>, how: Specs) 
 /// kinds that install one item for every target (agents, skills, bootstrap docs).
 pub(crate) type ClaimKey = (ItemKind, String, String);
 
-/// The project's rank-1 claims a machine-local item yields to, beside its dependencies' items:
-/// the names its own `.mars-src` items take, and the paths on disk it holds.
+/// The project's rank-0 claims in the claim rule: the names its own `.mars-src` items take.
 #[derive(Default)]
-pub(crate) struct ProjectClaims<'a> {
+pub(crate) struct ProjectClaims {
     names: HashSet<ClaimKey>,
-    disk: Option<DiskClaims<'a>>,
 }
 
-struct DiskClaims<'a> {
-    layout: &'a Layout,
-    facts: &'a Facts,
-    recorded: LockIndex<'a>,
-    managed_targets: &'a [String],
-}
-
-impl<'a> ProjectClaims<'a> {
-    /// A sync's claims: `local_items` are the project's own, and `facts` with the lock it read
-    /// say which paths are the project's.
+impl ProjectClaims {
     pub(crate) fn new(
         local_items: &[crate::local_source::LocalDiscoveredItem],
-        layout: &'a Layout,
-        facts: &'a Facts,
-        old_lock: &'a LockFile,
-        managed_targets: &'a [String],
+        managed_targets: &[String],
     ) -> Self {
         use crate::local_source::LocalItemContent;
         let mut names = HashSet::new();
@@ -227,68 +205,32 @@ impl<'a> ProjectClaims<'a> {
                 }
             }
         }
-        Self {
-            names,
-            disk: Some(DiskClaims {
-                layout,
-                facts,
-                recorded: LockIndex::new(old_lock),
-                managed_targets,
-            }),
-        }
+        Self { names }
     }
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &ClaimKey> {
         self.names.iter()
     }
-
-    /// Why the project claims what the machine-local item of `source` at `dest` would install,
-    /// if it does by a path: the first of its outputs whose path the project holds.
-    pub(crate) fn path_claim(
-        &self,
-        kind: ItemKind,
-        dest: &DestPath,
-        source: &str,
-    ) -> Option<String> {
-        let disk = self.disk.as_ref()?;
-        outputs(disk.layout, kind, dest, source, disk.managed_targets)
-            .into_iter()
-            .find(|output| {
-                let recorded = if output.target == CANONICAL_TARGET_ROOT {
-                    disk.recorded
-                        .contains_installed_output(CANONICAL_TARGET_ROOT, dest)
-                } else {
-                    DestPath::new(&output.relative).is_ok_and(|relative| {
-                        disk.recorded
-                            .find_output(&output.target, &relative)
-                            .is_some()
-                    })
-                };
-                disk.facts.claims(&output.path, recorded)
-            })
-            .and_then(|output| disk.facts.relative(&output.path))
-    }
 }
 
-/// One place an item writes: its target, the path relative to it, and the absolute path.
+/// One place an item writes: its target and its absolute path.
 struct Output {
     target: String,
-    relative: String,
     path: PathBuf,
 }
 
 /// Every place the item of `source` at canonical `dest` writes: its store copy, and its copy in
-/// each managed target the source is offered to, an agent's native file included.
+/// each managed target the source is offered to, honoring `native_agents` for agent targets.
 fn outputs(
     layout: &Layout,
     kind: ItemKind,
     dest: &DestPath,
     source: &str,
     managed_targets: &[String],
+    native_agents: &crate::compiler::NativeAgentsPolicy,
 ) -> Vec<Output> {
     let mut outputs = vec![Output {
         target: CANONICAL_TARGET_ROOT.to_string(),
-        relative: dest.to_string(),
         path: dest.resolve(layout.store()),
     }];
     for target in managed_targets {
@@ -300,21 +242,25 @@ fn outputs(
             Some(_) => continue,
             None => dest.to_string(),
         };
-        let mut push = |relative: String| {
+        let mut push = |relative: &str| {
             outputs.push(Output {
-                path: layout.in_target(target, &relative),
+                path: layout.in_target(target, relative),
                 target: target.clone(),
-                relative,
             })
         };
-        push(relative);
-        if kind == ItemKind::Agent
-            && let Some(harness) = crate::harness::registry::harness_for_target(target)
-        {
-            let extension = crate::compiler::lowering::lowering(harness)
-                .agent
-                .extension();
-            push(format!("agents/{}.{extension}", dest.item_name(kind)));
+        if kind == ItemKind::Agent {
+            if let Some(harness) = crate::harness::registry::harness_for_target(target) {
+                if native_agents.is_required(harness) || native_agents.selected.contains(&harness) {
+                    let extension = crate::compiler::lowering::lowering(harness)
+                        .agent
+                        .extension();
+                    push(&format!("agents/{}.{extension}", dest.item_name(kind)));
+                }
+            } else if native_agents.every_agent {
+                push(&relative);
+            }
+        } else {
+            push(&relative);
         }
     }
     outputs
@@ -347,10 +293,11 @@ pub(crate) fn decide<'s>(
     rendered: &RenderedHooks,
     managed_targets: &[String],
     project_targets: &BTreeSet<String>,
+    native_agents: &crate::compiler::NativeAgentsPolicy,
     sources: impl Iterator<Item = &'s str>,
     old_lock: &LockFile,
     diag: &mut DiagnosticCollector,
-) -> BTreeSet<PathBuf> {
+) -> (BTreeSet<PathBuf>, bool) {
     let machine_local = |source: &str, target_root: &str| {
         crate::layer::is_machine_local(source) || !project_targets.contains(target_root)
     };
@@ -516,7 +463,52 @@ pub(crate) fn decide<'s>(
             ));
         }
     }
-    target.withhold(&withheld);
+    let restored_hook = target.withhold(&withheld, diag);
+
+    // Host or user-level content never overwrites a git-tracked file: withhold the machine-local
+    // item and restore any displaced project-package winner so the tracked file keeps updating
+    // from its package.
+    let mut tracked_items: Vec<(DestPath, String, ItemKind, String, String)> = Vec::new();
+    for (dest, item) in &target.items {
+        if !crate::layer::is_machine_local(&item.source_name) {
+            continue;
+        }
+        if let Some(tracked) = outputs(
+            layout,
+            item.id.kind,
+            &item.dest_path,
+            &item.source_name,
+            managed_targets,
+            native_agents,
+        )
+        .into_iter()
+        .find(|output| facts.tracked(&output.path))
+        {
+            let file = facts
+                .relative(&tracked.path)
+                .unwrap_or_else(|| tracked.path.to_string_lossy().into_owned());
+            tracked_items.push((
+                dest.clone(),
+                item.source_name.to_string(),
+                item.id.kind,
+                item.id.name.to_string(),
+                file,
+            ));
+        }
+    }
+    for (dest, source, kind, name, file) in tracked_items {
+        target.withhold_tracked_item(&dest, diag);
+        records.push(leave_out(
+            diag,
+            DiagnosticLevel::Warning,
+            "machine-local-tracked-target",
+            (kind, CANONICAL_TARGET_ROOT.to_string(), name.clone()),
+            &source,
+            format!("{kind} `{name}`"),
+            format!("`{file}` is tracked by git"),
+        ));
+    }
+
     target.record_yielded(records);
 
     for item in target.items.values() {
@@ -526,6 +518,7 @@ pub(crate) fn decide<'s>(
             &item.dest_path,
             &item.source_name,
             managed_targets,
+            native_agents,
         ) {
             if machine_local(&item.source_name, &output.target) {
                 exclude.insert(output.path);
@@ -546,7 +539,7 @@ pub(crate) fn decide<'s>(
         store.pop();
     }
     exclude.extend(store.into_iter().filter(|path| !ignored.contains(path)));
-    exclude
+    (exclude, restored_hook)
 }
 
 /// Joins a source's label and the reason in a [`leave_out`] group's subject.

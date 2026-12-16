@@ -114,6 +114,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
             old_lock: &lock,
             configured_emit_harnesses: &[HarnessId::Claude],
             changed_canonical: &HashSet::new(),
+            adopted_paths: &HashSet::new(),
             saves: &crate::conflict_saves::ConflictSaves::new(
                 &crate::layout::Layout::project(dir.path()),
                 false,
@@ -205,11 +206,13 @@ fn compile_with_policy(
     let mut diag = DiagnosticCollector::new();
     let models_cache = empty_models_cache();
     let layout = crate::layout::Layout::project(dir);
+    let adopted_paths = HashSet::new();
     let ctx = NativeAgentCompileCtx {
         layout: &layout,
         old_lock: &LockFile::empty(),
         configured_emit_harnesses: configured_harnesses,
         changed_canonical: &HashSet::new(),
+        adopted_paths: &adopted_paths,
         saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),
         options: NativeAgentSurfaceCompileOptions {
             force: false,

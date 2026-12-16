@@ -141,19 +141,72 @@ fn dropping_a_target_removes_its_provided_records_from_the_machine_lock() {
 }
 
 #[test]
-fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
+fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_refused() {
     let dir = TempDir::new().unwrap();
     let package = dir.child("pkg");
     write_bundle(package.path(), true);
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
+
+    // A dependency item ending in `__<host>` warns once (saying to rename it) and is left out
+    // while the rest installs; the project's own such item fails with an error (also saying to
+    // rename).
+    let refused = project(&dir);
+    add_package(&refused, package.path());
+    let stderr = sync_provided(&refused, bundle.path());
+    assert!(
+        stderr.contains("probe__meridian")
+            && stderr.contains("not installed here")
+            && stderr.contains("rename it"),
+        "expected reserved-host-suffix warning for dependency:\n{stderr}"
+    );
+    let skill = fs::read_to_string(refused.join(".mars/skills/probe__meridian/SKILL.md")).unwrap();
+    let bundle_skill =
+        fs::read_to_string(bundle.path().join("skills/probe__meridian/SKILL.md")).unwrap();
+    assert_eq!(skill, bundle_skill, "the host's copy is installed");
+    let again = sync(&refused);
+    assert!(
+        !again.contains("probe__meridian"),
+        "an unchanged sync repeats the warning:\n{again}"
+    );
+
+    let own_skill = refused.join(".mars-src/skills/mine__meridian");
+    fs::create_dir_all(&own_skill).unwrap();
+    fs::write(
+        own_skill.join("SKILL.md"),
+        "---\nname: mine__meridian\ndescription: Own skill\n---\nBody\n",
+    )
+    .unwrap();
+    let own_output = mars()
+        .args([
+            "sync",
+            "--provided-root",
+            &format!("meridian@0.1={}", bundle.path().display()),
+            "--root",
+        ])
+        .arg(&refused)
+        .assert()
+        .failure();
+    let own_stderr = String::from_utf8_lossy(&own_output.get_output().stderr);
+    assert!(
+        own_stderr.contains("reserved-host-suffix")
+            && own_stderr.contains("mine__meridian")
+            && own_stderr.contains("rename it"),
+        "expected reserved-host-suffix error for project item:\n{own_stderr}"
+    );
+
+    // Without the reserved suffix, host beats package for hooks and MCP servers too
+    // (Own < Host < Project < User), and the package's copies yield quietly at info level.
+    fs::remove_dir_all(package.path().join("skills/probe__meridian")).unwrap();
+    fs::remove_dir_all(&refused).unwrap();
+
     let yielded = |text: &str| {
         text.lines()
-            .filter(|line| line.contains("from meridian") && line.contains("not installed"))
+            .filter(|line| line.contains("from pkg") && line.contains("not installed"))
             .count()
     };
 
-    // Package first, then the host arrives: sync is quiet, but validate groups the findings.
+    // Package first, then the host arrives: sync is quiet, validate groups the findings.
     let first = project(&dir);
     add_package(&first, package.path());
     let arrival = sync_provided(&first, bundle.path());
@@ -166,8 +219,9 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
         yielded(&details) == 1
-            && details.contains("info[provided-shadowed]: 3 items from meridian are not installed here: skill `probe__meridian`, hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
-        "skill, hook and MCP server, on one info line:\n{details}"
+            && details.contains("info[provided-shadowed]: 2 items from pkg are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`")
+            && details.contains("meridian provides it"),
+        "hook and MCP server, on one info line:\n{details}"
     );
     let shadowed_line = details
         .lines()
@@ -182,15 +236,25 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let arrival = add_package(&second, package.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
 
-    // The package's copy is the installed one.
+    // The host's copy is the installed one in machine.lock, and mars.lock keeps the displaced
+    // package hook and MCP records.
+    let local = fs::read_to_string(second.join(".mars/machine.lock")).unwrap();
+    assert!(
+        local.contains("hook/guard@agy") && local.contains("mcp:meridian"),
+        "{local}"
+    );
     let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
-    assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
+    assert!(
+        committed.contains("hook/guard@agy") && committed.contains("mcp:meridian"),
+        "mars.lock should retain displaced package hook and MCP server:\n{committed}"
+    );
 }
 
-/// A package's agent the project committed in `.claude/agents/` keeps the host's copy out, and a
-/// launch lookup with the host's bundle gets the same copy Claude reads.
+/// A hand-written agent file in `.claude/agents/` is adopted in place as the project's own
+/// (`_self`), winning over the host and packages so `.claude/`, `.mars/`, `.agy/`, and launch
+/// lookup all serve the same copy without moving or rewriting the user's file.
 #[test]
-fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
+fn an_unmanaged_target_agent_is_adopted_in_place_over_host_and_package() {
     let dir = TempDir::new().unwrap();
     let agent = |root: &Path, from: &str| {
         let path = root.join("agents/explorer.md");
@@ -212,9 +276,11 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
     let root = dir.child("project");
     root.create_dir_all().unwrap();
     root.child("mars.toml")
-        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .write_str("[settings]\ntargets = [\".claude\", \".agy\"]\n")
         .unwrap();
     root.child(".gitignore").write_str(".mars/\n").unwrap();
+    // Hand-written target file Mars did not install, committed in `.claude/agents/`.
+    agent(&root.path().join(".claude"), "hand-written");
     add_package(root.path(), package.path());
     let git = |args: &[&str]| {
         let status = std::process::Command::new("git")
@@ -237,7 +303,16 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
         .assert()
         .success();
     let claude = fs::read_to_string(root.join(".claude/agents/explorer.md")).unwrap();
-    assert!(claude.contains("from pkg"), "{claude}");
+    assert!(claude.contains("from hand-written"), "{claude}");
+    let store = fs::read_to_string(root.join(".mars/agents/explorer.md")).unwrap();
+    assert!(store.contains("from hand-written"), "{store}");
+    let agy = fs::read_to_string(root.join(".agy/agents/explorer.md")).unwrap();
+    assert!(agy.contains("from hand-written"), "{agy}");
+
+    // The adopted source path stays unowned in mars.lock.
+    let lock = fs::read_to_string(root.join("mars.lock")).unwrap();
+    assert!(lock.contains("source = \"_self\""), "{lock}");
+    assert!(!lock.contains("target_root = \".claude\""), "{lock}");
 
     let shown = mars()
         .args(["agents", "--provided-root"])
@@ -247,7 +322,31 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
         .assert()
         .success();
     let shown: serde_json::Value = serde_json::from_slice(&shown.get_output().stdout).unwrap();
-    assert_eq!(shown["description"], "from pkg", "{shown}");
+    assert_eq!(shown["description"], "from hand-written", "{shown}");
+}
+
+/// An agent file in a target only `mars.local.toml` names is this machine's: it is not adopted,
+/// so it reaches neither the project's targets nor `mars.lock`.
+#[test]
+fn an_agent_in_a_local_only_target_is_not_adopted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.child("project");
+    root.child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .unwrap();
+    root.child("mars.local.toml")
+        .write_str("[settings]\nmin_mars_version = \"0.39.0\"\ntargets = [\".agy\"]\n")
+        .unwrap();
+    root.child(".agy/agents/mine.md")
+        .write_str("---\nname: mine\ndescription: mine\n---\nBody\n")
+        .unwrap();
+    sync(root.path());
+
+    assert!(!root.path().join(".claude/agents/mine.md").exists());
+    assert!(!root.path().join(".mars/agents/mine.md").exists());
+    let lock = fs::read_to_string(root.path().join("mars.lock")).unwrap();
+    assert!(!lock.contains("agent/mine"), "{lock}");
+    assert!(root.path().join(".agy/agents/mine.md").is_file());
 }
 
 /// What an older Mars's `mars provide` left: a v1 `provided.lock` recording `skills`, a copy of

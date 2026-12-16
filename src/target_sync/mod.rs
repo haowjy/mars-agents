@@ -273,18 +273,48 @@ pub(crate) fn preview_target_overwrites(
                     skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
                 skill::classify(&dest, &copy, &shipped, recorded, entry)
             } else {
-                let desired = match incoming {
-                    Some(item) => item.expected_installed_hash().ok(),
-                    None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
-                        .ok()
-                        .map(ContentHash::from),
+                let desired = if outcome.item_id.kind == ItemKind::Agent {
+                    let bytes = match incoming {
+                        Some(item) => match &item.rewritten_content {
+                            Some(content) => Some(content.as_bytes().to_vec()),
+                            None => std::fs::read(&item.source_path).ok(),
+                        },
+                        None => std::fs::read(&store_copy).ok(),
+                    };
+                    bytes.map(|bytes| {
+                        let stamped = crate::compiler::agents::stamp::apply_markdown(&bytes);
+                        ContentHash::from(crate::hash::hash_bytes(&stamped))
+                    })
+                } else {
+                    match incoming {
+                        Some(item) => item.expected_installed_hash().ok(),
+                        None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
+                            .ok()
+                            .map(ContentHash::from),
+                    }
                 };
                 let Some(desired) = desired else {
                     continue;
                 };
                 classify::classify_copy(&dest, outcome.item_id.kind, &desired, recorded)
             };
-            let action = state.action(classify::package_changed(&outcome.action), force);
+            let existing_stamped = outcome.item_id.kind == ItemKind::Agent
+                && recorded.is_none()
+                && dest
+                    .symlink_metadata()
+                    .ok()
+                    .is_some_and(|m| m.is_file() && !m.file_type().is_symlink())
+                && std::fs::read(&dest)
+                    .ok()
+                    .is_some_and(|bytes| crate::compiler::agents::stamp::has_stamp(&bytes, false));
+            let action = if existing_stamped {
+                match state {
+                    classify::TargetDest::Unclaimed { matches: true } => TargetAction::Record,
+                    _ => TargetAction::Write,
+                }
+            } else {
+                state.action(classify::package_changed(&outcome.action), force)
+            };
             approve(
                 action,
                 old_lock,
@@ -339,6 +369,7 @@ struct PlannedCopy<'a> {
     dest: std::path::PathBuf,
     record_only: bool,
     skill: Option<PlannedSkill>,
+    agent_bytes: Option<Vec<u8>>,
 }
 
 struct PlannedSkill {
@@ -461,7 +492,7 @@ fn plan_copy<'a>(
     let recorded = ctx
         .old_lock
         .installed_checksum_for_output(target_name, &dest_rel);
-    let (state, skill) = if kind == ItemKind::Skill {
+    let (state, skill, agent_bytes) = if kind == ItemKind::Skill {
         let name = outcome.item_id.name.as_str();
         if skill::skill_variant_key(target_name).is_some() {
             crate::compiler::variants::validate_skill_variants(&source, name, diag);
@@ -478,6 +509,17 @@ fn plan_copy<'a>(
                 shipped,
                 journal: None,
             }),
+            None,
+        )
+    } else if kind == ItemKind::Agent {
+        let raw = std::fs::read(&source)
+            .map_err(|e| (dest_rel.clone(), MarsError::io("read agent", &source, e)))?;
+        let stamped = crate::compiler::agents::stamp::apply_markdown(&raw);
+        let desired = ContentHash::from(crate::hash::hash_bytes(&stamped));
+        (
+            classify::classify_copy(&dest, kind, &desired, recorded),
+            None,
+            Some(stamped),
         )
     } else {
         let desired = crate::hash::compute_hash(&source, kind)
@@ -486,9 +528,26 @@ fn plan_copy<'a>(
         (
             classify::classify_copy(&dest, kind, &desired, recorded),
             None,
+            None,
         )
     };
-    let action = state.action(classify::package_changed(&outcome.action), ctx.force);
+    let existing_stamped = kind == ItemKind::Agent
+        && recorded.is_none()
+        && dest
+            .symlink_metadata()
+            .ok()
+            .is_some_and(|m| m.is_file() && !m.file_type().is_symlink())
+        && std::fs::read(&dest)
+            .ok()
+            .is_some_and(|bytes| crate::compiler::agents::stamp::has_stamp(&bytes, false));
+    let action = if existing_stamped {
+        match state {
+            classify::TargetDest::Unclaimed { matches: true } => TargetAction::Record,
+            _ => TargetAction::Write,
+        }
+    } else {
+        state.action(classify::package_changed(&outcome.action), ctx.force)
+    };
     if !approve(
         action,
         ctx.old_lock,
@@ -520,6 +579,7 @@ fn plan_copy<'a>(
         dest,
         record_only,
         skill,
+        agent_bytes,
     }))
 }
 
@@ -529,8 +589,8 @@ fn write_copy(
     target_name: &str,
     diag: &mut DiagnosticCollector,
 ) -> Result<(bool, Option<ContentHash>), MarsError> {
-    match copy.skill {
-        Some(skill) => {
+    match (copy.skill, copy.agent_bytes) {
+        (Some(skill), _) => {
             let wrote = !copy.record_only
                 && skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?;
             skill.copy.record_lossiness(
@@ -540,7 +600,23 @@ fn write_copy(
             );
             Ok((wrote, Some(skill.copy.installed_checksum.clone())))
         }
-        None => {
+        (None, Some(bytes)) => {
+            let checksum = ContentHash::from(crate::hash::hash_bytes(&bytes));
+            let wrote = if copy.record_only
+                || std::fs::read(&copy.dest).ok().as_deref() == Some(bytes.as_slice())
+            {
+                false
+            } else {
+                if let Some(parent) = copy.dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| MarsError::io("create copy parent", parent, error))?;
+                }
+                crate::fs::atomic_write(&copy.dest, &bytes)?;
+                true
+            };
+            Ok((wrote, Some(checksum)))
+        }
+        (None, None) => {
             let wrote = copy_item_to_target(&copy.source, &copy.dest)?;
             Ok((
                 wrote,
@@ -1075,7 +1151,7 @@ mod tests {
         assert_eq!(results[0].items_synced, 1);
         assert_eq!(
             std::fs::read_to_string(target.join("agents/coder.md")).unwrap(),
-            "# Canonical"
+            "---\n# managed by mars\n---\n# Canonical"
         );
         assert!(!results[0].synced_outputs.is_empty());
         let diagnostics = diag.drain();

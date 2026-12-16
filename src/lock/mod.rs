@@ -33,6 +33,10 @@ pub struct LockFile {
     /// out of a file that can be committed. What `mars list` and `mars why` show of them, and the
     /// record whose change makes the warning news. Always machine-local.
     pub yielded: Vec<YieldedRecord>,
+    /// Project-package records displaced on this machine by a host item: never serialized directly,
+    /// folded into the committed `mars.lock` by `machine::split` so `mars.lock` stays
+    /// machine-independent while `machine.lock` overrides them on read.
+    pub(crate) displaced_committed: IndexMap<String, LockedItemV2>,
 }
 
 /// One thing a sync left out for the project's sake, as `machine.lock` records it.
@@ -84,6 +88,7 @@ impl LockFile {
             provided_entries,
             yielded: wire.yielded,
             dependency_model_aliases: wire.dependency_model_aliases,
+            displaced_committed: IndexMap::new(),
         };
         (lock, orphaned)
     }
@@ -97,29 +102,16 @@ impl LockFile {
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         }
     }
 
     pub fn find_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        for item_v2 in self.items.values() {
-            for output in &item_v2.outputs {
-                if crate::target::dest_paths_equivalent(
-                    output.dest_path.as_str(),
-                    dest_path.as_str(),
-                ) && let Some(installed_checksum) = output.installed_checksum()
-                {
-                    return Some(LockedItem {
-                        source: item_v2.source.clone(),
-                        kind: item_v2.kind,
-                        version: item_v2.version.clone(),
-                        source_checksum: item_v2.source_checksum.clone(),
-                        installed_checksum: installed_checksum.clone(),
-                        dest_path: output.dest_path.clone(),
-                    });
-                }
-            }
-        }
-        None
+        find_item_by_dest_path(&self.items, dest_path)
+    }
+
+    pub fn find_displaced_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_item_by_dest_path(&self.displaced_committed, dest_path)
     }
 
     pub fn contains_dest_path(&self, dest_path: &DestPath) -> bool {
@@ -217,6 +209,29 @@ impl LockFile {
     }
 }
 
+fn find_item_by_dest_path(
+    items: &IndexMap<String, LockedItemV2>,
+    dest_path: &DestPath,
+) -> Option<LockedItem> {
+    for item_v2 in items.values() {
+        for output in &item_v2.outputs {
+            if crate::target::dest_paths_equivalent(output.dest_path.as_str(), dest_path.as_str())
+                && let Some(installed_checksum) = output.installed_checksum()
+            {
+                return Some(LockedItem {
+                    source: item_v2.source.clone(),
+                    kind: item_v2.kind,
+                    version: item_v2.version.clone(),
+                    source_checksum: item_v2.source_checksum.clone(),
+                    installed_checksum: installed_checksum.clone(),
+                    dest_path: output.dest_path.clone(),
+                });
+            }
+        }
+    }
+    None
+}
+
 pub struct LockIndex<'a> {
     lock: &'a LockFile,
     by_output: HashMap<(String, String), (&'a str, usize)>,
@@ -246,7 +261,7 @@ impl<'a> LockIndex<'a> {
         self.locked_item_for(item_key, output_idx)
     }
 
-    fn item_for_output(
+    pub(crate) fn item_for_output(
         &self,
         target_root: &str,
         dest_path: &DestPath,
@@ -1016,6 +1031,7 @@ pub(crate) fn build(
         provided_entries,
         yielded: Vec::new(),
         dependency_model_aliases: IndexMap::new(),
+        displaced_committed: IndexMap::new(),
     })
 }
 
@@ -1737,6 +1753,7 @@ mod tests {
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         }
     }
 
@@ -2160,6 +2177,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2245,6 +2263,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2324,6 +2343,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
         let mut lock = old_lock.clone();
 
@@ -2618,6 +2638,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
 
         let new_lock = build(
@@ -2751,6 +2772,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {
@@ -2862,6 +2884,7 @@ installed_checksum = "sha256:bbb"
             provided_entries: Default::default(),
             yielded: Vec::new(),
             dependency_model_aliases: IndexMap::new(),
+            displaced_committed: IndexMap::new(),
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {

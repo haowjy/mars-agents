@@ -114,7 +114,13 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
         }),
         _ => true,
     };
-    if !takes_copy || !crate::layer::offered_to(outcome.source_name.as_ref(), target_name) {
+    if !takes_copy
+        || !crate::layer::offered_to(
+            outcome.source_name.as_ref(),
+            outcome.item_id.kind,
+            target_name,
+        )
+    {
         return None;
     }
     match crate::sync::package_dir::PackageDir::parse_canonical(

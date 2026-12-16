@@ -95,7 +95,7 @@ point at no agent, sync warns `config-rename-dangle`.
 |---|---|
 | `MERIDIAN_MANAGED=1` | agent emission follows the table above |
 | `MERIDIAN_DELIVERS_AGENTS=agy` | When custom agents are off, Meridian delivers the `agy` profile itself, so Mars withholds `.agy/agents/` too |
-| `--provided-root HOST@VERSION=DIR` on `sync`, and `--provided-root DIR` on lookups | the host's own skills, agents, hooks and MCP servers count as installed, and `.agy` receives them |
+| `--provided-root HOST@VERSION=DIR` on `sync`, and `--provided-root DIR` on lookups | the host's built-in agents are installed to every managed target (beating package agents of the same name by default), its skills count as installed, and `.agy` receives its skills, hooks and MCP servers |
 | `mars build launch-bundle --json` | the launch itself: model, harness, effort, tool rules |
 
 You don't pass these by hand. A package that lists a skill named `<skill>__meridian` declares

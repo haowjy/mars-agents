@@ -69,6 +69,7 @@ pub(crate) fn finalize(
             &state.applied.planned.targeted.resolved.loaded.provided,
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
+        new_lock.displaced_committed = state.displaced_committed;
         new_lock.yielded = state
             .applied
             .planned

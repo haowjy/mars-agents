@@ -97,17 +97,50 @@ impl LockFile {
             .partition(|(target, key)| entry_away(target, key));
         self.provided_entries = stay;
         rest.provided_entries = gone;
+        let mut kept_displaced = IndexMap::new();
+        for (key, mut item) in std::mem::take(&mut self.displaced_committed) {
+            let had_outputs = !item.outputs.is_empty();
+            let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut item.outputs)
+                .into_iter()
+                .partition(|output| target_away(&output.target_root));
+            if !gone.is_empty() {
+                rest.displaced_committed.insert(
+                    key.clone(),
+                    LockedItemV2 {
+                        outputs: gone,
+                        ..item.clone()
+                    },
+                );
+            }
+            if !stay.is_empty() || !had_outputs {
+                item.outputs = stay;
+                kept_displaced.insert(key, item);
+            }
+        }
+        self.displaced_committed = kept_displaced;
         (self, rest)
     }
 
     /// Joins `rest` into `self` output by output and entry by entry, so a shared skill keeps its
     /// `.mars` output in one half and its other outputs in the other. A record both hold takes
-    /// the `rest` value, which describes the file written last; an item's own fields stay
+    /// the `rest` value, which describes the file written last; when `rest` holds a machine-local
+    /// item from a different source (a host item displacing a project-package item), `rest`'s
+    /// item replaces `self`'s whole and `self`'s project item moves to `displaced_committed`,
+    /// which `machine::split` folds back into `mars.lock`. Otherwise an item's own fields stay
     /// `self`'s when `self` has the item. A record in both halves is what a crash mid-move
     /// leaves, and joining collapses it.
     pub fn join(&mut self, rest: LockFile) {
         for (key, item) in rest.items {
             match self.items.get_mut(&key) {
+                Some(mine)
+                    if mine.source != item.source
+                        && crate::layer::is_machine_local(&item.source) =>
+                {
+                    let displaced = std::mem::replace(mine, item);
+                    if !crate::layer::is_machine_local(&displaced.source) {
+                        self.displaced_committed.insert(key, displaced);
+                    }
+                }
                 Some(mine) => {
                     mine.outputs.retain(|output| {
                         item.outputs.iter().all(|other| {
@@ -123,6 +156,23 @@ impl LockFile {
             }
         }
         self.items.sort_keys();
+        for (key, item) in rest.displaced_committed {
+            match self.displaced_committed.get_mut(&key) {
+                Some(mine) if mine.source == item.source => {
+                    mine.outputs.retain(|output| {
+                        item.outputs.iter().all(|other| {
+                            other.target_root != output.target_root
+                                || other.dest_path != output.dest_path
+                        })
+                    });
+                    mine.outputs.extend(item.outputs);
+                }
+                _ => {
+                    self.displaced_committed.insert(key, item);
+                }
+            }
+        }
+        self.displaced_committed.sort_keys();
         self.dependencies.extend(rest.dependencies);
         for (target, records) in rest.config_entries {
             self.config_entries

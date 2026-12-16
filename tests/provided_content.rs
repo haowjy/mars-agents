@@ -184,3 +184,66 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
     assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
 }
+
+/// A package's agent the project committed in `.claude/agents/` keeps the host's copy out, and a
+/// launch lookup with the host's bundle gets the same copy Claude reads.
+#[test]
+fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
+    let dir = TempDir::new().unwrap();
+    let agent = |root: &Path, from: &str| {
+        let path = root.join("agents/explorer.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!("---\nname: explorer\ndescription: from {from}\n---\nBody\n"),
+        )
+        .unwrap();
+    };
+    let package = dir.child("pkg");
+    package
+        .child("mars.toml")
+        .write_str("[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    agent(package.path(), "pkg");
+    let bundle = dir.child("bundle");
+    agent(bundle.path(), "host");
+    let root = dir.child("project");
+    root.create_dir_all().unwrap();
+    root.child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .unwrap();
+    root.child(".gitignore").write_str(".mars/\n").unwrap();
+    add_package(root.path(), package.path());
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(["-c", "user.email=t@e", "-c", "user.name=t"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "synced"]);
+
+    mars()
+        .args(["sync", "--provided-root"])
+        .arg(format!("meridian@0.1={}", bundle.path().display()))
+        .arg("--root")
+        .arg(root.path())
+        .assert()
+        .success();
+    let claude = fs::read_to_string(root.join(".claude/agents/explorer.md")).unwrap();
+    assert!(claude.contains("from pkg"), "{claude}");
+
+    let shown = mars()
+        .args(["agents", "--provided-root"])
+        .arg(bundle.path())
+        .args(["show", "explorer", "--json", "--root"])
+        .arg(root.path())
+        .assert()
+        .success();
+    let shown: serde_json::Value = serde_json::from_slice(&shown.get_output().stdout).unwrap();
+    assert_eq!(shown["description"], "from pkg", "{shown}");
+}

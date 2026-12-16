@@ -3,7 +3,7 @@ pub mod diff;
 pub(crate) mod exclude;
 mod finalize;
 mod halt;
-mod kept_hooks;
+pub(crate) mod kept_hooks;
 pub(crate) mod layers;
 mod local_items;
 pub(crate) mod machine_local;
@@ -192,6 +192,8 @@ pub(crate) struct SyncedState {
     pub native_removals: crate::compiler::NativeRemovals,
     /// The provided skills this sync projected into targets (`provided::skill_outcomes`).
     pub provided_skills: Vec<apply::ActionOutcome>,
+    /// Project-package records displaced on this machine by a host bundle, kept for `mars.lock`.
+    pub displaced_committed: indexmap::IndexMap<String, crate::lock::LockedItemV2>,
 }
 
 pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, MarsError> {
@@ -919,6 +921,7 @@ pub(crate) fn sync_targets(
             compiled_native_outputs: Vec::new(),
             native_removals: Default::default(),
             provided_skills: Vec::new(),
+            displaced_committed: indexmap::IndexMap::new(),
         };
     }
 
@@ -955,6 +958,7 @@ pub(crate) fn sync_targets(
         compiled_native_outputs: Vec::new(),
         native_removals: Default::default(),
         provided_skills,
+        displaced_committed: indexmap::IndexMap::new(),
     }
 }
 

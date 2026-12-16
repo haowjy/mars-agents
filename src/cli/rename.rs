@@ -52,10 +52,34 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             ),
         });
     }
+    let source_name = if crate::layer::is_machine_local(&locked_item.source) {
+        if let Some(displaced) = lock.find_displaced_by_dest_path(&from_dest) {
+            displaced.source
+        } else if crate::layer::is_host(&locked_item.source) {
+            let item_name = from_dest.item_name(locked_item.kind);
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "`{}` is provided by {}, not a dependency in `mars.toml`, so it cannot be renamed; pass `--exclude-provided {item_name}` to disable it",
+                    args.from,
+                    crate::layer::source_label(&locked_item.source),
+                ),
+            });
+        } else {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "`{}` comes from {}, not a dependency in `mars.toml`, so it cannot be renamed from this project",
+                    args.from,
+                    crate::layer::source_label(&locked_item.source),
+                ),
+            });
+        }
+    } else {
+        locked_item.source.clone()
+    };
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::SetRename {
-            source_name: locked_item.source.clone(),
+            source_name,
             from: args.from.clone(),
             to: args.to.clone(),
         }),

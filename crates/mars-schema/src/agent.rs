@@ -4,7 +4,7 @@ use crate::HarnessId;
 use serde_yaml::Value;
 
 use crate::diagnostic::{SchemaDiagnostic, Severity, key_path, push_invalid, unrecognized_field};
-use crate::field_catalog::{Field, FieldDef, FieldShape, FieldStatus};
+use crate::field_catalog::{EnumValue, Field, FieldDef, FieldShape, FieldStatus};
 use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::harness_overrides::{HarnessOverrides, parse_harness_overrides};
 use crate::invocability::parse_invocability_axis;
@@ -72,8 +72,8 @@ pub enum AgentMode {
 
 impl AgentMode {
     crate::field_catalog::field_values! { (&), self;
-        Primary => "primary",
-        Subagent => "subagent",
+        Primary => "primary", "Launch as the main Agent for a session.";
+        Subagent => "subagent", "Run as a subagent launched by another Agent.";
     }
 }
 
@@ -97,10 +97,10 @@ impl ApprovalMode {
     crate::field_catalog::allowed_values_alias!();
 
     crate::field_catalog::field_values! { (&), self;
-        Default => "default",
-        Auto => "auto",
-        Confirm => "confirm",
-        Never => "never",
+        Default => "default", "Use the harness’s default approval policy.";
+        Auto => "auto", "Approve safe operations automatically and prompt for destructive ones.";
+        Confirm => "confirm", "Prompt before every tool call.";
+        Never => "never", "Run tool calls without prompting for approval.";
     }
 }
 
@@ -118,10 +118,10 @@ impl SandboxMode {
     crate::field_catalog::allowed_values_alias!();
 
     crate::field_catalog::field_values! { (&), self;
-        Default => "default",
-        ReadOnly => "read-only",
-        WorkspaceWrite => "workspace-write",
-        DangerFullAccess => "danger-full-access",
+        Default => "default", "Use the harness’s default filesystem access.";
+        ReadOnly => "read-only", "Read files without writing them.";
+        WorkspaceWrite => "workspace-write", "Allow writes within the project workspace.";
+        DangerFullAccess => "danger-full-access", "Allow unrestricted filesystem access.";
     }
 }
 
@@ -142,17 +142,29 @@ pub enum EffortLevel {
     Max,
 }
 
+macro_rules! effort_levels {
+    ($($level:ident => $text:literal, $summary:literal);+ $(;)?) => {
+        /// The ladder, lowest first.
+        pub const LADDER: [Self; [$(Self::$level),+].len()] = [$(Self::$level),+];
+
+        pub(crate) const fn choice(self) -> EnumValue {
+            match self {
+                $(Self::$level => EnumValue::described($text, $summary),)+
+            }
+        }
+    };
+}
+
 impl EffortLevel {
-    /// The ladder, lowest first.
-    pub const LADDER: [EffortLevel; 7] = [
-        Self::None,
-        Self::Minimal,
-        Self::Low,
-        Self::Medium,
-        Self::High,
-        Self::XHigh,
-        Self::Max,
-    ];
+    effort_levels! {
+        None => "none", "Turn reasoning off.";
+        Minimal => "minimal", "Use the lowest reasoning level above off.";
+        Low => "low", "Use a small reasoning budget.";
+        Medium => "medium", "Use a moderate reasoning budget.";
+        High => "high", "Use a large reasoning budget.";
+        XHigh => "xhigh", "Use more reasoning than high.";
+        Max => "max", "Use the highest reasoning level.";
+    }
 
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.to_ascii_lowercase();
@@ -160,15 +172,7 @@ impl EffortLevel {
     }
 
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::XHigh => "xhigh",
-            Self::Max => "max",
-        }
+        self.choice().value
     }
 }
 
@@ -204,10 +208,22 @@ impl EffortRequest {
     }
 
     pub const fn as_str(self) -> &'static str {
+        self.choice().value
+    }
+
+    pub(crate) const fn choice(self) -> EnumValue {
         match self {
-            Self::Default => "auto",
-            Self::Level(level) => level.as_str(),
+            Self::Default => {
+                EnumValue::described("auto", "Use the host’s default reasoning effort.")
+            }
+            Self::Level(level) => level.choice(),
         }
+    }
+
+    pub(crate) fn choices(levels: impl IntoIterator<Item = EffortLevel>) -> Vec<EnumValue> {
+        std::iter::once(Self::Default.choice())
+            .chain(levels.into_iter().map(EffortLevel::choice))
+            .collect()
     }
 }
 
@@ -243,7 +259,7 @@ impl CrossFamilyCategory {
     pub const KNOWN: &'static [&'static str] = Self::VALUES;
 
     crate::field_catalog::field_values! { (), self;
-        Lab => "lab",
+        Lab => "lab", "Choose a model from a different lab than the spawning Agent’s model.";
     }
 }
 
@@ -798,33 +814,34 @@ fn read_enum<T>(
     })
 }
 
+fn effort_shape() -> FieldShape {
+    FieldShape::Enum {
+        values: EffortRequest::choices(EffortLevel::LADDER),
+    }
+}
+
 fn model_overrides() -> Vec<FieldDef> {
+    use FieldShape as Shape;
     [
-        (
-            "effort",
-            EffortRequest::VALUES,
-            "Reasoning effort for this model.",
-        ),
+        ("effort", effort_shape(), "Reasoning effort for this model."),
         (
             "sandbox",
-            SandboxMode::VALUES,
+            Shape::choices(SandboxMode::CHOICES),
             "Filesystem access for this model.",
         ),
         (
             "approval",
-            ApprovalMode::VALUES,
+            Shape::choices(ApprovalMode::CHOICES),
             "When this model's tool calls need approval.",
         ),
         (
             "network",
-            NetworkPolicy::VALUES,
+            Shape::choices(NetworkPolicy::CHOICES),
             "Shell network access for this model.",
         ),
     ]
     .into_iter()
-    .map(|(key, values, summary)| {
-        FieldDef::new(key, FieldShape::choices(values), json!(null), summary)
-    })
+    .map(|(key, shape, summary)| FieldDef::new(key, shape, json!(null), summary))
     .collect()
 }
 
@@ -880,7 +897,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "harness",
-            Shape::choices(crate::harness::VALUES),
+            Shape::choices(crate::harness::CHOICES),
             json!(null),
             "The harness that runs this agent.",
             |key, value, profile, diags| {
@@ -897,7 +914,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "mode",
-            Shape::choices(AgentMode::VALUES),
+            Shape::choices(AgentMode::CHOICES),
             json!(null),
             "Whether this agent is primary or a subagent.",
             |key, value, profile, diags| {
@@ -985,7 +1002,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "cross-family",
-            Shape::choices(CrossFamilyCategory::VALUES).list(),
+            Shape::choices(CrossFamilyCategory::CHOICES).list(),
             json!(null),
             "Ways to prefer a backup model that differs from the caller's model.",
             |key, value, profile, diags| {
@@ -1033,7 +1050,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "effort",
-            Shape::choices(EffortRequest::VALUES),
+            effort_shape(),
             json!(null),
             "How much reasoning effort to request from the model.",
             |key, value, profile, diags| {
@@ -1052,7 +1069,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "approval",
-            Shape::choices(ApprovalMode::VALUES),
+            Shape::choices(ApprovalMode::CHOICES),
             json!(null),
             "When tool calls need approval.",
             |key, value, profile, diags| {
@@ -1062,7 +1079,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "sandbox",
-            Shape::choices(SandboxMode::VALUES),
+            Shape::choices(SandboxMode::CHOICES),
             json!(null),
             "How much filesystem access to give the agent.",
             |key, value, profile, diags| {
@@ -1072,7 +1089,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "network",
-            Shape::choices(NetworkPolicy::VALUES),
+            Shape::choices(NetworkPolicy::CHOICES),
             json!(null),
             "Whether shell commands can reach the network.",
             |key, value, profile, diags| {
@@ -1136,7 +1153,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
         ),
         Field::new(
             "tools",
-            Shape::choices(tool_policy::ToolAction::VALUES).map(),
+            Shape::choices(tool_policy::ToolAction::CHOICES).map(),
             json!([]),
             "Allow, deny, or ask before using tools that match a rule.",
             |key, value, profile, diags| {

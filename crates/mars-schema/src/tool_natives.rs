@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::Host;
+use crate::harness::McpNaming;
+use crate::mcp::MCP_TOOL_NAME_GRAMMAR;
+use crate::tool_names::{self, Capability, TOOL_PATTERN_ALLOWED};
 
 /// What a harness calls a capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +132,90 @@ pub fn vocabulary() -> Vocabulary {
     Vocabulary {
         capabilities: crate::tool_names::capabilities(),
         natives,
+    }
+}
+
+/// Editor guidance for the keys of an authored tool-policy map on one host.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCatalog {
+    pub capabilities: Vec<ToolOption>,
+    pub pattern_syntax: &'static str,
+    pub wildcard: &'static str,
+    pub mcp: McpKeys,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolOption {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    /// No row means Mars has not decided; that is different from `absent`.
+    pub native: Option<NativeEntry>,
+    /// Whether Mars can lower a scoped rule for this capability, not a guarantee of enforcement.
+    pub takes_pattern: bool,
+}
+
+#[derive(Serialize)]
+pub struct McpKeys {
+    pub syntax: &'static str,
+    pub support: McpSupport,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum McpSupport {
+    #[serde(rename_all = "camelCase")]
+    PerReference {
+        single_tool_across_servers: bool,
+    },
+    ConnectionTools {
+        tools: &'static [&'static str],
+    },
+    NoName {
+        note: &'static str,
+    },
+    Ungated,
+}
+
+/// Known key suggestions and their lowering options. Use `tool_project::project` for the
+/// outcome of a specific rule in its policy, including overlaps and action-specific notes.
+pub fn tool_catalog(host: Host) -> ToolCatalog {
+    let spec = host.spec();
+    let capabilities = tool_names::capabilities()
+        .into_iter()
+        .map(|entry| {
+            let native = lookup(entry.name, host);
+            ToolOption {
+                name: entry.name,
+                aliases: entry.aliases,
+                native: native.map(NativeEntry::from),
+                takes_pattern: matches!(native, Some(Tools(_) | ScopedTools { .. }))
+                    && spec.pattern_scoping.allows(entry.name),
+            }
+        })
+        .collect();
+    let support = match spec.mcp {
+        McpNaming::Claude => McpSupport::PerReference {
+            single_tool_across_servers: false,
+        },
+        McpNaming::Format(_) => McpSupport::PerReference {
+            single_tool_across_servers: true,
+        },
+        McpNaming::NoName(note) => McpSupport::NoName { note },
+        McpNaming::Ungated => McpSupport::Ungated,
+        McpNaming::ConnectionTools => McpSupport::ConnectionTools {
+            tools: FLOW_CONNECTION_TOOLS,
+        },
+    };
+    ToolCatalog {
+        capabilities,
+        pattern_syntax: TOOL_PATTERN_ALLOWED,
+        wildcard: Capability::Any.name(),
+        mcp: McpKeys {
+            syntax: MCP_TOOL_NAME_GRAMMAR,
+            support,
+        },
     }
 }
 

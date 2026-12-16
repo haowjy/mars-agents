@@ -44,6 +44,8 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 |---|---|
 | `read(path, text)` | Reads one file. The package-relative `path` picks the reader: `mars.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`. Any other path throws `read.unrecognized-path`. |
 | `fieldCatalog(kind)` | The frontmatter keys Mars reads for an `"agent"` or `"skill"`: preferred value shapes, defaults, status and author help. |
+| `toolCatalog(host)` | Known keys for the `tools` map: capability names and aliases, scoped-key syntax, and what Mars can lower for this host. |
+| `effortOptions(host)` | The authored effort choices for this host before applying model constraints. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
 | `emitValue(value, indent)` | YAML for one value, to splice after a key. |
@@ -104,7 +106,39 @@ frontmatter and a rule list under `read(...).fields`. The default is the reader'
 value when the key is absent; `null` also represents omitted fields, such as a
 skill's `harness-overrides`. The catalog lists deprecated keys that Mars still
 reads, such as `model`, but not retired keys. Use the reading's diagnostics to mark
-unknown and retired keys. The catalog does not describe what each harness supports.
+unknown and retired keys. Enum choices include a one-line summary, including those
+inside maps and nested fields.
+
+To suggest tool keys and effort values for a particular host:
+
+```ts
+import { effortOptions, toolCatalog } from "@meridian-flow/mars-schema";
+
+const flow = toolCatalog("meridian-flow");
+flow.capabilities.filter(({ takesPattern }) => takesPattern).map(({ name }) => name);
+// ["bash"]: for example, bash(git status *)
+effortOptions("meridian-flow").map(({ value }) => value);
+// ["auto", "none", "low", "medium", "high", "max"]
+```
+
+Keep `fieldCatalog("agent")` for the actions and the full list of authored effort
+values. The two host lookups report what Mars can lower without repeating those
+field shapes or removing valid values from portable profiles. Both take a harness
+ID or `meridian-flow`.
+
+Each tool capability lists its aliases and native mapping. `absent` means Mars
+has no native tool to write for this capability; `no-switch` means the host can do the work
+but offers no separate switch. A `null` mapping means Mars has no row. The
+catalog also supplies the `*` key for the default action, the scoped-key syntax,
+and the MCP reference syntax. MCP rules can lower per reference, cover a host's
+shared connection tools, have no native name, or be ungated. Use
+`project(rules, host)` to explain what an actual rule does: the action and other
+rules can affect the outcome, and a host may enforce less than Mars can name.
+The catalog is a suggestion list, not a validator for unfamiliar keys.
+
+`effortOptions` always includes `auto`, which leaves reasoning effort to the
+host. For a specific model, use `resolveEffort` to account for its own choices.
+Get model, skill and Agent names from your host.
 
 ### Editing without losing the rest of the file
 

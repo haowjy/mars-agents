@@ -13,7 +13,7 @@ use crate::mcp::{MCP_TOOL_NAME_GRAMMAR, McpRef, try_parse_mcp_tool_name};
 
 const TOOL_NAME_ALLOWED: &str =
     "non-empty tool name; known tools use snake_case and scoped payloads use tool(pattern)";
-const TOOL_PATTERN_ALLOWED: &str =
+pub(crate) const TOOL_PATTERN_ALLOWED: &str =
     "scoped payload written as tool(pattern) with a non-empty pattern";
 const WILDCARD_ALLOWED: &str = "`*` stands alone; it takes no pattern";
 

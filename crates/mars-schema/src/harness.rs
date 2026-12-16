@@ -5,43 +5,37 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortLevel;
+use crate::field_catalog::EnumValue;
 use crate::tool_natives;
 
-/// Declares [`HarnessId`] and [`ALL`] from one list, so a variant cannot be left out of `ALL`.
+/// Declares the harness IDs, canonical names and choices from one list.
 macro_rules! harnesses {
-    ($($(#[$meta:meta])* $variant:ident),* $(,)?) => {
+    ($($variant:ident => $name:literal, $summary:literal);+ $(;)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-        #[serde(rename_all = "snake_case")]
         pub enum HarnessId {
-            $($(#[$meta])* $variant),*
+            $(#[serde(rename = $name)] $variant),+
         }
 
-        /// Every harness, in the order error messages list them. A new variant is added here and
-        /// to [`HarnessId::as_str`], [`Host::spec`] and the hook row (`hooks::targets::row`),
-        /// which the compiler enforces.
-        pub const ALL: &[HarnessId] = &[$(HarnessId::$variant),*];
+        /// Every harness, in the order error messages list them.
+        pub const ALL: &[HarnessId] = &[$(HarnessId::$variant),+];
+        pub(crate) const CHOICES: &[EnumValue] = &[$(EnumValue::described($name, $summary)),+];
+
+        impl HarnessId {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name),+
+                }
+            }
+        }
     };
 }
 
 harnesses! {
-    Claude,
-    Codex,
-    Pi,
-    #[serde(rename = "opencode")]
-    OpenCode,
-    Agy,
-}
-
-impl HarnessId {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Pi => "pi",
-            Self::OpenCode => "opencode",
-            Self::Agy => "agy",
-        }
-    }
+    Claude => "claude", "Prefer Claude Code for this Agent.";
+    Codex => "codex", "Prefer Codex for this Agent.";
+    Pi => "pi", "Prefer Pi for this Agent.";
+    OpenCode => "opencode", "Prefer OpenCode for this Agent.";
+    Agy => "agy", "Prefer Antigravity for this Agent.";
 }
 
 impl HarnessId {

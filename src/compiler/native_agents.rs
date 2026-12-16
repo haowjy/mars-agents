@@ -884,15 +884,12 @@ pub(crate) fn qualifying_agent_harnesses_for_item(
     item: &crate::sync::target::TargetItem,
     policy: &NativeAgentsPolicy,
     harnesses: &[HarnessId],
-    model_router: Option<&mut NativeModelRoutingRuntime<'_>>,
+    router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<HarnessId> {
     let (mut out, selective) = policy.partition_harnesses(harnesses);
     if selective.is_empty() {
         return out;
     }
-    let Some(router) = model_router else {
-        return out;
-    };
     let content = match &item.rewritten_content {
         Some(content) => std::borrow::Cow::Borrowed(content.as_str()),
         None => match std::fs::read_to_string(&item.source_path) {

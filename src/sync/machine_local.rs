@@ -226,7 +226,7 @@ pub(crate) struct Context<'a, 'b> {
     pub managed_targets: &'a [String],
     pub project_targets: &'a BTreeSet<String>,
     pub native_agents: &'a crate::compiler::NativeAgentsPolicy,
-    pub model_router: Option<&'a mut crate::compiler::native_agents::NativeModelRoutingRuntime<'b>>,
+    pub model_router: &'a mut crate::compiler::native_agents::NativeModelRoutingRuntime<'b>,
     pub old_lock: &'a LockFile,
     pub force: bool,
 }
@@ -274,7 +274,7 @@ fn outputs(
     item: Option<&TargetItem>,
     managed_targets: &[String],
     native_agents: &crate::compiler::NativeAgentsPolicy,
-    model_router: Option<&mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>>,
+    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
 ) -> Vec<Output> {
     let mut out = vec![Output {
         target: CANONICAL_TARGET_ROOT.to_string(),
@@ -348,7 +348,7 @@ fn tracked_outputs(
         item,
         ctx.managed_targets,
         ctx.native_agents,
-        ctx.model_router.as_deref_mut(),
+        ctx.model_router,
     )
     .into_iter()
     .filter(|out| {
@@ -863,7 +863,7 @@ pub(crate) fn hold_out_tracked_old_records(
             Some(i),
             ctx.managed_targets,
             ctx.native_agents,
-            ctx.model_router.as_deref_mut(),
+            ctx.model_router,
         ) {
             if !is_machine_local(ctx.project_targets, &i.source_name, &o.target) {
                 project_owned.insert((o.target, o.dest_rel));
@@ -899,7 +899,7 @@ pub(crate) fn exclude_paths<'s>(
     managed_targets: &[String],
     project_targets: &BTreeSet<String>,
     native_agents: &crate::compiler::NativeAgentsPolicy,
-    mut model_router: Option<&mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>>,
+    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
     sources: impl Iterator<Item = &'s str>,
 ) -> BTreeSet<PathBuf> {
     let machine_local =
@@ -933,7 +933,7 @@ pub(crate) fn exclude_paths<'s>(
             Some(item),
             managed_targets,
             native_agents,
-            model_router.as_deref_mut(),
+            model_router,
         ) {
             if machine_local(&item.source_name, &out.target)
                 && !decision

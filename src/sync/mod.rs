@@ -567,7 +567,7 @@ pub(crate) fn build_target(
     local_items: Vec<crate::local_source::LocalDiscoveredItem>,
     request: &SyncRequest,
     native_agents: &crate::compiler::NativeAgentsPolicy,
-    model_router: Option<&mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>>,
+    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetedState, MarsError> {
     let mars_dir = ctx.layout.store();

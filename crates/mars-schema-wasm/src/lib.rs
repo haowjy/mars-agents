@@ -235,6 +235,16 @@ pub fn project(rules: JsValue, host: JsValue) -> Result<JsValue, JsValue> {
     to_js(&mars_schema::tool_project::project(&policy, host))
 }
 
+/// Match one simple shell command against a Mars bash pattern.
+#[wasm_bindgen(js_name = matchBashPattern)]
+pub fn match_bash_pattern(pattern: JsValue, command: JsValue) -> Result<bool, JsValue> {
+    let pattern = text_arg(&pattern, "pattern")?;
+    let command = text_arg(&command, "command")?;
+    Ok(mars_schema::tool_cover::match_bash_pattern(
+        &pattern, &command,
+    ))
+}
+
 fn file_tree(files: BTreeMap<String, ByteBuf>) -> Result<mars_schema::tree::FileTree, JsValue> {
     mars_schema::tree::FileTree::from_files(
         files

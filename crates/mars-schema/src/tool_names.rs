@@ -5,6 +5,8 @@
 //! normalizes the pattern. What a harness calls a capability lives in
 //! [`crate::tool_natives`].
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::{MCP_TOOL_NAME_GRAMMAR, McpRef, try_parse_mcp_tool_name};
@@ -315,7 +317,7 @@ pub fn parse_mars_tool_name(raw: &str) -> Result<ParsedToolName, ToolNameParseEr
 
     let capability = canonicalize_head(head);
     let pattern = pattern.map(|pattern| match capability {
-        Capability::Builtin("bash") => normalize_bash_pattern(&pattern),
+        Capability::Builtin("bash") => normalize_bash_pattern(&pattern).into_owned(),
         _ => pattern,
     });
     Ok(ParsedToolName {
@@ -344,10 +346,10 @@ fn parse_pattern(payload: &str) -> Result<Option<String>, ToolNameParseError> {
 /// the same thing, but OpenCode reads `:` literally. Mars writes only the space form. Only a
 /// shell command has a prefix form: `read(./secrets:*)` and `web_fetch(domain:*)` keep the
 /// colon, which is part of the path or the host.
-fn normalize_bash_pattern(pattern: &str) -> String {
+pub(crate) fn normalize_bash_pattern(pattern: &str) -> Cow<'_, str> {
     match pattern.strip_suffix(":*") {
-        Some(prefix) => format!("{prefix} *"),
-        None => pattern.to_string(),
+        Some(prefix) => Cow::Owned(format!("{prefix} *")),
+        None => Cow::Borrowed(pattern),
     }
 }
 

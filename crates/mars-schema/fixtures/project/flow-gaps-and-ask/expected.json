@@ -9,9 +9,13 @@
         "action": "allow",
         "origin": "profile"
       },
-      "status": "absent",
-      "native": [],
-      "native_tools": [],
+      "status": "known",
+      "native": [
+        "bash"
+      ],
+      "native_tools": [
+        "bash"
+      ],
       "note": null,
       "covered_by": null
     },
@@ -46,12 +50,15 @@
       "covered_by": null
     }
   ],
-  "allow": [],
+  "allow": [
+    "bash"
+  ],
   "deny": [],
   "ask": [
     "ask_user"
   ],
   "available": [
+    "bash",
     "ask_user"
   ]
 }

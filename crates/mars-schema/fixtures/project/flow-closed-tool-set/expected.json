@@ -22,9 +22,13 @@
         "action": "allow",
         "origin": "profile"
       },
-      "status": "absent",
-      "native": [],
-      "native_tools": [],
+      "status": "known",
+      "native": [
+        "bash"
+      ],
+      "native_tools": [
+        "bash"
+      ],
       "note": null,
       "covered_by": null
     },
@@ -76,12 +80,16 @@
       "covered_by": null
     }
   ],
-  "allow": [],
+  "allow": [
+    "bash"
+  ],
   "deny": [
     "mcp_describe",
     "mcp_call",
     "mcp_run"
   ],
   "ask": [],
-  "available": []
+  "available": [
+    "bash"
+  ]
 }

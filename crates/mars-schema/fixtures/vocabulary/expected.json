@@ -653,7 +653,10 @@
         ]
       },
       "bash": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "bash"
+        ]
       },
       "cron": {
         "kind": "absent"
@@ -725,13 +728,23 @@
         "kind": "absent"
       },
       "web": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "web_search",
+          "web_fetch"
+        ]
       },
       "web_fetch": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "web_fetch"
+        ]
       },
       "web_search": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "web_search"
+        ]
       },
       "work": {
         "kind": "tools",

@@ -436,6 +436,9 @@ export interface ToolProjection {
  */
 export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: "allow" | "deny" | "ask"; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
+/** Match one simple shell command against a Mars bash pattern. */
+export function matchBashPattern(pattern: string, command: string): boolean;
+
 // ---------------------------------------------------------------------------------------
 // prepare, inspect, normalize
 // ---------------------------------------------------------------------------------------

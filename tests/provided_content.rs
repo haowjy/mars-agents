@@ -5,7 +5,7 @@ use assert_fs::prelude::*;
 use std::fs;
 use std::path::Path;
 
-use common::mars;
+use common::{mars, offline_mars};
 
 /// A host bundle and a package that both provide the hook `guard`, the MCP server `meridian` and
 /// the skill `probe__meridian`.
@@ -248,4 +248,86 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
         .success();
     let shown: serde_json::Value = serde_json::from_slice(&shown.get_output().stdout).unwrap();
     assert_eq!(shown["description"], "from pkg", "{shown}");
+}
+
+/// What an older Mars's `mars provide` left: a v1 `provided.lock` recording `skills`, a copy of
+/// each in `.mars/skills/`, and its hooks/MCP staging under `.mars/provided/`.
+fn write_legacy_provide_state(root: &Path, skills: &[&str]) {
+    let store = root.join(".mars");
+    for name in skills {
+        let dir = store.join("skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: provided\n---\nOld copy.\n"),
+        )
+        .unwrap();
+    }
+    fs::create_dir_all(store.join("provided/meridian/hooks")).unwrap();
+    let recorded = skills
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    fs::write(
+        store.join("provided.lock"),
+        format!(
+            "version = 1\n\n[providers.meridian]\nversion = \"0.40.0\"\ndigest = \"pending\"\nskills = [{recorded}]\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sync_removes_what_an_older_mars_provide_recorded_and_nothing_else() {
+    let dir = TempDir::new().unwrap();
+    let root = project(&dir);
+    // A skill the user put in the store by hand, which no record names.
+    let custom = root.join(".mars/skills/user-custom");
+    fs::create_dir_all(&custom).unwrap();
+    fs::write(custom.join("SKILL.md"), "user file\n").unwrap();
+    write_legacy_provide_state(&root, &["foo__meridian", "bar__meridian"]);
+    // A run killed mid-cleanup: one recorded copy is already gone.
+    fs::remove_dir_all(root.join(".mars/skills/bar__meridian")).unwrap();
+
+    offline_mars(&root)
+        .args(["sync", "--root"])
+        .arg(&root)
+        .assert()
+        .success();
+
+    let store = root.join(".mars");
+    assert!(!store.join("skills/foo__meridian").exists());
+    assert!(!store.join("provided.lock").exists());
+    assert!(!store.join("provided").exists());
+    assert!(custom.join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_provided_lock_naming_a_path_outside_the_store_removes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let root = project(&dir);
+    write_legacy_provide_state(&root, &["foo__meridian"]);
+    let outside = dir.child("outside__meridian");
+    outside.create_dir_all().unwrap();
+    let lock = fs::read_to_string(root.join(".mars/provided.lock")).unwrap();
+    fs::write(
+        root.join(".mars/provided.lock"),
+        lock.replace(
+            "\"foo__meridian\"]",
+            "\"foo__meridian\", \"../../outside__meridian\"]",
+        ),
+    )
+    .unwrap();
+
+    let output = offline_mars(&root)
+        .args(["sync", "--root"])
+        .arg(&root)
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("not a skill directory name"), "{stderr}");
+    assert!(outside.path().is_dir());
+    assert!(root.join(".mars/skills/foo__meridian").is_dir());
+    assert!(root.join(".mars/provided.lock").is_file());
 }

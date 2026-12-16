@@ -1,4 +1,4 @@
-//! The `mars provide` spec: `<provider>@<version>=<directory>`, and the `--exclude-provided`
+//! The `--provided-root` spec: `<provider>@<version>=<directory>`, and the `--exclude-provided`
 //! names that go with a bundle.
 
 use std::collections::BTreeSet;

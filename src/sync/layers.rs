@@ -226,8 +226,9 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
 }
 
 /// The bundle of each host this sync knows, by provider: `--provided-root` with its exclusions,
-/// else the lock row an earlier sync recorded while that directory exists. `mars provide`'s
-/// staging is not a bundle.
+/// else the lock row an earlier sync recorded while that directory exists. A row pointing into
+/// `.mars/provided/`, which an older `mars provide` staged, is not a bundle: the first sync after
+/// the upgrade reads it before `provided::cleanup_legacy_provided` removes that staging.
 fn host_bundles(
     layout: &Layout,
     old_lock: &LockFile,

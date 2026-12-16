@@ -170,14 +170,15 @@ impl Layout {
         self.root.join(LOCK_FILE)
     }
 
-    /// The records only this machine has: provided content (`mars provide`) and the targets
+    /// The records only this machine has: a host's bundle (`--provided-root`) and the targets
     /// `mars.toml` does not name (`lock::machine`). The user level has neither, so it has no
     /// such file, and never reads one an old home project left in its folder.
     pub fn machine_lock(&self) -> Option<PathBuf> {
         (self.kind == RootKind::Project).then(|| self.store.join("machine.lock"))
     }
 
-    /// `mars provide`'s record of the skills it copied into the store. A host provides to
+    /// The record an older Mars's `mars provide` kept of the skills it copied into the store,
+    /// read only to remove them (`provided::cleanup_legacy_provided`). A host provides to
     /// projects, so the user level has none, and never reads one an old home project left in its
     /// folder.
     pub fn provided_lock(&self) -> Option<PathBuf> {

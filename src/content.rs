@@ -417,8 +417,7 @@ impl Claims {
     /// A layer's collision renames, as sync records them: an item at
     /// `<name><collision_suffix(source)>` in the lock, with at least two in the layer, because
     /// sync renames every dependency on a collision and the consumer's own package keeps the
-    /// bare name. And its host copies: a host source's records, and the skills `mars provide`
-    /// recorded that no record owns.
+    /// bare name. And its host copies: a host source's records.
     fn read(root: &ContentRoot, lock: &crate::lock::LockFile) -> Self {
         let mut claims = Self::default();
         let mut owned = HashSet::new();

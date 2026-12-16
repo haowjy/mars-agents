@@ -11,7 +11,7 @@
 use crate::Host;
 use crate::harness::McpNaming;
 use crate::mcp::{McpRef, McpSegment};
-use crate::tool_cover::covered;
+use crate::tool_cover::{covered, match_tool_pattern};
 use crate::tool_names::{Capability, is_mcp_wire_token, render_scoped};
 use crate::tool_natives::{self, Native};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
@@ -270,10 +270,29 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
             None,
         ),
         Capability::Unknown(_) => ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME)),
+        Capability::Builtin("skill") if host == Host::MeridianFlow && rule.pattern.is_some() => {
+            project_flow_skill(rule, restricted)
+        }
         Capability::Builtin(name) => {
             project_builtin_capability(name, rule.pattern.as_deref(), host)
         }
     }
+}
+
+fn project_flow_skill(rule: &ToolRule, restricted: bool) -> ProjectedRule {
+    let pattern = rule.pattern.as_deref().unwrap();
+    let note = match rule.action {
+        ToolAction::Deny if match_tool_pattern("skill", pattern, pattern) == Some(true) => {
+            return ProjectedRule::known(vec![NativeBinding::direct("skill", Some(pattern))], None);
+        }
+        ToolAction::Deny => Some("Flow can only deny skills by literal name; this rule is ignored"),
+        _ if restricted => {
+            Some("Flow doesn't grant skills by name through tool rules; none is granted")
+        }
+        ToolAction::Ask => Some("Flow doesn't ask before loading a skill; this rule is ignored"),
+        ToolAction::Allow => None,
+    };
+    ProjectedRule::known(Vec::new(), note)
 }
 
 /// Flow has no per-server MCP tools, only the connection tools in

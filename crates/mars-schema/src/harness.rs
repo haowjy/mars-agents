@@ -193,7 +193,7 @@ const AGY: HostSpec = HostSpec {
 const FLOW: HostSpec = HostSpec {
     display_name: "Meridian Flow",
     tools: tool_natives::FLOW,
-    pattern_scoping: PatternScoping::Only(&["bash"]),
+    pattern_scoping: PatternScoping::Only(&["bash", "skill"]),
     mcp: McpNaming::ConnectionTools,
     effort: Some(&[EffortLevel::None, Low, Medium, High, Max]),
 };

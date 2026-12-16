@@ -1,0 +1,62 @@
+{
+  "host": "meridian-flow",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "review",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow doesn't grant skills by name through tool rules; none is granted",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "init",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow doesn't grant skills by name through tool rules; none is granted",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "deep-*",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow can only deny skills by literal name; this rule is ignored",
+      "covered_by": null
+    }
+  ],
+  "allow": [],
+  "deny": [],
+  "ask": [],
+  "available": []
+}

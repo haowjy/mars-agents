@@ -1,0 +1,76 @@
+{
+  "host": "meridian-flow",
+  "default": null,
+  "rules": [
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "skill"
+      ],
+      "native_tools": [
+        "skill"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "deep-research",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "skill(deep-research)"
+      ],
+      "native_tools": [
+        "skill"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "review",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "init",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow doesn't ask before loading a skill; this rule is ignored",
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "skill"
+  ],
+  "deny": [
+    "skill(deep-research)"
+  ],
+  "ask": [],
+  "available": [
+    "skill"
+  ]
+}

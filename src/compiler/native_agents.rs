@@ -328,6 +328,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         agent: AgentRef<'_>,
         list: &ModelList,
         selected: &[HarnessId],
+        record_errors: bool,
     ) -> Option<NativeEmission> {
         if selected.is_empty() {
             return None;
@@ -343,16 +344,18 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                 ..
             }) => None,
             Err(err) => {
-                // A selection error's `Display` ends in the empty route report.
-                let reason = match err {
-                    MarsError::Selection { message, .. } => message,
-                    other => other.to_string(),
-                };
-                self.route_errors.push(RouteWarning {
-                    agent: agent.name.to_string(),
-                    harness: None,
-                    reason,
-                });
+                if record_errors {
+                    // A selection error's `Display` ends in the empty route report.
+                    let reason = match err {
+                        MarsError::Selection { message, .. } => message,
+                        other => other.to_string(),
+                    };
+                    self.route_errors.push(RouteWarning {
+                        agent: agent.name.to_string(),
+                        harness: None,
+                        reason,
+                    });
+                }
                 None
             }
         }
@@ -836,6 +839,22 @@ pub(crate) fn agent_emissions<'a>(
         .collect()
 }
 
+fn selective_agent_emission(
+    agent: AgentRef<'_>,
+    policy: &NativeAgentsPolicy,
+    selective: &[HarnessId],
+    model_router: &mut NativeModelRoutingRuntime<'_>,
+    list: &ModelList,
+    record_errors: bool,
+) -> Option<NativeEmission> {
+    if selective.is_empty()
+        || !is_native_route(agent.name, agent.profile.mode.as_ref(), &policy.fanout)
+    {
+        return None;
+    }
+    model_router.resolve_selective(agent, list, selective, record_errors)
+}
+
 /// Harnesses and native model fields that would receive lowered agent artifacts.
 pub(crate) fn qualifying_agent_emissions(
     agent: AgentRef<'_>,
@@ -843,24 +862,64 @@ pub(crate) fn qualifying_agent_emissions(
     configured_emit_harnesses: &[mars_schema::HarnessId],
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<NativeEmission> {
+    let (unconditional, selective) = policy.partition_harnesses(configured_emit_harnesses);
     let list = model_router.model_list(agent.name, agent.profile);
-    let mut emissions = Vec::new();
-    let mut routing_filtered = Vec::new();
-    for &harness in configured_emit_harnesses {
-        if policy.is_required(harness) || (policy.every_agent && policy.selected.contains(&harness))
-        {
-            emissions.push(model_router.resolve_for_harness(agent, &list, harness));
-        } else if !policy.every_agent && policy.selected.contains(&harness) {
-            routing_filtered.push(harness);
-        }
-    }
-    if !routing_filtered.is_empty()
-        && is_native_route(agent.name, agent.profile.mode.as_ref(), &policy.fanout)
-        && let Some(emission) = model_router.resolve_selective(agent, &list, &routing_filtered)
+    let mut emissions: Vec<NativeEmission> = unconditional
+        .into_iter()
+        .map(|harness| model_router.resolve_for_harness(agent, &list, harness))
+        .collect();
+    if let Some(emission) =
+        selective_agent_emission(agent, policy, &selective, model_router, &list, true)
     {
         emissions.push(emission);
     }
     emissions
+}
+
+/// Which harnesses in `harnesses` receive a native agent file for `item`.
+/// Uses the same `partition_harnesses` + `selective_agent_emission` rule as
+/// [`qualifying_agent_emissions`], and skips reading the agent file or routing unless
+/// selective harnesses are present.
+pub(crate) fn qualifying_agent_harnesses_for_item(
+    item: &crate::sync::target::TargetItem,
+    policy: &NativeAgentsPolicy,
+    harnesses: &[HarnessId],
+    model_router: Option<&mut NativeModelRoutingRuntime<'_>>,
+) -> Vec<HarnessId> {
+    let (mut out, selective) = policy.partition_harnesses(harnesses);
+    if selective.is_empty() {
+        return out;
+    }
+    let Some(router) = model_router else {
+        return out;
+    };
+    let content = match &item.rewritten_content {
+        Some(content) => std::borrow::Cow::Borrowed(content.as_str()),
+        None => match std::fs::read_to_string(&item.source_path) {
+            Ok(content) => std::borrow::Cow::Owned(content),
+            Err(_) => return out,
+        },
+    };
+    let reading = mars_schema::agent::read(&content);
+    let Some(mut profile) = reading.fields else {
+        return out;
+    };
+    let stem = item.dest_path.item_name(mars_schema::item::ItemKind::Agent);
+    let agent_name = profile.name.get_or_insert(stem).clone();
+    let overlay = router.config.agents.get(&agent_name).cloned();
+    let effective = effective_native_profile(&profile, overlay.as_ref(), &router.config);
+    let agent = AgentRef {
+        name: &agent_name,
+        profile: &effective,
+        overlay: overlay.as_ref(),
+    };
+    let list = router.model_list(agent.name, agent.profile);
+    if let Some(emission) =
+        selective_agent_emission(agent, policy, &selective, router, &list, false)
+    {
+        out.push(emission.harness);
+    }
+    out
 }
 
 /// What each target's files leave out of the project-wide tool rules, found across all agents

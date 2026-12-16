@@ -101,26 +101,14 @@ impl LockFile {
     }
 
     /// Joins `rest` into `self` output by output and entry by entry, so a shared skill keeps its
-    /// `.mars` output in one half and its other outputs in the other. A record both hold takes
-    /// the `rest` value, which describes the file written last; when `rest` holds a machine-local
-    /// item from a different source (a host item displacing a project-package item), `rest`'s
-    /// item replaces `self`'s whole and `self`'s project item moves to `displaced_committed`,
-    /// which `machine::split` folds back into `mars.lock`. Otherwise an item's own fields stay
-    /// `self`'s when `self` has the item. A record in both halves is what a crash mid-move
-    /// leaves, and joining collapses it.
+    /// `.mars` output in one half and its other outputs in the other. A record both hold from the
+    /// same source takes the `rest` value, which describes the file written last; an item in
+    /// `rest` from a different source never displaces `self`'s record. A record in both halves is
+    /// what a crash mid-move leaves, and joining collapses it.
     pub fn join(&mut self, rest: LockFile) {
         for (key, item) in rest.items {
             match self.items.get_mut(&key) {
-                Some(mine)
-                    if mine.source != item.source
-                        && crate::layer::is_machine_local(&item.source) =>
-                {
-                    let displaced = std::mem::replace(mine, item);
-                    if !crate::layer::is_machine_local(&displaced.source) {
-                        self.displaced_committed.insert(key, displaced);
-                    }
-                }
-                Some(mine) => {
+                Some(mine) if mine.source == item.source => {
                     mine.outputs.retain(|output| {
                         item.outputs.iter().all(|other| {
                             other.target_root != output.target_root
@@ -129,6 +117,7 @@ impl LockFile {
                     });
                     mine.outputs.extend(item.outputs);
                 }
+                Some(_) => {}
                 None => {
                     self.items.insert(key, item);
                 }

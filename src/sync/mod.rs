@@ -59,7 +59,7 @@ pub struct SyncReport {
     /// Native harness agent outputs emitted this run that are new or content-changed
     /// vs the previous lock, as `(target_root, dest_path)`. Surfaced so native
     /// emission is not silent in the summary.
-    pub native_emitted: Vec<(String, String)>,
+    pub native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)>,
     /// Native harness agent outputs removed this run, as `(target_root, dest_path)`.
     /// Surfaced so prunes (withheld or no longer qualifying agents) are not reported as "up to date".
     pub native_removed: Vec<(String, String)>,
@@ -496,7 +496,7 @@ pub(crate) fn build_target_state(
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
     project: &machine_local::ProjectClaims,
-    machine_local: Option<&machine_local::Context<'_>>,
+    machine_local: Option<&mut machine_local::Context<'_, '_>>,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
@@ -567,6 +567,7 @@ pub(crate) fn build_target(
     local_items: Vec<crate::local_source::LocalDiscoveredItem>,
     request: &SyncRequest,
     native_agents: &crate::compiler::NativeAgentsPolicy,
+    model_router: Option<&mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>>,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetedState, MarsError> {
     let mars_dir = ctx.layout.store();
@@ -577,12 +578,13 @@ pub(crate) fn build_target(
     let facts = machine_local::Facts::load(&ctx.layout, &managed);
     let project = machine_local::ProjectClaims::new(&local_items, &managed);
     let mut built = {
-        let ml_ctx = machine_local::Context {
+        let mut ml_ctx = machine_local::Context {
             layout: &ctx.layout,
             facts: &facts,
             managed_targets: &managed,
             project_targets: &project_targets,
             native_agents,
+            model_router,
             old_lock: &resolved.loaded.old_lock,
             force: request.options.force,
         };
@@ -592,7 +594,7 @@ pub(crate) fn build_target(
             &local_source,
             Some(&resolved.loaded.old_lock),
             &project,
-            Some(&ml_ctx),
+            Some(&mut ml_ctx),
             diag,
             |target_state, diag| {
                 local_items::merge_local_items(
@@ -605,21 +607,41 @@ pub(crate) fn build_target(
                 )
             },
         )?;
-        machine_local::hold_out_tracked_old_records(&ml_ctx, &built.target, &mut built.decision);
+        machine_local::hold_out_tracked_old_records(
+            &mut ml_ctx,
+            &built.target,
+            &mut built.decision,
+        );
         built
     };
 
     // Drop held-out output records from the in-memory `old_lock` so removal passes (which act
-    // only on lock records) leave tracked files untouched without per-pass skips.
+    // only on lock records) leave tracked files untouched without per-pass skips. Non-agent
+    // folder records move onto `loaded.carried` so `info/exclude` keeps hiding Mars's untracked
+    // files in those folders and `finalize` joins them back into `machine.lock`.
     if !built.decision.held_out_outputs.is_empty() {
-        for item in resolved.loaded.old_lock.items.values_mut() {
-            item.outputs.retain(|out| {
-                !built
-                    .decision
-                    .held_out_outputs
-                    .contains(&(out.target_root.clone(), out.dest_path.as_str().to_string()))
-            });
+        let mut held_folders = crate::lock::LockFile::empty();
+        for (key, item) in &mut resolved.loaded.old_lock.items {
+            let (held, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut item.outputs)
+                .into_iter()
+                .partition(|out| {
+                    built
+                        .decision
+                        .held_out_outputs
+                        .contains(&(out.target_root.clone(), out.dest_path.as_str().to_string()))
+                });
+            item.outputs = stay;
+            if item.kind != mars_schema::item::ItemKind::Agent && !held.is_empty() {
+                held_folders.items.insert(
+                    key.clone(),
+                    crate::lock::LockedItemV2 {
+                        outputs: held,
+                        ..item.clone()
+                    },
+                );
+            }
         }
+        resolved.loaded.carried.join(held_folders);
     }
 
     // Prevent managed installs from overwriting unmanaged files. This runs over

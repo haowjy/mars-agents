@@ -96,12 +96,31 @@ fn compile_inner(
         ctx.meridian.as_ref(),
         diag,
     );
+    let needs_selective_router =
+        !native_agents_policy.every_agent && !native_agents_policy.selected.is_empty();
+    let selective_aliases = needs_selective_router
+        .then(|| native_agents::merged_model_aliases_for_native_agents(&ir.resolved));
+    let mut selective_router = selective_aliases.as_ref().map(|aliases| {
+        let settings = &ir.resolved.loaded.effective.project.settings;
+        let providers = settings
+            .catalog_providers
+            .clone()
+            .unwrap_or_else(crate::models::default_catalog_providers);
+        let cache = crate::models::read_cache(ctx.layout.store(), &providers).unwrap_or_default();
+        native_agents::NativeModelRoutingRuntime::collect(
+            aliases,
+            &cache,
+            ir.resolved.loaded.effective.project.clone(),
+        )
+    });
+
     let targeted = build_target(
         ctx,
         ir.resolved,
         ir.local_items,
         request,
         &native_agents_policy,
+        selective_router.as_mut(),
         diag,
     )?;
 
@@ -121,11 +140,13 @@ fn compile_inner(
             &ctx.layout,
             &targeted.facts,
             &targeted.decision,
+            &loaded.carried,
             &targeted.target,
             &rendered_hooks,
             &crate::config::targets::managed_targets(&loaded.effective.project.settings),
             &crate::config::targets::project_targets(&loaded.config),
             &native_agents_policy,
+            selective_router.as_mut(),
             targeted
                 .resolved
                 .graph
@@ -338,6 +359,25 @@ impl NativeAgentsPolicy {
     pub fn is_required(&self, harness: mars_schema::HarnessId) -> bool {
         crate::harness::registry::plugin_hosted(harness)
             && !self.delivers_plugin_hosted.contains(&harness)
+    }
+
+    /// Split `harnesses` into `(unconditional, selective)`:
+    /// - `unconditional` receives every agent (`is_required` or `every_agent && selected`),
+    /// - `selective` receives only routing-qualified non-primary, non-fanout agents.
+    pub(crate) fn partition_harnesses(
+        &self,
+        harnesses: &[mars_schema::HarnessId],
+    ) -> (Vec<mars_schema::HarnessId>, Vec<mars_schema::HarnessId>) {
+        let mut unconditional = Vec::new();
+        let mut selective = Vec::new();
+        for &harness in harnesses {
+            if self.is_required(harness) || (self.every_agent && self.selected.contains(&harness)) {
+                unconditional.push(harness);
+            } else if !self.every_agent && self.selected.contains(&harness) {
+                selective.push(harness);
+            }
+        }
+        (unconditional, selective)
     }
 }
 

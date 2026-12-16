@@ -652,7 +652,7 @@ pub(crate) fn build_with_collisions_and_diag(
     config: &EffectiveConfig,
     local_source: &SourceName,
     project: &crate::sync::machine_local::ProjectClaims,
-    machine_local: Option<&crate::sync::machine_local::Context<'_>>,
+    machine_local: Option<&mut crate::sync::machine_local::Context<'_, '_>>,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();

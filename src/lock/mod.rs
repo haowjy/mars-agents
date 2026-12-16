@@ -556,14 +556,7 @@ pub fn load_with_diagnostics(layout: &Layout) -> Result<(LockFile, Vec<Diagnosti
     };
     let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
     diagnostics.extend(local_diagnostics);
-    Ok((
-        {
-            let mut joined = committed;
-            joined.join(local);
-            joined
-        },
-        diagnostics,
-    ))
+    Ok((machine::join(committed, local), diagnostics))
 }
 
 fn read_lock_file(
@@ -766,8 +759,7 @@ pub fn write(
         return write_lock_file(&layout.lock(), &committed, false);
     };
     let (old_local, _) = read_lock_file(layout, &local_path, true)?;
-    let mut widened = old_local;
-    widened.join(local.clone());
+    let widened = machine::join(old_local, local.clone());
     if !widened.is_empty() {
         write_lock_file(&local_path, &widened, true)?;
     }
@@ -1275,20 +1267,35 @@ pub struct CompiledNativeOutput {
     pub installed_checksum: ContentHash,
 }
 
+/// How a freshly compiled native output compares to the previous lock at the same
+/// `(target_root, dest_path)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeOutputChange {
+    Added,
+    Updated,
+}
+
 /// Whether a freshly compiled native output is new or content-changed vs the
 /// previous lock at the same `(target_root, dest_path)`. Lets the sync summary
 /// count only real emissions — steady-state re-emits don't inflate the count.
-pub fn native_output_is_new_or_changed(old: &LockFile, out: &CompiledNativeOutput) -> bool {
+pub fn native_output_change(
+    old: &LockFile,
+    out: &CompiledNativeOutput,
+) -> Option<NativeOutputChange> {
     for item in old.items.values() {
         for output in &item.outputs {
             if output.target_root == out.target_root
                 && crate::target::dest_paths_equivalent(output.dest_path.as_str(), &out.dest_path)
             {
-                return output.installed_checksum() != Some(&out.installed_checksum);
+                return match output.installed_checksum() {
+                    Some(checksum) if checksum == &out.installed_checksum => None,
+                    Some(_) => Some(NativeOutputChange::Updated),
+                    None => Some(NativeOutputChange::Added),
+                };
             }
         }
     }
-    true
+    Some(NativeOutputChange::Added)
 }
 
 pub fn apply_removed_native_outputs<'a>(

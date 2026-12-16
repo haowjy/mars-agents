@@ -24,11 +24,13 @@ pub(crate) fn finalize(
     // Native-agent surface deltas for the summary: removals are unambiguous; emits
     // are filtered to new/changed outputs so steady-state re-emits stay quiet.
     let native_removed: Vec<(String, String)> = state.native_removals.deleted.clone();
-    let native_emitted: Vec<(String, String)> = state
+    let native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)> = state
         .compiled_native_outputs
         .iter()
-        .filter(|out| crate::lock::native_output_is_new_or_changed(old_lock, out))
-        .map(|out| (out.target_root.clone(), out.dest_path.clone()))
+        .filter_map(|out| {
+            crate::lock::native_output_change(old_lock, out)
+                .map(|change| (out.target_root.clone(), out.dest_path.clone(), change))
+        })
         .collect();
 
     let dropped = &state.applied.planned.targeted.resolved.loaded.dropped;
@@ -124,23 +126,6 @@ pub(crate) fn finalize(
             ),
         )?);
         diag.settle(old_lock, &new_lock);
-        for (key, kept) in &state.applied.planned.targeted.decision.kept_held_folders {
-            match new_lock.items.get_mut(key) {
-                None => {
-                    new_lock.items.insert(key.clone(), kept.clone());
-                }
-                Some(existing) if existing.source == kept.source => {
-                    for out in &kept.outputs {
-                        if !existing.outputs.iter().any(|e| {
-                            e.target_root == out.target_root && e.dest_path == out.dest_path
-                        }) {
-                            existing.outputs.push(out.clone());
-                        }
-                    }
-                }
-                Some(_) => {}
-            }
-        }
         let loaded = &state.applied.planned.targeted.resolved.loaded;
         new_lock.join(loaded.carried.clone());
         let removed = crate::target_sync::removal::remove_served(

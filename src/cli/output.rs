@@ -367,8 +367,12 @@ fn print_sync_report_human(report: &SyncReport, no_upgrade_hint: bool, detail: b
     for (target_root, dest_path) in &report.native_removed {
         print_native_line(&mut stdout, "-", Color::Red, target_root, dest_path);
     }
-    for (target_root, dest_path) in &report.native_emitted {
-        print_native_line(&mut stdout, "+", Color::Green, target_root, dest_path);
+    for (target_root, dest_path, change) in &report.native_emitted {
+        let (prefix, color) = match change {
+            crate::lock::NativeOutputChange::Added => ("+", Color::Green),
+            crate::lock::NativeOutputChange::Updated => ("~", Color::Yellow),
+        };
+        print_native_line(&mut stdout, prefix, color, target_root, dest_path);
     }
     let hook_files = report.hook_files_rewritten.len();
     for (target_root, dest_path) in &report.hook_files_rewritten {

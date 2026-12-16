@@ -61,7 +61,7 @@ pub struct SyncReport {
     /// emission is not silent in the summary.
     pub native_emitted: Vec<(String, String)>,
     /// Native harness agent outputs removed this run, as `(target_root, dest_path)`.
-    /// Surfaced so SuppressAll / selective prunes are not reported as "up to date".
+    /// Surfaced so prunes (withheld or no longer qualifying agents) are not reported as "up to date".
     pub native_removed: Vec<(String, String)>,
     /// Hook files this run wrote (or, in a dry run, would): generated files
     /// (`mars-<name>.hooks.ts`, a native hook written to a file target) and merged ones
@@ -874,7 +874,7 @@ pub(crate) fn sync_targets(
     ctx: &MarsContext,
     applied: AppliedState,
     request: &SyncRequest,
-    agent_surface_policy: crate::compiler::AgentSurfacePolicy,
+    native_agents_policy: crate::compiler::NativeAgentsPolicy,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
@@ -920,7 +920,7 @@ pub(crate) fn sync_targets(
         &ctx.layout,
         &targets,
         &applied.applied.outcomes,
-        &agent_surface_policy,
+        &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
         request.options.force,
         saves,

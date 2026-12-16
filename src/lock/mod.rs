@@ -1549,8 +1549,6 @@ pub(crate) enum RecordRef {
         name: String,
         source: String,
     },
-    /// News when any of them is.
-    Any(Vec<RecordRef>),
 }
 
 impl RecordRef {
@@ -1619,7 +1617,6 @@ impl RecordRef {
                 let now = find(new);
                 now.is_some() && now != find(old)
             }
-            Self::Any(records) => records.iter().any(|record| record.is_news(old, new)),
         }
     }
 }

@@ -39,9 +39,12 @@ unknown_setting = 1
 [settings.tools]
 "bash(rm *)" = "deny"
 
+[settings.native_agents]
+harnesses = ["claude"]
+every_agent = false
+
 [settings.meridian.agent_copy]
 harnesses = ["claude"]
-include_fanout = true
 
 [settings.meridian.fanout]
 agents = ["orchestrator"]

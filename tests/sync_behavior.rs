@@ -769,7 +769,7 @@ path = "{}"
         project
             .child(".codex/agents/integration-tester.toml")
             .exists(),
-        "EmitAll should emit every agent to every configured harness target"
+        "every_agent = true should emit every agent to every configured harness target"
     );
 
     let codex_toml =
@@ -799,7 +799,7 @@ path = "{}"
     );
     assert!(
         project.child(".opencode/agents/explorer.md").exists(),
-        "EmitAll should emit explorer to opencode even when profile.harness is codex"
+        "every_agent = true should emit explorer to opencode even when profile.harness is codex"
     );
     let opencode_native = fs::read_to_string(
         project
@@ -1567,7 +1567,7 @@ path = "{}"
         .success();
 
     // A genuinely unmanaged, user-authored agent uses a name mars does not emit.
-    // Under full-coverage EmitAll, mars owns every *source* agent name on every
+    // Under `every_agent = true`, mars owns every *source* agent name on every
     // configured target, so an edit to design-lead.md is managed drift that sync
     // restores. Unmanaged-collision protection only guards non-source names.
     fs::create_dir_all(project.child(".opencode/agents").path()).unwrap();

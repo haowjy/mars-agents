@@ -11,14 +11,13 @@
 
 use std::path::Path;
 
-use crate::compiler::agent_copy;
-use crate::compiler::agent_surface_policy;
 use crate::compiler::agents::lower::lower_for_harness_with_model;
 use crate::compiler::lossiness;
 use crate::compiler::native_agents::{
     AgentRef, NativeEmission, NativeModelRoutingRuntime, qualifying_agent_emissions,
 };
 use crate::compiler::variants;
+use crate::compiler::{NativeAgentsPolicy, native_agents_policy};
 use crate::config::Settings;
 use crate::config::targets::configured_emit_harnesses;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, LossinessMode};
@@ -55,16 +54,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
 
     let mut diag = DiagnosticCollector::with_lossiness_mode(mode).rerun_verbose_with(rerun_verbose);
     let mut codex_emitted = false;
-    let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        settings,
-        &crate::config::targets::managed_targets(settings),
-        &mut diag,
-    );
-    let policy = agent_surface_policy(
-        settings.agent_emission.as_ref(),
-        agent_copy_spec.as_ref(),
-        None,
-    );
+    let policy = native_agents_policy(&lens.effective.project, None, &mut diag);
     let models_cache = ModelsCache::default();
     let empty_model_aliases = indexmap::IndexMap::new();
     let model_aliases = lens
@@ -121,7 +111,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
 fn collect_agent_content_lossiness(
     content: &str,
     agent_name: &str,
-    policy: &crate::compiler::AgentSurfacePolicy,
+    policy: &NativeAgentsPolicy,
     configured_harnesses: &[HarnessId],
     model_router: &mut NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,

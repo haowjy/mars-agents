@@ -103,7 +103,9 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     let aliases = IndexMap::new();
     let mut router = test_router(&aliases, &models_cache);
     let mut diag = DiagnosticCollector::new();
-    let policy = crate::compiler::agent_surface_policy(None, None, None);
+    let mut effective = crate::config::EffectiveProjectConfig::default();
+    effective.settings.targets = Some(vec![".claude".to_string()]);
+    let policy = crate::compiler::native_agents_policy(&effective, None, &mut diag);
     let agents = [agent];
     let emitting = agent_emissions(&agents, &policy, &[HarnessId::Claude], &mut router);
     let records = compile_native_agents(
@@ -122,7 +124,6 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 preview_warnings: false,
             },
         },
-        &policy,
         &emitting,
         &mut router,
         &mut diag,
@@ -174,13 +175,22 @@ fn compile_emit_all_with_overlays(
     aliases: &IndexMap<String, ModelAlias>,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
 ) -> Vec<CompiledNativeOutput> {
+    let mut effective = crate::config::EffectiveProjectConfig::default();
+    effective.settings.targets = Some(
+        configured_harnesses
+            .iter()
+            .map(|harness| harness.target_dir())
+            .collect(),
+    );
+    let mut diag = DiagnosticCollector::new();
+    let policy = crate::compiler::native_agents_policy(&effective, None, &mut diag);
     compile_with_policy(
         dir,
         configured_harnesses,
         agents,
         aliases,
         overlays,
-        &crate::compiler::agent_surface_policy(None, None, None),
+        &policy,
     )
 }
 
@@ -190,7 +200,7 @@ fn compile_with_policy(
     agents: &[MarsCanonicalAgent],
     aliases: &IndexMap<String, ModelAlias>,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
-    policy: &AgentSurfacePolicy,
+    policy: &NativeAgentsPolicy,
 ) -> Vec<CompiledNativeOutput> {
     let mut diag = DiagnosticCollector::new();
     let models_cache = empty_models_cache();
@@ -222,7 +232,7 @@ fn compile_with_policy(
         ctx.configured_emit_harnesses,
         &mut router,
     );
-    compile_native_agents(&ctx, policy, &emitting, &mut router, &mut diag)
+    compile_native_agents(&ctx, &emitting, &mut router, &mut diag)
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,
@@ -232,10 +242,14 @@ fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
     let agent = parse_mars_agent("---\nname: worker\n---\n# Worker\n", "worker");
     let emitted = |emission: crate::config::AgentEmission| {
         let dir = TempDir::new().unwrap();
-        let policy = crate::compiler::agent_surface_policy(
-            Some(&emission),
-            None,
+        let mut effective = crate::config::EffectiveProjectConfig::default();
+        effective.settings.targets = Some(vec![".claude".to_string(), ".agy".to_string()]);
+        effective.settings.agent_emission = Some(emission);
+        let mut diag = DiagnosticCollector::new();
+        let policy = crate::compiler::native_agents_policy(
+            &effective,
             Some(&crate::types::MeridianManaged::default()),
+            &mut diag,
         );
         compile_with_policy(
             dir.path(),
@@ -320,13 +334,17 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     };
     let list = router.model_list(agent.name, agent.profile);
     // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.
-    assert_eq!(
-        router.emit_all_decision(&list, &HarnessId::Claude),
-        NativeModelDecision::Clear
-    );
-    let launch = router.launch_policy(agent, &list).unwrap();
     assert!(matches!(
-        copy_model(HarnessId::Claude, &launch.routing),
-        Some(crate::compiler::agents::lower::NativeModel::Clear)
+        router
+            .resolve_for_harness(agent, &list, HarnessId::Claude)
+            .model,
+        crate::compiler::agents::lower::NativeModel::Clear
+    ));
+    let selective = router
+        .resolve_selective(agent, &list, &[HarnessId::Claude])
+        .unwrap();
+    assert!(matches!(
+        selective.model,
+        crate::compiler::agents::lower::NativeModel::Clear
     ));
 }

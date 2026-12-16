@@ -186,6 +186,21 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 46, 1),
         gate: Gate::Present,
     },
+    // `[settings.native_agents]` (and its kebab-case alias). Mars 0.49 and earlier ignore the
+    // table as `field.unknown`, so under Meridian Claude native copies disappear and outside
+    // Meridian every agent is written to every configured harness.
+    Gated {
+        key: "native_agents",
+        surfaces: &[Settings],
+        since: Release(0, 50, 0),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "native-agents",
+        surfaces: &[Settings],
+        since: Release(0, 50, 0),
+        gate: Gate::Present,
+    },
     // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the
     // list where the entry stands, as the default when it is the line's first.
     Gated {
@@ -340,7 +355,8 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                     key: row.key.into(),
                     value: None,
                     at: match value {
-                        toml::Value::Table(_) => format!("`[{}]`", row.key),
+                        toml::Value::Table(_) if label.is_empty() => format!("`[{}]`", row.key),
+                        toml::Value::Table(_) => format!("`[{label}.{}]`", row.key),
                         toml::Value::Integer(_) | toml::Value::Boolean(_) => {
                             format!("`{} = {value}`", row.key)
                         }

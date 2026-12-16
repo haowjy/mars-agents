@@ -381,8 +381,7 @@ Rules:
 ```toml
 [settings]
 targets = [".claude", ".opencode"]
-agent_emission = "auto"
-min_mars_version = "0.42.0"
+min_mars_version = "0.50.0"
 models_cache_ttl_hours = 24
 default-network = "allowlist"
 network-allow = ["github.com", "*.github.com", "**.pypi.org"]
@@ -390,7 +389,7 @@ network-deny = ["blocked.example"]
 # Catalog ingest only. Pins still run if the harness can resolve the provider.
 catalog_providers = ["anthropic", "openai", "google", "meta", "deepseek", "xai", "openrouter"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 ```
@@ -398,8 +397,9 @@ harnesses = ["claude"]
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `targets` | string[] | unset | Managed target directories copied from `.mars/`. A sync writes and removes only what it recorded in these targets. The next sync removes what Mars installed in a target you take out of the list (as `mars unlink <target>` does) when neither `mars.toml` nor `mars.local.toml` names it, except an output you changed after Mars wrote it: that stays, is no longer tracked, and the sync says which; `mars link <target>` installs it again. `mars.local.toml`'s `targets` adds to `mars.toml`'s on this machine (`mars link --local <target>` writes it); a target only the local file names has its lock records in `.mars/machine.lock`, not the committed `mars.lock`. `.cursor` is retired: a sync warns (`retired-target`) while it is listed and writes nothing there ([Cursor](retired-keys.md#cursor)) |
-| `agent_emission` | string | `"auto"` | Native harness agent emission: `auto`, `always`, or `never`. Under `MERIDIAN_MANAGED=1`, `auto` withholds the agents Meridian delivers; `never` withholds them always. Both still write Antigravity's unless `MERIDIAN_DELIVERS_AGENTS` names it (`never` warns) |
-| `agent_copy` | table | unset | Selective native agent copy override under managed mode / `agent_emission = "never"` |
+| `native_agents` | table | unset | Controls which harnesses receive native agent files (`harnesses`) and whether every agent is written (`every_agent`). Also accepted as `native-agents`. Needs Mars 0.50.0 (older Mars ignores it as `field.unknown`). See [`[settings.native_agents]`](#settingsnative_agents) |
+| `agent_emission` | string | unset | **Deprecated in Mars 0.50 (removed in 0.51).** Replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
+| `agent_copy` | table | unset | **Deprecated in Mars 0.50 (removed in 0.51).** Under `[settings.meridian.agent_copy]`; replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
@@ -586,16 +586,18 @@ model = "opus"
   project before reading any config; `mars build launch-bundle` is the one command that falls
   back to the user file alone when the project has no `mars.toml`.
 
-`[settings.meridian.agent_copy]` is the intentional exception to blanket native-agent suppression. It emits selected harness-native copies, for the harnesses Meridian launches, even when `MERIDIAN_MANAGED=1` or `agent_emission = "never"`; it selects by model routing. Antigravity qualifies when Meridian delivers its agents (`MERIDIAN_DELIVERS_AGENTS=agy`); otherwise Mars writes its native agents under `auto` with `MERIDIAN_MANAGED=1` and under `never`. Antigravity agent files carry no model; `agent_emission = "always"` still emits all native agents instead.
+#### `[settings.native_agents]`
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `harnesses` | string[] | `[]` | Harnesses to receive selective native agent copies; each harness target must also be an effective managed target |
-| `include_fanout` | bool | unset | Deprecated, read as nothing; a sync warns. Delete it: it goes in the next minor release |
+`[settings.native_agents]` (also accepted as `[settings.native-agents]`) controls which harnesses receive native agent files and whether every agent is written or only routing-qualified copies. Both fields are optional and merge field by field across `~/.mars/config.toml < mars.toml < mars.local.toml`:
 
-Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. A `mode: primary` agent and an agent in `[settings.meridian.fanout]` never qualify, and a copy that no longer qualifies is removed by the next sync. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
+| Field | Type | Outside Meridian | Under `MERIDIAN_MANAGED=1` | Description |
+|---|---|---|---|---|
+| `harnesses` | string[] | Every configured harness in `settings.targets` | `[]` | Harnesses that receive native agent files; each must be in `settings.targets`. Applies outside Meridian too when set explicitly |
+| `every_agent` | bool | `true` | `false` | When `true`, write every agent (including `mode: primary` and `fanout`) to every listed harness, and copy canonical agents to generic (non-harness) targets. When `false`, write only routing-qualified non-primary non-fanout agents to listed harnesses and withhold agents from generic targets |
 
-`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy under `agent_copy`, and `mars agents` reports them with `fanout: true`:
+Each default is independent of the other field: `every_agent = true` alone under Meridian writes no native agent files until `harnesses` names where (it warns, `native-agents-no-harnesses`, unless a generic target is configured, which receives the canonical copies). Plugin-hosted harnesses whose agents Meridian does not deliver (today: `agy` unless `MERIDIAN_DELIVERS_AGENTS=agy`) always receive every agent regardless of `harnesses` or `every_agent`. See [Emission Control](agent-compilation.md#emission-control).
+
+`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy when `every_agent = false`, and `mars agents` reports them with `fanout: true`:
 
 ```toml
 [settings.meridian.fanout]

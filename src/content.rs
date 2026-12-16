@@ -107,6 +107,10 @@ struct Claims {
     /// Store paths owned by a package or the user level (not the project's own `_self`), which
     /// lose to `provided_root`.
     packages: HashSet<PathBuf>,
+    /// Names the project's sync kept from the host because the project claims them itself (its
+    /// `.mars-src` item, or a file it holds where the host's copy would go): the installed copy is
+    /// what the targets got, so the provided root does not answer for them either.
+    held_from_host: HashSet<(ItemKind, String)>,
     /// For the user level, the only paths it serves: what its lock records.
     only: Option<HashSet<PathBuf>>,
 }
@@ -276,7 +280,9 @@ impl ContentRoots {
 
     /// The first layer that claims `name` answers, in `crate::layer` order: the project's own
     /// items (`_self` or unlocked local files), then the host's provided root, then the
-    /// project's packages and collision renames, then the fallback/user level.
+    /// project's packages and collision renames, then the fallback/user level. A name the
+    /// project's sync held from the host ranks the host last, so launch gets the copy the
+    /// targets got.
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
         // Rank 1: the project's own items (never a fallback or user-level root, and never a
@@ -300,8 +306,15 @@ impl ContentRoots {
                 return Lookup::Found(path);
             }
         }
-        // Rank 2: the host's provided root.
-        if let Some(path) = self.provided_entry(kind, name) {
+        // Rank 2: the host's provided root, unless the project's sync held the name from it:
+        // then whatever its sync installed answers first, and the host only after every layer.
+        let held = self.roots.iter().any(|layer| {
+            layer
+                .claims
+                .held_from_host
+                .contains(&(kind, name.to_string()))
+        });
+        if !held && let Some(path) = self.provided_entry(kind, name) {
             return Lookup::Found(path);
         }
         // Rank 3 & 4: project packages and collision renames, then fallback/user level.
@@ -322,7 +335,10 @@ impl ContentRoots {
                 return Lookup::Renamed(renamed.clone());
             }
         }
-        Lookup::Missing
+        match held.then(|| self.provided_entry(kind, name)).flatten() {
+            Some(path) => Lookup::Found(path),
+            None => Lookup::Missing,
+        }
     }
 
     /// The provided root's entry for `name`: an entry name the host did not exclude, and a
@@ -458,6 +474,18 @@ impl Claims {
         }
         if root.layout.kind() == crate::layout::RootKind::User {
             claims.only = Some(owned);
+        }
+        if root.scope == ContentScope::Root {
+            claims.held_from_host = lock
+                .yielded
+                .iter()
+                .filter(|record| {
+                    crate::layer::is_host(&record.source)
+                        && record.target == crate::lock::CANONICAL_TARGET_ROOT
+                        && matches!(record.kind, ItemKind::Agent | ItemKind::Skill)
+                })
+                .map(|record| (record.kind, record.name.clone()))
+                .collect();
         }
         claims
     }

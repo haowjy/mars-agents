@@ -31,8 +31,8 @@ The rules that go wrong in practice:
   after a failed removal would be replaced.
 - **The record is scoped by `(target_root, dest_path)`.** A `.mars` record never authorizes a
   `.claude` change.
-- **Three predicates count different proofs** (`LockIndex`, `sync::ownership::Ownership`,
-  `surface_ownership`): journal-narrow, lock-or-provided, lock-only. Do not merge them; see
+- **Two predicates count different proofs** (`LockIndex` for canonical `.mars` ownership,
+  `surface_ownership` for target-directory copy/delete authority). Do not merge them; see
   [invariants](../invariants.md).
 - **Divergence is judged against what Mars would write now or wrote before.** A file matching
   either is current. A file matching neither is the user's edit, kept until the source changes.

@@ -89,6 +89,9 @@ fn compile_inner(
         request.options.refresh_models,
         request.options.no_refresh_models,
     )?;
+    if !request.options.dry_run {
+        crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
+    }
     let mut targeted = build_target(ctx, ir.resolved, ir.local_items, request, diag)?;
 
     if enforce_diagnostic_gate {
@@ -412,32 +415,17 @@ pub fn omit_agent_outcomes(outcomes: &[ActionOutcome]) -> Vec<ActionOutcome> {
 /// Target-sync `targets` from `outcomes` under `policy`: the one place that decides which
 /// outcomes target sync sees and which lock-recorded files its orphan pass must leave alone
 /// (hook-generated files, native agents that reconcile owns). Sync and `link` both call it.
-///
-/// A host's provided skills join `outcomes` here, after the policy filter, so sync and `link`
-/// project them the same way; they come back for the caller to record in the lock.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_targets_under_policy(
     layout: &crate::layout::Layout,
     targets: &[String],
     outcomes: &[ActionOutcome],
-    provided: &crate::provided::ProvidedNames,
     policy: &AgentSurfacePolicy,
     old_lock: &crate::lock::LockFile,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
-) -> (
-    Vec<crate::target_sync::TargetSyncOutcome>,
-    Vec<ActionOutcome>,
-) {
-    // A package or the project holding a provided skill's name wins it: one key, one outcome.
-    let taken = outcomes
-        .iter()
-        .filter(|outcome| outcome.item_id.kind == mars_schema::item::ItemKind::Skill)
-        .map(|outcome| outcome.item_id.name.to_string())
-        .collect();
-    let provided_skills =
-        crate::provided::skill_outcomes(provided, layout.store(), &taken, targets, old_lock, diag);
+) -> Vec<crate::target_sync::TargetSyncOutcome> {
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
     for (target, paths) in native_agent_orphan_preserve_paths(old_lock, targets) {
         preserve.entry(target).or_default().extend(paths);
@@ -448,11 +436,10 @@ pub(crate) fn sync_targets_under_policy(
         saves,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
     };
-    let target_outcomes = targets
+    targets
         .iter()
         .flat_map(|target| {
-            let mut outcomes = agent_outcomes_for_target(policy, target, outcomes);
-            outcomes.extend(provided_skills.iter().cloned());
+            let outcomes = agent_outcomes_for_target(policy, target, outcomes);
             crate::target_sync::sync_managed_targets(
                 layout,
                 std::slice::from_ref(target),
@@ -461,8 +448,7 @@ pub(crate) fn sync_targets_under_policy(
                 diag,
             )
         })
-        .collect();
-    (target_outcomes, provided_skills)
+        .collect()
 }
 
 /// The outcomes target sync sees for `target`. Native agent files of a harness that policy

@@ -188,7 +188,6 @@ struct DiskClaims<'a> {
     layout: &'a Layout,
     facts: &'a Facts,
     recorded: LockIndex<'a>,
-    owns: crate::sync::ownership::Ownership<'a>,
     managed_targets: &'a [String],
 }
 
@@ -200,7 +199,6 @@ impl<'a> ProjectClaims<'a> {
         layout: &'a Layout,
         facts: &'a Facts,
         old_lock: &'a LockFile,
-        provided: &'a crate::provided::ProvidedNames,
         managed_targets: &'a [String],
     ) -> Self {
         use crate::local_source::LocalItemContent;
@@ -235,7 +233,6 @@ impl<'a> ProjectClaims<'a> {
                 layout,
                 facts,
                 recorded: LockIndex::new(old_lock),
-                owns: crate::sync::ownership::Ownership::new(old_lock, provided),
                 managed_targets,
             }),
         }
@@ -258,7 +255,8 @@ impl<'a> ProjectClaims<'a> {
             .into_iter()
             .find(|output| {
                 let recorded = if output.target == CANONICAL_TARGET_ROOT {
-                    disk.owns.owns(dest)
+                    disk.recorded
+                        .contains_installed_output(CANONICAL_TARGET_ROOT, dest)
                 } else {
                     DestPath::new(&output.relative).is_ok_and(|relative| {
                         disk.recorded

@@ -13,8 +13,7 @@
 //! A host enters as `_provided-<host>`, a path dependency on its bundle directory. Its agents
 //! are offered to every managed target; its skills, hooks and MCP servers go only to targets that
 //! take a host's content (`layer::offered_to`). The bundle comes from `--provided-root`, else from
-//! the lock row an earlier sync recorded while that directory exists, else from what
-//! `mars provide` staged (`.mars/provided/<host>/`, hooks and MCP servers only). A bundle is
+//! the lock row an earlier sync recorded while that directory exists. A bundle is
 //! installed without the items the host excluded (`--exclude-provided`); the lock row records
 //! them, so a plain sync keeps them out, and `--provided-root` without any brings them back.
 
@@ -60,21 +59,15 @@ pub(crate) struct Layers {
 }
 
 /// The skills a host makes available here, whatever the managed targets take: what each bundle
-/// the sync knows ships, and, for one minor, what `mars provide` installed (`ProvidedNames`). A
-/// skill a target does not take is supplied by the host where it runs the agent. The skill-ref
-/// judge reads this as "provided here"; nothing is installed from it (`layer::offered_to`
-/// decides what is written).
+/// the sync knows ships. A skill a target does not take is supplied by the host where it runs the
+/// agent. The skill-ref judge reads this as "provided here"; nothing is installed from it
+/// (`layer::offered_to` decides what is written).
 #[derive(Debug, Default)]
 pub(crate) struct HostSkills(HashSet<String>);
 
 impl HostSkills {
-    pub(crate) fn new(
-        layout: &Layout,
-        lock: &LockFile,
-        host: Option<&HostRoot>,
-        provided: &crate::provided::ProvidedNames,
-    ) -> Self {
-        let mut names: HashSet<String> = host_bundles(layout, lock, host)
+    pub(crate) fn new(layout: &Layout, lock: &LockFile, host: Option<&HostRoot>) -> Self {
+        let names: HashSet<String> = host_bundles(layout, lock, host)
             .values()
             .flat_map(|bundle| {
                 bundle_skills(&bundle.dir).into_iter().filter(|name| {
@@ -86,7 +79,6 @@ impl HostSkills {
                 })
             })
             .collect();
-        names.extend(provided.installed().map(str::to_owned));
         Self(names)
     }
 
@@ -110,22 +102,15 @@ fn bundle_skills(dir: &Path) -> Vec<String> {
 
 pub(crate) fn load(
     layout: &Layout,
-    managed_targets: &[String],
     old_lock: &LockFile,
     host: Option<&HostRoot>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Layers, MarsError> {
     let mut layers = Layers::default();
-    // The user level is the layer, not something it pulls in. The home project, where the user
-    // level used to be, never syncs: `--root ~` opens it only to unlink (`crate::home_project`).
+    // The user level is the layer, not something it pulls in.
     if layout.kind() == crate::layout::RootKind::Project {
         user_layer(&mut layers, diag)?;
-        host_layer(
-            &mut layers,
-            layout,
-            managed_targets,
-            host_bundles(layout, old_lock, host),
-        )?;
+        host_layer(&mut layers, layout, host_bundles(layout, old_lock, host));
     }
     Ok(layers)
 }
@@ -279,12 +264,7 @@ fn host_bundles(
     bundles
 }
 
-fn host_layer(
-    layers: &mut Layers,
-    layout: &Layout,
-    managed_targets: &[String],
-    bundles: BTreeMap<String, HostBundle>,
-) -> Result<(), MarsError> {
+fn host_layer(layers: &mut Layers, layout: &Layout, bundles: BTreeMap<String, HostBundle>) {
     for (provider, HostBundle { dir, record }) in bundles {
         let mut dependency = path_dependency(&dir, layout.root());
         if !record.exclude.is_empty() {
@@ -296,12 +276,4 @@ fn host_layer(
         ));
         layers.hosts.insert(provider, record);
     }
-    if crate::provided::takes_provided_any(managed_targets) {
-        for (name, dependency) in crate::provided::staged_dependencies(layout)? {
-            if !layers.dependencies.iter().any(|(held, _)| *held == name) {
-                layers.dependencies.push((name, dependency));
-            }
-        }
-    }
-    Ok(())
 }

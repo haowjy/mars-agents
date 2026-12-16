@@ -46,16 +46,19 @@ fn project(dir: &TempDir) -> std::path::PathBuf {
     root.path().to_path_buf()
 }
 
-fn provide(root: &Path, bundle: &Path) {
-    mars()
+fn sync_provided(root: &Path, bundle: &Path) -> String {
+    let output = mars()
         .args([
-            "provide",
+            "sync",
+            "--provided-root",
             &format!("meridian@0.1={}", bundle.display()),
             "--root",
         ])
         .arg(root)
         .assert()
         .success();
+    String::from_utf8(output.get_output().stderr.clone()).unwrap()
+        + &String::from_utf8(output.get_output().stdout.clone()).unwrap()
 }
 
 fn sync(root: &Path) -> String {
@@ -82,8 +85,7 @@ fn a_hosts_content_is_recorded_beside_mars_lock_not_in_it() {
     let root = project(&dir);
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
-    provide(&root, bundle.path());
-    sync(&root);
+    sync_provided(&root, bundle.path());
 
     // Installed into the target that takes provided content, and into none that is launched.
     assert!(root.join(".agy/skills/probe__meridian/SKILL.md").is_file());
@@ -98,7 +100,6 @@ fn a_hosts_content_is_recorded_beside_mars_lock_not_in_it() {
         );
     }
     let local = fs::read_to_string(root.join(".mars/machine.lock")).unwrap();
-    // The skill has target outputs only: its item is built from the sync's outputs.
     assert!(
         local.contains("[items.\"skill/probe__meridian\"]")
             && local.contains("source = \"_provided-meridian\"")
@@ -114,8 +115,7 @@ fn dropping_a_target_removes_its_provided_records_from_the_machine_lock() {
     let root = project(&dir);
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
-    provide(&root, bundle.path());
-    sync(&root);
+    sync_provided(&root, bundle.path());
     let local = fs::read_to_string(root.join(".mars/machine.lock")).unwrap();
     assert!(local.contains("mcp:meridian"), "{local}");
 
@@ -156,8 +156,7 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     // Package first, then the host arrives: sync is quiet, but validate groups the findings.
     let first = project(&dir);
     add_package(&first, package.path());
-    provide(&first, bundle.path());
-    let arrival = sync(&first);
+    let arrival = sync_provided(&first, bundle.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
     let validation = mars()
         .args(["validate", "--strict", "--root"])
@@ -167,16 +166,19 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
         yielded(&details) == 1
-            && details.contains("info[provided-shadowed]: 2 items from meridian are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
-        "hook and MCP server, on one info line:\n{details}"
+            && details.contains("info[provided-shadowed]: 3 items from meridian are not installed here: skill `probe__meridian`, hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
+        "skill, hook and MCP server, on one info line:\n{details}"
     );
-    assert!(!details.contains("_provided-"), "{details}");
+    let shadowed_line = details
+        .lines()
+        .find(|line| line.contains("info[provided-shadowed]"))
+        .unwrap();
+    assert!(!shadowed_line.contains("_provided-"), "{shadowed_line}");
 
     // Host first, then the package arrives.
     fs::remove_dir_all(&first).unwrap();
     let second = project(&dir);
-    provide(&second, bundle.path());
-    sync(&second);
+    sync_provided(&second, bundle.path());
     let arrival = add_package(&second, package.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
 

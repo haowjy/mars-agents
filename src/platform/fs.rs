@@ -468,10 +468,6 @@ pub(crate) fn installed_mode(metadata: &fs::Metadata) -> u32 {
     }
 }
 
-pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
-    installed_mode(metadata) & 0o111 != 0
-}
-
 /// Files are copied with plain `fs::read`+`fs::write` because the destination
 /// is inside a temp dir — the atomicity guarantee comes from the final rename
 /// of the enclosing temp dir, not from per-file atomics.

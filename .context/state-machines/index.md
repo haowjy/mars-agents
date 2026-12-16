@@ -54,7 +54,6 @@ it:
 | `.mars/sync.lock` | Whether a Mars process is changing this project | [fs](../../src/fs/.context/state-machines.md) |
 | Latched read error | A failed read inside a call with no error channel | [package_prepare](../../src/package_prepare/.context/state-machines.md) |
 | Staging generation | The projected package trees: scratch, pending, published | [platform](../../src/platform/.context/state-machines.md) |
-| Provided lock record | What one host installed into `.mars/skills`, with the `pending` digest | [provided](../../src/provided/.context/state-machines.md) |
 
 ## Compile and build
 

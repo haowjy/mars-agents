@@ -1,7 +1,6 @@
 use super::*;
 use crate::config::*;
 use crate::lock::LockFile;
-use crate::provided::ProvidedNames;
 use crate::resolve::{ResolvedGraph, ResolvedNode};
 use crate::source::ResolvedRef;
 use crate::types::SourceId;
@@ -374,7 +373,7 @@ fn unmanaged_disk_path_collision_reported() {
 
     let collisions = check_unmanaged_collisions(
         install_root.path(),
-        &Ownership::new(&LockFile::empty(), &ProvidedNames::default()),
+        &LockIndex::new(&LockFile::empty()),
         &target,
         false,
     );
@@ -411,7 +410,7 @@ fn unmanaged_collision_skipped_when_hash_matches() {
 
     let collisions = check_unmanaged_collisions(
         install_root.path(),
-        &Ownership::new(&LockFile::empty(), &ProvidedNames::default()),
+        &LockIndex::new(&LockFile::empty()),
         &target,
         false,
     );
@@ -445,7 +444,7 @@ fn unmanaged_collision_reported_on_different_content() {
 
     let collisions = check_unmanaged_collisions(
         install_root.path(),
-        &Ownership::new(&LockFile::empty(), &ProvidedNames::default()),
+        &LockIndex::new(&LockFile::empty()),
         &target,
         false,
     );
@@ -481,7 +480,7 @@ fn unmanaged_collision_skipped_under_force() {
 
     let collisions = check_unmanaged_collisions(
         install_root.path(),
-        &Ownership::new(&LockFile::empty(), &ProvidedNames::default()),
+        &LockIndex::new(&LockFile::empty()),
         &target,
         true,
     );

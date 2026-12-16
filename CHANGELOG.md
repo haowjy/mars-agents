@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.49.3] - 2026-12-16
+
+### Added
+- Add `fieldCatalog(kind)` to `@meridian-flow/mars-schema`: every Agent or skill frontmatter field Mars reads, with its value shape, default, status and summary.
+
 ## [0.49.2] - 2026-12-16
 
 ### Changed

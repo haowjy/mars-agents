@@ -269,6 +269,7 @@ fn stage_plugin_inner(
         &root_source,
         None,
         &Default::default(),
+        None,
         diag,
         |_, _| Ok(()),
     )?;

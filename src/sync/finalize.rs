@@ -70,15 +70,7 @@ pub(crate) fn finalize(
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
         new_lock.displaced_committed =
-            displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
-        new_lock.displaced_committed_entries =
-            crate::compiler::config_entries::displaced_committed_mcp_entries(
-                ctx,
-                &state.applied.planned.targeted.target,
-                &crate::config::targets::project_targets(
-                    &state.applied.planned.targeted.resolved.loaded.config,
-                ),
-            );
+            displaced_committed_records(&state.applied.planned.targeted.target, graph, &new_lock)?;
         new_lock.yielded = state
             .applied
             .planned
@@ -211,13 +203,27 @@ pub(crate) fn finalize(
 }
 
 /// Build the committed `mars.lock` records for project-package items displaced on this machine
-/// by a host bundle, with their canonical `.mars` output only.
+/// by a machine-local layer, with their canonical `.mars` output only. Skips any item whose
+/// machine-local winner was not actually installed in `.mars` (e.g. blocked by an unmanaged
+/// collision), so `mars.lock` never records a checksum for a file Mars did not write.
 fn displaced_committed_records(
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
+    new_lock: &LockFile,
 ) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
     let mut displaced = IndexMap::new();
     for item in target.displaced_items() {
+        let key = crate::lock::item_key(&item.id);
+        let winner_installed = new_lock.items.get(&key).is_some_and(|locked| {
+            crate::layer::is_machine_local(&locked.source)
+                && locked.outputs.iter().any(|output| {
+                    output.target_root == crate::lock::CANONICAL_TARGET_ROOT
+                        && output.installed_checksum().is_some()
+                })
+        });
+        if !winner_installed {
+            continue;
+        }
         let installed_checksum = item.expected_installed_hash()?;
         let version = graph
             .nodes
@@ -231,7 +237,7 @@ fn displaced_committed_records(
             })
             .flatten();
         displaced.insert(
-            crate::lock::item_key(&item.id),
+            key,
             crate::lock::LockedItemV2 {
                 source: item.source_name.clone(),
                 kind: item.id.kind,

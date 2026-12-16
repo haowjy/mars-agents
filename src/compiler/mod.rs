@@ -91,31 +91,36 @@ fn compile_inner(
         crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
     }
     let adopted_target_paths = ir.adopted_target_paths;
-    let mut targeted = build_target(ctx, ir.resolved, ir.local_items, request, diag)?;
+    let native_agents_policy = native_agents_policy(
+        &ir.resolved.loaded.effective.project,
+        ctx.meridian.as_ref(),
+        diag,
+    );
+    let targeted = build_target(
+        ctx,
+        ir.resolved,
+        ir.local_items,
+        request,
+        &native_agents_policy,
+        diag,
+    )?;
 
     if enforce_diagnostic_gate {
         diag.fail_on_errors()?;
     }
     // Hook schemas and native allowlists are resolved before any mutation.
-    let mut rendered_hooks =
-        config_entries::render::preflight_config_entries(ctx, &targeted, diag)?;
+    let rendered_hooks = config_entries::render::preflight_config_entries(ctx, &targeted, diag)?;
 
     if enforce_diagnostic_gate {
         diag.fail_on_errors()?;
     }
-    let native_agents_policy = native_agents_policy(
-        &targeted.resolved.loaded.effective.project,
-        ctx.meridian.as_ref(),
-        diag,
-    );
-    // What this machine's content may write is decided here, before the plan: a withheld entry's
-    // item is not planned either.
-    let (exclude, restored_hook) = {
+    // Collect machine-local paths to list in `info/exclude` before the plan writes anything.
+    let exclude = {
         let loaded = &targeted.resolved.loaded;
-        crate::sync::machine_local::decide(
+        crate::sync::machine_local::exclude_paths(
             &ctx.layout,
             &targeted.facts,
-            &mut targeted.target,
+            &targeted.target,
             &rendered_hooks,
             &crate::config::targets::managed_targets(&loaded.effective.project.settings),
             &crate::config::targets::project_targets(&loaded.config),
@@ -126,13 +131,8 @@ fn compile_inner(
                 .nodes
                 .keys()
                 .map(|source| source.as_str()),
-            &loaded.old_lock,
-            diag,
         )
     };
-    if restored_hook {
-        rendered_hooks = config_entries::render::preflight_config_entries(ctx, &targeted, diag)?;
-    }
     let planned = create_plan(ctx, targeted, request, diag)?;
 
     // Frozen gate: no pending changes allowed.
@@ -259,9 +259,11 @@ fn compile_inner(
     } else {
         &ownership_lock
     };
+    let held_out_outputs = synced.applied.planned.targeted.target.held_out_outputs();
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
+        held_out_outputs,
         dry_run: request.options.dry_run,
     };
     let changed_canonical: std::collections::HashSet<String> = outcomes
@@ -278,6 +280,7 @@ fn compile_inner(
         configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
         adopted_paths: &adopted_target_paths,
+        held_out_outputs,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
@@ -694,6 +697,7 @@ pub(crate) fn sync_targets_under_policy(
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
+    held_out_outputs: &std::collections::HashSet<(String, String)>,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
@@ -707,6 +711,7 @@ pub(crate) fn sync_targets_under_policy(
         force,
         saves,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
+        held_out_outputs: (!held_out_outputs.is_empty()).then_some(held_out_outputs),
     };
     // Known harness targets ignore canonical agent outcomes (`default_dest_path` is `None`);
     // generic (non-harness) targets follow `policy.every_agent` alone.

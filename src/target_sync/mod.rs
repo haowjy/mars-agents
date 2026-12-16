@@ -49,6 +49,16 @@ pub struct TargetSyncContext<'a> {
     pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
     /// Managed native agent paths to exempt from orphan cleanup (selective mode).
     pub orphan_preserve_paths: Option<&'a HashMap<String, HashSet<String>>>,
+    /// `(target_root, dest_rel)` outputs held out by `machine_local` because git tracks them:
+    /// never written and never deleted by orphan cleanup.
+    pub held_out_outputs: Option<&'a HashSet<(String, String)>>,
+}
+
+impl TargetSyncContext<'_> {
+    fn is_held_out(&self, target_name: &str, dest_rel: &str) -> bool {
+        self.held_out_outputs
+            .is_some_and(|held| held.contains(&(target_name.to_string(), dest_rel.to_string())))
+    }
 }
 
 /// Sync all managed targets from .mars/ canonical store.
@@ -388,7 +398,6 @@ fn sync_one_target(
 ) -> Result<TargetSyncOutcome, MarsError> {
     let mars_dir = layout.store();
     let target_root = layout.target(target_name);
-    let old_lock = ctx.old_lock;
     let mut items_synced = 0;
     let mut errors = Vec::new();
     let mut synced_outputs = Vec::new();
@@ -403,6 +412,9 @@ fn sync_one_target(
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
         };
+        if ctx.is_held_out(target_name, &dest_rel) {
+            continue;
+        }
         if matches!(outcome.action, ActionTaken::Removed) {
             // The orphan pass below removes what a dropped item recorded.
             continue;
@@ -458,7 +470,7 @@ fn sync_one_target(
         layout,
         target_name,
         &expected_paths,
-        old_lock,
+        ctx,
         &mut pending,
         &mut removed_dest_paths,
         &mut errors,
@@ -677,7 +689,7 @@ fn cleanup_orphans(
     layout: &Layout,
     target_name: &str,
     expected: &HashSet<String>,
-    old_lock: &LockFile,
+    ctx: &TargetSyncContext<'_>,
     pending: &mut PendingTargets,
     removed_dest_paths: &mut Vec<String>,
     errors: &mut Vec<String>,
@@ -685,20 +697,25 @@ fn cleanup_orphans(
 ) -> usize {
     use removal::Removal;
     let target_root = layout.target(target_name);
-    let mut judged: Vec<removal::Judged> = old_lock
+    let mut judged: Vec<removal::Judged> = Vec::new();
+    for (kind, record) in ctx
+        .old_lock
         .output_records_for_target(target_name)
         .filter(|(_, record)| !expected.contains(record.dest_path.as_str()))
-        .map(|(kind, record)| {
-            removal::judge(
-                layout.store(),
-                &target_root,
-                target_name,
-                kind,
-                record,
-                pending,
-            )
-        })
-        .collect();
+    {
+        if ctx.is_held_out(target_name, record.dest_path.as_str()) {
+            removed_dest_paths.push(record.dest_path.to_string());
+            continue;
+        }
+        judged.push(removal::judge(
+            layout.store(),
+            &target_root,
+            target_name,
+            kind,
+            record,
+            pending,
+        ));
+    }
     if let Err(error) = removal::journal_removals(layout, pending, &mut judged) {
         errors.push(format!(
             "failed to record the removals in progress: {error}"
@@ -785,6 +802,7 @@ mod tests {
             force,
             saves: saves(root),
             orphan_preserve_paths: None,
+            held_out_outputs: None,
         }
     }
 
@@ -857,6 +875,7 @@ mod tests {
                 force: false,
                 saves: saves(dir.path()),
                 orphan_preserve_paths: Some(&preserve),
+                held_out_outputs: None,
             },
             &mut diag,
         );
@@ -899,11 +918,12 @@ mod tests {
         );
         let mut removed_dest_paths = Vec::new();
         let mut diag = DiagnosticCollector::new();
+        let ctx = target_sync_ctx(&previous, false, dir.path());
         let removed = cleanup_orphans(
             &crate::layout::Layout::project(dir.path()),
             ".agents",
             &expected,
-            &previous,
+            &ctx,
             &mut PendingTargets::default(),
             &mut removed_dest_paths,
             &mut Vec::new(),

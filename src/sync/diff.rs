@@ -117,7 +117,10 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
     }
 
     for (dest_path, locked_item) in lock.canonical_flat_items() {
-        if !target.items.contains_key(&dest_path) && !kept.contains(&dest_path) {
+        if !target.items.contains_key(&dest_path)
+            && !kept.contains(&dest_path)
+            && !target.is_output_held_out(CANONICAL_TARGET_ROOT, dest_path.as_str())
+        {
             let disk_path = dest_path.resolve(root);
             items.push(DiffEntry::Orphan {
                 edited: edited(&disk_path, locked_item.kind, &locked_item, None)?,

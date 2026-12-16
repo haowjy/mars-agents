@@ -226,7 +226,9 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    let targeted = build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
+    let policy =
+        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
+    let targeted = build_target(&ctx, resolved, Vec::new(), &request, &policy, &mut diag).unwrap();
 
     assert!(!targeted.target.items.contains_key("skills/planning"));
     let rewritten = targeted.target.items["agents/coder.md"]
@@ -291,7 +293,9 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
+    let policy =
+        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
+    build_target(&ctx, resolved, Vec::new(), &request, &policy, &mut diag).unwrap();
 
     let dangles: Vec<String> = diag
         .drain()
@@ -483,6 +487,7 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -512,6 +517,7 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -542,6 +548,7 @@ fn dry_run_produces_plan_without_changes() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -578,6 +585,7 @@ fn pipeline_only_skills_filter() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -605,6 +613,7 @@ fn pipeline_only_agents_filter() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -627,6 +636,7 @@ fn pipeline_only_agents_no_agents_source() {
         &config,
         &test_local_source(),
         &Default::default(),
+        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();

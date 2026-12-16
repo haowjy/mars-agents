@@ -61,8 +61,7 @@ and skips symlinks (`src/source/archive.rs`). Per-mechanism docs:
 (bootstrap escape), `src/resolve/tests/integration_tests.rs`, `src/types.rs`
 (`dest_path_rejects_escape`), `src/cli/mod.rs` (symlinked managed root).
 
-**Gaps.** Nothing tests read confinement in `package_prepare`, the `mars provide --root`
-guard, or end to end that a package's writes stay inside the destination.
+**Gaps.** Nothing tests read confinement in `package_prepare`, or end to end that a package's writes stay inside the destination.
 
 ## Private content stays private
 

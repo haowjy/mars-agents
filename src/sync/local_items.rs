@@ -238,6 +238,7 @@ impl LocalMerge<'_> {
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                skip_targets: Vec::new(),
             },
         );
         Ok(())

@@ -36,9 +36,6 @@ pub struct TargetState {
     // machine-local layer, kept so `mars.lock` retains their canonical `.mars` records while
     // `machine.lock` holds the machine-local winner's.
     displaced_items: Vec<TargetItem>,
-    // `(target_root, dest_rel)` outputs held out by `machine_local` because git tracks them:
-    // never written, never deleted by reconcile/orphan cleanup, and never listed in `info/exclude`.
-    held_out_outputs: HashSet<(String, String)>,
     pub(super) kept_hooks: Vec<KeptHook>,
     // A dependency's MCP scan failed, so its servers are unknown: MCP records of the last
     // sync stay installed instead of being read as "wants no servers".
@@ -91,19 +88,6 @@ impl TargetState {
 
     pub(crate) fn displaced_items(&self) -> &[TargetItem] {
         &self.displaced_items
-    }
-
-    pub(crate) fn held_out_outputs(&self) -> &HashSet<(String, String)> {
-        &self.held_out_outputs
-    }
-
-    pub(crate) fn is_output_held_out(&self, target_root: &str, dest_rel: &str) -> bool {
-        self.held_out_outputs
-            .contains(&(target_root.to_string(), dest_rel.to_string()))
-    }
-
-    pub(crate) fn hold_out_output(&mut self, target_root: String, dest_rel: String) {
-        self.held_out_outputs.insert((target_root, dest_rel));
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -544,7 +528,6 @@ impl TargetState {
             yielded_hooks: HashSet::new(),
             yielded_items: Vec::new(),
             displaced_items: Vec::new(),
-            held_out_outputs: HashSet::new(),
             kept_hooks: Vec::new(),
             mcp_scan_failed: false,
         }
@@ -560,6 +543,8 @@ pub struct TargetItem {
     pub source_hash: ContentHash,
     pub is_flat_skill: bool,
     pub rewritten_content: Option<String>,
+    /// Targets held out by `machine_local` because git tracks this item's output there.
+    pub skip_targets: Vec<String>,
 }
 
 impl TargetItem {
@@ -605,6 +590,7 @@ pub(crate) type CollectedTarget = (
     Vec<ExplicitRename>,
     Vec<CollisionRename>,
     Vec<InvalidDependencyHook>,
+    crate::sync::machine_local::Decision,
 );
 
 /// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
@@ -680,7 +666,6 @@ pub(crate) fn build_with_collisions_and_diag(
         yielded_hooks: HashSet::new(),
         yielded_items: Vec::new(),
         displaced_items: Vec::new(),
-        held_out_outputs: HashSet::new(),
         kept_hooks: Vec::new(),
         mcp_scan_failed: false,
     };
@@ -894,6 +879,7 @@ pub(crate) fn build_with_collisions_and_diag(
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                skip_targets: Vec::new(),
             };
 
             collected_items.push(target_item);
@@ -979,21 +965,20 @@ pub(crate) fn build_with_collisions_and_diag(
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
 
-    let withheld_records = if let Some(ml) = machine_local {
-        crate::sync::machine_local::withhold_before_claim(
+    let (decision, withheld_records) = if let Some(ml) = machine_local {
+        crate::sync::machine_local::decide(
             ml,
             &mut collected_items,
             &mut hook_claims,
             &mut target.selected_mcp,
             &mut target.yielded_hooks,
-            &mut target.held_out_outputs,
             project,
             &invalid_hooks,
             target.mcp_scan_failed,
             diag,
         )
     } else {
-        Vec::new()
+        (crate::sync::machine_local::Decision::default(), Vec::new())
     };
 
     target.select_and_yield(
@@ -1025,7 +1010,13 @@ pub(crate) fn build_with_collisions_and_diag(
 
     target.items = items;
 
-    Ok((target, explicit_renames, collision_renames, invalid_hooks))
+    Ok((
+        target,
+        explicit_renames,
+        collision_renames,
+        invalid_hooks,
+        decision,
+    ))
 }
 
 pub(crate) fn mcp_config_targets(managed_targets: &[String]) -> Vec<String> {
@@ -1087,6 +1078,7 @@ pub(crate) fn package_dir_target_item(
         source_hash: source_hash.clone(),
         is_flat_skill: false,
         rewritten_content: None,
+        skip_targets: Vec::new(),
     }
 }
 
@@ -1198,7 +1190,7 @@ pub(crate) fn check_unmanaged_collisions(
         .collect()
 }
 
-fn unmanaged_collision(
+pub(crate) fn unmanaged_collision(
     install_target: &Path,
     owns: &LockIndex,
     target_item: &TargetItem,

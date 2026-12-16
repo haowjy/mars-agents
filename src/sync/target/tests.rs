@@ -143,7 +143,7 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
     )]);
     let mut diag = DiagnosticCollector::new();
 
-    let (target, _, _, _) = build_with_collisions_and_diag(
+    let (target, _, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -312,7 +312,7 @@ fn build_with_agents_filter_pulls_transitive_skills() {
         },
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -339,7 +339,7 @@ fn build_with_exclude_filter() {
         FilterMode::Exclude(vec!["deprecated".into()]),
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -363,7 +363,7 @@ fn unmanaged_disk_path_collision_reported() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -401,7 +401,7 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -436,7 +436,7 @@ fn unmanaged_collision_reported_on_different_content() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),
@@ -473,7 +473,7 @@ fn unmanaged_collision_skipped_under_force() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _, _, _) = build_with_collisions_and_diag(
         &graph,
         &config,
         &test_local_source(),

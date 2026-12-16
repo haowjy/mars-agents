@@ -90,7 +90,7 @@ fn compile_inner(
     if !request.options.dry_run {
         crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
     }
-    let adopted_target_paths = ir.adopted_target_paths;
+    let mut adopted_target_paths = ir.adopted_target_paths;
     let native_agents_policy = native_agents_policy(
         &ir.resolved.loaded.effective.project,
         ctx.meridian.as_ref(),
@@ -120,6 +120,7 @@ fn compile_inner(
         crate::sync::machine_local::exclude_paths(
             &ctx.layout,
             &targeted.facts,
+            &targeted.decision,
             &targeted.target,
             &rendered_hooks,
             &crate::config::targets::managed_targets(&loaded.effective.project.settings),
@@ -259,11 +260,19 @@ fn compile_inner(
     } else {
         &ownership_lock
     };
-    let held_out_outputs = synced.applied.planned.targeted.target.held_out_outputs();
+    adopted_target_paths.extend(
+        synced
+            .applied
+            .planned
+            .targeted
+            .decision
+            .held_out_outputs
+            .iter()
+            .cloned(),
+    );
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
-        held_out_outputs,
         dry_run: request.options.dry_run,
     };
     let changed_canonical: std::collections::HashSet<String> = outcomes
@@ -280,7 +289,6 @@ fn compile_inner(
         configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
         adopted_paths: &adopted_target_paths,
-        held_out_outputs,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
@@ -697,7 +705,6 @@ pub(crate) fn sync_targets_under_policy(
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
-    held_out_outputs: &std::collections::HashSet<(String, String)>,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
@@ -711,7 +718,6 @@ pub(crate) fn sync_targets_under_policy(
         force,
         saves,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
-        held_out_outputs: (!held_out_outputs.is_empty()).then_some(held_out_outputs),
     };
     // Known harness targets ignore canonical agent outcomes (`default_dest_path` is `None`);
     // generic (non-harness) targets follow `policy.every_agent` alone.

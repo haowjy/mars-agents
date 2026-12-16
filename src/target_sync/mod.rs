@@ -49,16 +49,6 @@ pub struct TargetSyncContext<'a> {
     pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
     /// Managed native agent paths to exempt from orphan cleanup (selective mode).
     pub orphan_preserve_paths: Option<&'a HashMap<String, HashSet<String>>>,
-    /// `(target_root, dest_rel)` outputs held out by `machine_local` because git tracks them:
-    /// never written and never deleted by orphan cleanup.
-    pub held_out_outputs: Option<&'a HashSet<(String, String)>>,
-}
-
-impl TargetSyncContext<'_> {
-    fn is_held_out(&self, target_name: &str, dest_rel: &str) -> bool {
-        self.held_out_outputs
-            .is_some_and(|held| held.contains(&(target_name.to_string(), dest_rel.to_string())))
-    }
 }
 
 /// Sync all managed targets from .mars/ canonical store.
@@ -125,6 +115,7 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
         _ => true,
     };
     if !takes_copy
+        || outcome.skip_targets.iter().any(|t| t == target_name)
         || !crate::layer::offered_to(
             outcome.source_name.as_ref(),
             outcome.item_id.kind,
@@ -412,9 +403,6 @@ fn sync_one_target(
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
         };
-        if ctx.is_held_out(target_name, &dest_rel) {
-            continue;
-        }
         if matches!(outcome.action, ActionTaken::Removed) {
             // The orphan pass below removes what a dropped item recorded.
             continue;
@@ -703,10 +691,6 @@ fn cleanup_orphans(
         .output_records_for_target(target_name)
         .filter(|(_, record)| !expected.contains(record.dest_path.as_str()))
     {
-        if ctx.is_held_out(target_name, record.dest_path.as_str()) {
-            removed_dest_paths.push(record.dest_path.to_string());
-            continue;
-        }
         judged.push(removal::judge(
             layout.store(),
             &target_root,
@@ -766,6 +750,7 @@ mod tests {
             source_name: "test-source".into(),
             source_checksum: None,
             installed_checksum: None,
+            skip_targets: Vec::new(),
         }
     }
 
@@ -802,7 +787,6 @@ mod tests {
             force,
             saves: saves(root),
             orphan_preserve_paths: None,
-            held_out_outputs: None,
         }
     }
 
@@ -875,7 +859,6 @@ mod tests {
                 force: false,
                 saves: saves(dir.path()),
                 orphan_preserve_paths: Some(&preserve),
-                held_out_outputs: None,
             },
             &mut diag,
         );

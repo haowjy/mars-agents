@@ -2022,6 +2022,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2139,6 +2140,7 @@ installed_checksum = "sha256:bbb"
                     source_name: "base".into(),
                     source_checksum: None,
                     installed_checksum: None,
+                    skip_targets: Vec::new(),
                 },
                 ActionOutcome {
                     item_id: ItemId {
@@ -2150,6 +2152,7 @@ installed_checksum = "sha256:bbb"
                     source_name: "base".into(),
                     source_checksum: None,
                     installed_checksum: None,
+                    skip_targets: Vec::new(),
                 },
             ],
         };
@@ -2224,6 +2227,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2301,6 +2305,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         );
 
@@ -2339,6 +2344,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:new-src".into()),
                 installed_checksum: Some("sha256:new-mars".into()),
+                skip_targets: Vec::new(),
             }],
         );
 
@@ -2379,6 +2385,7 @@ installed_checksum = "sha256:bbb"
             source_name: "base".into(),
             source_checksum: Some("sha256:src".into()),
             installed_checksum: Some("sha256:mars".into()),
+            skip_targets: Vec::new(),
         }];
         let view = ownership_lock_for_native_emission(
             &old_lock,
@@ -2726,6 +2733,7 @@ installed_checksum = "sha256:bbb"
                 source_name: local_source_name.clone(),
                 source_checksum: None,
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2777,6 +2785,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: Some("sha256:source".into()),
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 
@@ -2838,6 +2847,7 @@ installed_checksum = "sha256:bbb"
                 source_name: "base".into(),
                 source_checksum: None,
                 installed_checksum: None,
+                skip_targets: Vec::new(),
             }],
         };
 

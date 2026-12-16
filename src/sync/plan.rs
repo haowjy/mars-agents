@@ -26,6 +26,7 @@ pub enum PlannedAction {
         dest_path: DestPath,
         source_name: SourceName,
         installed_checksum: Option<ContentHash>,
+        skip_targets: Vec<String>,
     },
     /// Remove an orphaned item. `edited` as for `Overwrite`.
     Remove { locked: LockedItem, edited: bool },
@@ -34,6 +35,7 @@ pub enum PlannedAction {
         item_id: ItemId,
         dest_path: DestPath,
         source_name: SourceName,
+        skip_targets: Vec<String>,
     },
 }
 
@@ -71,6 +73,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
                     dest_path: target.dest_path.clone(),
                     source_name: target.source_name.clone(),
                     installed_checksum: Some(locked.installed_checksum.clone()),
+                    skip_targets: target.skip_targets.clone(),
                 });
             }
 
@@ -99,6 +102,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
                         item_id: target.id.clone(),
                         dest_path: target.dest_path.clone(),
                         source_name: target.source_name.clone(),
+                        skip_targets: target.skip_targets.clone(),
                     });
                 }
             }

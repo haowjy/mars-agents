@@ -51,9 +51,6 @@ pub use crate::lock::CompiledNativeOutput;
 pub(crate) struct NativeAgentReconcileCtx<'a> {
     pub layout: &'a Layout,
     pub old_lock: &'a crate::lock::LockFile,
-    /// `(target_root, dest_rel)` outputs held out by `machine_local` because git tracks them:
-    /// never deleted by reconcile (their lock record is dropped cleanly).
-    pub held_out_outputs: &'a HashSet<(String, String)>,
     pub dry_run: bool,
 }
 
@@ -73,12 +70,10 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
-    /// `(target_root, "agents/<file>.md")` pairs adopted in place from managed targets: native
-    /// emission leaves them untouched and unowned in `mars.lock`.
+    /// `(target_root, "agents/<file>.md")` pairs left untouched and unowned in the lock:
+    /// unstamped target agent files adopted in place, plus git-tracked outputs held out by
+    /// `machine_local`.
     pub adopted_paths: &'a HashSet<(String, String)>,
-    /// `(target_root, dest_rel)` outputs held out by `machine_local` because git tracks them:
-    /// never written or claimed in `machine.lock`.
-    pub held_out_outputs: &'a HashSet<(String, String)>,
     /// Where an edited file is saved before it is replaced.
     pub saves: &'a crate::conflict_saves::ConflictSaves,
     pub options: NativeAgentSurfaceCompileOptions,
@@ -100,7 +95,6 @@ struct NativeAgentEmitCtx<'a> {
     old_lock: &'a crate::lock::LockFile,
     changed_canonical: &'a HashSet<String>,
     adopted_paths: &'a HashSet<(String, String)>,
-    held_out_outputs: &'a HashSet<(String, String)>,
     saves: &'a crate::conflict_saves::ConflictSaves,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
@@ -525,14 +519,6 @@ pub(crate) fn reconcile_native_agent_surfaces(
                 continue;
             }
             let dest_rel = output.dest_path.as_str().to_string();
-            // A git-tracked output held out by `machine_local` is never deleted; drop its record.
-            if ctx
-                .held_out_outputs
-                .contains(&(output.target_root.clone(), dest_rel.clone()))
-            {
-                removed.kept.push((output.target_root.clone(), dest_rel));
-                continue;
-            }
             let native_path = ctx.layout.in_target(&output.target_root, &dest_rel);
             if ctx.dry_run && native_path.symlink_metadata().is_ok() {
                 continue;
@@ -574,13 +560,10 @@ fn desired_native_agent_outputs(
             let extension = crate::compiler::lowering::lowering(*harness)
                 .agent
                 .extension();
-            let pair = (
+            desired.insert((
                 harness.target_dir(),
                 format!("agents/{}.{extension}", agent.agent_name),
-            );
-            if !ctx.held_out_outputs.contains(&pair) {
-                desired.insert(pair);
-            }
+            ));
         }
     }
     // A failed scan does not prove removal. Carry prior native claims only while
@@ -627,7 +610,6 @@ pub(crate) fn compile_native_agents(
         old_lock: ctx.old_lock,
         changed_canonical: ctx.changed_canonical,
         adopted_paths: ctx.adopted_paths,
-        held_out_outputs: ctx.held_out_outputs,
         saves: ctx.saves,
         options: &ctx.options,
     };
@@ -944,9 +926,6 @@ fn emit_lowered_native_agent(
     if ctx
         .adopted_paths
         .contains(&(target_dir.to_string(), dest_rel.clone()))
-        || ctx
-            .held_out_outputs
-            .contains(&(target_dir.to_string(), dest_rel.clone()))
     {
         return None;
     }

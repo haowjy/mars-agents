@@ -291,6 +291,30 @@ fn an_unmanaged_target_agent_is_adopted_in_place_over_host_and_package() {
     assert_eq!(shown["description"], "from hand-written", "{shown}");
 }
 
+/// An agent file in a target only `mars.local.toml` names is this machine's: it is not adopted,
+/// so it reaches neither the project's targets nor `mars.lock`.
+#[test]
+fn an_agent_in_a_local_only_target_is_not_adopted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.child("project");
+    root.child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .unwrap();
+    root.child("mars.local.toml")
+        .write_str("[settings]\nmin_mars_version = \"0.39.0\"\ntargets = [\".agy\"]\n")
+        .unwrap();
+    root.child(".agy/agents/mine.md")
+        .write_str("---\nname: mine\ndescription: mine\n---\nBody\n")
+        .unwrap();
+    sync(root.path());
+
+    assert!(!root.path().join(".claude/agents/mine.md").exists());
+    assert!(!root.path().join(".mars/agents/mine.md").exists());
+    let lock = fs::read_to_string(root.path().join("mars.lock")).unwrap();
+    assert!(!lock.contains("agent/mine"), "{lock}");
+    assert!(root.path().join(".agy/agents/mine.md").is_file());
+}
+
 /// What an older Mars's `mars provide` left: a v1 `provided.lock` recording `skills`, a copy of
 /// each in `.mars/skills/`, and its hooks/MCP staging under `.mars/provided/`.
 fn write_legacy_provide_state(root: &Path, skills: &[&str]) {

@@ -26,11 +26,17 @@ pub fn read(
         .as_ref()
         .map(|p| p.name.as_str());
     let mut local_items = local_source::discover_local_items(&ctx.layout, package_name, diag)?;
-    let managed_targets =
-        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
+    // Only a target `mars.toml` names: a file in a local-only target is this machine's, and
+    // adopting it would carry it into the project's targets and `mars.lock`.
+    let project_targets = crate::config::targets::project_targets(&resolved.loaded.config);
+    let adopt_from: Vec<String> =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings)
+            .into_iter()
+            .filter(|target| project_targets.contains(target))
+            .collect();
     let (adopted_items, adopted_target_paths) = local_source::discover_adopted_target_agents(
         &ctx.layout,
-        &managed_targets,
+        &adopt_from,
         &resolved.loaded.old_lock,
         &local_items,
         diag,

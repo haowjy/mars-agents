@@ -95,7 +95,7 @@ pub fn discover_local_items(
     Ok(selected)
 }
 
-/// Discover unmanaged agent `.md` files under managed targets (`<target>/agents/<name>.md`)
+/// Discover unmanaged agent `.md` files under `targets` (`<target>/agents/<name>.md`)
 /// that Mars did not write (no record in `old_lock` owns that path). Each readable file joins
 /// the project's own `_self` items in place without moving or rewriting it; an unreadable file
 /// stays untouched with one warning naming the problem.
@@ -105,7 +105,7 @@ pub fn discover_local_items(
 /// unowned in `mars.lock`.
 pub(crate) fn discover_adopted_target_agents(
     layout: &Layout,
-    managed_targets: &[String],
+    targets: &[String],
     old_lock: &crate::lock::LockFile,
     already_selected: &[LocalDiscoveredItem],
     diag: &mut DiagnosticCollector,
@@ -116,7 +116,7 @@ pub(crate) fn discover_adopted_target_agents(
         return (adopted, adopted_paths);
     }
 
-    for target_name in managed_targets {
+    for target_name in targets {
         let target_root = layout.target(target_name);
         let agents_dir = target_root.join("agents");
         let Ok(read_dir) = std::fs::read_dir(&agents_dir) else {

@@ -233,9 +233,15 @@ pub(crate) struct Context<'a> {
 
 impl Context<'_> {
     fn is_machine_local(&self, source: &str, target_root: &str) -> bool {
-        crate::layer::is_machine_local(source)
-            || (target_root != CANONICAL_TARGET_ROOT && !self.project_targets.contains(target_root))
+        is_machine_local(self.project_targets, source, target_root)
     }
+}
+
+/// Whether `source`'s output on `target_root` is for this machine only: a layer's content, or
+/// anything on a target only `mars.local.toml` names (the canonical `.mars` store is not one).
+fn is_machine_local(project_targets: &BTreeSet<String>, source: &str, target_root: &str) -> bool {
+    crate::layer::is_machine_local(source)
+        || (target_root != CANONICAL_TARGET_ROOT && !project_targets.contains(target_root))
 }
 
 /// The one machine-local decision for a sync, computed once before layer ranking:
@@ -871,7 +877,7 @@ pub(crate) fn hold_out_tracked_old_records(
                     .facts
                     .tracked(&out.dest_path.resolve(&ctx.layout.target(&out.target_root)))
             {
-                decision.held_out_outputs.insert(key);
+                hold_out_output(ctx, decision, item.kind, &key.0, &key.1);
             }
         }
     }
@@ -891,10 +897,8 @@ pub(crate) fn exclude_paths<'s>(
     native_agents: &crate::compiler::NativeAgentsPolicy,
     sources: impl Iterator<Item = &'s str>,
 ) -> BTreeSet<PathBuf> {
-    let machine_local = |source: &str, target_root: &str| {
-        crate::layer::is_machine_local(source)
-            || (target_root != CANONICAL_TARGET_ROOT && !project_targets.contains(target_root))
-    };
+    let machine_local =
+        |source: &str, target_root: &str| is_machine_local(project_targets, source, target_root);
 
     let mut exclude = decision.shared_exclude_files.clone();
     for target_root in managed_targets {

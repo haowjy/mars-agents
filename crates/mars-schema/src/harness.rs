@@ -115,16 +115,29 @@ pub(crate) enum McpNaming {
     ConnectionTools,
 }
 
+pub(crate) enum PatternScoping {
+    All,
+    None,
+    Only(&'static [&'static str]),
+}
+
+impl PatternScoping {
+    pub fn allows(&self, capability: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Only(capabilities) => capabilities.contains(&capability),
+        }
+    }
+}
+
 /// The facts the schema crate holds about one host. Each is read by one projection, so a new
 /// host adds a row here and nothing else in this crate.
 pub(crate) struct HostSpec {
     pub display_name: &'static str,
     /// The native name each capability becomes.
     pub tools: tool_natives::Table,
-    /// Whether a tool name can be narrowed to a pattern. A harness spells the scope in the
-    /// permission name (`Bash(git push *)`); Flow's tools and `agy`'s `tools` names take no
-    /// scope.
-    pub scopes_patterns: bool,
+    pub pattern_scoping: PatternScoping,
     pub mcp: McpNaming,
     /// The effort levels the host takes, or `None` for any. The caller passes the levels a
     /// probe-backed harness's slugs list.
@@ -137,7 +150,7 @@ use EffortLevel::{High, Low, Max, Medium, XHigh};
 const CLAUDE: HostSpec = HostSpec {
     display_name: "Claude",
     tools: tool_natives::CLAUDE,
-    scopes_patterns: true,
+    pattern_scoping: PatternScoping::All,
     mcp: McpNaming::Claude,
     effort: Some(&[Low, Medium, High, XHigh, Max]),
 };
@@ -149,7 +162,7 @@ const CLAUDE: HostSpec = HostSpec {
 const CODEX: HostSpec = HostSpec {
     display_name: "Codex",
     tools: tool_natives::CODEX,
-    scopes_patterns: true,
+    pattern_scoping: PatternScoping::All,
     mcp: McpNaming::NoName("Codex per-tool MCP gating lives in server config, not the tool list"),
     effort: Some(&EffortLevel::LADDER),
 };
@@ -158,7 +171,7 @@ const CODEX: HostSpec = HostSpec {
 const PI: HostSpec = HostSpec {
     display_name: "Pi",
     tools: tool_natives::PI,
-    scopes_patterns: true,
+    pattern_scoping: PatternScoping::All,
     mcp: McpNaming::NoName("Harness has no MCP tool surface"),
     effort: Some(&EffortLevel::LADDER),
 };
@@ -167,7 +180,7 @@ const PI: HostSpec = HostSpec {
 const OPENCODE: HostSpec = HostSpec {
     display_name: "OpenCode",
     tools: tool_natives::OPENCODE,
-    scopes_patterns: true,
+    pattern_scoping: PatternScoping::All,
     mcp: McpNaming::Format(|server, tool| format!("{server}_{tool}")),
     effort: None,
 };
@@ -176,7 +189,7 @@ const OPENCODE: HostSpec = HostSpec {
 const AGY: HostSpec = HostSpec {
     display_name: "Antigravity",
     tools: tool_natives::AGY,
-    scopes_patterns: false,
+    pattern_scoping: PatternScoping::None,
     mcp: McpNaming::Ungated,
     effort: None,
 };
@@ -186,7 +199,7 @@ const AGY: HostSpec = HostSpec {
 const FLOW: HostSpec = HostSpec {
     display_name: "Meridian Flow",
     tools: tool_natives::FLOW,
-    scopes_patterns: false,
+    pattern_scoping: PatternScoping::Only(&["bash"]),
     mcp: McpNaming::ConnectionTools,
     effort: Some(&[EffortLevel::None, Low, Medium, High, Max]),
 };

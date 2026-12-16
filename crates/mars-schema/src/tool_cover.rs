@@ -23,7 +23,7 @@
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
 use crate::mcp::{McpRef, McpSegment};
-use crate::tool_names::{Capability, ParsedToolName, is_mcp_wire_token};
+use crate::tool_names::{Capability, ParsedToolName, is_mcp_wire_token, normalize_bash_pattern};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
 
 /// How the scope of key `a` stands to the scope of key `b`.
@@ -160,11 +160,37 @@ fn bash_pattern(pattern: &str) -> BashPattern<'_> {
 }
 
 fn prefix_matches(prefix: &str, command: &str) -> bool {
-    command.starts_with(prefix) || prefix.strip_suffix(' ') == Some(command)
+    command.starts_with(prefix) || bare_prefix(prefix) == Some(command)
+}
+
+fn bare_prefix(prefix: &str) -> Option<&str> {
+    prefix.strip_suffix(' ')
+}
+
+/// Match one simple shell command against a Mars bash pattern. Unlike the
+/// cross-harness coverage proof, this also handles stars within a pattern.
+pub fn match_bash_pattern(pattern: &str, command: &str) -> bool {
+    let pattern = normalize_bash_pattern(pattern);
+    match bash_pattern(&pattern) {
+        BashPattern::Literal(literal) => literal == command,
+        BashPattern::Prefix(prefix) => prefix_matches(prefix, command),
+        BashPattern::Other => {
+            use crate::models::glob_match;
+            glob_match(&pattern, command)
+                || pattern
+                    .strip_suffix('*')
+                    .and_then(bare_prefix)
+                    .is_some_and(|bare| glob_match(bare, command))
+        }
+    }
 }
 
 fn bash_relation(p: &str, q: &str) -> Relation {
-    match (bash_pattern(p), bash_pattern(q)) {
+    let (p, q) = (normalize_bash_pattern(p), normalize_bash_pattern(q));
+    if p == q {
+        return Relation::Equal;
+    }
+    match (bash_pattern(&p), bash_pattern(&q)) {
         (BashPattern::Literal(_), BashPattern::Literal(_)) => Relation::Disjoint,
         (BashPattern::Prefix(prefix), BashPattern::Literal(command)) => {
             if prefix_matches(prefix, command) {

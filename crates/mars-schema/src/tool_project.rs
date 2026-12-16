@@ -323,7 +323,7 @@ fn project_builtin_capability(
 ) -> ProjectedRule {
     let row = tool_natives::lookup(capability, host);
     if pattern.is_some()
-        && !host.spec().scopes_patterns
+        && !host.spec().pattern_scoping.allows(capability)
         && matches!(row, Some(Native::Tools(_) | Native::ScopedTools { .. }))
     {
         return ProjectedRule::with_status(NativeStatus::Unscopable);

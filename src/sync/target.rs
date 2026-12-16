@@ -182,9 +182,9 @@ impl TargetState {
     /// layer also has on the same target is dropped, with one diagnostic.
     ///
     /// Rank order (`crate::layer::Layer::rank`), the same for every kind: project own (`Own`),
-    /// then host (`Host`), then project dependencies (`Project`), then user level (`User`). A
-    /// project-package item that yields to `Host` is kept in `displaced_items` so `mars.lock`
-    /// records its canonical `.mars` output.
+    /// then user-level own (`UserOwn`), then host (`Host`), then project dependencies (`Project`),
+    /// then user-level packages (`User`). A project-package item that yields to `UserOwn` or
+    /// `Host` is kept in `displaced_items` so `mars.lock` records its canonical `.mars` output.
     fn select_and_yield(
         &mut self,
         collected: &mut Vec<TargetItem>,
@@ -232,12 +232,15 @@ impl TargetState {
             .chain(own_keys.iter().cloned().map(|key| (key, Layer::Own)))
             .collect();
         let mut host_claims: HashMap<ClaimKey, String> = HashMap::new();
+        let mut user_own_keys: HashSet<ClaimKey> = HashSet::new();
         let mut record_claim = |key: ClaimKey, source: &str| {
             let layer = Layer::of(source);
             if layer == Layer::Host {
                 host_claims
                     .entry(key.clone())
                     .or_insert_with(|| source.to_string());
+            } else if layer == Layer::UserOwn {
+                user_own_keys.insert(key.clone());
             }
             keyed.push((key, layer));
         };
@@ -273,7 +276,13 @@ impl TargetState {
             |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
                 let layer = Layer::of(source);
                 let (level, why) = match layer {
-                    Layer::Host => (Info, "the project also provides it".into()),
+                    Layer::Host if own_keys.contains(key) => {
+                        (Info, "the project also provides it".into())
+                    }
+                    Layer::Host => (Info, "user level also provides it".into()),
+                    _ if !own_keys.contains(key) && user_own_keys.contains(key) => {
+                        (Info, "user level provides it".into())
+                    }
                     _ if !own_keys.contains(key)
                         && let Some(host_source) = host_claims.get(key) =>
                     {
@@ -1194,8 +1203,7 @@ fn rename_destination_collisions(
             let item = &mut items[index];
             // The consumer's own package keeps the destination it declares; every
             // dependency that landed on it takes the suffix instead.
-            // So does the user level's (`_user-self`): a collision here is within its layer.
-            if item.source_name == *local_source || item.source_name == crate::layer::USER_SELF {
+            if item.source_name == *local_source {
                 continue;
             }
             let original_name = item.id.name.clone();

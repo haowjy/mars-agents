@@ -1,7 +1,7 @@
 //! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order
-//! (`Own < Host < Project < User`): the project's own items (`.mars-src` and adopted target agent
-//! files, `_self`), a host's provided root, the project's installed packages, then the user level
-//! (the primary root outside a project).
+//! (`Own < UserOwn < Host < Project < User`): the project's own items (`.mars-src` and adopted
+//! target agent files, `_self`), the user level's own items (`~/.mars/.mars-src`, `_user-self`),
+//! a host's provided root, the project's installed packages, then the user level's packages.
 //!
 //! The files under `.mars/` are whatever Mars version installed them, not authored package files:
 //! every reader parses them with `mars_schema::agent::read` or `skill::read`.
@@ -99,8 +99,9 @@ struct Claims {
     skills: BTreeMap<String, Vec<String>>,
     /// An agent's `.md` or a skill's directory.
     hidden: HashSet<PathBuf>,
-    /// Store paths owned by a package or the user level (not the project's own `_self`), which
-    /// lose to `provided_root`.
+    /// Store paths owned by a package (project or user-level), which lose to `provided_root`.
+    /// Project own (`_self`) and user-level own (`_user-self`, or `_self` outside a project)
+    /// are not in this set and beat `provided_root`.
     packages: HashSet<PathBuf>,
     /// For the user level, the only paths it serves: what its lock records.
     only: Option<HashSet<PathBuf>>,
@@ -262,14 +263,13 @@ impl ContentRoots {
     }
 
     /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
-    /// the project's own items (`_self` or unlocked local files), then the host's provided root,
-    /// then the project's packages and collision renames (or the user level outside a project).
+    /// project own (`_self`) and user-level own (`_user-self`, or `_self` outside a project),
+    /// then the host's provided root, then project packages and user-level packages (and
+    /// collision renames).
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
-        // Rank 0: the project's own items (never the user level, and never a package item).
-        if let Some(layer) = &self.root
-            && layer.root.layout.kind() == crate::layout::RootKind::Project
-        {
+        // Ranks 0-1: project own (`Own`) and user-level own (`UserOwn`), which beat `Host`.
+        if let Some(layer) = &self.root {
             let path = layer.root.mars_dir().join(&relative);
             let item = match kind {
                 ItemKind::Agent => Some(path.as_path()),
@@ -283,11 +283,11 @@ impl ContentRoots {
                 return Lookup::Found(path);
             }
         }
-        // Rank 1: the host's provided root.
+        // Rank 2: the host's provided root.
         if let Some(path) = self.provided_entry(kind, name) {
             return Lookup::Found(path);
         }
-        // Remaining installed root: project packages and collision renames, or user level.
+        // Ranks 3-4: project packages and user-level packages (plus collision renames).
         if let Some(layer) = &self.root {
             let path = layer.root.mars_dir().join(&relative);
             let item = match kind {
@@ -403,9 +403,7 @@ impl Claims {
                 claims.hidden.insert(disk_path);
                 continue;
             }
-            if root.layout.kind() == crate::layout::RootKind::User
-                || crate::layer::Layer::of(&item.source) != crate::layer::Layer::Own
-            {
+            if crate::layer::Layer::of(&item.source).rank() >= crate::layer::Layer::Host.rank() {
                 claims.packages.insert(disk_path.clone());
             }
             owned.insert(disk_path);

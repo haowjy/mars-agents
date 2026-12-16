@@ -1,10 +1,11 @@
 //! The content layers a project's sync and a launch read: the project's own items (`.mars-src`
-//! and unmanaged target agent files adopted in place, `Own`), a host's bundle (`Host`), the
-//! project's dependencies (`Project`), and the user level (`User`). Every kind uses one rank order
-//! ([`Layer::rank`]): `Own < Host < Project < User`. This table is the one place a layer's
-//! properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at sync,
-//! `content::ContentRoots::lookup` at launch), the machine-local split (`lock::machine`) and
-//! target projection ([`offered_to`]) all read it.
+//! and unstamped target agent files adopted in place, `Own`), the user level's own items
+//! (`~/.mars/.mars-src`, `UserOwn`), a host's bundle (`Host`), the project's dependencies
+//! (`Project`), and the user level's installed packages (`User`). Every kind uses one rank order
+//! ([`Layer::rank`]): `Own < UserOwn < Host < Project < User`. This table is the one place a
+//! layer's properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at
+//! sync, `content::ContentRoots::lookup` at launch), the machine-local split (`lock::machine`)
+//! and target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source
 //! it brings into a project's graph is named `<prefix><name>`, and no manifest may name a
@@ -21,11 +22,13 @@ use mars_schema::item::ItemKind;
 pub(crate) enum Layer {
     /// The project's own `.mars-src` and adopted target agent files (`_self`).
     Own,
+    /// The user level's own `.mars-src` (`~/.mars/.mars-src`, `_user-self`).
+    UserOwn,
     /// A host's bundle, `_provided-<host>`.
     Host,
     /// The project's dependencies in `mars.toml`.
     Project,
-    /// The user level, pinned to its own lock.
+    /// The user level's installed packages, pinned to its own lock (`_user-<name>`).
     User,
 }
 
@@ -43,10 +46,15 @@ struct Row {
     every_target_non_agent: bool,
 }
 
-const LAYERS: [Row; 4] = [
+const LAYERS: [Row; 5] = [
     Row {
         layer: Layer::Own,
         prefix: None,
+        every_target_non_agent: true,
+    },
+    Row {
+        layer: Layer::UserOwn,
+        prefix: Some(USER_PREFIX),
         every_target_non_agent: true,
     },
     Row {
@@ -72,13 +80,16 @@ impl Layer {
         if source_name == "_self" {
             return Self::Own;
         }
-        LAYERS
-            .iter()
-            .find(|row| {
-                row.prefix
-                    .is_some_and(|prefix| source_name.starts_with(prefix))
-            })
-            .map_or(Self::Project, |row| row.layer)
+        if source_name == USER_SELF {
+            return Self::UserOwn;
+        }
+        if source_name.starts_with(HOST_PREFIX) {
+            return Self::Host;
+        }
+        if source_name.starts_with(USER_PREFIX) {
+            return Self::User;
+        }
+        Self::Project
     }
 
     fn row(self) -> &'static Row {
@@ -100,13 +111,14 @@ impl Layer {
     }
 
     /// Claim rank (lower wins), the same for every item kind:
-    /// `Own < Host < Project < User`.
+    /// `Own < UserOwn < Host < Project < User`.
     pub(crate) fn rank(self) -> u8 {
         match self {
             Self::Own => 0,
-            Self::Host => 1,
-            Self::Project => 2,
-            Self::User => 3,
+            Self::UserOwn => 1,
+            Self::Host => 2,
+            Self::Project => 3,
+            Self::User => 4,
         }
     }
 }
@@ -188,7 +200,7 @@ pub(crate) fn yielded<K: Eq + Hash + Clone>(
 pub(crate) fn source_label(source_name: &str) -> String {
     match Layer::of(source_name) {
         Layer::Own | Layer::Project => source_name.to_string(),
-        Layer::User if source_name == USER_SELF => "user level".to_string(),
+        Layer::UserOwn => "user level".to_string(),
         Layer::User => format!("{} (user level)", &source_name[USER_PREFIX.len()..]),
         Layer::Host => source_name[HOST_PREFIX.len()..].to_string(),
     }

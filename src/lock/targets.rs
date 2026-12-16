@@ -125,8 +125,10 @@ impl LockFile {
     /// `.mars` output in one half and its other outputs in the other. A record both hold takes
     /// the `rest` value, which describes the file written last; when `rest` holds a machine-local
     /// item from a different source (a host item displacing a project-package item), `rest`'s
-    /// item replaces `self`'s whole. Otherwise an item's own fields stay `self`'s when `self` has
-    /// the item. A record in both halves is what a crash mid-move leaves, and joining collapses it.
+    /// item replaces `self`'s whole and `self`'s project item moves to `displaced_committed`,
+    /// which `machine::split` folds back into `mars.lock`. Otherwise an item's own fields stay
+    /// `self`'s when `self` has the item. A record in both halves is what a crash mid-move
+    /// leaves, and joining collapses it.
     pub fn join(&mut self, rest: LockFile) {
         for (key, item) in rest.items {
             match self.items.get_mut(&key) {

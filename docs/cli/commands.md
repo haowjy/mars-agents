@@ -343,6 +343,13 @@ Cross-source agent/skill collisions auto-rename both colliders with
 `__{source_name}`; use `rename` when you want a custom installed name or want to
 avoid the automatic suffix.
 
+When a host's bundle (`--provided-root`) installs an agent over a package's agent of the
+same name, `mars rename agents/<name>.md agents/<new>.md` renames the package's copy: the
+host's agent keeps `<name>`, the package's installs as `<new>`, and `mars.lock` is the same
+on machines with and without the host. An item only the host or the user level provides
+can't be renamed from the project; the command fails and says so. To leave a host's item
+out instead, sync with `--provided-root` and `--exclude-provided <name>`.
+
 ---
 
 ## `mars resolve`

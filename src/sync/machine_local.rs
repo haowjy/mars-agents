@@ -704,7 +704,7 @@ pub(super) fn decide(
                 (ItemKind::McpServer, Some(MCP_KIND.key_prefix)),
                 (ItemKind::Hook, hook_prefix(target_root)),
             ] {
-                if let Some(path) = prefix.and_then(&file_for)
+                if let Some(path) = prefix.and_then(file_for)
                     && project
                         .names()
                         .any(|(k, t, _)| *k == kind && t == target_root)
@@ -731,7 +731,7 @@ pub(super) fn decide(
                 files.entry(path).or_default().has_unshadowed_project = true;
             }
         }
-        if let Some(path) = hook_prefix(target_root).and_then(&file_for) {
+        if let Some(path) = hook_prefix(target_root).and_then(file_for) {
             for claim in hook_claims.iter().filter(|c| c.target_name == *target_root) {
                 add_shared(
                     &mut files,

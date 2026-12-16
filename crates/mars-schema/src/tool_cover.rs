@@ -22,8 +22,10 @@
 //! normalizes path patterns, Claude gives `/`, `//`, `./` and `~` different roots, and
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
-use crate::mcp::{McpRef, McpSegment};
-use crate::tool_names::{Capability, ParsedToolName, is_mcp_wire_token, normalize_bash_pattern};
+use crate::mcp::{McpRef, McpSegment, parse_mcp_ref};
+use crate::tool_names::{
+    Capability, ParsedToolName, canonicalize_head, is_mcp_wire_token, normalize_bash_pattern,
+};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
 
 /// How the scope of key `a` stands to the scope of key `b`.
@@ -167,9 +169,33 @@ fn bare_prefix(prefix: &str) -> Option<&str> {
     prefix.strip_suffix(' ')
 }
 
-/// Match one simple shell command against a Mars bash pattern. Unlike the
-/// cross-harness coverage proof, this also handles stars within a pattern.
-pub fn match_bash_pattern(pattern: &str, command: &str) -> bool {
+/// Match one concrete tool subject. `None` means Mars cannot interpret the pattern
+/// for this capability or the subject is not a concrete MCP tool key.
+pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Option<bool> {
+    let capability = capability.trim();
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return None;
+    }
+    if capability.eq_ignore_ascii_case("mcp") {
+        let pattern = parse_mcp_ref(pattern).ok()?;
+        let subject = parse_mcp_ref(subject).ok()?;
+        if subject.server == McpSegment::Any || subject.tool == McpSegment::Any {
+            return None;
+        }
+        return Some(matches!(
+            mcp_relation(&pattern, &subject),
+            Relation::Equal | Relation::Covers
+        ));
+    }
+    match canonicalize_head(capability) {
+        Capability::Builtin("bash") => Some(bash_matches(pattern, subject)),
+        Capability::Builtin("skill") if is_plain(pattern) => Some(pattern == subject),
+        _ => None,
+    }
+}
+
+fn bash_matches(pattern: &str, command: &str) -> bool {
     let pattern = normalize_bash_pattern(pattern);
     match bash_pattern(&pattern) {
         BashPattern::Literal(literal) => literal == command,

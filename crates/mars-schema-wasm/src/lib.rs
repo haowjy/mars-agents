@@ -235,13 +235,21 @@ pub fn project(rules: JsValue, host: JsValue) -> Result<JsValue, JsValue> {
     to_js(&mars_schema::tool_project::project(&policy, host))
 }
 
-/// Match one simple shell command against a Mars bash pattern.
-#[wasm_bindgen(js_name = matchBashPattern)]
-pub fn match_bash_pattern(pattern: JsValue, command: JsValue) -> Result<bool, JsValue> {
+/// Match one concrete tool subject against a Mars tool pattern. Returns `undefined`
+/// where Mars has no defined meaning for the inputs.
+#[wasm_bindgen(js_name = matchToolPattern)]
+pub fn match_tool_pattern(
+    capability: JsValue,
+    pattern: JsValue,
+    subject: JsValue,
+) -> Result<Option<bool>, JsValue> {
+    let capability = text_arg(&capability, "capability")?;
     let pattern = text_arg(&pattern, "pattern")?;
-    let command = text_arg(&command, "command")?;
-    Ok(mars_schema::tool_cover::match_bash_pattern(
-        &pattern, &command,
+    let subject = text_arg(&subject, "subject")?;
+    Ok(mars_schema::tool_cover::match_tool_pattern(
+        &capability,
+        &pattern,
+        &subject,
     ))
 }
 

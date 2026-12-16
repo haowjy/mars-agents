@@ -436,8 +436,12 @@ export interface ToolProjection {
  */
 export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: "allow" | "deny" | "ask"; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
-/** Match one simple shell command against a Mars bash pattern. */
-export function matchBashPattern(pattern: string, command: string): boolean;
+/**
+ * Match a concrete simple command, skill name, or MCP server/tool key. Capability names
+ * accept Mars aliases. Returns undefined for inputs without a defined meaning, including
+ * path scopes, nonliteral skill patterns, and invalid or nonconcrete MCP subjects.
+ */
+export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;
 
 // ---------------------------------------------------------------------------------------
 // prepare, inspect, normalize

@@ -49,6 +49,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `rewriteBlock(frontmatter)` | The whole frontmatter block between the `---` fences for ordered `[key, value]` pairs. |
 | `vocabulary()` | The tool capabilities, their aliases, and the native tools of each host. |
 | `project(rules, host)` | Lowers an Agent's tool rules (a `capability` may be a whole key such as `bash(git *)`) onto a host with the code `mars sync` uses: the native names each action ends with, each rule's gap or stricter rule, and how the host handles `ask`. |
+| `matchToolPattern(capability, pattern, subject)` | Matches a simple shell command, literal skill name, or concrete MCP key against a Mars tool pattern. |
 | `prepare({files, context?, declaredDialect?})` | Reads one root held in memory: classifies it, translates it if it is foreign, and returns each definition's normalized bytes, typed reading and change record. Each Agent's `fields.tools` also holds the package's `[package.tools]` rules for keys the Agent does not name, with `origin: "package"`, as `mars sync` writes them. |
 | `check({files, context?, declaredDialect?, dependencies?})` | What is wrong with a package, per file: what `prepare` returns for each file plus the check's own findings (names, duplicates, skill refs, a skill folder with no `SKILL.md`, requirement syntax), each with a level. See [`check`](#check). |
 | `inspect({tree, hint?})` | Reports what a repository is: a marketplace's plugins, a plugin's or skill tree's items, the dialect and the evidence for it. |
@@ -131,19 +132,34 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`) lower onto Flow's connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which take the server as an argument and cannot be scoped to one. An `mcp(...)` deny, whatever it names, is `known` and disallows all of them, which can be broader than written, the safe direction (the rule's `note` says it covers every server). An `ask` lands on all of them the same way. An `allow` or `ask` under an allow-list (a `*` rule that is not `allow`) is `known` with no native names and a `note` saying none is granted, because granting them would give every connection and not the one named; show the note as a warning. With no allow-list the tools are available anyway, so an `allow` is `known` and loses nothing.
 
-### `matchBashPattern`
+### `matchToolPattern`
 
-Match a pattern against one simple command, not a shell script. If your host takes
-compound shell input, parse it before matching its commands.
+Pass a Mars capability name or alias, its pattern, and one concrete subject.
+The result distinguishes a match (`true`), a non-match (`false`), and a meaning
+Mars cannot determine (`undefined`). Treat the last as unsupported, not as a
+pattern that never matches.
 
 ```js
-matchBashPattern("git clean:*", "git clean -fd"); // true
-matchBashPattern("git clean *", "git clean");     // true
-matchBashPattern("git clean *", "git status");    // false
+matchToolPattern("shell", "git clean:*", "git clean -fd"); // true
+matchToolPattern("bash", "git clean *", "git clean");      // true
+matchToolPattern("bash", "git clean *", "git status");     // false
+matchToolPattern("skill", "review", "review");            // true
+matchToolPattern("mcp", "github", "github/list_issues");  // true
+matchToolPattern("mcp", "*/List", "github/list");         // false
+matchToolPattern("read", "src/**", "src/chapter.md");     // undefined
 ```
 
-Only `*` is a wildcard; it also matches spaces and slashes. The legacy suffix
-`:*` is normalized to ` *`, which also matches a command with no trailing arguments.
+- **Bash:** Match one simple command, not a script. Only `*` is a wildcard and
+  it matches spaces and slashes. `:*` normalizes to ` *`, which also matches
+  the command without trailing arguments.
+- **Skill:** Match a literal, case-sensitive skill name. Mars does not define
+  portable skill wildcard or escape syntax.
+- **MCP:** Match a concrete, case-sensitive `server/tool` key. A whole segment
+  `*` matches any name; a pattern with only a server covers all its tools.
+- **Other capabilities:** Mars leaves their scope meaning undefined. In
+  particular, harnesses disagree about path roots and whether a wildcard
+  crosses `/`. Callers can report the gap without silently using another
+  harness's path rules.
 
 ### `prepare`, `inspect`, `normalize`
 

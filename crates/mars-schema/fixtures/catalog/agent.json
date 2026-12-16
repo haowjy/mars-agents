@@ -1,0 +1,744 @@
+[
+  {
+    "key": "name",
+    "shape": {
+      "type": "string",
+      "nonEmpty": true,
+      "multiline": false
+    },
+    "default": null,
+    "status": "current",
+    "summary": "The name used to refer to this agent."
+  },
+  {
+    "key": "description",
+    "shape": {
+      "type": "string",
+      "nonEmpty": false,
+      "multiline": true
+    },
+    "default": null,
+    "status": "current",
+    "summary": "What this agent does and when to use it."
+  },
+  {
+    "key": "harness",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "claude",
+          "summary": null
+        },
+        {
+          "value": "codex",
+          "summary": null
+        },
+        {
+          "value": "pi",
+          "summary": null
+        },
+        {
+          "value": "opencode",
+          "summary": null
+        },
+        {
+          "value": "agy",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "The harness that runs this agent."
+  },
+  {
+    "key": "mode",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "primary",
+          "summary": null
+        },
+        {
+          "value": "subagent",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Whether this agent is primary or a subagent."
+  },
+  {
+    "key": "model-invocable",
+    "shape": {
+      "type": "bool"
+    },
+    "default": true,
+    "status": "current",
+    "summary": "Whether other agents can call this agent."
+  },
+  {
+    "key": "user-invocable",
+    "shape": {
+      "type": "bool"
+    },
+    "default": true,
+    "status": "current",
+    "summary": "Whether users can invoke this agent directly."
+  },
+  {
+    "key": "model",
+    "shape": {
+      "type": "string",
+      "nonEmpty": true,
+      "multiline": false
+    },
+    "default": null,
+    "status": {
+      "deprecated": {
+        "use": "models"
+      }
+    },
+    "summary": "The default model (use models in new profiles)."
+  },
+  {
+    "key": "models",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "model",
+            "shape": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Model alias or ID."
+          },
+          {
+            "key": "when",
+            "shape": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            },
+            "default": null,
+            "status": "current",
+            "summary": "A one-line hint for when to pick this model."
+          },
+          {
+            "key": "no-fallback",
+            "shape": {
+              "type": "bool"
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Pick this model only when it is asked for."
+          },
+          {
+            "key": "effort",
+            "shape": {
+              "type": "enum",
+              "values": [
+                {
+                  "value": "auto",
+                  "summary": null
+                },
+                {
+                  "value": "none",
+                  "summary": null
+                },
+                {
+                  "value": "minimal",
+                  "summary": null
+                },
+                {
+                  "value": "low",
+                  "summary": null
+                },
+                {
+                  "value": "medium",
+                  "summary": null
+                },
+                {
+                  "value": "high",
+                  "summary": null
+                },
+                {
+                  "value": "xhigh",
+                  "summary": null
+                },
+                {
+                  "value": "max",
+                  "summary": null
+                }
+              ]
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Reasoning effort for this model."
+          },
+          {
+            "key": "sandbox",
+            "shape": {
+              "type": "enum",
+              "values": [
+                {
+                  "value": "default",
+                  "summary": null
+                },
+                {
+                  "value": "read-only",
+                  "summary": null
+                },
+                {
+                  "value": "workspace-write",
+                  "summary": null
+                },
+                {
+                  "value": "danger-full-access",
+                  "summary": null
+                }
+              ]
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Filesystem access for this model."
+          },
+          {
+            "key": "approval",
+            "shape": {
+              "type": "enum",
+              "values": [
+                {
+                  "value": "default",
+                  "summary": null
+                },
+                {
+                  "value": "auto",
+                  "summary": null
+                },
+                {
+                  "value": "confirm",
+                  "summary": null
+                },
+                {
+                  "value": "never",
+                  "summary": null
+                }
+              ]
+            },
+            "default": null,
+            "status": "current",
+            "summary": "When this model's tool calls need approval."
+          },
+          {
+            "key": "network",
+            "shape": {
+              "type": "enum",
+              "values": [
+                {
+                  "value": "allow",
+                  "summary": null
+                },
+                {
+                  "value": "deny",
+                  "summary": null
+                },
+                {
+                  "value": "allowlist",
+                  "summary": null
+                }
+              ]
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Shell network access for this model."
+          }
+        ]
+      }
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Models in preference order, starting with the default."
+  },
+  {
+    "key": "model-policies",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "match",
+            "shape": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "model",
+                  "shape": {
+                    "type": "string",
+                    "nonEmpty": true,
+                    "multiline": false
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "An exact model ID."
+                },
+                {
+                  "key": "alias",
+                  "shape": {
+                    "type": "string",
+                    "nonEmpty": true,
+                    "multiline": false
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "An exact model alias."
+                },
+                {
+                  "key": "model-glob",
+                  "shape": {
+                    "type": "string",
+                    "nonEmpty": true,
+                    "multiline": false
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "A glob pattern for model IDs."
+                }
+              ]
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Match by exactly one of model, alias, or model-glob."
+          },
+          {
+            "key": "override",
+            "shape": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "effort",
+                  "shape": {
+                    "type": "enum",
+                    "values": [
+                      {
+                        "value": "auto",
+                        "summary": null
+                      },
+                      {
+                        "value": "none",
+                        "summary": null
+                      },
+                      {
+                        "value": "minimal",
+                        "summary": null
+                      },
+                      {
+                        "value": "low",
+                        "summary": null
+                      },
+                      {
+                        "value": "medium",
+                        "summary": null
+                      },
+                      {
+                        "value": "high",
+                        "summary": null
+                      },
+                      {
+                        "value": "xhigh",
+                        "summary": null
+                      },
+                      {
+                        "value": "max",
+                        "summary": null
+                      }
+                    ]
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "Reasoning effort for this model."
+                },
+                {
+                  "key": "sandbox",
+                  "shape": {
+                    "type": "enum",
+                    "values": [
+                      {
+                        "value": "default",
+                        "summary": null
+                      },
+                      {
+                        "value": "read-only",
+                        "summary": null
+                      },
+                      {
+                        "value": "workspace-write",
+                        "summary": null
+                      },
+                      {
+                        "value": "danger-full-access",
+                        "summary": null
+                      }
+                    ]
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "Filesystem access for this model."
+                },
+                {
+                  "key": "approval",
+                  "shape": {
+                    "type": "enum",
+                    "values": [
+                      {
+                        "value": "default",
+                        "summary": null
+                      },
+                      {
+                        "value": "auto",
+                        "summary": null
+                      },
+                      {
+                        "value": "confirm",
+                        "summary": null
+                      },
+                      {
+                        "value": "never",
+                        "summary": null
+                      }
+                    ]
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "When this model's tool calls need approval."
+                },
+                {
+                  "key": "network",
+                  "shape": {
+                    "type": "enum",
+                    "values": [
+                      {
+                        "value": "allow",
+                        "summary": null
+                      },
+                      {
+                        "value": "deny",
+                        "summary": null
+                      },
+                      {
+                        "value": "allowlist",
+                        "summary": null
+                      }
+                    ]
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "Shell network access for this model."
+                }
+              ]
+            },
+            "default": {},
+            "status": "current",
+            "summary": "Settings for models that match the rule."
+          },
+          {
+            "key": "no-fallback",
+            "shape": {
+              "type": "bool"
+            },
+            "default": false,
+            "status": "current",
+            "summary": "Keep matching models out of the backup list."
+          },
+          {
+            "key": "when",
+            "shape": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            },
+            "default": null,
+            "status": "current",
+            "summary": "A one-line hint for a named model or alias."
+          }
+        ]
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Rules that override settings for matching models."
+  },
+  {
+    "key": "cross-family",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "enum",
+        "values": [
+          {
+            "value": "lab",
+            "summary": null
+          }
+        ]
+      }
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Ways to prefer a backup model that differs from the caller's model."
+  },
+  {
+    "key": "effort",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "auto",
+          "summary": null
+        },
+        {
+          "value": "none",
+          "summary": null
+        },
+        {
+          "value": "minimal",
+          "summary": null
+        },
+        {
+          "value": "low",
+          "summary": null
+        },
+        {
+          "value": "medium",
+          "summary": null
+        },
+        {
+          "value": "high",
+          "summary": null
+        },
+        {
+          "value": "xhigh",
+          "summary": null
+        },
+        {
+          "value": "max",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "How much reasoning effort to request from the model."
+  },
+  {
+    "key": "approval",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "default",
+          "summary": null
+        },
+        {
+          "value": "auto",
+          "summary": null
+        },
+        {
+          "value": "confirm",
+          "summary": null
+        },
+        {
+          "value": "never",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "When tool calls need approval."
+  },
+  {
+    "key": "sandbox",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "default",
+          "summary": null
+        },
+        {
+          "value": "read-only",
+          "summary": null
+        },
+        {
+          "value": "workspace-write",
+          "summary": null
+        },
+        {
+          "value": "danger-full-access",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "How much filesystem access to give the agent."
+  },
+  {
+    "key": "network",
+    "shape": {
+      "type": "enum",
+      "values": [
+        {
+          "value": "allow",
+          "summary": null
+        },
+        {
+          "value": "deny",
+          "summary": null
+        },
+        {
+          "value": "allowlist",
+          "summary": null
+        }
+      ]
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Whether shell commands can reach the network."
+  },
+  {
+    "key": "network-allow",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "string",
+        "nonEmpty": true,
+        "multiline": false
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Hosts shell commands may reach; use {replace: [...]} to replace inherited hosts."
+  },
+  {
+    "key": "network-deny",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "string",
+        "nonEmpty": true,
+        "multiline": false
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Hosts shell commands may not reach."
+  },
+  {
+    "key": "skills",
+    "shape": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "load",
+          "shape": {
+            "type": "list",
+            "of": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            }
+          },
+          "default": [],
+          "status": "current",
+          "summary": "Skills to load into context at startup."
+        },
+        {
+          "key": "available",
+          "shape": {
+            "type": "list",
+            "of": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            }
+          },
+          "default": [],
+          "status": "current",
+          "summary": "Skills the agent can load when needed."
+        }
+      ]
+    },
+    "default": {
+      "available": [],
+      "load": []
+    },
+    "status": "current",
+    "summary": "Skills this agent loads or can use."
+  },
+  {
+    "key": "subagents",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "string",
+        "nonEmpty": true,
+        "multiline": false
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Other agents this agent can call."
+  },
+  {
+    "key": "tools",
+    "shape": {
+      "type": "map",
+      "value": {
+        "type": "enum",
+        "values": [
+          {
+            "value": "allow",
+            "summary": null
+          },
+          {
+            "value": "deny",
+            "summary": null
+          },
+          {
+            "value": "ask",
+            "summary": null
+          }
+        ]
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Allow, deny, or ask before using tools that match a rule."
+  },
+  {
+    "key": "harness-overrides",
+    "shape": {
+      "type": "map",
+      "value": {
+        "type": "map",
+        "value": {
+          "type": "any"
+        }
+      }
+    },
+    "default": {},
+    "status": "current",
+    "summary": "Native settings passed through to the named harness."
+  }
+]

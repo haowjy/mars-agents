@@ -132,6 +132,8 @@ export interface AgentFields {
   model: string | null;
   /** The ordered list of models, when the profile writes `models`; absent otherwise. */
   models?: ModelEntry[];
+  /** Omitted when empty; unrecognized categories are kept and have no effect. */
+  "cross-family"?: string[];
   mode: "primary" | "subagent" | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
@@ -161,6 +163,28 @@ export interface SkillFields {
   "model-invocable": boolean;
   "user-invocable": boolean;
 }
+
+/** The frontmatter keys Mars reads, in catalog order. Throws `input.invalid` for other kinds. */
+export function fieldCatalog(kind: "agent" | "skill"): FieldDef[];
+
+export interface FieldDef {
+  key: string;
+  shape: FieldShape;
+  /** The default reported by read; null means unset or omitted. */
+  default: JsonValue | null;
+  status: "current" | { deprecated: { use: string } };
+  /** One line for authors, in English. */
+  summary: string;
+}
+
+export type FieldShape =
+  | { type: "string"; nonEmpty: boolean; multiline: boolean }
+  | { type: "bool" }
+  | { type: "enum"; values: { value: string; summary: string | null }[] }
+  | { type: "list"; of: FieldShape }
+  | { type: "map"; value: FieldShape }
+  | { type: "object"; fields: FieldDef[] }
+  | { type: "any" };
 
 /** `[package]` of `mars.toml`. Absent optional keys are omitted, not `null`. */
 export interface ManifestFields {

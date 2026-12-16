@@ -387,11 +387,16 @@ fn read_overrides(
 }
 
 fn allowed_override_values(key: &str) -> &'static str {
+    use std::sync::LazyLock;
+    static EFFORT: LazyLock<String> = LazyLock::new(|| EffortRequest::VALUES.join(", "));
+    static SANDBOX: LazyLock<String> = LazyLock::new(|| SandboxMode::VALUES.join(", "));
+    static APPROVAL: LazyLock<String> = LazyLock::new(|| ApprovalMode::VALUES.join(", "));
+    static NETWORK: LazyLock<String> = LazyLock::new(|| NetworkPolicy::VALUES.join(", "));
     match key {
-        "effort" => EffortRequest::ALLOWED,
-        "sandbox" => SandboxMode::ALLOWED,
-        "approval" => ApprovalMode::ALLOWED,
-        "network" => NetworkPolicy::ALLOWED,
+        "effort" => &EFFORT,
+        "sandbox" => &SANDBOX,
+        "approval" => &APPROVAL,
+        "network" => &NETWORK,
         _ => "effort, sandbox, approval, network",
     }
 }

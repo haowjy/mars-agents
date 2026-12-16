@@ -1,10 +1,13 @@
 //! Skill definition reading.
 
-use crate::diagnostic::unrecognized_field;
+use crate::diagnostic::{SchemaDiagnostic, Severity, child_path, key_path, unrecognized_field};
+use crate::field_catalog::{Field, FieldShape as Shape};
 use crate::frontmatter::Frontmatter;
 use crate::invocability::parse_invocability_axis;
 use crate::item::DefinitionKind;
+use serde_json::json;
 use serde_yaml::Value;
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -65,12 +68,136 @@ pub(crate) fn tool_keys() -> impl Iterator<Item = &'static str> {
         .chain(crate::tool_policy::DISALLOWED_SPELLINGS)
 }
 
+fn read_string(value: &Value, key: &str, diags: &mut Vec<SchemaDiagnostic>) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_owned());
+    }
+    diags.push(SchemaDiagnostic::new(
+        "field.type",
+        Severity::Error,
+        key_path(key),
+        format!("`{key}` must be a string"),
+    ));
+    None
+}
+
+fn read_invocable(value: &Value, key: &str, diags: &mut Vec<SchemaDiagnostic>) -> (bool, bool) {
+    let (value, had_field, invalid) = parse_invocability_axis(Some(value));
+    if invalid.is_some() {
+        diags.push(SchemaDiagnostic::new(
+            "field.type",
+            Severity::Error,
+            key_path(key),
+            format!("`{key}` must be true or false"),
+        ));
+    }
+    (value, had_field)
+}
+
+pub(crate) static SKILL_FIELDS: LazyLock<[Field<SkillProfile>; 8]> = LazyLock::new(|| {
+    [
+        Field::new(
+            "name",
+            Shape::string(true, false),
+            json!(null),
+            "The name used to refer to this skill.",
+            |key, value, profile: &mut SkillProfile, diags| {
+                profile.name = read_string(value, key, diags).map(|text| text.trim().to_owned())
+            },
+        ),
+        Field::new(
+            "description",
+            Shape::string(true, true),
+            json!(null),
+            "What this skill teaches and when to use it.",
+            |key, value, profile: &mut SkillProfile, diags| {
+                profile.description = read_string(value, key, diags)
+            },
+        ),
+        Field::new(
+            "license",
+            Shape::string(false, false),
+            json!(null),
+            "The license that applies to this skill.",
+            |key, value, profile: &mut SkillProfile, diags| {
+                profile.license = read_string(value, key, diags)
+            },
+        ),
+        Field::new(
+            "compatibility",
+            Shape::string(false, false),
+            json!(null),
+            "Requirements for using this skill.",
+            |key, value, profile: &mut SkillProfile, diags| {
+                profile.compatibility = read_string(value, key, diags)
+            },
+        ),
+        Field::new(
+            "metadata",
+            Shape::Any.map(),
+            json!(null),
+            "Author-defined metadata; the optional type entry must be a string.",
+            |key, value, profile, diags| {
+                profile.metadata = Some(value.clone());
+                if let Some(mapping) = value.as_mapping() {
+                    if let Some(skill_type) = mapping.get(Value::String("type".to_string())) {
+                        if let Some(skill_type) = skill_type.as_str() {
+                            profile.skill_type = Some(skill_type.to_owned());
+                        } else {
+                            diags.push(SchemaDiagnostic::new(
+                                "field.type",
+                                Severity::Error,
+                                child_path(key, "type"),
+                                "`metadata.type` must be a string",
+                            ));
+                        }
+                    }
+                } else {
+                    diags.push(SchemaDiagnostic::new(
+                        "field.type",
+                        Severity::Error,
+                        key_path(key),
+                        "`metadata` must be a map",
+                    ));
+                }
+            },
+        ),
+        Field::new(
+            "model-invocable",
+            Shape::Bool,
+            json!(true),
+            "Whether agents can load this skill.",
+            |key, value, profile, diags| {
+                (profile.model_invocable, profile.had_model_invocable_field) =
+                    read_invocable(value, key, diags);
+            },
+        ),
+        Field::new(
+            "user-invocable",
+            Shape::Bool,
+            json!(true),
+            "Whether users can invoke this skill directly.",
+            |key, value, profile, diags| {
+                (profile.user_invocable, _) = read_invocable(value, key, diags);
+            },
+        ),
+        Field::new(
+            "harness-overrides",
+            Shape::Any.map().map(),
+            json!(null),
+            "Native settings passed through to the named harness.",
+            |_, value, profile, diags| {
+                profile.harness_overrides =
+                    crate::harness_overrides::parse_harness_overrides("skill", value, diags);
+            },
+        ),
+    ]
+});
+
 pub(crate) fn read_fields(
     fm: &Frontmatter,
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
 ) -> SkillProfile {
-    use crate::diagnostic::{SchemaDiagnostic, Severity, child_path, key_path};
-
     let mut profile = SkillProfile {
         name: None,
         description: None,
@@ -89,88 +216,10 @@ pub(crate) fn read_fields(
 
     for key in fm.keys() {
         let value = fm.get(&key).expect("frontmatter key came from mapping");
-        match key.as_str() {
-            "name" | "description" | "license" | "compatibility" => {
-                let parsed = if let Some(text) = value.as_str() {
-                    Some(if key == "name" {
-                        text.trim().to_owned()
-                    } else {
-                        text.to_owned()
-                    })
-                } else {
-                    field_diagnostics.push(SchemaDiagnostic::new(
-                        "field.type",
-                        Severity::Error,
-                        key_path(&key),
-                        format!("`{key}` must be a string"),
-                    ));
-                    None
-                };
-                match key.as_str() {
-                    "name" => profile.name = parsed,
-                    "description" => profile.description = parsed,
-                    "license" => profile.license = parsed,
-                    "compatibility" => profile.compatibility = parsed,
-                    _ => unreachable!(),
-                }
-            }
-            "metadata" => {
-                profile.metadata = Some(value.clone());
-                if let Some(mapping) = value.as_mapping() {
-                    if let Some(skill_type) = mapping.get(Value::String("type".to_string())) {
-                        if let Some(skill_type) = skill_type.as_str() {
-                            profile.skill_type = Some(skill_type.to_owned());
-                        } else {
-                            field_diagnostics.push(SchemaDiagnostic::new(
-                                "field.type",
-                                Severity::Error,
-                                child_path("metadata", "type"),
-                                "`metadata.type` must be a string",
-                            ));
-                        }
-                    }
-                } else {
-                    field_diagnostics.push(SchemaDiagnostic::new(
-                        "field.type",
-                        Severity::Error,
-                        key_path("metadata"),
-                        "`metadata` must be a map",
-                    ));
-                }
-            }
-            "model-invocable" => {
-                let (value, had_field, invalid) = parse_invocability_axis(Some(value));
-                profile.model_invocable = value;
-                profile.had_model_invocable_field = had_field;
-                if invalid.is_some() {
-                    field_diagnostics.push(SchemaDiagnostic::new(
-                        "field.type",
-                        Severity::Error,
-                        key_path("model-invocable"),
-                        "`model-invocable` must be true or false",
-                    ));
-                }
-            }
-            "user-invocable" => {
-                let (value, _, invalid) = parse_invocability_axis(Some(value));
-                profile.user_invocable = value;
-                if invalid.is_some() {
-                    field_diagnostics.push(SchemaDiagnostic::new(
-                        "field.type",
-                        Severity::Error,
-                        key_path("user-invocable"),
-                        "`user-invocable` must be true or false",
-                    ));
-                }
-            }
-            "harness-overrides" => {
-                profile.harness_overrides = crate::harness_overrides::parse_harness_overrides(
-                    "skill",
-                    value,
-                    &mut field_diagnostics,
-                );
-            }
-            _ => classification_diagnostics.push(unrecognized_field(DefinitionKind::Skill, &key)),
+        if let Some(field) = SKILL_FIELDS.iter().find(|field| field.def.key == key) {
+            (field.read)(field.def.key, value, &mut profile, &mut field_diagnostics);
+        } else {
+            classification_diagnostics.push(unrecognized_field(DefinitionKind::Skill, &key));
         }
     }
 

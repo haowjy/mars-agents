@@ -241,7 +241,7 @@ impl<'de> Deserialize<'de> for ModelAlias {
                 EffortRequest::parse(&effort).ok_or_else(|| {
                     serde::de::Error::custom(format!(
                         "invalid default_effort '{effort}'; accepted values: {}",
-                        EffortRequest::ALLOWED
+                        EffortRequest::VALUES.join(", ")
                     ))
                 })
             })

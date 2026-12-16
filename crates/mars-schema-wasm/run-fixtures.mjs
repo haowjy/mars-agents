@@ -40,6 +40,14 @@ const check = (actual, expected, label) => {
   checked++;
 };
 
+// fieldCatalog
+for (const kind of ["agent", "skill"]) {
+  check(wasm.fieldCatalog(kind), json("catalog", `${kind}.json`), `catalog/${kind}`);
+}
+for (const kind of ["hook", { agent: null }, null]) {
+  assert.throws(() => wasm.fieldCatalog(kind), e => e.code === "input.invalid");
+}
+
 // read
 for (const name of cases("read")) {
   const [file, path] = existsSync(join(fixtures, "read", name, "agent.md")) ? ["agent.md", "agents/agent.md"]

@@ -493,7 +493,7 @@ pub(crate) fn build_target_state(
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
-    project: &machine_local::ProjectClaims<'_>,
+    project: &machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
@@ -561,13 +561,7 @@ pub(crate) fn build_target(
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let facts = machine_local::Facts::load(&ctx.layout, &managed);
-    let project = machine_local::ProjectClaims::new(
-        &local_items,
-        &ctx.layout,
-        &facts,
-        &resolved.loaded.old_lock,
-        &managed,
-    );
+    let project = machine_local::ProjectClaims::new(&local_items, &managed);
 
     let mut built = build_target_state(
         &resolved.graph,

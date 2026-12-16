@@ -1,5 +1,5 @@
-//! The content layers a project's sync and a launch read: the project's own `.mars-src` and paths
-//! on disk it holds (`Own`), a host's bundle (`Host`), the project's dependencies (`Project`), and
+//! The content layers a project's sync and a launch read: the project's own `.mars-src` (`Own`),
+//! a host's bundle (`Host`), the project's dependencies (`Project`), and
 //! the user level (`User`). Rank depends on kind ([`Layer::rank`]): a host's agents outrank project
 //! packages and the user level (`Own < Host < Project < User`), while its skills, hooks, MCP
 //! servers and bootstrap docs rank after them (`Own < Project < User < Host`). This table is the
@@ -19,7 +19,7 @@ use mars_schema::item::ItemKind;
 /// A content layer. Use [`Layer::rank`] for precedence, which depends on [`ItemKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Layer {
-    /// The project's own `.mars-src` (`_self`) and paths on disk it holds.
+    /// The project's own `.mars-src` (`_self`).
     Own,
     /// A host's bundle, `_provided-<host>`.
     Host,

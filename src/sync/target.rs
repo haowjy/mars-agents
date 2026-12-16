@@ -160,20 +160,18 @@ impl TargetState {
     /// within-layer collision renames, an agent, skill, hook or MCP server that a better-ranked
     /// layer also has on the same target is dropped, with one diagnostic.
     ///
-    /// Rank order (`crate::layer::Layer::rank`): for agents, project `.mars-src` and path claims
-    /// (`Own`), then host (`Host`), then project dependencies (`Project`), then user level
-    /// (`User`); for skills, hooks and MCP servers, `Own`, then `Project`, then `User`, then
-    /// `Host`. `Own` does not drop `Project` here (project dependencies handle `.mars-src` in
-    /// `local_items::merge_local_items` and disk files in `surface_ownership`, identically with
-    /// or without a host). A project-package agent that yields to `Host` is kept in
-    /// `displaced_items` so `mars.lock` stays byte-identical.
+    /// Rank order (`crate::layer::Layer::rank`): for agents, project `.mars-src` (`Own`), then
+    /// host (`Host`), then project dependencies (`Project`), then user level (`User`); for skills,
+    /// hooks and MCP servers, `Own`, then `Project`, then `User`, then `Host`. A project-package
+    /// agent that yields to `Host` is kept in `displaced_items` so `mars.lock` stays
+    /// byte-identical.
     fn select_and_yield(
         &mut self,
         collected: &mut Vec<TargetItem>,
         renamed_claims: &[(crate::sync::machine_local::ClaimKey, crate::layer::Layer)],
         collision_renames: &[CollisionRename],
         claims: Vec<HookClaim>,
-        project: &crate::sync::machine_local::ProjectClaims<'_>,
+        project: &crate::sync::machine_local::ProjectClaims,
         diag: &mut DiagnosticCollector,
     ) {
         use crate::layer::{Layer, yielded};
@@ -182,8 +180,8 @@ impl TargetState {
 
         // An item contends under the name it had before a within-layer collision renamed it, so
         // a better layer's claim on that name still drops every renamed copy. The one exception
-        // is a project package's renamed copy, which yields to the host only under its own name:
-        // other items may reference it, and only the host can be better than it here.
+        // is a project package's renamed copy, which yields only under its own name: other items
+        // may reference it.
         let original_names: HashMap<(&SourceName, ItemKind, &ItemName), &ItemName> =
             collision_renames
                 .iter()
@@ -207,40 +205,24 @@ impl TargetState {
             )
         };
 
-        // Every claim with its layer; a machine-local one whose path the project holds is also
-        // a `Layer::Own` claim, with the path for the warning.
-        let mut own_keys: HashSet<ClaimKey> = project.names().cloned().collect();
+        let own_keys: HashSet<ClaimKey> = project.names().cloned().collect();
         let mut keyed: Vec<(ClaimKey, Layer)> = renamed_claims
             .iter()
             .cloned()
             .chain(own_keys.iter().cloned().map(|key| (key, Layer::Own)))
             .collect();
-        let mut held_paths: HashMap<ClaimKey, String> = HashMap::new();
         let mut host_agents: HashMap<ClaimKey, String> = HashMap::new();
-        let mut record_claim =
-            |key: ClaimKey, source: &str, kind: ItemKind, dest: Option<&DestPath>| {
-                let layer = Layer::of(source);
-                if layer.machine_local()
-                    && let Some(path) = dest.and_then(|dest| project.path_claim(kind, dest, source))
-                {
-                    own_keys.insert(key.clone());
-                    keyed.push((key.clone(), Layer::Own));
-                    held_paths.entry(key.clone()).or_insert(path);
-                }
-                if layer == Layer::Host && kind == ItemKind::Agent {
-                    host_agents
-                        .entry(key.clone())
-                        .or_insert_with(|| source.to_string());
-                }
-                keyed.push((key, layer));
-            };
+        let mut record_claim = |key: ClaimKey, source: &str, kind: ItemKind| {
+            let layer = Layer::of(source);
+            if layer == Layer::Host && kind == ItemKind::Agent {
+                host_agents
+                    .entry(key.clone())
+                    .or_insert_with(|| source.to_string());
+            }
+            keyed.push((key, layer));
+        };
         for item in collected.iter() {
-            record_claim(
-                item_key(item),
-                &item.source_name,
-                item.id.kind,
-                Some(&item.dest_path),
-            );
+            record_claim(item_key(item), &item.source_name, item.id.kind);
         }
         for hook in &claims {
             record_claim(
@@ -251,14 +233,9 @@ impl TargetState {
                 ),
                 &hook.parsed.source_name,
                 ItemKind::Hook,
-                Some(&hook.item.dest_path),
             );
         }
         for selected in &self.selected_mcp {
-            let dest = selected
-                .item
-                .uses_dir_token()
-                .then(|| selected.dir.canonical());
             record_claim(
                 (
                     ItemKind::McpServer,
@@ -267,28 +244,17 @@ impl TargetState {
                 ),
                 &selected.item.source_name,
                 ItemKind::McpServer,
-                dest.as_ref(),
             );
         }
 
         let dropped = yielded(keyed, |key| key.0);
-        let gives_way = |key: &ClaimKey, source: &str| {
-            let layer = Layer::of(source);
-            if layer == Layer::Project && own_keys.contains(key) {
-                return false;
-            }
-            dropped.contains(&(key.clone(), layer))
-        };
+        let gives_way =
+            |key: &ClaimKey, source: &str| dropped.contains(&(key.clone(), Layer::of(source)));
         let mut yielded_items = Vec::new();
-        let mut report = |diag: &mut DiagnosticCollector,
-                          key: &ClaimKey,
-                          source: &str,
-                          what: String| {
-            let layer = Layer::of(source);
-            let (level, why) = if let Some(path) = held_paths.get(key) {
-                (Warning, format!("the project has its own `{path}`"))
-            } else {
-                match layer {
+        let mut report =
+            |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
+                let layer = Layer::of(source);
+                let (level, why) = match layer {
                     Layer::Host if own_keys.contains(key) => {
                         (Info, "the project also provides it".into())
                     }
@@ -302,18 +268,17 @@ impl TargetState {
                         )
                     }
                     _ => (Warning, "the project also provides it".into()),
-                }
+                };
+                yielded_items.push(crate::sync::machine_local::leave_out(
+                    diag,
+                    level,
+                    "provided-shadowed",
+                    key.clone(),
+                    source,
+                    what,
+                    why,
+                ));
             };
-            yielded_items.push(crate::sync::machine_local::leave_out(
-                diag,
-                level,
-                "provided-shadowed",
-                key.clone(),
-                source,
-                what,
-                why,
-            ));
-        };
 
         let mut kept_items = Vec::with_capacity(collected.len());
         for item in std::mem::take(collected) {
@@ -328,7 +293,7 @@ impl TargetState {
                 &item.source_name,
                 format!("{} `{}`", item.id.kind, key.2),
             );
-            if Layer::of(&item.source_name) == Layer::Project {
+            if Layer::of(&item.source_name) == Layer::Project && !own_keys.contains(&key) {
                 self.displaced_items.push(item);
             }
         }
@@ -627,7 +592,7 @@ pub(crate) fn build_with_collisions_and_diag(
     graph: &ResolvedGraph,
     config: &EffectiveConfig,
     local_source: &SourceName,
-    project: &crate::sync::machine_local::ProjectClaims<'_>,
+    project: &crate::sync::machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();

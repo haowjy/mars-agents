@@ -120,9 +120,9 @@ cache is fetched at that commit; offline, the project sync fails and changes not
 **The project wins.** An agent, skill, hook or MCP server the project's packages or
 `.mars-src` provide is not installed from the user level, even when the project's copies were
 renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
-lists the renamed names, instead of running your copy. Neither is one whose path in a target
-(`.claude/skills/foo`) holds something git tracks or Mars did not install; `--force` does not
-adopt over it. The sync warns once, when the record is new, one line per source and reason:
+lists the renamed names, instead of running your copy. A file Mars did not write sitting at a
+target path (`.claude/skills/foo`) leaves only that one path untouched, with a warning naming
+`mars adopt <path>`. The sync warns once, when the record is new, one line per source and reason:
 `2 items from upkg (user level) are not installed here: skill `foo`, agent `bar`. For each: the
 project also provides it`. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
 `--json`), and `mars why <name>` gives the reason. Within the user level, a collision renames

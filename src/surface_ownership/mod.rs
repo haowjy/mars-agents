@@ -110,21 +110,14 @@ pub fn warn_no_installed_claim_collision(
     );
 }
 
-fn describe_unclaimed(target: &str, count: usize, names: &str, adopt_cmd: &str) -> String {
+fn describe_unclaimed_by_sync(target: &str, count: usize, names: &str) -> String {
     let plural = if count == 1 { "item" } else { "items" };
     format!(
         "target `{target}` has {count} {plural} that exist locally with no installed-content \
-         claim: {names}. They are preserved; if they are files Mars wrote and lost track of, or \
-         ones you want replaced, run `{adopt_cmd}` to adopt them"
-    )
-}
-
-fn describe_unclaimed_by_sync(target: &str, count: usize, names: &str) -> String {
-    describe_unclaimed(
-        target,
-        count,
-        names,
-        &crate::layout::root_cmd("sync --force"),
+         claim: {names}. They are preserved; run `{}` to manage one as the project's own, or `{}` \
+         to replace them",
+        crate::layout::root_cmd("adopt <path>"),
+        crate::layout::root_cmd("sync --force"),
     )
 }
 

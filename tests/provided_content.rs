@@ -187,10 +187,11 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
 }
 
-/// A package's agent the project committed in `.claude/agents/` keeps the host's copy out, and a
-/// launch lookup with the host's bundle gets the same copy Claude reads.
+/// A hand-written file in `.claude/agents/` blocks only that one path (with a warning naming
+/// `mars adopt <path>`), while `.mars/`, other targets, and launch lookup still get the host's
+/// built-in agent over the package's copy.
 #[test]
-fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
+fn an_unmanaged_target_agent_blocks_only_its_own_path_while_host_wins_elsewhere() {
     let dir = TempDir::new().unwrap();
     let agent = |root: &Path, from: &str| {
         let path = root.join("agents/explorer.md");
@@ -212,9 +213,11 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
     let root = dir.child("project");
     root.create_dir_all().unwrap();
     root.child("mars.toml")
-        .write_str("[settings]\ntargets = [\".claude\"]\n")
+        .write_str("[settings]\ntargets = [\".claude\", \".agy\"]\n")
         .unwrap();
     root.child(".gitignore").write_str(".mars/\n").unwrap();
+    // Hand-written target file Mars did not install, committed in `.claude/agents/`.
+    agent(&root.path().join(".claude"), "hand-written");
     add_package(root.path(), package.path());
     let git = |args: &[&str]| {
         let status = std::process::Command::new("git")
@@ -229,15 +232,24 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
     git(&["add", "-A"]);
     git(&["commit", "-qm", "synced"]);
 
-    mars()
+    let output = mars()
         .args(["sync", "--provided-root"])
         .arg(format!("meridian@0.1={}", bundle.path().display()))
         .arg("--root")
         .arg(root.path())
         .assert()
         .success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(
+        stderr.contains("mars adopt <path>"),
+        "expected warning naming `mars adopt <path>`:\n{stderr}"
+    );
     let claude = fs::read_to_string(root.join(".claude/agents/explorer.md")).unwrap();
-    assert!(claude.contains("from pkg"), "{claude}");
+    assert!(claude.contains("from hand-written"), "{claude}");
+    let store = fs::read_to_string(root.join(".mars/agents/explorer.md")).unwrap();
+    assert!(store.contains("from host"), "{store}");
+    let agy = fs::read_to_string(root.join(".agy/agents/explorer.md")).unwrap();
+    assert!(agy.contains("from host"), "{agy}");
 
     let shown = mars()
         .args(["agents", "--provided-root"])
@@ -247,7 +259,7 @@ fn a_committed_package_agent_holds_the_hosts_copy_out_of_sync_and_lookup() {
         .assert()
         .success();
     let shown: serde_json::Value = serde_json::from_slice(&shown.get_output().stdout).unwrap();
-    assert_eq!(shown["description"], "from pkg", "{shown}");
+    assert_eq!(shown["description"], "from host", "{shown}");
 }
 
 /// What an older Mars's `mars provide` left: a v1 `provided.lock` recording `skills`, a copy of

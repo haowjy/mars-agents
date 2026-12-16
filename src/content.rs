@@ -103,10 +103,6 @@ struct Claims {
     /// Store paths owned by a package or the user level (not the project's own `_self`), which
     /// lose to `provided_root`.
     packages: HashSet<PathBuf>,
-    /// Names the project's sync kept from the host because the project claims them itself (its
-    /// `.mars-src` item, or a file it holds where the host's copy would go): the installed copy is
-    /// what the targets got, so the provided root does not answer for them either.
-    held_from_host: HashSet<(ItemKind, String)>,
     /// For the user level, the only paths it serves: what its lock records.
     only: Option<HashSet<PathBuf>>,
 }
@@ -269,19 +265,12 @@ impl ContentRoots {
     /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
     /// - Agents: the project's own items (`_self` or unlocked local files), then the host's
     ///   provided root, then the project's packages and collision renames (or the user level
-    ///   outside a project). A name the project's sync held from the host ranks the host last, so
-    ///   launch gets the copy the targets got.
+    ///   outside a project).
     /// - Skills: the installed root (project own, packages, collision renames, or user level),
     ///   then the host's provided root.
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
-        let host_before_packages = kind == ItemKind::Agent
-            && !self.root.as_ref().is_some_and(|layer| {
-                layer
-                    .claims
-                    .held_from_host
-                    .contains(&(kind, name.to_string()))
-            });
+        let host_before_packages = kind == ItemKind::Agent;
         if host_before_packages {
             // Rank 1: the project's own items (never the user level, and never a package item).
             if let Some(layer) = &self.root
@@ -459,18 +448,6 @@ impl Claims {
         }
         if root.layout.kind() == crate::layout::RootKind::User {
             claims.only = Some(owned);
-        }
-        if root.scope == ContentScope::Root {
-            claims.held_from_host = lock
-                .yielded
-                .iter()
-                .filter(|record| {
-                    crate::layer::is_host(&record.source)
-                        && record.target == crate::lock::CANONICAL_TARGET_ROOT
-                        && record.kind == ItemKind::Agent
-                })
-                .map(|record| (record.kind, record.name.clone()))
-                .collect();
         }
         claims
     }

@@ -1,9 +1,9 @@
 //! Project-local (`_self`) items joining the dependency target state.
 //!
 //! A consumer's `.mars-src/`, or a package repo's own items, never pass through the resolver:
-//! they are folded into the target state here, after the dependency items, and win a destination
-//! over a dependency item. A local item whose destination exists and is not Mars-owned is blocked
-//! (agents, skills) or skipped (hooks) rather than overwritten.
+//! they are folded into the target state here after `select_and_yield` has already dropped any
+//! worse-ranked layer's item at the same name. A local item whose destination exists and is not
+//! Mars-owned is blocked (agents, skills) or skipped (hooks) rather than overwritten.
 
 use std::path::Path;
 
@@ -75,17 +75,6 @@ impl LocalMerge<'_> {
         for (target_name, dest_path, target_item) in
             target::hook_target_items(hook, &self.local_source_name, managed_targets)?
         {
-            if let Some(existing) = target_state.items.shift_remove(&dest_path)
-                && existing.source_hash != target_item.source_hash
-            {
-                diag.warn_advisory(
-                    "local-shadow",
-                    format!(
-                        "local hook `{}` shadows dependency `{}` hook on target `{target_name}`",
-                        hook.def.name, existing.source_name
-                    ),
-                );
-            }
             target_state.select_hook(&target_name, &target_item, hook.clone());
             let disk_path = dest_path.resolve(self.ctx.layout.store());
             if !self
@@ -172,22 +161,6 @@ impl LocalMerge<'_> {
             RenamableKind::of(kind).expect("local items are agents, skills or bootstrap docs"),
             item.discovered.id.name.as_str(),
         );
-
-        if let Some(existing) = target_state.items.shift_remove(&dest_path)
-            && existing.source_hash != source_hash
-        {
-            diag.warn_advisory(
-                "local-shadow",
-                format!(
-                    "local {} `{}` shadows dependency `{}` {} `{}`",
-                    kind,
-                    item.discovered.id.name,
-                    existing.source_name,
-                    existing.id.kind,
-                    existing.id.name
-                ),
-            );
-        }
 
         let disk_path = dest_path.resolve(self.ctx.layout.store());
         let unowned_collision = !self

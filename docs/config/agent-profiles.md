@@ -117,7 +117,7 @@ description: Implementation agent for code changes
 
 The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
 
-An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting @agent` prints it).
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it).
 
 ```yaml
 models:
@@ -567,7 +567,7 @@ A glob is never an entry, and an entry repeated in the list is one entry. Distin
 These rules describe automatic fallback, not equivalent explicit overrides:
 `--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.
 
-**Guide.** `mars models prompting @agent` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/json-output.md#what-an-agent-runs-on).
+**Guide.** `mars models prompting NAME` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/json-output.md#what-an-agent-runs-on).
 
 The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../publishing.md#fallback-models).
 

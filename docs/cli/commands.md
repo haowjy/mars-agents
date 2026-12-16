@@ -694,10 +694,10 @@ Print the prompting guidance for an alias or an Agent, with the alias's `note` a
 mars models prompting <reference> [--refresh-models|--no-refresh-models] [--json]
 ```
 
-A bare reference (`gpt55`) is a model alias and prints the alias's `prompting` text. `@name` is an Agent: Mars prints the guide its list of models declares (with the config's `[agents.<name>]` applied), one line for each entry that has a `when`, ahead of the alias's text.
+The reference is an Agent's name or a model alias; when both match, the Agent wins. For a model alias (`gpt55`), Mars prints the alias's `prompting` text. For an Agent, it prints the guide its list of models declares (with the config's `[agents.<name>]` applied), one line for each entry that has a `when`, ahead of the alias's text.
 
 ```text
-$ mars models prompting @coder
+$ mars models prompting coder
 Model guide for coder:
 - model-glob `gpt-*`: for small edits
 ```

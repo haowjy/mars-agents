@@ -151,13 +151,9 @@ pub(crate) struct Assessment<'a, T, D> {
 }
 
 /// The candidate the walk chose, and the evaluator's value for it.
-pub(crate) struct Selected<'a, T> {
+pub(crate) struct Selected<T> {
     /// How many candidates were evaluated before this one: its index in a route report.
     pub position: usize,
-    #[cfg(test)]
-    pub candidate: Candidate<'a>,
-    #[cfg(not(test))]
-    _marker: std::marker::PhantomData<&'a ()>,
     pub value: T,
 }
 
@@ -213,29 +209,17 @@ impl<'a, T, D> Walk<'a, T, D> {
         }
     }
 
-    pub(crate) fn into_selected(mut self) -> Option<Selected<'a, T>> {
+    pub(crate) fn into_selected(mut self) -> Option<Selected<T>> {
         let index = self.chosen?;
         let position = self.assessments[..index]
             .iter()
             .filter(|assessment| matches!(assessment.outcome, Outcome::Evaluated(_)))
             .count();
-        let Assessment {
-            #[cfg(test)]
-            candidate,
-            outcome,
-            ..
-        } = self.assessments.swap_remove(index);
+        let Assessment { outcome, .. } = self.assessments.swap_remove(index);
         let Outcome::Evaluated(Evaluation::Routable { value, .. }) = outcome else {
             unreachable!("a chosen assessment holds a value")
         };
-        Some(Selected {
-            position,
-            #[cfg(test)]
-            candidate,
-            #[cfg(not(test))]
-            _marker: std::marker::PhantomData,
-            value,
-        })
+        Some(Selected { position, value })
     }
 }
 
@@ -334,13 +318,9 @@ mod tests {
         verdicts: &str,
     ) -> (Vec<String>, Option<(usize, String, bool)>) {
         let (seen, walked) = run_walk(list, asked, false, verdicts);
-        let selected = walked.into_selected().map(|chosen| {
-            (
-                chosen.position,
-                token(chosen.candidate).to_string(),
-                chosen.value,
-            )
-        });
+        let selected = walked
+            .into_selected()
+            .map(|chosen| (chosen.position, seen[chosen.position].clone(), chosen.value));
         (seen, selected)
     }
 

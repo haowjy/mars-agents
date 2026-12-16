@@ -61,7 +61,7 @@ pub struct SyncReport {
     /// emission is not silent in the summary.
     pub native_emitted: Vec<(String, String)>,
     /// Native harness agent outputs removed this run, as `(target_root, dest_path)`.
-    /// Surfaced so SuppressAll / selective prunes are not reported as "up to date".
+    /// Surfaced so prunes (withheld or no longer qualifying agents) are not reported as "up to date".
     pub native_removed: Vec<(String, String)>,
     /// Hook files this run wrote (or, in a dry run, would): generated files
     /// (`mars-<name>.hooks.ts`, a native hook written to a file target) and merged ones

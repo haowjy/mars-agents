@@ -355,7 +355,8 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                     key: row.key.into(),
                     value: None,
                     at: match value {
-                        toml::Value::Table(_) => format!("`[{}]`", row.key),
+                        toml::Value::Table(_) if label.is_empty() => format!("`[{}]`", row.key),
+                        toml::Value::Table(_) => format!("`[{label}.{}]`", row.key),
                         toml::Value::Integer(_) | toml::Value::Boolean(_) => {
                             format!("`{} = {value}`", row.key)
                         }

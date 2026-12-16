@@ -595,7 +595,7 @@ model = "opus"
 | `harnesses` | string[] | Every configured harness in `settings.targets` | `[]` | Harnesses that receive native agent files; each must be in `settings.targets`. Applies outside Meridian too when set explicitly |
 | `every_agent` | bool | `true` | `false` | When `true`, write every agent (including `mode: primary` and `fanout`) to every listed harness, and copy canonical agents to generic (non-harness) targets. When `false`, write only routing-qualified non-primary non-fanout agents to listed harnesses and withhold agents from generic targets |
 
-Each default is independent of the other field: `every_agent = true` alone under Meridian warns (`native-agents-no-harnesses`) and writes nothing until `harnesses` names where. Plugin-hosted harnesses whose agents Meridian does not deliver (today: `agy` unless `MERIDIAN_DELIVERS_AGENTS=agy`) always receive every agent regardless of `harnesses` or `every_agent`. See [Emission Control](agent-compilation.md#emission-control).
+Each default is independent of the other field: `every_agent = true` alone under Meridian writes no native agent files until `harnesses` names where (it warns, `native-agents-no-harnesses`, unless a generic target is configured, which receives the canonical copies). Plugin-hosted harnesses whose agents Meridian does not deliver (today: `agy` unless `MERIDIAN_DELIVERS_AGENTS=agy`) always receive every agent regardless of `harnesses` or `every_agent`. See [Emission Control](agent-compilation.md#emission-control).
 
 `[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy when `every_agent = false`, and `mars agents` reports them with `fanout: true`:
 

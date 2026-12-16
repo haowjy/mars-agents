@@ -66,11 +66,11 @@ Both fields are optional and merge field by field across config layers (`~/.mars
 | `harnesses` | Every configured harness in `settings.targets` | `[]` |
 | `every_agent` | `true` | `false` |
 
-An explicit `harnesses` list applies outside Meridian too: if you set `harnesses = ["claude"]`, a plain `mars sync` writes native agents only to `.claude/agents/` (while still syncing skills, hooks, and MCP servers to `.codex/`). `harnesses` never activates a target that is not in `settings.targets`: an unknown harness warns (`native-agents-invalid-harness`) and a harness not in `settings.targets` warns (`native-agents-harness-not-in-targets`) and is skipped. Setting `every_agent = true` when no harnesses are selected warns (`native-agents-no-harnesses`).
+An explicit `harnesses` list applies outside Meridian too: if you set `harnesses = ["claude"]`, a plain `mars sync` writes native agents only to `.claude/agents/` (while still syncing skills, hooks, and MCP servers to `.codex/`). `harnesses` never activates a target that is not in `settings.targets`: an unknown harness warns (`native-agents-invalid-harness`) and a harness not in `settings.targets` warns (`native-agents-harness-not-in-targets`) and is skipped. Setting `every_agent = true` when no harness is selected and no generic target is configured warns (`native-agents-no-harnesses`): nothing would be written.
 
 Generic (non-harness) targets in `settings.targets` follow `every_agent` alone: they receive canonical `.mars/agents/` copies when `every_agent = true` and withhold them when `every_agent = false`.
 
-Both paths use the same launch router (`resolve_policy_in`) and `copy_model`:
+Both paths pick the model the way `meridian spawn` and `mars build launch-bundle` do:
 - **`every_agent = true` (unfiltered):** every agent (including `mode: primary` and `[settings.meridian.fanout]`) is written to every selected harness. For each harness, Mars routes the agent's model list pinned to that harness; if a model cannot be named for that harness, the file is written without a `model` field (or verbatim as an unchecked token if every candidate is unknown).
 - **`every_agent = false` (routing-filtered):** `mode: primary` agents and agents in `[settings.meridian.fanout]` are skipped. For every other agent, Mars routes once across `settings.targets`; if the winning harness is in `harnesses` and `copy_model` can name its model, Mars writes that one copy. Otherwise no copy is written, so a selective copy never runs a different model than `meridian spawn`.
 

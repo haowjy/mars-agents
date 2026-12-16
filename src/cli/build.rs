@@ -118,9 +118,8 @@ pub struct LaunchBundleArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
-    /// its agents outrank installed packages and the user level (not the project's own `.mars-src`),
-    /// while its skills answer when no installed layer has them.
+    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR")]
     pub provided_root: Option<PathBuf>,
 

@@ -24,7 +24,7 @@ struct SkillEntry {
 #[derive(Debug, clap::Args)]
 pub struct SkillsArgs {
     /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
-    /// for skills no installed layer has.
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 

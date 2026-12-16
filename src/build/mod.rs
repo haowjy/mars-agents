@@ -28,7 +28,7 @@ pub const LAUNCH_BUNDLE_VERSION: u32 = 4;
 
 pub struct LaunchBundleRequest {
     pub agent: Option<String>,
-    /// A host's bundle directory, the last content layer; see `ContentRoots`.
+    /// A host's bundle directory, read in place for host-won items and unrecorded names; see `ContentRoots`.
     pub provided_root: Option<PathBuf>,
     /// The provided root's items the host left out (`--exclude-provided`).
     pub provided_exclude: Vec<String>,

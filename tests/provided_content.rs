@@ -148,32 +148,26 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_ref
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
 
-    // A dependency item ending in `__<host>` warns (saying to rename it) and is skipped while
-    // the rest installs; the project's own such item fails with an error (also saying to rename).
+    // A dependency item ending in `__<host>` warns once (saying to rename it) and is left out
+    // while the rest installs; the project's own such item fails with an error (also saying to
+    // rename).
     let refused = project(&dir);
     add_package(&refused, package.path());
-    let output = mars()
-        .args([
-            "sync",
-            "--provided-root",
-            &format!("meridian@0.1={}", bundle.path().display()),
-            "--root",
-        ])
-        .arg(&refused)
-        .assert()
-        .success();
-    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    let stderr = sync_provided(&refused, bundle.path());
     assert!(
         stderr.contains("probe__meridian")
-            && stderr.contains("was skipped")
+            && stderr.contains("not installed here")
             && stderr.contains("rename it"),
         "expected reserved-host-suffix warning for dependency:\n{stderr}"
     );
+    let skill = fs::read_to_string(refused.join(".mars/skills/probe__meridian/SKILL.md")).unwrap();
+    let bundle_skill =
+        fs::read_to_string(bundle.path().join("skills/probe__meridian/SKILL.md")).unwrap();
+    assert_eq!(skill, bundle_skill, "the host's copy is installed");
+    let again = sync(&refused);
     assert!(
-        !refused.join(".mars/skills/probe__meridian").exists()
-            || fs::read_to_string(refused.join(".mars/skills/probe__meridian/SKILL.md"))
-                .unwrap()
-                .contains("probe"),
+        !again.contains("probe__meridian"),
+        "an unchanged sync repeats the warning:\n{again}"
     );
 
     let own_skill = refused.join(".mars-src/skills/mine__meridian");

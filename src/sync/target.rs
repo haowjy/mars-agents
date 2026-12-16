@@ -726,20 +726,22 @@ pub(crate) type CollectedTarget = (
     Vec<InvalidDependencyHook>,
 );
 
-/// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and warn
-/// and skip a dependency's or user-level item with that suffix (`Warning`). Returns `true` when
-/// the item is rejected/skipped.
+/// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
+/// out a dependency's or user-level item with that suffix, warned once through the record pushed
+/// to `skipped` (`machine_local::leave_out`). `target` is the item's claim target (`.mars` for
+/// the kinds installed once for every target). Returns `true` when the item is refused or left
+/// out.
 pub(crate) fn check_reserved_host_suffix(
-    kind: ItemKind,
-    name: &str,
+    (kind, target, name): crate::sync::machine_local::ClaimKey,
     source_name: &str,
     present_hosts: &[&str],
+    skipped: &mut Vec<crate::lock::YieldedRecord>,
     diag: &mut DiagnosticCollector,
 ) -> bool {
     if crate::layer::is_host(source_name) {
         return false;
     }
-    let Some(host) = crate::layer::reserved_host_suffix(name, present_hosts) else {
+    let Some(host) = crate::layer::reserved_host_suffix(&name, present_hosts) else {
         return false;
     };
     if crate::layer::Layer::of(source_name) == crate::layer::Layer::Own {
@@ -752,14 +754,25 @@ pub(crate) fn check_reserved_host_suffix(
             DiagnosticCategory::Validation,
         );
     } else {
-        diag.warn(
+        let noun = if kind == ItemKind::McpServer {
+            "MCP server".to_string()
+        } else {
+            kind.to_string()
+        };
+        let what = if target == crate::lock::CANONICAL_TARGET_ROOT {
+            format!("{noun} `{name}`")
+        } else {
+            format!("{noun} `{name}` on `{target}`")
+        };
+        skipped.push(crate::sync::machine_local::leave_out(
+            diag,
+            crate::diagnostic::DiagnosticLevel::Warning,
             "reserved-host-suffix",
-            format!(
-                "{kind} `{name}` from `{}` uses the reserved suffix `__{host}` \
-                 (reserved for host `{host}`) and was skipped; rename it",
-                crate::layer::source_label(source_name)
-            ),
-        );
+            (kind, target, name),
+            source_name,
+            what,
+            format!("the suffix `__{host}` is reserved for host `{host}`; rename it"),
+        ));
     }
     true
 }
@@ -1011,42 +1024,71 @@ pub(crate) fn build_with_collisions_and_diag(
         .iter()
         .filter_map(|source| crate::layer::host_name(source.as_str()))
         .collect();
+    let mut reserved_skipped = Vec::new();
     if !present_hosts.is_empty() {
         collected_items.retain(|item| {
             !check_reserved_host_suffix(
-                item.id.kind,
-                item.id.name.as_str(),
+                (
+                    item.id.kind,
+                    CANONICAL_TARGET_ROOT.to_string(),
+                    item.id.name.to_string(),
+                ),
                 item.source_name.as_str(),
                 &present_hosts,
+                &mut reserved_skipped,
                 diag,
             )
         });
-        let mut checked_hooks: HashMap<(String, String), bool> = HashMap::new();
-        let mut hook_rejected = |source: &str, name: &str| -> bool {
-            *checked_hooks
-                .entry((source.to_string(), name.to_string()))
+        let mut checked: HashMap<(ItemKind, String, String, String), bool> = HashMap::new();
+        let mut rejected = |kind: ItemKind, target: &str, source: &str, name: &str| -> bool {
+            *checked
+                .entry((
+                    kind,
+                    target.to_string(),
+                    source.to_string(),
+                    name.to_string(),
+                ))
                 .or_insert_with(|| {
-                    check_reserved_host_suffix(ItemKind::Hook, name, source, &present_hosts, diag)
+                    check_reserved_host_suffix(
+                        (kind, target.to_string(), name.to_string()),
+                        source,
+                        &present_hosts,
+                        &mut reserved_skipped,
+                        diag,
+                    )
                 })
         };
-        hook_claims
-            .retain(|claim| !hook_rejected(&claim.parsed.source_name, &claim.parsed.def.name));
-        target
-            .accepted_hooks
-            .retain(|hook| !hook_rejected(&hook.source_name, &hook.def.name));
-        let mut checked_mcp: HashMap<(String, String), bool> = HashMap::new();
+        hook_claims.retain(|claim| {
+            !rejected(
+                ItemKind::Hook,
+                &claim.target_name,
+                &claim.parsed.source_name,
+                &claim.parsed.def.name,
+            )
+        });
+        // A hook accepted for a target it claims nothing on is left out with its claims.
+        target.accepted_hooks.retain(|hook| {
+            crate::layer::is_host(&hook.source_name)
+                || crate::layer::reserved_host_suffix(&hook.def.name, &present_hosts).is_none()
+        });
+        let mut checked_mcp: HashMap<(String, String, String), bool> = HashMap::new();
         target.selected_mcp.retain(|selected| {
             !*checked_mcp
                 .entry((
+                    selected.dir.target().to_string(),
                     selected.item.source_name.clone(),
                     selected.item.name.clone(),
                 ))
                 .or_insert_with(|| {
                     check_reserved_host_suffix(
-                        ItemKind::McpServer,
-                        &selected.item.name,
+                        (
+                            ItemKind::McpServer,
+                            selected.dir.target().to_string(),
+                            selected.item.name.clone(),
+                        ),
                         &selected.item.source_name,
                         &present_hosts,
+                        &mut reserved_skipped,
                         diag,
                     )
                 })
@@ -1064,6 +1106,7 @@ pub(crate) fn build_with_collisions_and_diag(
         project,
         diag,
     );
+    target.record_yielded(reserved_skipped);
 
     let mut items: IndexMap<DestPath, TargetItem> = IndexMap::new();
     for target_item in collected_items {

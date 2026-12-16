@@ -46,10 +46,14 @@ pub(super) fn merge_local_items(
     for item in local_items {
         if !present_hosts.is_empty() {
             target::check_reserved_host_suffix(
-                item.discovered.id.kind,
-                item.discovered.id.name.as_str(),
+                (
+                    item.discovered.id.kind,
+                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
+                    item.discovered.id.name.to_string(),
+                ),
                 merge.local_source_name.as_str(),
                 &present_hosts,
+                &mut Vec::new(),
                 diag,
             );
         }

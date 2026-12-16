@@ -69,6 +69,8 @@ An agent `.md` file you wrote straight into a target `mars.toml` names (such as
 writes with a `# managed by mars` comment line, and leaves any unstamped file (without a lock
 record) where it is, treating it as the project's own agent (`_self`, winning over user-level own, the host, project packages and user-level packages) and copying it to `.mars/` and your other managed targets so every
 harness runs the same copy.
+If you start your agent from a copy of a file Mars wrote, delete its `# managed by mars` line:
+Mars passes over a stamped file it has no record of, so the copy is not installed anywhere else.
 If you would rather move the file into `.mars-src/` (or adopt a skill directory such as
 `.claude/skills/my-skill`), run `mars adopt`:
 

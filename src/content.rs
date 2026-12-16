@@ -1,6 +1,9 @@
-//! Layered lookup for agent and skill content, in `crate::layer`'s rank order: the project's
-//! own items (`.mars-src` / `_self`), a host's provided root, the project's installed packages,
-//! then the user level (a fallback root, or the primary root outside a project).
+//! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order:
+//! - Agents: the project's own items (`.mars-src` / `_self`), a host's provided root, the
+//!   project's installed packages, then the user level (a fallback root, or the primary root
+//!   outside a project).
+//! - Skills: the project's own items and installed packages, then the user level, then a host's
+//!   provided root.
 //!
 //! The files under `.mars/` are whatever Mars version installed them, not authored package files:
 //! every reader parses them with `mars_schema::agent::read` or `skill::read`.
@@ -278,46 +281,51 @@ impl ContentRoots {
         self.lookup(ItemKind::Skill, skill)
     }
 
-    /// The first layer that claims `name` answers, in `crate::layer` order: the project's own
-    /// items (`_self` or unlocked local files), then the host's provided root, then the
-    /// project's packages and collision renames, then the fallback/user level. A name the
-    /// project's sync held from the host ranks the host last, so launch gets the copy the
-    /// targets got.
+    /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
+    /// - Agents: the project's own items (`_self` or unlocked local files), then the host's
+    ///   provided root, then the project's packages and collision renames, then the fallback/user
+    ///   level. A name the project's sync held from the host ranks the host last, so launch gets
+    ///   the copy the targets got.
+    /// - Skills: every installed layer (project own, packages, collision renames, fallback/user
+    ///   level), then the host's provided root.
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
-        // Rank 1: the project's own items (never a fallback or user-level root, and never a
-        // package item).
-        for layer in &self.roots {
-            if layer.root.scope() != ContentScope::Root
-                || layer.root.layout.kind() != crate::layout::RootKind::Project
-            {
-                continue;
+        let host_before_packages = kind == ItemKind::Agent
+            && !self.roots.iter().any(|layer| {
+                layer
+                    .claims
+                    .held_from_host
+                    .contains(&(kind, name.to_string()))
+            });
+        if host_before_packages {
+            // Rank 1: the project's own items (never a fallback or user-level root, and never a
+            // package item).
+            for layer in &self.roots {
+                if layer.root.scope() != ContentScope::Root
+                    || layer.root.layout.kind() != crate::layout::RootKind::Project
+                {
+                    continue;
+                }
+                let path = layer.root.mars_dir().join(&relative);
+                let item = match kind {
+                    ItemKind::Agent => Some(path.as_path()),
+                    _ => path.parent(),
+                };
+                if path.is_file()
+                    && item.is_some_and(|item| {
+                        layer.claims.serves(item) && !layer.claims.packages.contains(item)
+                    })
+                {
+                    return Lookup::Found(path);
+                }
             }
-            let path = layer.root.mars_dir().join(&relative);
-            let item = match kind {
-                ItemKind::Agent => Some(path.as_path()),
-                _ => path.parent(),
-            };
-            if path.is_file()
-                && item.is_some_and(|item| {
-                    layer.claims.serves(item) && !layer.claims.packages.contains(item)
-                })
-            {
+            // Rank 2: the host's provided root.
+            if let Some(path) = self.provided_entry(kind, name) {
                 return Lookup::Found(path);
             }
         }
-        // Rank 2: the host's provided root, unless the project's sync held the name from it:
-        // then whatever its sync installed answers first, and the host only after every layer.
-        let held = self.roots.iter().any(|layer| {
-            layer
-                .claims
-                .held_from_host
-                .contains(&(kind, name.to_string()))
-        });
-        if !held && let Some(path) = self.provided_entry(kind, name) {
-            return Lookup::Found(path);
-        }
-        // Rank 3 & 4: project packages and collision renames, then fallback/user level.
+        // Remaining installed layers: project (own if not checked above, packages, collision
+        // renames), then fallback/user level.
         for layer in &self.roots {
             let path = layer.root.mars_dir().join(&relative);
             let item = match kind {
@@ -335,7 +343,10 @@ impl ContentRoots {
                 return Lookup::Renamed(renamed.clone());
             }
         }
-        match held.then(|| self.provided_entry(kind, name)).flatten() {
+        match (!host_before_packages)
+            .then(|| self.provided_entry(kind, name))
+            .flatten()
+        {
             Some(path) => Lookup::Found(path),
             None => Lookup::Missing,
         }
@@ -482,7 +493,7 @@ impl Claims {
                 .filter(|record| {
                     crate::layer::is_host(&record.source)
                         && record.target == crate::lock::CANONICAL_TARGET_ROOT
-                        && matches!(record.kind, ItemKind::Agent | ItemKind::Skill)
+                        && record.kind == ItemKind::Agent
                 })
                 .map(|record| (record.kind, record.name.clone()))
                 .collect();

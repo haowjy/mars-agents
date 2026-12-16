@@ -141,7 +141,7 @@ fn dropping_a_target_removes_its_provided_records_from_the_machine_lock() {
 }
 
 #[test]
-fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_in_either_order() {
+fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let dir = TempDir::new().unwrap();
     let package = dir.child("pkg");
     write_bundle(package.path(), true);
@@ -149,7 +149,7 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_in_either_order() {
     write_bundle(bundle.path(), false);
     let yielded = |text: &str| {
         text.lines()
-            .filter(|line| line.contains("from pkg") && line.contains("not installed"))
+            .filter(|line| line.contains("from meridian") && line.contains("not installed"))
             .count()
     };
 
@@ -167,7 +167,7 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_in_either_order() {
     let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
         yielded(&details) == 1
-            && details.contains("info[provided-shadowed]: 2 items from pkg are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`. For each: meridian provides it"),
+            && details.contains("info[provided-shadowed]: 2 items from meridian are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
         "hook and MCP server, on one info line:\n{details}"
     );
     assert!(!details.contains("_provided-"), "{details}");
@@ -180,14 +180,9 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_in_either_order() {
     let arrival = add_package(&second, package.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
 
-    // The committed lock keeps the package's displaced record, while machine.lock holds the host's.
+    // The package's copy is the installed one.
     let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
     assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
-    let local = fs::read_to_string(second.join(".mars/machine.lock")).unwrap();
-    assert!(
-        local.contains("source = \"_provided-meridian\"") && local.contains("mcp:meridian"),
-        "{local}"
-    );
 }
 
 /// A package's agent the project committed in `.claude/agents/` keeps the host's copy out, and a

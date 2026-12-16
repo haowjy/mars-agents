@@ -1253,12 +1253,12 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     (compiled_native_outputs, removed_native_outputs)
 }
 
-/// Build the committed `mars.lock` records for project-package items and hooks displaced on this
-/// machine by a host bundle, so `mars.lock` stays byte-identical with and without the host.
-pub(crate) fn displaced_committed_items(
+/// Build the committed `mars.lock` records for project-package agents displaced on this machine
+/// by a host bundle, so `mars.lock` stays byte-identical with and without the host.
+pub(crate) fn displaced_committed_agents(
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
-    project_targets: &BTreeSet<String>,
+    managed_project_targets: &BTreeSet<String>,
     configured_emit_harnesses: &[HarnessId],
     policy: &AgentSurfacePolicy,
     config: &crate::config::EffectiveProjectConfig,
@@ -1272,83 +1272,73 @@ pub(crate) fn displaced_committed_items(
     let project_harnesses: Vec<HarnessId> = configured_emit_harnesses
         .iter()
         .copied()
-        .filter(|harness| project_targets.contains(&harness.target_dir()))
+        .filter(|harness| managed_project_targets.contains(&harness.target_dir()))
         .collect();
 
-    for item in target.displaced_items() {
+    for item in target
+        .displaced_items()
+        .iter()
+        .filter(|item| item.id.kind == ItemKind::Agent)
+    {
         let installed_checksum = item.expected_installed_hash()?;
         let mut outputs = vec![OutputRecord::installed(
             CANONICAL_TARGET_ROOT.to_string(),
             item.dest_path.clone(),
             installed_checksum.clone(),
         )];
-        match item.id.kind {
-            ItemKind::Agent => {
-                let content = match &item.rewritten_content {
-                    Some(content) => Some(content.clone()),
-                    None => std::fs::read_to_string(&item.source_path).ok(),
-                };
-                if let Some(content) = content {
-                    let reading = mars_schema::agent::read(&content);
-                    if let (Some(mut profile), Some(body)) = (reading.fields, reading.body) {
-                        let agent_name = profile
-                            .name
-                            .get_or_insert_with(|| item.id.name.to_string())
-                            .clone();
-                        let overlay = config.agents.get(&agent_name);
-                        let effective = effective_native_profile(&profile, overlay, config);
-                        let emissions = qualifying_agent_emissions(
-                            AgentRef {
-                                name: &agent_name,
-                                profile: &effective,
-                                overlay,
-                            },
-                            policy,
-                            &project_harnesses,
-                            model_router,
-                        );
-                        for emission in emissions {
-                            let lowered = lower_for_harness_with_model(
-                                emission.harness,
-                                &emission.profile,
-                                &body,
-                                &emission.model,
-                            );
-                            let checksum = crate::types::ContentHash::from(
-                                crate::hash::hash_bytes(&lowered.bytes),
-                            );
-                            let ext = crate::compiler::lowering::lowering(emission.harness)
-                                .agent
-                                .extension();
-                            outputs.push(OutputRecord::installed(
-                                emission.harness.target_dir(),
-                                crate::types::DestPath::from(format!("agents/{agent_name}.{ext}")),
-                                checksum,
-                            ));
-                        }
-                    }
-                }
-                if policy.delivered == AgentSurfaceMode::EmitAll {
-                    for target_root in project_targets {
-                        if crate::harness::registry::harness_for_target(target_root).is_some() {
-                            continue;
-                        }
-                        let takes_copy = crate::target::spec(target_root).is_none_or(|spec| {
-                            spec.default_dest_path(ItemKind::Agent, "__mars_probe__")
-                                .is_some()
-                        });
-                        if takes_copy {
-                            outputs.push(OutputRecord::installed(
-                                target_root.clone(),
-                                item.dest_path.clone(),
-                                installed_checksum.clone(),
-                            ));
-                        }
-                    }
+        let content = match &item.rewritten_content {
+            Some(content) => Some(content.clone()),
+            None => std::fs::read_to_string(&item.source_path).ok(),
+        };
+        if let Some(content) = content {
+            let reading = mars_schema::agent::read(&content);
+            if let (Some(mut profile), Some(body)) = (reading.fields, reading.body) {
+                let agent_name = profile
+                    .name
+                    .get_or_insert_with(|| item.id.name.to_string())
+                    .clone();
+                let overlay = config.agents.get(&agent_name);
+                let effective = effective_native_profile(&profile, overlay, config);
+                let emissions = qualifying_agent_emissions(
+                    AgentRef {
+                        name: &agent_name,
+                        profile: &effective,
+                        overlay,
+                    },
+                    policy,
+                    &project_harnesses,
+                    model_router,
+                );
+                for emission in emissions {
+                    let lowered = lower_for_harness_with_model(
+                        emission.harness,
+                        &emission.profile,
+                        &body,
+                        &emission.model,
+                    );
+                    let checksum =
+                        crate::types::ContentHash::from(crate::hash::hash_bytes(&lowered.bytes));
+                    let ext = crate::compiler::lowering::lowering(emission.harness)
+                        .agent
+                        .extension();
+                    outputs.push(OutputRecord::installed(
+                        emission.harness.target_dir(),
+                        crate::types::DestPath::from(format!("agents/{agent_name}.{ext}")),
+                        checksum,
+                    ));
                 }
             }
-            ItemKind::Skill => {
-                for target_root in project_targets {
+        }
+        if policy.delivered == AgentSurfaceMode::EmitAll {
+            for target_root in managed_project_targets {
+                if crate::harness::registry::harness_for_target(target_root).is_some() {
+                    continue;
+                }
+                let takes_copy = crate::target::spec(target_root).is_none_or(|spec| {
+                    spec.default_dest_path(ItemKind::Agent, "__mars_probe__")
+                        .is_some()
+                });
+                if takes_copy {
                     outputs.push(OutputRecord::installed(
                         target_root.clone(),
                         item.dest_path.clone(),
@@ -1356,7 +1346,6 @@ pub(crate) fn displaced_committed_items(
                     ));
                 }
             }
-            _ => {}
         }
         let version = graph
             .nodes
@@ -1366,57 +1355,11 @@ pub(crate) fn displaced_committed_items(
             crate::lock::item_key(&item.id),
             LockedItemV2 {
                 source: item.source_name.clone(),
-                kind: item.id.kind,
+                kind: ItemKind::Agent,
                 version,
                 source_checksum: item.source_hash.clone(),
                 source_path: None,
                 outputs,
-            },
-        );
-    }
-
-    for hook in target.displaced_hooks() {
-        if !project_targets.contains(&hook.target_name) {
-            continue;
-        }
-        let installed_checksum = hook.item.expected_installed_hash()?;
-        let Some(dir) = crate::sync::package_dir::PackageDir::new(
-            ItemKind::Hook,
-            &hook.target_name,
-            &hook.parsed.def.name,
-        ) else {
-            continue;
-        };
-        let version = graph
-            .nodes
-            .get(&hook.item.source_name)
-            .and_then(|node| node.resolved_ref.version_tag.clone());
-        let source_path = graph.nodes.get(&hook.item.source_name).and_then(|node| {
-            crate::sync::kept_hooks::lock_source_path(
-                &node.rooted_ref.package_root,
-                &hook.parsed.hook_dir,
-            )
-        });
-        displaced.insert(
-            crate::lock::item_key(&hook.item.id),
-            LockedItemV2 {
-                source: hook.item.source_name.clone(),
-                kind: ItemKind::Hook,
-                version,
-                source_checksum: hook.item.source_hash.clone(),
-                source_path,
-                outputs: vec![
-                    OutputRecord::installed(
-                        CANONICAL_TARGET_ROOT.to_string(),
-                        dir.canonical(),
-                        installed_checksum.clone(),
-                    ),
-                    OutputRecord::installed(
-                        hook.target_name.clone(),
-                        crate::types::DestPath::from(dir.native()),
-                        installed_checksum,
-                    ),
-                ],
             },
         );
     }

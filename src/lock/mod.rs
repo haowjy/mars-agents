@@ -107,25 +107,11 @@ impl LockFile {
     }
 
     pub fn find_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        for item_v2 in self.items.values() {
-            for output in &item_v2.outputs {
-                if crate::target::dest_paths_equivalent(
-                    output.dest_path.as_str(),
-                    dest_path.as_str(),
-                ) && let Some(installed_checksum) = output.installed_checksum()
-                {
-                    return Some(LockedItem {
-                        source: item_v2.source.clone(),
-                        kind: item_v2.kind,
-                        version: item_v2.version.clone(),
-                        source_checksum: item_v2.source_checksum.clone(),
-                        installed_checksum: installed_checksum.clone(),
-                        dest_path: output.dest_path.clone(),
-                    });
-                }
-            }
-        }
-        None
+        find_item_by_dest_path(&self.items, dest_path)
+    }
+
+    pub fn find_displaced_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_item_by_dest_path(&self.displaced_committed, dest_path)
     }
 
     pub fn contains_dest_path(&self, dest_path: &DestPath) -> bool {
@@ -221,6 +207,29 @@ impl LockFile {
             })
             .collect()
     }
+}
+
+fn find_item_by_dest_path(
+    items: &IndexMap<String, LockedItemV2>,
+    dest_path: &DestPath,
+) -> Option<LockedItem> {
+    for item_v2 in items.values() {
+        for output in &item_v2.outputs {
+            if crate::target::dest_paths_equivalent(output.dest_path.as_str(), dest_path.as_str())
+                && let Some(installed_checksum) = output.installed_checksum()
+            {
+                return Some(LockedItem {
+                    source: item_v2.source.clone(),
+                    kind: item_v2.kind,
+                    version: item_v2.version.clone(),
+                    source_checksum: item_v2.source_checksum.clone(),
+                    installed_checksum: installed_checksum.clone(),
+                    dest_path: output.dest_path.clone(),
+                });
+            }
+        }
+    }
+    None
 }
 
 pub struct LockIndex<'a> {

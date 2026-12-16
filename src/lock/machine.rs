@@ -14,11 +14,7 @@ use crate::layer::is_machine_local;
 use crate::types::SourceOrigin;
 
 /// `(committed, machine-local)`. `project_targets` are the targets `mars.toml` names.
-pub(crate) fn split(
-    mut lock: LockFile,
-    project_targets: &BTreeSet<String>,
-) -> (LockFile, LockFile) {
-    let displaced = std::mem::take(&mut lock.displaced_committed);
+pub(crate) fn split(lock: LockFile, project_targets: &BTreeSet<String>) -> (LockFile, LockFile) {
     let provided = lock.provided_entries.clone();
     let off_project = |target: &str| !project_targets.contains(target);
     let (mut committed, mut local) = lock.split_by(&Away {
@@ -28,9 +24,10 @@ pub(crate) fn split(
             off_project(target) || provided.contains(&(target.to_string(), key.to_string()))
         },
     });
-    for (key, item) in displaced {
+    for (key, item) in std::mem::take(&mut committed.displaced_committed) {
         committed.items.entry(key).or_insert(item);
     }
+    local.displaced_committed.clear();
     committed.items.sort_keys();
     local.yielded = std::mem::take(&mut committed.yielded);
     // `_self` names the project's own package in the file whose items use it.

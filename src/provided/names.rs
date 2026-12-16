@@ -193,6 +193,7 @@ pub(crate) fn skill_outcomes(
                 .iter()
                 .map(|name| (name.as_str(), Layer::Host)),
         ),
+        |_| ItemKind::Skill,
     );
     let mut installed: Vec<&String> = names
         .installed

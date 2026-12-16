@@ -1,9 +1,11 @@
-//! The content layers a project's sync and a launch read, in rank order: the project's own
-//! `.mars-src` and paths on disk it holds, a host's bundle, the project's dependencies, and the
-//! user level. This table is the one place a layer's properties live; sync injection
-//! (`sync::load_config`), the claim rule ([`yielded`] at sync, `content::ContentRoots::lookup` at
-//! launch), the machine-local split (`lock::machine`) and target projection ([`offered_to`]) all
-//! read it.
+//! The content layers a project's sync and a launch read: the project's own `.mars-src` and paths
+//! on disk it holds (`Own`), a host's bundle (`Host`), the project's dependencies (`Project`), and
+//! the user level (`User`). Rank depends on kind ([`Layer::rank`]): a host's agents outrank project
+//! packages and the user level (`Own < Host < Project < User`), while its skills, hooks, MCP
+//! servers and bootstrap docs rank after them (`Own < Project < User < Host`). This table is the
+//! one place a layer's properties live; sync injection (`sync::load_config`), the claim rule
+//! ([`yielded`] at sync, `content::ContentRoots::lookup` at launch), the machine-local split
+//! (`lock::machine`) and target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source
 //! it brings into a project's graph is named `<prefix><name>`, and no manifest may name a
@@ -14,16 +16,16 @@ use std::hash::Hash;
 
 use mars_schema::item::ItemKind;
 
-/// A content layer. The derive order is the rank: a lower layer is claimed first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// A content layer. Use [`Layer::rank`] for precedence, which depends on [`ItemKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Layer {
-    /// The project's own `.mars-src` (`_self`) and paths on disk it holds (rank 1).
+    /// The project's own `.mars-src` (`_self`) and paths on disk it holds.
     Own,
-    /// A host's bundle, `_provided-<host>` (rank 2).
+    /// A host's bundle, `_provided-<host>`.
     Host,
-    /// The project's dependencies in `mars.toml` (rank 3).
+    /// The project's dependencies in `mars.toml`.
     Project,
-    /// The user level, pinned to its own lock (rank 4).
+    /// The user level, pinned to its own lock.
     User,
 }
 
@@ -96,6 +98,20 @@ impl Layer {
     pub(crate) fn machine_local(self) -> bool {
         self.prefix().is_some()
     }
+
+    /// Claim rank for `kind` (lower wins). A host's agents outrank project packages and the user
+    /// level; its skills, hooks, MCP servers and bootstrap docs rank after them.
+    pub(crate) fn rank(self, kind: ItemKind) -> u8 {
+        match (self, kind) {
+            (Self::Own, _) => 0,
+            (Self::Host, ItemKind::Agent) => 1,
+            (Self::Project, ItemKind::Agent) => 2,
+            (Self::User, ItemKind::Agent) => 3,
+            (Self::Project, _) => 1,
+            (Self::User, _) => 2,
+            (Self::Host, _) => 3,
+        }
+    }
 }
 
 /// Whether `source_name` came from a layer other than the project's.
@@ -129,27 +145,30 @@ pub(crate) fn offered_to_store(
     kind: ItemKind,
     managed_targets: &[String],
 ) -> bool {
-    kind == ItemKind::Agent
-        || Layer::of(source_name).row().every_target_non_agent
-        || crate::provided::takes_provided_any(managed_targets)
+    offered_to(source_name, kind, "")
+        || managed_targets
+            .iter()
+            .any(|target| offered_to(source_name, kind, target))
 }
 
 /// The claim rule: for each key, the claims of a layer ranked after the best layer that claims
-/// it give way. Returns `(key, layer)` for every claim that yields. Within one layer nothing
-/// yields: a collision there renames every side (`sync::target`).
+/// it (`Layer::rank`) give way. Returns `(key, layer)` for every claim that yields. Within one
+/// layer nothing yields: a collision there renames every side (`sync::target`).
 pub(crate) fn yielded<K: Eq + Hash + Clone>(
     claims: impl IntoIterator<Item = (K, Layer)>,
+    kind_of: impl Fn(&K) -> ItemKind,
 ) -> HashSet<(K, Layer)> {
     let claims: Vec<(K, Layer)> = claims.into_iter().collect();
-    let mut best: HashMap<&K, Layer> = HashMap::new();
+    let mut best: HashMap<&K, u8> = HashMap::new();
     for (key, layer) in &claims {
+        let rank = layer.rank(kind_of(key));
         best.entry(key)
-            .and_modify(|held| *held = (*held).min(*layer))
-            .or_insert(*layer);
+            .and_modify(|held| *held = (*held).min(rank))
+            .or_insert(rank);
     }
     claims
         .iter()
-        .filter(|(key, layer)| best[key] < *layer)
+        .filter(|(key, layer)| best[key] < layer.rank(kind_of(key)))
         .cloned()
         .collect()
 }

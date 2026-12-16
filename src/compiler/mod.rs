@@ -302,10 +302,17 @@ fn compile_inner(
         let targeted = &synced.applied.planned.targeted;
         let project_targets =
             crate::config::targets::project_targets(&targeted.resolved.loaded.config);
-        synced.displaced_committed = native_agents::displaced_committed_items(
+        let managed_project_targets: std::collections::BTreeSet<String> =
+            crate::config::targets::managed_targets(
+                &targeted.resolved.loaded.effective.project.settings,
+            )
+            .into_iter()
+            .filter(|target| project_targets.contains(target))
+            .collect();
+        synced.displaced_committed = native_agents::displaced_committed_agents(
             &targeted.target,
             &targeted.resolved.graph,
-            &project_targets,
+            &managed_project_targets,
             &configured_emit_harnesses,
             &agent_surface_policy,
             &targeted.resolved.loaded.effective.project,

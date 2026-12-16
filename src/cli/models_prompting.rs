@@ -17,7 +17,7 @@ use mars_schema::item::ItemKind;
 
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  mars models prompting @explorer\n  mars models prompting gpt55"
+    after_help = "Examples:\n  mars models prompting explorer\n  mars models prompting gpt55"
 )]
 pub struct PromptingArgs {
     /// Agent name/ref or model alias to look up prompting guidance for.
@@ -60,7 +60,7 @@ pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, M
             args.reference
         );
         eprintln!("Examples:");
-        eprintln!("  mars models prompting @explorer");
+        eprintln!("  mars models prompting explorer");
         eprintln!("  mars models prompting gpt55");
         return Ok(1);
     }
@@ -132,10 +132,6 @@ fn resolve_prompt_ref(
         return prompt_target_for_agent(agent, ctx, aliases, project_config, refresh);
     }
 
-    if input_ref.starts_with('@') {
-        return Ok(PromptTarget::unknown());
-    }
-
     Ok(aliases
         .get(input_ref)
         .map(|alias| prompt_target_for_model(input_ref, alias, ctx, project_config, refresh))
@@ -158,13 +154,12 @@ fn resolve_prompt_agent(
     input_ref: &str,
     ctx: &MarsContext,
 ) -> Result<Option<PromptAgent>, MarsError> {
-    let lookup_name = agent_ref_lookup_name(input_ref);
     let mut agents = load_prompt_agents(ctx)?;
 
     for match_kind in [PromptAgentMatch::FileStem, PromptAgentMatch::ProfileName] {
         if let Some(index) = agents
             .iter()
-            .position(|agent| prompt_agent_matches(agent, lookup_name, match_kind))
+            .position(|agent| prompt_agent_matches(agent, input_ref, match_kind))
         {
             return Ok(Some(agents.remove(index)));
         }
@@ -227,10 +222,6 @@ fn prompt_agent_matches(
         PromptAgentMatch::FileStem => agent.file_stem.eq_ignore_ascii_case(lookup_name),
         PromptAgentMatch::ProfileName => agent.name.eq_ignore_ascii_case(lookup_name),
     }
-}
-
-fn agent_ref_lookup_name(input_ref: &str) -> &str {
-    input_ref.strip_prefix('@').unwrap_or(input_ref)
 }
 
 fn prompt_path_stem(path: &std::path::Path) -> String {
@@ -407,7 +398,7 @@ fn print_prompt_guidance(target: &PromptTarget) {
 
     println!();
     println!("Examples:");
-    println!("  mars models prompting @explorer");
+    println!("  mars models prompting explorer");
     println!("  mars models prompting gpt55");
 }
 

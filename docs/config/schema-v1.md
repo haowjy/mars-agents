@@ -172,7 +172,7 @@ model-policies:
 
 - **`match`** holds exactly one of `alias` (the alias the model was chosen through), `model` (the concrete model ID) or `model-glob` (a glob over the concrete model ID).
 - **`override`** may set `effort`, `sandbox`, `approval` and `network`. Any other key, such as `harness`, is an error, and so are the host sets `network-allow` and `network-deny`: a rule picks the mode, and the hosts come from the Agent, the consumer and the command line.
-- **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting @agent` prints each entry's `when`. `mars check` warns when a rule's `alias` is not defined, and when a glob rule has a `when`.
+- **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting NAME` prints each entry's `when`. `mars check` warns when a rule's `alias` is not defined, and when a glob rule has a `when`.
 - **`no-fallback`** keeps a rule from being a backup, at launch and in a plugin build. See [Agent profiles](agent-profiles.md#model-policies).
 
 An entry of `models` is a rule for its model: it is written with its settings flat (`{model: sol, effort: high}`), matches by name (an alias of that name, else the model ID), and sits in the same layer as the `model-policies` rules beside it, ahead of them.

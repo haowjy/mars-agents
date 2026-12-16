@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-16
+
+### Changed
+- Use `matchToolPattern(capability, pattern, subject)` instead of `matchBashPattern` to match shell commands, literal skill names, and concrete MCP tools. The matcher distinguishes a non-match from a scope with no defined meaning.
+
 ## [0.49.1] - 2026-12-16
 
 ### Added

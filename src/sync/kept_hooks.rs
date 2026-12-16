@@ -42,7 +42,7 @@ pub(crate) struct KeptHook {
 
 /// A hook directory's path under its package root, the way `mars.lock` records it: `hooks/guard`,
 /// separated by `/` on every platform.
-pub(super) fn lock_source_path(package_root: &Path, hook_dir: &Path) -> Option<String> {
+pub(crate) fn lock_source_path(package_root: &Path, hook_dir: &Path) -> Option<String> {
     let relative = hook_dir.strip_prefix(package_root).ok()?;
     Some(
         relative

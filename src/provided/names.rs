@@ -184,17 +184,15 @@ pub(crate) fn skill_outcomes(
         return Vec::new();
     }
     use crate::layer::Layer;
-    // Every name in `taken` comes from a layer ranked before the host's.
+    // `taken` is every skill `outcomes` already carries, so `mars provide` never emits a
+    // duplicate outcome for it.
     let yielded = crate::layer::yielded(
-        taken
-            .iter()
-            .map(|name| (name.as_str(), Layer::Project))
-            .chain(
-                names
-                    .installed
-                    .iter()
-                    .map(|name| (name.as_str(), Layer::Host)),
-            ),
+        taken.iter().map(|name| (name.as_str(), Layer::Own)).chain(
+            names
+                .installed
+                .iter()
+                .map(|name| (name.as_str(), Layer::Host)),
+        ),
     );
     let mut installed: Vec<&String> = names
         .installed

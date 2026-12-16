@@ -293,7 +293,7 @@ fn report_skips(
             continue;
         }
         for target in managed.iter().filter(|target| {
-            crate::layer::offered_to(&item.source_name, target)
+            crate::layer::offered_to(&item.source_name, mars_schema::item::ItemKind::Hook, target)
                 && !targeted.target.hook_yielded(item, target)
         }) {
             let skips = reported

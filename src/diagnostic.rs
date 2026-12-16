@@ -180,7 +180,7 @@ impl<'a> Owner<'a> {
 pub(crate) fn newer_release(source: &str) -> String {
     use crate::layer::{HOST_PREFIX, Layer, USER_PREFIX};
     match Layer::of(source) {
-        Layer::Project => format!(
+        Layer::Own | Layer::Project => format!(
             "`{}`",
             crate::layout::root_cmd(&format!("upgrade {source}"))
         ),

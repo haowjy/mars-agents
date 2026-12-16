@@ -102,12 +102,19 @@ impl LockFile {
 
     /// Joins `rest` into `self` output by output and entry by entry, so a shared skill keeps its
     /// `.mars` output in one half and its other outputs in the other. A record both hold takes
-    /// the `rest` value, which describes the file written last; an item's own fields stay
-    /// `self`'s when `self` has the item. A record in both halves is what a crash mid-move
-    /// leaves, and joining collapses it.
+    /// the `rest` value, which describes the file written last; when `rest` holds a machine-local
+    /// item from a different source (a host item displacing a project-package item), `rest`'s
+    /// item replaces `self`'s whole. Otherwise an item's own fields stay `self`'s when `self` has
+    /// the item. A record in both halves is what a crash mid-move leaves, and joining collapses it.
     pub fn join(&mut self, rest: LockFile) {
         for (key, item) in rest.items {
             match self.items.get_mut(&key) {
+                Some(mine)
+                    if mine.source != item.source
+                        && crate::layer::is_machine_local(&item.source) =>
+                {
+                    *mine = item;
+                }
                 Some(mine) => {
                     mine.outputs.retain(|output| {
                         item.outputs.iter().all(|other| {

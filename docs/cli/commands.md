@@ -390,7 +390,7 @@ mars link <target> [--force] [--local]
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
 - `mars link cursor` fails: Mars no longer writes `.cursor` ([Cursor](../config/retired-keys.md#cursor)). A project whose `targets` still names it gets a `retired-target` warning on every sync
 - `mars link --json` prints the sync's report with `target`, `local`, `settings_updated`, `synced` and `removed` added. There `synced` and `removed` count the linked target's files only, not the sync's totals (`mars sync --json`'s `removed` counts items); `targets[]` carries each target's own counts.
-- Materialization depends on target, `agent_emission`, and optional `[settings.meridian.agent_copy]` (e.g. `.opencode` receives skills/MCP unless native agent emission or selective copy applies)
+- Materialization depends on target and `[settings.native_agents]` (e.g. `.opencode` receives skills/MCP while native agent files follow `harnesses` and `every_agent`)
 
 ```bash
 mars link .claude            # Copy managed content into .claude/

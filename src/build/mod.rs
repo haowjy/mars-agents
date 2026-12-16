@@ -165,6 +165,7 @@ pub fn build_launch_bundle(
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
+            target_harness: None,
             excluded_harnesses: &request.excluded_harnesses,
             effort_override: request.effort,
             config_effort: request.config_effort,

@@ -117,13 +117,18 @@
       "anthropic",
       "openai"
     ],
+    "native_agents": {
+      "harnesses": [
+        "claude"
+      ],
+      "every_agent": false
+    },
     "agent_emission": "never",
     "meridian": {
       "agent_copy": {
         "harnesses": [
           "claude"
-        ],
-        "include_fanout": true
+        ]
       },
       "fanout": {
         "agents": [

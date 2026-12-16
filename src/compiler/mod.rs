@@ -1,5 +1,3 @@
-/// Selective native agent emission via `settings.meridian.agent_copy`.
-pub mod agent_copy;
 /// Compiler stage — target building, diff, plan, apply, lock finalization.
 ///
 /// `compile()` is the second half of the sync pipeline. It consumes a
@@ -19,7 +17,7 @@ pub(crate) mod lowering;
 /// MCP server compiler lane: discovery, env-ref validation, collision detection.
 pub mod mcp;
 pub(crate) mod native_agent_manifest;
-mod native_agents;
+pub(crate) mod native_agents;
 /// Skill frontmatter compiler lane: universal schema parsing and native lowering.
 pub mod skills;
 pub(crate) mod tool_notices;
@@ -159,24 +157,9 @@ fn compile_inner(
     }
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
-    let effective_settings = &applied
-        .planned
-        .targeted
-        .resolved
-        .loaded
-        .effective
-        .project
-        .settings;
-    let agent_copy_spec = agent_copy::build_agent_copy_spec(
-        effective_settings,
-        &crate::config::targets::managed_targets(effective_settings),
-        diag,
-    );
-    let agent_surface_policy = agent_surface_policy(
-        effective_settings.agent_emission.as_ref(),
-        agent_copy_spec.as_ref(),
-        ctx.meridian.as_ref(),
-    );
+    let effective_project = &applied.planned.targeted.resolved.loaded.effective.project;
+    let effective_settings = &effective_project.settings;
+    let native_agents_policy = native_agents_policy(effective_project, ctx.meridian.as_ref(), diag);
     let configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
     let mars_dir = ctx.layout.store();
@@ -229,7 +212,7 @@ fn compile_inner(
         ctx,
         applied,
         request,
-        agent_surface_policy.clone(),
+        native_agents_policy.clone(),
         &saves,
         diag,
     );
@@ -294,7 +277,7 @@ fn compile_inner(
     (synced.compiled_native_outputs, synced.native_removals) =
         native_agents::run_native_agent_post_sync_lifecycle(
             &native_reconcile_ctx,
-            &agent_surface_policy,
+            &native_agents_policy,
             &mars_agent_scan,
             &loaded.effective.project,
             &native_compile_ctx,
@@ -317,7 +300,7 @@ fn compile_inner(
             &targeted.resolved.graph,
             &managed_project_targets,
             &configured_emit_harnesses,
-            &agent_surface_policy,
+            &native_agents_policy,
             &targeted.resolved.loaded.effective.project,
             &mut native_model_router,
         )?;
@@ -328,64 +311,374 @@ fn compile_inner(
 
 /// What happens to agent artifacts on target surfaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentSurfacePolicy {
-    /// What applies to canonical agent copies and to the native agents of harnesses whose
-    /// agents Meridian delivers ([`Self::delivered_by_meridian`]).
-    pub delivered: AgentSurfaceMode,
-    /// `agent_emission = "never"` is set. It withholds the native agents of delivered harnesses
-    /// only: a plugin-hosted harness needs native agents unless Meridian delivers them, so it
-    /// always gets them.
-    pub emission_never: bool,
+pub struct NativeAgentsPolicy {
+    /// Harnesses selected by `[settings.native_agents].harnesses` (or its default, or mapped
+    /// from legacy keys), validated against `settings.targets`.
+    pub selected: Vec<mars_schema::HarnessId>,
+    /// When `true`, every agent (including `mode: primary` and `fanout`) is written to every
+    /// harness in `selected`, and generic (non-harness) targets receive canonical agent copies.
+    /// When `false`, `selected` receives only routing-qualified non-primary non-fanout agents,
+    /// and generic targets withhold agent copies.
+    pub every_agent: bool,
+    /// `[settings.meridian.fanout].agents`: excluded from routing-filtered copies when
+    /// `every_agent = false`.
+    pub fanout: Vec<String>,
     /// Plugin-hosted harnesses Meridian delivers agents for (`MERIDIAN_DELIVERS_AGENTS`).
+    /// Any other plugin-hosted harness always receives every agent, regardless of `selected` or
+    /// `every_agent`.
     delivers_plugin_hosted: Vec<mars_schema::HarnessId>,
 }
 
-impl AgentSurfacePolicy {
-    /// Whether Meridian gives `harness` its agents, so `delivered` decides its native agent
-    /// files: a harness without plugin-hosted sessions, or one explicitly named in
-    /// `MERIDIAN_DELIVERS_AGENTS`. Routing does not depend on agent delivery.
-    pub fn delivered_by_meridian(&self, harness: mars_schema::HarnessId) -> bool {
-        !crate::harness::registry::plugin_hosted(harness)
-            || self.delivers_plugin_hosted.contains(&harness)
+impl NativeAgentsPolicy {
+    /// Whether `harness` is a plugin-hosted harness whose agents Meridian does not deliver, so
+    /// Mars must always write every agent to its native directory.
+    pub fn is_required(&self, harness: mars_schema::HarnessId) -> bool {
+        crate::harness::registry::plugin_hosted(harness)
+            && !self.delivers_plugin_hosted.contains(&harness)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentSurfaceMode {
-    /// Emit lowered native agents and copy canonical agents to managed targets.
-    EmitAll,
-    /// Emit only agents whose model resolves to configured harnesses.
-    EmitSelective(agent_copy::AgentCopySpec),
-    /// Suppress all agent artifacts on target surfaces.
-    SuppressAll,
+/// Build the effective native-agent policy from `[settings.native_agents]` or, when no config
+/// layer sets it, from the merged legacy `agent_emission` / `meridian.agent_copy` keys.
+pub fn native_agents_policy(
+    effective: &crate::config::EffectiveProjectConfig,
+    meridian: Option<&crate::types::MeridianManaged>,
+    diag: &mut DiagnosticCollector,
+) -> NativeAgentsPolicy {
+    let settings = &effective.settings;
+    let managed_targets = crate::config::targets::managed_targets(settings);
+    let configured_harnesses = crate::config::targets::configured_emit_harnesses(settings);
+    let under_meridian = meridian.is_some();
+    let delivers_plugin_hosted = meridian
+        .map(|meridian| meridian.delivers_agents.clone())
+        .unwrap_or_default();
+    let fanout = settings.meridian_fanout_agents().to_vec();
+
+    let (selected, every_agent) = if let Some(native) = &settings.native_agents {
+        for source in &effective.agent_emission_sources {
+            let prefix = legacy_source_prefix(source);
+            diag.warn_advisory(
+                "agent-emission-deprecated",
+                format!(
+                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.51) and \
+                     ignored because [settings.native_agents] is set; delete it."
+                ),
+            );
+        }
+        for source in &effective.agent_copy_sources {
+            let prefix = legacy_source_prefix(source);
+            diag.warn_advisory(
+                "agent-copy-deprecated",
+                format!(
+                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.51) and \
+                     ignored because [settings.native_agents] is set; delete it."
+                ),
+            );
+        }
+        let selected = match &native.harnesses {
+            Some(raw) => validate_native_harnesses(
+                "settings.native_agents.harnesses",
+                raw,
+                &managed_targets,
+                diag,
+            ),
+            None if under_meridian => Vec::new(),
+            None => configured_harnesses.clone(),
+        };
+        let every_agent = native.every_agent.unwrap_or(!under_meridian);
+        let has_generic_target = managed_targets
+            .iter()
+            .any(|target| crate::harness::registry::harness_for_target(target).is_none());
+        if native.every_agent == Some(true) && selected.is_empty() && !has_generic_target {
+            let message = if native.harnesses.is_none() && under_meridian {
+                "settings.native_agents.every_agent = true has no harnesses selected \
+                 (harnesses defaults to [] under Meridian); set harnesses = [...] to write \
+                 native agent files."
+            } else {
+                "settings.native_agents.every_agent = true has no harnesses selected; \
+                 set harnesses = [...] to write native agent files."
+            };
+            diag.warn_advisory("native-agents-no-harnesses", message);
+        }
+        (selected, every_agent)
+    } else {
+        legacy_native_agents_policy(
+            effective,
+            &managed_targets,
+            &configured_harnesses,
+            under_meridian,
+            diag,
+        )
+    };
+
+    NativeAgentsPolicy {
+        selected,
+        every_agent,
+        fanout,
+        delivers_plugin_hosted,
+    }
 }
 
-pub fn agent_surface_policy(
-    agent_emission: Option<&AgentEmission>,
-    agent_copy: Option<&agent_copy::AgentCopySpec>,
-    meridian: Option<&crate::types::MeridianManaged>,
-) -> AgentSurfacePolicy {
-    let under_meridian = || match agent_copy {
-        Some(spec) if !spec.harnesses.is_empty() => AgentSurfaceMode::EmitSelective(spec.clone()),
-        _ => AgentSurfaceMode::SuppressAll,
+fn legacy_source_prefix(
+    source: &(crate::config::ConfigFile, Option<std::path::PathBuf>),
+) -> String {
+    match source {
+        (crate::config::ConfigFile::Project, _) => String::new(),
+        (crate::config::ConfigFile::Local, _) => {
+            format!("{}: ", crate::layout::LOCAL_CONFIG_FILE)
+        }
+        (crate::config::ConfigFile::User, Some(path)) => format!("{}: ", path.display()),
+        (crate::config::ConfigFile::User, None) => "~/.mars/config.toml: ".to_string(),
+    }
+}
+
+fn warn_shadowed_legacy_sources(
+    sources: &[(crate::config::ConfigFile, Option<std::path::PathBuf>)],
+    code: &'static str,
+    key: &str,
+    diag: &mut DiagnosticCollector,
+) {
+    for source in sources.iter().take(sources.len().saturating_sub(1)) {
+        let prefix = legacy_source_prefix(source);
+        diag.warn_advisory(
+            code,
+            format!("{prefix}{key} is deprecated and will be removed in Mars 0.51; delete it."),
+        );
+    }
+}
+
+fn format_toml_string_list(items: &[String]) -> String {
+    let inner = items
+        .iter()
+        .map(|item| format!("\"{}\"", item.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{inner}]")
+}
+
+fn validate_native_harnesses(
+    key_path: &str,
+    raw: &[String],
+    managed_targets: &[String],
+    diag: &mut DiagnosticCollector,
+) -> Vec<mars_schema::HarnessId> {
+    let mut harnesses = Vec::new();
+    for name in raw {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(kind) = mars_schema::harness::parse(trimmed) else {
+            diag.warn_advisory(
+                "native-agents-invalid-harness",
+                format!(
+                    "{key_path}: unknown harness '{trimmed}'; valid harnesses: {}",
+                    mars_schema::harness::names()
+                ),
+            );
+            continue;
+        };
+        let target = kind.target_dir();
+        if !managed_targets.contains(&target) {
+            diag.warn_advisory(
+                "native-agents-harness-not-in-targets",
+                format!(
+                    "{key_path}: harness '{trimmed}' maps to target `{target}` which is not in \
+                     settings.targets; add `{target}` to settings.targets to emit native agents \
+                     there"
+                ),
+            );
+            continue;
+        }
+        if !harnesses.contains(&kind) {
+            harnesses.push(kind);
+        }
+    }
+    harnesses
+}
+
+fn legacy_native_agents_policy(
+    effective: &crate::config::EffectiveProjectConfig,
+    managed_targets: &[String],
+    configured_harnesses: &[mars_schema::HarnessId],
+    under_meridian: bool,
+    diag: &mut DiagnosticCollector,
+) -> (Vec<mars_schema::HarnessId>, bool) {
+    let settings = &effective.settings;
+    let emission = settings.agent_emission.as_ref();
+    let agent_copy = settings.meridian_agent_copy();
+
+    warn_shadowed_legacy_sources(
+        &effective.agent_emission_sources,
+        "agent-emission-deprecated",
+        "settings.agent_emission",
+        diag,
+    );
+    warn_shadowed_legacy_sources(
+        &effective.agent_copy_sources,
+        "agent-copy-deprecated",
+        "settings.meridian.agent_copy",
+        diag,
+    );
+
+    let em_prefix = effective
+        .agent_emission_sources
+        .last()
+        .map(legacy_source_prefix)
+        .unwrap_or_default();
+    let ac_prefix = effective
+        .agent_copy_sources
+        .last()
+        .map(legacy_source_prefix)
+        .unwrap_or_default();
+
+    let default_pair = || {
+        if under_meridian {
+            (Vec::new(), false)
+        } else {
+            (configured_harnesses.to_vec(), true)
+        }
     };
-    let emission = agent_emission.unwrap_or(&AgentEmission::Auto);
-    let delivered = match emission {
-        AgentEmission::Always => AgentSurfaceMode::EmitAll,
-        AgentEmission::Auto if meridian.is_none() => AgentSurfaceMode::EmitAll,
-        AgentEmission::Auto | AgentEmission::Never => under_meridian(),
-    };
-    AgentSurfacePolicy {
-        delivered,
-        emission_never: *emission == AgentEmission::Never,
-        delivers_plugin_hosted: meridian
-            .map(|meridian| meridian.delivers_agents.clone())
-            .unwrap_or_default(),
+
+    match emission {
+        Some(AgentEmission::Always) => {
+            let configured_names: Vec<String> = configured_harnesses
+                .iter()
+                .map(|harness| harness.as_str().to_string())
+                .collect();
+            let list = format_toml_string_list(&configured_names);
+            diag.warn_advisory(
+                "agent-emission-deprecated",
+                format!(
+                    "{em_prefix}settings.agent_emission is deprecated and will be removed in \
+                     Mars 0.51; replace it with [settings.native_agents] harnesses = {list} \
+                     and every_agent = true."
+                ),
+            );
+            if let Some(ac) = agent_copy {
+                if !ac.harnesses.is_empty() {
+                    let _ = validate_native_harnesses(
+                        "settings.meridian.agent_copy.harnesses",
+                        &ac.harnesses,
+                        managed_targets,
+                        diag,
+                    );
+                }
+                diag.warn_advisory(
+                    "agent-copy-deprecated",
+                    format!(
+                        "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
+                         removed in Mars 0.51; delete it (ignored while \
+                         agent_emission = \"always\")."
+                    ),
+                );
+            }
+            (configured_harnesses.to_vec(), true)
+        }
+        Some(AgentEmission::Never) => {
+            if let Some(ac) = agent_copy
+                && !ac.harnesses.is_empty()
+            {
+                let validated = validate_native_harnesses(
+                    "settings.meridian.agent_copy.harnesses",
+                    &ac.harnesses,
+                    managed_targets,
+                    diag,
+                );
+                let list = format_toml_string_list(&ac.harnesses);
+                let subject = if em_prefix == ac_prefix {
+                    format!("{em_prefix}settings.agent_emission and settings.meridian.agent_copy")
+                } else {
+                    format!(
+                        "{em_prefix}settings.agent_emission and \
+                         {ac_prefix}settings.meridian.agent_copy"
+                    )
+                };
+                diag.warn_advisory(
+                    "agent-emission-deprecated",
+                    format!(
+                        "{subject} are deprecated and will be removed in Mars 0.51; replace \
+                         them with [settings.native_agents] harnesses = {list} and \
+                         every_agent = false."
+                    ),
+                );
+                (validated, false)
+            } else {
+                diag.warn_advisory(
+                    "agent-emission-deprecated",
+                    format!(
+                        "{em_prefix}settings.agent_emission is deprecated and will be removed in \
+                         Mars 0.51; replace it with [settings.native_agents] harnesses = [] and \
+                         every_agent = false."
+                    ),
+                );
+                if agent_copy.is_some() {
+                    diag.warn_advisory(
+                        "agent-copy-deprecated",
+                        format!(
+                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
+                             removed in Mars 0.51; delete it; no native copies under Meridian is \
+                             the default."
+                        ),
+                    );
+                }
+                (Vec::new(), false)
+            }
+        }
+        Some(AgentEmission::Auto) | None => {
+            if emission.is_some() {
+                diag.warn_advisory(
+                    "agent-emission-deprecated",
+                    format!(
+                        "{em_prefix}settings.agent_emission is deprecated and will be removed in \
+                         Mars 0.51; delete it (\"auto\" is the default)."
+                    ),
+                );
+            }
+            match agent_copy {
+                Some(ac) if ac.harnesses.is_empty() => {
+                    diag.warn_advisory(
+                        "agent-copy-deprecated",
+                        format!(
+                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
+                             removed in Mars 0.51; delete it; no native copies under Meridian is \
+                             the default."
+                        ),
+                    );
+                    default_pair()
+                }
+                Some(ac) => {
+                    let validated = validate_native_harnesses(
+                        "settings.meridian.agent_copy.harnesses",
+                        &ac.harnesses,
+                        managed_targets,
+                        diag,
+                    );
+                    let list = format_toml_string_list(&ac.harnesses);
+                    diag.warn_advisory(
+                        "agent-copy-deprecated",
+                        format!(
+                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
+                             removed in Mars 0.51; replace it with [settings.native_agents] \
+                             harnesses = {list} (note: harnesses applies outside Meridian too)."
+                        ),
+                    );
+                    if under_meridian {
+                        (validated, false)
+                    } else {
+                        // Preserve 0.49 behavior during the deprecation window: outside Meridian,
+                        // `agent_copy` did not restrict standalone emission.
+                        (configured_harnesses.to_vec(), true)
+                    }
+                }
+                None => default_pair(),
+            }
+        }
     }
 }
 
 /// Convert agent outcomes into removals so target sync removes canonical agent
-/// surfaces under `SuppressAll`.
+/// surfaces on generic (non-harness) targets when `every_agent` is false.
 pub fn suppress_agent_outcomes(outcomes: &[ActionOutcome]) -> Vec<ActionOutcome> {
     outcomes
         .iter()
@@ -399,28 +692,15 @@ pub fn suppress_agent_outcomes(outcomes: &[ActionOutcome]) -> Vec<ActionOutcome>
         .collect()
 }
 
-/// Drop agent outcomes from target sync under `EmitSelective`.
-///
-/// Native agent surfaces are owned by reconcile + selective compile, not target
-/// sync. Skipped outcomes are unsafe here because target sync may copy canonical
-/// agents when the destination is missing.
-pub fn omit_agent_outcomes(outcomes: &[ActionOutcome]) -> Vec<ActionOutcome> {
-    outcomes
-        .iter()
-        .filter(|outcome| outcome.item_id.kind != mars_schema::item::ItemKind::Agent)
-        .cloned()
-        .collect()
-}
-
 /// Target-sync `targets` from `outcomes` under `policy`: the one place that decides which
 /// outcomes target sync sees and which lock-recorded files its orphan pass must leave alone
-/// (hook-generated files, native agents that reconcile owns). Sync and `link` both call it.
+/// (hook-generated files, native agents that reconcile owns).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_targets_under_policy(
     layout: &crate::layout::Layout,
     targets: &[String],
     outcomes: &[ActionOutcome],
-    policy: &AgentSurfacePolicy,
+    policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
@@ -436,38 +716,14 @@ pub(crate) fn sync_targets_under_policy(
         saves,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
     };
-    targets
-        .iter()
-        .flat_map(|target| {
-            let outcomes = agent_outcomes_for_target(policy, target, outcomes);
-            crate::target_sync::sync_managed_targets(
-                layout,
-                std::slice::from_ref(target),
-                &outcomes,
-                &ctx,
-                diag,
-            )
-        })
-        .collect()
-}
-
-/// The outcomes target sync sees for `target`. Native agent files of a harness that policy
-/// emits for belong to native compile, so a removal planned here would be rewritten by it on
-/// every sync.
-fn agent_outcomes_for_target(
-    policy: &AgentSurfacePolicy,
-    target: &str,
-    outcomes: &[ActionOutcome],
-) -> Vec<ActionOutcome> {
-    let native_emits = crate::harness::registry::harness_for_target(target)
-        .is_some_and(|harness| !policy.delivered_by_meridian(harness));
-    match &policy.delivered {
-        AgentSurfaceMode::SuppressAll if !native_emits => suppress_agent_outcomes(outcomes),
-        AgentSurfaceMode::SuppressAll | AgentSurfaceMode::EmitSelective(_) => {
-            omit_agent_outcomes(outcomes)
-        }
-        AgentSurfaceMode::EmitAll => outcomes.to_vec(),
-    }
+    // Known harness targets ignore canonical agent outcomes (`default_dest_path` is `None`);
+    // generic (non-harness) targets follow `policy.every_agent` alone.
+    let target_outcomes = if policy.every_agent {
+        outcomes.to_vec()
+    } else {
+        suppress_agent_outcomes(outcomes)
+    };
+    crate::target_sync::sync_managed_targets(layout, targets, &target_outcomes, &ctx, diag)
 }
 
 /// Each agent's list of models, as native emission builds it: the scan holds the profiles, and

@@ -80,6 +80,13 @@ pub(super) fn route_preferred<'a, F>(
 where
     F: Fn(&str) -> crate::harness::host::AuthState,
 {
+    if let Some(target) = input.target_harness {
+        let mut evidence = evidence;
+        evidence.harness_scope =
+            crate::config::targets::HarnessScope::Only([target].into_iter().collect());
+        let attempt = resolve_harness(None, evidence, probe_resolver, &auth_check)?;
+        return Ok((None, attempt));
+    }
     let asked = harness_preference(input, alias, overlay, model_source, true);
     let attempt = resolve_harness(asked, evidence.clone(), probe_resolver, &auth_check)?;
     let Some((inherited, routing::RouteSource::Inherited)) = asked else {

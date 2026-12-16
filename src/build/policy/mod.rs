@@ -64,6 +64,9 @@ pub struct PolicyInput<'a> {
     pub model_override: Option<&'a str>,
     pub literal_model: bool,
     pub harness_override: Option<&'a str>,
+    /// When set, evaluate candidates strictly against this single harness (ignoring profile,
+    /// overlay, and alias harness pins, without inferring its native provider for unknown models).
+    pub target_harness: Option<mars_schema::HarnessId>,
     pub excluded_harnesses: &'a [mars_schema::HarnessId],
     pub effort_override: Option<EffortRequest>,
     pub config_effort: Option<EffortRequest>,
@@ -141,6 +144,7 @@ impl<'a> PolicyInput<'a> {
             model_override: None,
             literal_model: false,
             harness_override: None,
+            target_harness: None,
             excluded_harnesses: &[],
             effort_override: None,
             config_effort: None,
@@ -527,11 +531,6 @@ impl RouteEnv {
 
     pub(crate) fn installed_harnesses(&self) -> std::collections::HashSet<String> {
         self.session.installed_harnesses()
-    }
-
-    /// The capability session and the catalog's model slugs, for a route of one model.
-    pub(crate) fn session_and_slugs(&mut self) -> (&mut CapabilitySession, &[String]) {
-        (&mut self.session, &self.catalog_slugs)
     }
 
     pub(crate) fn cache(&self) -> &models::ModelsCache {

@@ -110,6 +110,7 @@ impl<T, D> Evaluation<T, D> {
     }
 
     /// Cannot run, for no reason a view tells apart.
+    #[cfg(test)]
     pub(crate) fn unroutable(message: impl Into<String>) -> Self
     where
         D: Default,
@@ -153,7 +154,10 @@ pub(crate) struct Assessment<'a, T, D> {
 pub(crate) struct Selected<'a, T> {
     /// How many candidates were evaluated before this one: its index in a route report.
     pub position: usize,
+    #[cfg(test)]
     pub candidate: Candidate<'a>,
+    #[cfg(not(test))]
+    _marker: std::marker::PhantomData<&'a ()>,
     pub value: T,
 }
 
@@ -216,14 +220,20 @@ impl<'a, T, D> Walk<'a, T, D> {
             .filter(|assessment| matches!(assessment.outcome, Outcome::Evaluated(_)))
             .count();
         let Assessment {
-            candidate, outcome, ..
+            #[cfg(test)]
+            candidate,
+            outcome,
+            ..
         } = self.assessments.swap_remove(index);
         let Outcome::Evaluated(Evaluation::Routable { value, .. }) = outcome else {
             unreachable!("a chosen assessment holds a value")
         };
         Some(Selected {
             position,
+            #[cfg(test)]
             candidate,
+            #[cfg(not(test))]
+            _marker: std::marker::PhantomData,
             value,
         })
     }

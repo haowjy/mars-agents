@@ -17,13 +17,11 @@ pub(super) struct ResolvedModel<'a> {
     pub(super) unresolved_alias: bool,
 }
 
-/// A model token as a launch resolves it: the model ID and the providers routing reads.
+/// A model token as a launch resolves it: the token and its canonical model ID.
 #[derive(Debug, Clone)]
 pub(crate) struct RoutedModel {
     pub token: String,
     pub model_id: String,
-    pub provider_for_order: Option<String>,
-    pub provider_constraint: Option<String>,
 }
 
 impl RoutedModel {
@@ -39,8 +37,6 @@ impl RoutedModel {
             .map(|model| Self {
                 token: model.model_token,
                 model_id: model.model,
-                provider_for_order: model.provider_for_order,
-                provider_constraint: model.provider_constraint,
             })
     }
 }

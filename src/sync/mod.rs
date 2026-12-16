@@ -874,7 +874,7 @@ pub(crate) fn sync_targets(
     ctx: &MarsContext,
     applied: AppliedState,
     request: &SyncRequest,
-    agent_surface_policy: crate::compiler::AgentSurfacePolicy,
+    native_agents_policy: crate::compiler::NativeAgentsPolicy,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
@@ -920,7 +920,7 @@ pub(crate) fn sync_targets(
         &ctx.layout,
         &targets,
         &applied.applied.outcomes,
-        &agent_surface_policy,
+        &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
         request.options.force,
         saves,

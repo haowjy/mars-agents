@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::build::policy::PolicyLayer;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
-use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
+use crate::compiler::native_agents::is_native_route;
 use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
@@ -255,7 +255,7 @@ fn visible_agents(
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where
-        // `agent_emission = "always"` wrote its file.
+        // `every_agent = true` wrote its file.
         let native_harnesses = if is_native_route(&name, Some(mode), fanout) {
             native.get(&name).cloned().unwrap_or_default()
         } else {

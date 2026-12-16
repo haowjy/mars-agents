@@ -126,6 +126,14 @@ branches only in a worktree (`../mars-agents.worktrees/<slug>`, passed to spawns
 `--task-dir`). Each area's `AGENTS.md` holds the rules that guard it; read it before
 changing that area.
 
+Clean up the disk you used before you finish. A Rust build here leaves 2–17 GB of
+`target/`, and every project on this machine shares one nearly full disk. Delete any
+build output you put outside a worktree, such as a `CARGO_TARGET_DIR` or a baseline
+checkout under `/tmp`. Once your branch merges, remove its worktree with
+`wt remove <branch>`, which takes its `target/` with it; `wt step prune` from the repo
+root removes every merged, clean worktree. Leave worktrees with uncommitted or unmerged
+work, and build directories another running agent is using.
+
 ## Docs
 
 **User docs teach the task.** Each page under `docs/` (outside `docs/dev/` and

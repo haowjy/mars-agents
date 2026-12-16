@@ -2259,7 +2259,7 @@ fn user_level_copies_renamed_within_their_layer_still_yield_to_the_project() {
             .unwrap();
         deps.push_str(&format!(
             "[dependencies.{name}]\npath = \"{}\"\n",
-            package.path().display()
+            package.path().display().to_string().replace('\\', "/")
         ));
     }
     user.child("mars.toml").write_str(&deps).unwrap();

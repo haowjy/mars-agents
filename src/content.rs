@@ -7,6 +7,10 @@
 //! only for a name no sync recorded (including host skills on targets that do not take provided
 //! content, and projects not yet synced with the host).
 //!
+//! The user level's sync never includes a host, so no record there says whether the host won.
+//! At the user level the bundle beats a recorded item whose layer `Layer::rank` puts after the
+//! host's (its packages), as it does in a project's sync.
+//!
 //! The files under `.mars/` are whatever Mars version installed them, not authored package files:
 //! every reader parses them with `mars_schema::agent::read` or `skill::read`.
 //!
@@ -96,6 +100,9 @@ struct Claims {
     /// Store paths (an agent's `.md` or a skill's directory) whose lock winner is a host source
     /// (`_provided-*`).
     host: HashSet<PathBuf>,
+    /// For the user level, whose sync never includes a host: store paths of layers ranked after
+    /// the host's, which the bundle's copy beats.
+    after_host: HashSet<PathBuf>,
     /// For the user level, the only paths it serves: what its lock records.
     only: Option<HashSet<PathBuf>>,
 }
@@ -266,18 +273,16 @@ impl ContentRoots {
                 ItemKind::Agent => path.as_path(),
                 _ => path.parent().expect("skill entry has a parent dir"),
             };
-            if layer.claims.host.contains(item) {
-                if self.provided_root.is_some() {
-                    return self
-                        .provided_entry(kind, name)
-                        .map_or(Lookup::Missing, Lookup::Found);
-                }
-                return path
-                    .is_file()
-                    .then_some(path)
-                    .map_or(Lookup::Missing, Lookup::Found);
+            let host_won = layer.claims.host.contains(item);
+            if (host_won || layer.claims.after_host.contains(item))
+                && let Some(entry) = self.provided_entry(kind, name)
+            {
+                return Lookup::Found(entry);
             }
-            if path.is_file() && layer.claims.serves(item) {
+            // Given a bundle, the store's copy of a host-won item is stale: a name the bundle
+            // now excludes or lacks answers as the next sync would, with its collision renames.
+            let stale_host_copy = host_won && self.provided_root.is_some();
+            if !stale_host_copy && path.is_file() && layer.claims.serves(item) {
                 return Lookup::Found(path);
             }
             let renames = match kind {
@@ -383,11 +388,16 @@ impl Claims {
         let mut claims = Self::default();
         let mut owned = HashSet::new();
         let (mut agents, mut skills) = (BTreeMap::new(), BTreeMap::new());
+        let user_level = root.layout.kind() == crate::layout::RootKind::User;
+        let host_rank = crate::layer::Layer::Host.rank();
         for (dest_path, item) in lock.canonical_flat_items() {
             let disk_path = dest_path.resolve(root.mars_dir());
             if crate::layer::is_host(&item.source) {
                 claims.host.insert(disk_path);
                 continue;
+            }
+            if user_level && crate::layer::Layer::of(&item.source).rank() > host_rank {
+                claims.after_host.insert(disk_path.clone());
             }
             owned.insert(disk_path);
             let by_name: &mut BTreeMap<String, Vec<String>> = match item.kind {
@@ -413,7 +423,7 @@ impl Claims {
                 into.insert(original, names);
             }
         }
-        if root.layout.kind() == crate::layout::RootKind::User {
+        if user_level {
             claims.only = Some(owned);
         }
         claims
@@ -528,15 +538,26 @@ mod tests {
         // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
         let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
         let provided = temp.path().join("provided");
-        for name in ["hosted", "dup__pkg-a", "dup__pkg-b", "solo__pkg-a"] {
+        for name in [
+            "hosted",
+            "hosted__pkg-a",
+            "hosted__pkg-b",
+            "lone",
+            "dup__pkg-a",
+            "dup__pkg-b",
+            "solo__pkg-a",
+        ] {
             write_agent(&primary, name);
         }
         write_skill(&primary, "sessions__meridian");
         fs::write(
             primary.join("mars.lock"),
             format!(
-                "version = 3\n{}{}{}{}",
+                "version = 3\n{}{}{}{}{}{}{}",
                 locked_agent("hosted", "_provided-meridian"),
+                locked_agent("hosted__pkg-a", "pkg-a"),
+                locked_agent("hosted__pkg-b", "pkg-b"),
+                locked_agent("lone", "_provided-meridian"),
                 locked_agent("dup__pkg-a", "pkg-a"),
                 locked_agent("dup__pkg-b", "pkg-b"),
                 locked_agent("solo__pkg-a", "pkg-a"),
@@ -573,15 +594,64 @@ mod tests {
         assert!(listed.contains(&provided_hosted));
         assert!(!listed.contains(&primary.join(".mars/agents/hosted.md")));
 
-        // When the host excludes `hosted` and `solo`, `hosted` is missing (never falls back to the
-        // stale store copy) and `solo` is missing (a lone `solo__pkg-a` is not a collision rename).
+        // When the host excludes (or no longer has) a name it won, the stale store copy is never
+        // served: `hosted` reports its collision renames and `lone` is missing. `solo` is missing
+        // too (a lone `solo__pkg-a` is not a collision rename).
         let excluded = ContentRoots::new(
             &Layout::project(&primary),
             Some(&provided_root),
             &["hosted".to_string(), "solo".to_string()],
         )
         .unwrap();
-        assert_eq!(excluded.agent("hosted"), Lookup::Missing);
+        assert_eq!(
+            excluded.agent("hosted"),
+            Lookup::Renamed(vec!["hosted__pkg-a".into(), "hosted__pkg-b".into()])
+        );
+        assert_eq!(excluded.agent("lone"), Lookup::Missing);
         assert_eq!(excluded.agent("solo"), Lookup::Missing);
+
+        // Without a bundle, the host-won store copy is what sync installed.
+        let unbundled = ContentRoots::new(&Layout::project(&primary), None, &[]).unwrap();
+        assert_eq!(
+            unbundled.agent("hosted"),
+            Lookup::Found(primary.join(".mars/agents/hosted.md"))
+        );
+    }
+
+    /// The user level's sync never includes a host, so the bundle beats its packages there and
+    /// loses to its own items, in `Layer::rank` order.
+    #[test]
+    fn user_level_packages_yield_to_the_bundle_and_its_own_items_do_not() {
+        let temp = TempDir::new().unwrap();
+        let home = dunce::canonicalize(temp.path()).unwrap().join("home");
+        let provided = temp.path().join("provided");
+        write_agent(&home, "explorer");
+        let own = write_agent(&home, "mine");
+        write_agent(&home, "pkg-only");
+        fs::write(
+            home.join(".mars/mars.lock"),
+            format!(
+                "version = 3\n{}{}{}",
+                locked_agent("explorer", "pkg"),
+                locked_agent("mine", "_self"),
+                locked_agent("pkg-only", "pkg"),
+            ),
+        )
+        .unwrap();
+        let provided_explorer = write_agent(&provided, "explorer");
+        write_agent(&provided, "mine");
+        let roots = ContentRoots::new(
+            &Layout::user(home.join(".mars")),
+            Some(&provided.join(".mars")),
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(roots.agent("explorer"), Lookup::Found(provided_explorer));
+        assert_eq!(roots.agent("mine"), Lookup::Found(own));
+        assert_eq!(
+            roots.agent("pkg-only"),
+            Lookup::Found(home.join(".mars/agents/pkg-only.md"))
+        );
     }
 }

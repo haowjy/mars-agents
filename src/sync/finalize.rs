@@ -69,7 +69,8 @@ pub(crate) fn finalize(
             &state.applied.planned.targeted.resolved.loaded.hosts,
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
-        new_lock.displaced_committed = state.displaced_committed;
+        new_lock.displaced_committed =
+            displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
         new_lock.yielded = state
             .applied
             .planned
@@ -199,6 +200,38 @@ pub(crate) fn finalize(
         engine_fallbacks: diag.take_engine_fallbacks(),
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })
+}
+
+/// Build the committed `mars.lock` records for project-package items displaced on this machine
+/// by a host bundle, with their canonical `.mars` output only.
+fn displaced_committed_records(
+    target: &crate::sync::target::TargetState,
+    graph: &crate::resolve::ResolvedGraph,
+) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
+    let mut displaced = IndexMap::new();
+    for item in target.displaced_items() {
+        let installed_checksum = item.expected_installed_hash()?;
+        let version = graph
+            .nodes
+            .get(&item.source_name)
+            .and_then(|node| node.resolved_ref.version_tag.clone());
+        displaced.insert(
+            crate::lock::item_key(&item.id),
+            crate::lock::LockedItemV2 {
+                source: item.source_name.clone(),
+                kind: item.id.kind,
+                version,
+                source_checksum: item.source_hash.clone(),
+                source_path: None,
+                outputs: vec![crate::lock::OutputRecord::installed(
+                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
+                    item.dest_path.clone(),
+                    installed_checksum,
+                )],
+            },
+        );
+    }
+    Ok(displaced)
 }
 
 /// Record where each hook directory sits in its package, so a later sync finds the install

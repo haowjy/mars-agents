@@ -141,19 +141,44 @@ fn dropping_a_target_removes_its_provided_records_from_the_machine_lock() {
 }
 
 #[test]
-fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
+fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_refused() {
     let dir = TempDir::new().unwrap();
     let package = dir.child("pkg");
     write_bundle(package.path(), true);
     let bundle = dir.child("bundle");
     write_bundle(bundle.path(), false);
+
+    // A package item ending in `__<host>` is refused when that host is present.
+    let refused = project(&dir);
+    add_package(&refused, package.path());
+    let output = mars()
+        .args([
+            "sync",
+            "--provided-root",
+            &format!("meridian@0.1={}", bundle.path().display()),
+            "--root",
+        ])
+        .arg(&refused)
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(
+        stderr.contains("reserved-host-suffix") && stderr.contains("probe__meridian"),
+        "expected reserved-host-suffix error:\n{stderr}"
+    );
+
+    // Without the reserved suffix, host beats package for hooks and MCP servers too
+    // (Own < Host < Project < User), and the package's copies yield quietly at info level.
+    fs::remove_dir_all(package.path().join("skills/probe__meridian")).unwrap();
+    fs::remove_dir_all(&refused).unwrap();
+
     let yielded = |text: &str| {
         text.lines()
-            .filter(|line| line.contains("from meridian") && line.contains("not installed"))
+            .filter(|line| line.contains("from pkg") && line.contains("not installed"))
             .count()
     };
 
-    // Package first, then the host arrives: sync is quiet, but validate groups the findings.
+    // Package first, then the host arrives: sync is quiet, validate groups the findings.
     let first = project(&dir);
     add_package(&first, package.path());
     let arrival = sync_provided(&first, bundle.path());
@@ -166,8 +191,9 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
         yielded(&details) == 1
-            && details.contains("info[provided-shadowed]: 3 items from meridian are not installed here: skill `probe__meridian`, hook `guard` on `.agy`, MCP server `meridian` on `.agy`"),
-        "skill, hook and MCP server, on one info line:\n{details}"
+            && details.contains("info[provided-shadowed]: 2 items from pkg are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`")
+            && details.contains("meridian provides it"),
+        "hook and MCP server, on one info line:\n{details}"
     );
     let shadowed_line = details
         .lines()
@@ -182,16 +208,19 @@ fn a_hosts_hook_and_mcp_server_yield_quietly_to_a_package_in_either_order() {
     let arrival = add_package(&second, package.path());
     assert_eq!(yielded(&arrival), 0, "{arrival}");
 
-    // The package's copy is the installed one.
-    let committed = fs::read_to_string(second.join("mars.lock")).unwrap();
-    assert!(committed.contains("hook/guard@agy") || committed.contains("hook/guard"));
+    // The host's copy is the installed one, recorded in machine.lock.
+    let local = fs::read_to_string(second.join(".mars/machine.lock")).unwrap();
+    assert!(
+        local.contains("hook/guard@agy") && local.contains("mcp:meridian"),
+        "{local}"
+    );
 }
 
-/// A hand-written file in `.claude/agents/` blocks only that one path (with a warning naming
-/// `mars adopt <path>`), while `.mars/`, other targets, and launch lookup still get the host's
-/// built-in agent over the package's copy.
+/// A hand-written agent file in `.claude/agents/` is adopted in place as the project's own
+/// (`_self`), winning over the host and packages so `.claude/`, `.mars/`, `.agy/`, and launch
+/// lookup all serve the same copy without moving or rewriting the user's file.
 #[test]
-fn an_unmanaged_target_agent_blocks_only_its_own_path_while_host_wins_elsewhere() {
+fn an_unmanaged_target_agent_is_adopted_in_place_over_host_and_package() {
     let dir = TempDir::new().unwrap();
     let agent = |root: &Path, from: &str| {
         let path = root.join("agents/explorer.md");
@@ -232,24 +261,24 @@ fn an_unmanaged_target_agent_blocks_only_its_own_path_while_host_wins_elsewhere(
     git(&["add", "-A"]);
     git(&["commit", "-qm", "synced"]);
 
-    let output = mars()
+    mars()
         .args(["sync", "--provided-root"])
         .arg(format!("meridian@0.1={}", bundle.path().display()))
         .arg("--root")
         .arg(root.path())
         .assert()
         .success();
-    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
-    assert!(
-        stderr.contains("mars adopt <path>"),
-        "expected warning naming `mars adopt <path>`:\n{stderr}"
-    );
     let claude = fs::read_to_string(root.join(".claude/agents/explorer.md")).unwrap();
     assert!(claude.contains("from hand-written"), "{claude}");
     let store = fs::read_to_string(root.join(".mars/agents/explorer.md")).unwrap();
-    assert!(store.contains("from host"), "{store}");
+    assert!(store.contains("from hand-written"), "{store}");
     let agy = fs::read_to_string(root.join(".agy/agents/explorer.md")).unwrap();
-    assert!(agy.contains("from host"), "{agy}");
+    assert!(agy.contains("from hand-written"), "{agy}");
+
+    // The adopted source path stays unowned in mars.lock.
+    let lock = fs::read_to_string(root.join("mars.lock")).unwrap();
+    assert!(lock.contains("source = \"_self\""), "{lock}");
+    assert!(!lock.contains("target_root = \".claude\""), "{lock}");
 
     let shown = mars()
         .args(["agents", "--provided-root"])
@@ -259,7 +288,7 @@ fn an_unmanaged_target_agent_blocks_only_its_own_path_while_host_wins_elsewhere(
         .assert()
         .success();
     let shown: serde_json::Value = serde_json::from_slice(&shown.get_output().stdout).unwrap();
-    assert_eq!(shown["description"], "from host", "{shown}");
+    assert_eq!(shown["description"], "from hand-written", "{shown}");
 }
 
 /// What an older Mars's `mars provide` left: a v1 `provided.lock` recording `skills`, a copy of

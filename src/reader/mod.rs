@@ -25,7 +25,17 @@ pub fn read(
         .package
         .as_ref()
         .map(|p| p.name.as_str());
-    let local_items = local_source::discover_local_items(&ctx.layout, package_name, diag)?;
+    let mut local_items = local_source::discover_local_items(&ctx.layout, package_name, diag)?;
+    let managed_targets =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
+    let (adopted_items, adopted_target_paths) = local_source::discover_adopted_target_agents(
+        &ctx.layout,
+        &managed_targets,
+        &resolved.loaded.old_lock,
+        &local_items,
+        diag,
+    );
+    local_items.extend(adopted_items);
 
     if enforce_preparation_gate {
         diag.fail_on_errors()?;
@@ -40,5 +50,6 @@ pub fn read(
     Ok(ReaderIr {
         resolved,
         local_items,
+        adopted_target_paths,
     })
 }

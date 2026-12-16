@@ -160,11 +160,10 @@ impl TargetState {
     /// within-layer collision renames, an agent, skill, hook or MCP server that a better-ranked
     /// layer also has on the same target is dropped, with one diagnostic.
     ///
-    /// Rank order (`crate::layer::Layer::rank`): for agents, project `.mars-src` (`Own`), then
-    /// host (`Host`), then project dependencies (`Project`), then user level (`User`); for skills,
-    /// hooks and MCP servers, `Own`, then `Project`, then `User`, then `Host`. A project-package
-    /// agent that yields to `Host` is kept in `displaced_items` so `mars.lock` stays
-    /// byte-identical.
+    /// Rank order (`crate::layer::Layer::rank`), the same for every kind: project own (`Own`),
+    /// then host (`Host`), then project dependencies (`Project`), then user level (`User`). A
+    /// project-package item that yields to `Host` is kept in `displaced_items` so `mars.lock`
+    /// records its canonical `.mars` output.
     fn select_and_yield(
         &mut self,
         collected: &mut Vec<TargetItem>,
@@ -211,18 +210,18 @@ impl TargetState {
             .cloned()
             .chain(own_keys.iter().cloned().map(|key| (key, Layer::Own)))
             .collect();
-        let mut host_agents: HashMap<ClaimKey, String> = HashMap::new();
-        let mut record_claim = |key: ClaimKey, source: &str, kind: ItemKind| {
+        let mut host_claims: HashMap<ClaimKey, String> = HashMap::new();
+        let mut record_claim = |key: ClaimKey, source: &str| {
             let layer = Layer::of(source);
-            if layer == Layer::Host && kind == ItemKind::Agent {
-                host_agents
+            if layer == Layer::Host {
+                host_claims
                     .entry(key.clone())
                     .or_insert_with(|| source.to_string());
             }
             keyed.push((key, layer));
         };
         for item in collected.iter() {
-            record_claim(item_key(item), &item.source_name, item.id.kind);
+            record_claim(item_key(item), &item.source_name);
         }
         for hook in &claims {
             record_claim(
@@ -232,7 +231,6 @@ impl TargetState {
                     hook.parsed.def.name.clone(),
                 ),
                 &hook.parsed.source_name,
-                ItemKind::Hook,
             );
         }
         for selected in &self.selected_mcp {
@@ -243,11 +241,10 @@ impl TargetState {
                     selected.item.name.clone(),
                 ),
                 &selected.item.source_name,
-                ItemKind::McpServer,
             );
         }
 
-        let dropped = yielded(keyed, |key| key.0);
+        let dropped = yielded(keyed);
         let gives_way =
             |key: &ClaimKey, source: &str| dropped.contains(&(key.clone(), Layer::of(source)));
         let mut yielded_items = Vec::new();
@@ -255,12 +252,9 @@ impl TargetState {
             |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
                 let layer = Layer::of(source);
                 let (level, why) = match layer {
-                    Layer::Host if own_keys.contains(key) => {
-                        (Info, "the project also provides it".into())
-                    }
-                    Layer::Host => (Info, "a package or the user level also provides it".into()),
+                    Layer::Host => (Info, "the project also provides it".into()),
                     _ if !own_keys.contains(key)
-                        && let Some(host_source) = host_agents.get(key) =>
+                        && let Some(host_source) = host_claims.get(key) =>
                     {
                         (
                             Info,
@@ -585,6 +579,34 @@ pub(crate) type CollectedTarget = (
     Vec<InvalidDependencyHook>,
 );
 
+/// Refuse any non-host item whose name ends in `__<host>` for a host present at sync.
+pub(crate) fn check_reserved_host_suffix(
+    kind: ItemKind,
+    name: &str,
+    source_name: &str,
+    present_hosts: &[&str],
+    diag: &mut DiagnosticCollector,
+) {
+    if crate::layer::is_host(source_name) {
+        return;
+    }
+    if let Some(host) = crate::layer::reserved_host_suffix(name, present_hosts) {
+        let from = if crate::layer::Layer::of(source_name) == crate::layer::Layer::Own {
+            "the project".to_string()
+        } else {
+            format!("`{}`", crate::layer::source_label(source_name))
+        };
+        diag.error_with_category(
+            "reserved-host-suffix",
+            format!(
+                "{kind} `{name}` from {from} uses the reserved suffix `__{host}` \
+                 (reserved for host `{host}`)"
+            ),
+            DiagnosticCategory::Validation,
+        );
+    }
+}
+
 /// `local_source` names the consumer's own package. It keeps its installed name
 /// when a dependency lands on the same destination; sync's local package is
 /// `_self`, a plugin build's is its root package.
@@ -822,6 +844,53 @@ pub(crate) fn build_with_collisions_and_diag(
             };
 
             collected_items.push(target_item);
+        }
+    }
+
+    let present_hosts: Vec<&str> = graph
+        .order
+        .iter()
+        .filter_map(|source| crate::layer::host_name(source.as_str()))
+        .collect();
+    if !present_hosts.is_empty() {
+        for item in &collected_items {
+            check_reserved_host_suffix(
+                item.id.kind,
+                item.id.name.as_str(),
+                item.source_name.as_str(),
+                &present_hosts,
+                diag,
+            );
+        }
+        let mut checked_hooks = HashSet::new();
+        for claim in &hook_claims {
+            if checked_hooks.insert((
+                claim.parsed.source_name.as_str(),
+                claim.parsed.def.name.as_str(),
+            )) {
+                check_reserved_host_suffix(
+                    ItemKind::Hook,
+                    &claim.parsed.def.name,
+                    &claim.parsed.source_name,
+                    &present_hosts,
+                    diag,
+                );
+            }
+        }
+        let mut checked_mcp = HashSet::new();
+        for selected in &target.selected_mcp {
+            if checked_mcp.insert((
+                selected.item.source_name.as_str(),
+                selected.item.name.as_str(),
+            )) {
+                check_reserved_host_suffix(
+                    ItemKind::McpServer,
+                    &selected.item.name,
+                    &selected.item.source_name,
+                    &present_hosts,
+                    diag,
+                );
+            }
         }
     }
 

@@ -1,8 +1,7 @@
-//! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order:
-//! - Agents: the project's own items (`.mars-src` / `_self`), a host's provided root, the
-//!   project's installed packages, then the user level (the primary root outside a project).
-//! - Skills: the project's own items and installed packages, then the user level, then a host's
-//!   provided root.
+//! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order
+//! (`Own < Host < Project < User`): the project's own items (`.mars-src` and adopted target agent
+//! files, `_self`), a host's provided root, the project's installed packages, then the user level
+//! (the primary root outside a project).
 //!
 //! The files under `.mars/` are whatever Mars version installed them, not authored package files:
 //! every reader parses them with `mars_schema::agent::read` or `skill::read`.
@@ -263,39 +262,32 @@ impl ContentRoots {
     }
 
     /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
-    /// - Agents: the project's own items (`_self` or unlocked local files), then the host's
-    ///   provided root, then the project's packages and collision renames (or the user level
-    ///   outside a project).
-    /// - Skills: the installed root (project own, packages, collision renames, or user level),
-    ///   then the host's provided root.
+    /// the project's own items (`_self` or unlocked local files), then the host's provided root,
+    /// then the project's packages and collision renames (or the user level outside a project).
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
         let relative = entry_path(kind, name);
-        let host_before_packages = kind == ItemKind::Agent;
-        if host_before_packages {
-            // Rank 1: the project's own items (never the user level, and never a package item).
-            if let Some(layer) = &self.root
-                && layer.root.layout.kind() == crate::layout::RootKind::Project
+        // Rank 0: the project's own items (never the user level, and never a package item).
+        if let Some(layer) = &self.root
+            && layer.root.layout.kind() == crate::layout::RootKind::Project
+        {
+            let path = layer.root.mars_dir().join(&relative);
+            let item = match kind {
+                ItemKind::Agent => Some(path.as_path()),
+                _ => path.parent(),
+            };
+            if path.is_file()
+                && item.is_some_and(|item| {
+                    layer.claims.serves(item) && !layer.claims.packages.contains(item)
+                })
             {
-                let path = layer.root.mars_dir().join(&relative);
-                let item = match kind {
-                    ItemKind::Agent => Some(path.as_path()),
-                    _ => path.parent(),
-                };
-                if path.is_file()
-                    && item.is_some_and(|item| {
-                        layer.claims.serves(item) && !layer.claims.packages.contains(item)
-                    })
-                {
-                    return Lookup::Found(path);
-                }
-            }
-            // Rank 2: the host's provided root.
-            if let Some(path) = self.provided_entry(kind, name) {
                 return Lookup::Found(path);
             }
         }
-        // Remaining installed root: project (own if not checked above, packages, collision
-        // renames) or user level.
+        // Rank 1: the host's provided root.
+        if let Some(path) = self.provided_entry(kind, name) {
+            return Lookup::Found(path);
+        }
+        // Remaining installed root: project packages and collision renames, or user level.
         if let Some(layer) = &self.root {
             let path = layer.root.mars_dir().join(&relative);
             let item = match kind {
@@ -313,13 +305,7 @@ impl ContentRoots {
                 return Lookup::Renamed(renamed.clone());
             }
         }
-        match (!host_before_packages)
-            .then(|| self.provided_entry(kind, name))
-            .flatten()
-        {
-            Some(path) => Lookup::Found(path),
-            None => Lookup::Missing,
-        }
+        Lookup::Missing
     }
 
     /// The provided root's entry for `name`: an entry name the host did not exclude, and a

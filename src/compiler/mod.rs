@@ -90,6 +90,7 @@ fn compile_inner(
     if !request.options.dry_run {
         crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
     }
+    let adopted_target_paths = ir.adopted_target_paths;
     let mut targeted = build_target(ctx, ir.resolved, ir.local_items, request, diag)?;
 
     if enforce_diagnostic_gate {
@@ -262,11 +263,15 @@ fn compile_inner(
         })
         .map(|outcome| outcome.dest_path.to_string())
         .collect();
+    let project_targets = crate::config::targets::project_targets(&loaded.config);
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
         configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
+        adopted_paths: &adopted_target_paths,
+        facts: &synced.applied.planned.targeted.facts,
+        project_targets: &project_targets,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
@@ -274,7 +279,7 @@ fn compile_inner(
             preview_warnings: request.options.preview_warnings,
         },
     };
-    (synced.compiled_native_outputs, synced.native_removals) =
+    let (compiled_native_outputs, native_removals, native_yielded) =
         native_agents::run_native_agent_post_sync_lifecycle(
             &native_reconcile_ctx,
             &native_agents_policy,
@@ -284,27 +289,14 @@ fn compile_inner(
             &mut native_model_router,
             diag,
         );
-    if !request.options.dry_run {
-        let targeted = &synced.applied.planned.targeted;
-        let project_targets =
-            crate::config::targets::project_targets(&targeted.resolved.loaded.config);
-        let managed_project_targets: std::collections::BTreeSet<String> =
-            crate::config::targets::managed_targets(
-                &targeted.resolved.loaded.effective.project.settings,
-            )
-            .into_iter()
-            .filter(|target| project_targets.contains(target))
-            .collect();
-        synced.displaced_committed = native_agents::displaced_committed_agents(
-            &targeted.target,
-            &targeted.resolved.graph,
-            &managed_project_targets,
-            &configured_emit_harnesses,
-            &native_agents_policy,
-            &targeted.resolved.loaded.effective.project,
-            &mut native_model_router,
-        )?;
-    }
+    synced.compiled_native_outputs = compiled_native_outputs;
+    synced.native_removals = native_removals;
+    synced
+        .applied
+        .planned
+        .targeted
+        .target
+        .record_yielded(native_yielded);
 
     finalize(ctx, synced, request, diag)
 }

@@ -183,8 +183,6 @@ pub(crate) struct SyncedState {
     pub removed_config_entry_outputs: Vec<(String, String)>,
     pub compiled_native_outputs: Vec<crate::lock::CompiledNativeOutput>,
     pub native_removals: crate::compiler::NativeRemovals,
-    /// Project-package records displaced on this machine by a host bundle, kept for `mars.lock`.
-    pub displaced_committed: indexmap::IndexMap<String, crate::lock::LockedItemV2>,
 }
 
 pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, MarsError> {
@@ -896,7 +894,6 @@ pub(crate) fn sync_targets(
             removed_config_entry_outputs: Vec::new(),
             compiled_native_outputs: Vec::new(),
             native_removals: Default::default(),
-            displaced_committed: indexmap::IndexMap::new(),
         };
     }
 
@@ -931,7 +928,6 @@ pub(crate) fn sync_targets(
         removed_config_entry_outputs: Vec::new(),
         compiled_native_outputs: Vec::new(),
         native_removals: Default::default(),
-        displaced_committed: indexmap::IndexMap::new(),
     }
 }
 

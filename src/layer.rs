@@ -1,25 +1,25 @@
-//! The content layers a project's sync and a launch read: the project's own `.mars-src` (`Own`),
-//! a host's bundle (`Host`), the project's dependencies (`Project`), and
-//! the user level (`User`). Rank depends on kind ([`Layer::rank`]): a host's agents outrank project
-//! packages and the user level (`Own < Host < Project < User`), while its skills, hooks, MCP
-//! servers and bootstrap docs rank after them (`Own < Project < User < Host`). This table is the
-//! one place a layer's properties live; sync injection (`sync::load_config`), the claim rule
-//! ([`yielded`] at sync, `content::ContentRoots::lookup` at launch), the machine-local split
-//! (`lock::machine`) and target projection ([`offered_to`]) all read it.
+//! The content layers a project's sync and a launch read: the project's own items (`.mars-src`
+//! and unmanaged target agent files adopted in place, `Own`), a host's bundle (`Host`), the
+//! project's dependencies (`Project`), and the user level (`User`). Every kind uses one rank order
+//! ([`Layer::rank`]): `Own < Host < Project < User`. This table is the one place a layer's
+//! properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at sync,
+//! `content::ContentRoots::lookup` at launch), the machine-local split (`lock::machine`) and
+//! target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source
 //! it brings into a project's graph is named `<prefix><name>`, and no manifest may name a
-//! dependency with one (`mars_schema::dependency::RESERVED_PREFIXES`).
+//! dependency with one (`mars_schema::dependency::RESERVED_PREFIXES`). For any host present at
+//! sync, item names ending in `__<host>` are also reserved ([`reserved_host_suffix`]).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use mars_schema::item::ItemKind;
 
-/// A content layer. Use [`Layer::rank`] for precedence, which depends on [`ItemKind`].
+/// A content layer. Use [`Layer::rank`] for precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Layer {
-    /// The project's own `.mars-src` (`_self`).
+    /// The project's own `.mars-src` and adopted target agent files (`_self`).
     Own,
     /// A host's bundle, `_provided-<host>`.
     Host,
@@ -99,19 +99,30 @@ impl Layer {
         self.prefix().is_some()
     }
 
-    /// Claim rank for `kind` (lower wins). A host's agents outrank project packages and the user
-    /// level; its skills, hooks, MCP servers and bootstrap docs rank after them.
-    pub(crate) fn rank(self, kind: ItemKind) -> u8 {
-        match (self, kind) {
-            (Self::Own, _) => 0,
-            (Self::Host, ItemKind::Agent) => 1,
-            (Self::Project, ItemKind::Agent) => 2,
-            (Self::User, ItemKind::Agent) => 3,
-            (Self::Project, _) => 1,
-            (Self::User, _) => 2,
-            (Self::Host, _) => 3,
+    /// Claim rank (lower wins), the same for every item kind:
+    /// `Own < Host < Project < User`.
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            Self::Own => 0,
+            Self::Host => 1,
+            Self::Project => 2,
+            Self::User => 3,
         }
     }
+}
+
+/// The host name when `source_name` is a host's bundle (`_provided-<host>`).
+pub(crate) fn host_name(source_name: &str) -> Option<&str> {
+    source_name.strip_prefix(HOST_PREFIX)
+}
+
+/// The present host whose reserved `__<host>` suffix `item_name` ends with, if any.
+pub(crate) fn reserved_host_suffix<'a>(item_name: &str, hosts: &[&'a str]) -> Option<&'a str> {
+    hosts.iter().copied().find(|host| {
+        item_name
+            .strip_suffix(host)
+            .is_some_and(|prefix| prefix.ends_with("__"))
+    })
 }
 
 /// Whether `source_name` came from a layer other than the project's.
@@ -156,19 +167,18 @@ pub(crate) fn offered_to_store(
 /// layer nothing yields: a collision there renames every side (`sync::target`).
 pub(crate) fn yielded<K: Eq + Hash + Clone>(
     claims: impl IntoIterator<Item = (K, Layer)>,
-    kind_of: impl Fn(&K) -> ItemKind,
 ) -> HashSet<(K, Layer)> {
     let claims: Vec<(K, Layer)> = claims.into_iter().collect();
     let mut best: HashMap<&K, u8> = HashMap::new();
     for (key, layer) in &claims {
-        let rank = layer.rank(kind_of(key));
+        let rank = layer.rank();
         best.entry(key)
             .and_modify(|held| *held = (*held).min(rank))
             .or_insert(rank);
     }
     claims
         .iter()
-        .filter(|(key, layer)| best[key] < layer.rank(kind_of(key)))
+        .filter(|(key, layer)| best[key] < layer.rank())
         .cloned()
         .collect()
 }

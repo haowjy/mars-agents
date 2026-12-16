@@ -82,12 +82,12 @@ impl Facts {
         }
     }
 
-    fn relative(&self, path: &Path) -> Option<String> {
+    pub(crate) fn relative(&self, path: &Path) -> Option<String> {
         path.strip_prefix(&self.root).ok().map(slash)
     }
 
     /// Whether git tracks `path` or, for a folder, anything in it.
-    fn tracked(&self, path: &Path) -> bool {
+    pub(crate) fn tracked(&self, path: &Path) -> bool {
         let Some(relative) = self.relative(path) else {
             return false;
         };

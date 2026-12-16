@@ -37,7 +37,22 @@ pub(super) fn merge_local_items(
     let managed_targets =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let mcp_targets = target::mcp_config_targets(&managed_targets);
+    let present_hosts: Vec<&str> = resolved
+        .graph
+        .order
+        .iter()
+        .filter_map(|source| crate::layer::host_name(source.as_str()))
+        .collect();
     for item in local_items {
+        if !present_hosts.is_empty() {
+            target::check_reserved_host_suffix(
+                item.discovered.id.kind,
+                item.discovered.id.name.as_str(),
+                merge.local_source_name.as_str(),
+                &present_hosts,
+                diag,
+            );
+        }
         match &item.content {
             LocalItemContent::Mcp(mcp) => {
                 target_state.select_mcp(mcp.as_ref().clone(), &mcp_targets);

@@ -158,10 +158,8 @@ pub(crate) struct ResolvedState {
 pub(crate) struct TargetedState {
     pub resolved: ResolvedState,
     pub target: TargetState,
-    /// What git and the exclude block said about this sync's paths, for `machine_local::exclude_paths`.
+    /// What git and the exclude block said about this sync's paths, for `native_agents` listing checks.
     pub facts: machine_local::Facts,
-    /// The one machine-local decision computed before layer ranking.
-    pub decision: machine_local::Decision,
 }
 
 pub(crate) struct PlannedState {
@@ -473,7 +471,6 @@ pub(crate) struct BuiltTarget {
     pub target: target::TargetState,
     pub explicit_renames: Vec<target::ExplicitRename>,
     pub collision_renames: Vec<target::CollisionRename>,
-    pub decision: machine_local::Decision,
 }
 
 /// Build one resolved graph target and settle everything that decides which
@@ -500,7 +497,7 @@ pub(crate) fn build_target_state(
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
-    let (mut target, explicit_renames, collision_renames, invalid_hooks, decision) =
+    let (mut target, explicit_renames, collision_renames, invalid_hooks) =
         target::build_with_collisions_and_diag(
             graph,
             effective,
@@ -524,7 +521,6 @@ pub(crate) fn build_target_state(
         target,
         explicit_renames,
         collision_renames,
-        decision,
     })
 }
 
@@ -582,7 +578,6 @@ pub(crate) fn build_target(
             managed_targets: &managed,
             project_targets: &project_targets,
             old_lock: &resolved.loaded.old_lock,
-            force: request.options.force,
         };
         build_target_state(
             &resolved.graph,
@@ -611,7 +606,7 @@ pub(crate) fn build_target(
     // exists on disk, and the collision says why it is not Mars's: an agent that names it is
     // not also reported as missing it.
     let old_lock_index = crate::lock::LockIndex::new(&resolved.loaded.old_lock);
-    let mut held_back_skills = std::mem::take(&mut built.decision.held_back_skills);
+    let mut held_back_skills = HashSet::new();
     for collision in target::check_unmanaged_collisions(
         mars_dir,
         &old_lock_index,
@@ -629,8 +624,6 @@ pub(crate) fn build_target(
             held_back_skills.insert(pruned.id.name.to_string());
         }
     }
-
-    let decision = std::mem::take(&mut built.decision);
 
     // The project's own package ships its `.mars-src/` agents; a project with no `[package]`
     // ships none.
@@ -686,11 +679,10 @@ pub(crate) fn build_target(
         resolved,
         target: target_state,
         facts,
-        decision,
     })
 }
 
-pub(crate) fn report_unmanaged_collision(
+fn report_unmanaged_collision(
     mars_dir: &std::path::Path,
     item: &target::TargetItem,
     diag: &mut DiagnosticCollector,
@@ -713,7 +705,7 @@ pub(crate) fn report_unmanaged_collision(
     );
 }
 
-pub(crate) fn report_unmanaged_collision_path(
+fn report_unmanaged_collision_path(
     source_name: &str,
     path: &crate::types::DestPath,
     force_works: bool,

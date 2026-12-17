@@ -588,7 +588,6 @@ pub(crate) type CollectedTarget = (
     Vec<ExplicitRename>,
     Vec<CollisionRename>,
     Vec<InvalidDependencyHook>,
-    crate::sync::machine_local::Decision,
 );
 
 /// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
@@ -962,10 +961,9 @@ pub(crate) fn build_with_collisions_and_diag(
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
 
-    let (decision, withheld_records) = if let Some(ml) = machine_local {
+    let withheld_records = if let Some(ml) = machine_local {
         crate::sync::machine_local::decide(
             ml,
-            &mut collected_items,
             &mut hook_claims,
             &mut target.selected_mcp,
             &mut target.yielded_hooks,
@@ -975,7 +973,7 @@ pub(crate) fn build_with_collisions_and_diag(
             diag,
         )
     } else {
-        (crate::sync::machine_local::Decision::default(), Vec::new())
+        Vec::new()
     };
 
     target.select_and_yield(
@@ -1007,13 +1005,7 @@ pub(crate) fn build_with_collisions_and_diag(
 
     target.items = items;
 
-    Ok((
-        target,
-        explicit_renames,
-        collision_renames,
-        invalid_hooks,
-        decision,
-    ))
+    Ok((target, explicit_renames, collision_renames, invalid_hooks))
 }
 
 pub(crate) fn mcp_config_targets(managed_targets: &[String]) -> Vec<String> {
@@ -1186,7 +1178,7 @@ pub(crate) fn check_unmanaged_collisions(
         .collect()
 }
 
-pub(crate) fn unmanaged_collision(
+fn unmanaged_collision(
     install_target: &Path,
     owns: &LockIndex,
     target_item: &TargetItem,

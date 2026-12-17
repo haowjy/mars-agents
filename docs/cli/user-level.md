@@ -27,8 +27,6 @@ repository's `.git/info/exclude`, so `git add -A` leaves them out:
 
 ```text
 /.claude/agents/reviewer.md
-/.mars/machine.lock
-/.mars/staging/_user-pkgB
 ```
 
 The reason to do it this way: the project stays yours and your teammates' to define, while your own
@@ -132,14 +130,12 @@ every side, as in a project, except your own `.mars-src` item, which keeps its n
 `.mars/machine.lock`, never in `mars.lock`, including what it did not install and why. Remove an item from the user level and the next
 project sync removes it from the project.
 
-**Commits stay clean.** In a git work tree, the paths Mars writes for user-level items (and
-for a host's content and for targets only `mars.local.toml` names) are listed in a block Mars
-owns in the repository's `info/exclude`, so `git add -A` leaves them out, unless git already
-tracks them ([Committing target folders](#committing-target-folders)). That includes a
-config file (`.mcp.json`, `.codex/hooks.json`, …) that holds only user-level entries, and,
-unless the project ignores `.mars/`, the user level's staged copy (`.mars/staging/_user-*`) and
-`.mars/machine.lock`. A config file, staged copy or machine lock that your own ignore rules
-already cover is not listed. Each work tree of a repository has its own block, keyed by its path; lines outside the
+**Commits stay clean.** In a git work tree, the paths Mars writes outside `.mars/` for
+user-level items (and for a host's content and for targets only `mars.local.toml` names) are
+listed in a block Mars owns in the repository's `info/exclude`, so `git add -A` leaves them
+out, unless git already tracks them ([Committing target folders](#committing-target-folders)).
+That includes a config file (`.mcp.json`, `.codex/hooks.json`, …) that holds only machine-local
+entries. Each work tree of a repository has its own block, keyed by its path; lines outside the
 blocks are yours and stay.
 
 A user-level hook or MCP server (or one serving a target only `mars.local.toml` names) is not
@@ -159,9 +155,8 @@ included, and `mars why` names the reason. Without git, nothing can be committed
 entry is installed.
 
 Git reads one `info/exclude` for all work trees of a repository, so a path one work tree's
-block lists is hidden from `git add` in every other work tree too. When another work tree's
-block lists a path this project holds, the sync warns once, naming the path and that work
-tree; `git add -f` adds it. Without git there is nothing to write.
+block lists is hidden from `git add` in every other work tree too (`git add -f` still adds it).
+Without git there is nothing to write.
 
 A directory outside every project installs nothing; lookups there read the user store. A
 lookup serves only what the user `mars.lock` records: a file in `~/.mars` it does not record (one

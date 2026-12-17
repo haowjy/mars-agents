@@ -1,0 +1,9 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    { "capability": "*", "action": "deny" },
+    { "capability": "skill", "pattern": "review", "action": "allow" },
+    { "capability": "skill", "pattern": "init", "action": "ask" },
+    { "capability": "skill", "pattern": "deep-*", "action": "deny" }
+  ]
+}

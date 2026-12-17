@@ -27,8 +27,7 @@ pub struct TargetState {
     // target takes it: plugin diagnostics and the sync's skip report need that omission.
     accepted_hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
     // `(target, source name, hook name)` of a hook that gave way to a better-ranked layer on
-    // that target (or was withheld by `machine_local::decide`). The hook stays
-    // accepted for the targets it yields on nowhere else.
+    // that target. The hook stays accepted for the targets it yields on nowhere else.
     yielded_hooks: HashSet<(String, String, String)>,
     // What the yield pass and `machine_local` left out, for `.mars/machine.lock`.
     yielded_items: Vec<crate::lock::YieldedRecord>,
@@ -657,7 +656,6 @@ pub(crate) fn build_with_collisions_and_diag(
     config: &EffectiveConfig,
     local_source: &SourceName,
     project: &crate::sync::machine_local::ProjectClaims,
-    machine_local: Option<&crate::sync::machine_local::Context<'_>>,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();
@@ -969,20 +967,8 @@ pub(crate) fn build_with_collisions_and_diag(
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
 
-    let withheld_records = if let Some(ml) = machine_local {
-        crate::sync::machine_local::decide(
-            ml,
-            &mut hook_claims,
-            &mut target.selected_mcp,
-            &mut target.yielded_hooks,
-            project,
-            &invalid_hooks,
-            target.mcp_scan_failed,
-            diag,
-        )
-    } else {
-        Vec::new()
-    };
+    let literal_header_records =
+        crate::sync::machine_local::filter_literal_headers(&mut target.selected_mcp, diag);
 
     target.select_and_yield(
         &mut collected_items,
@@ -992,7 +978,7 @@ pub(crate) fn build_with_collisions_and_diag(
         project,
         diag,
     )?;
-    target.record_yielded(withheld_records);
+    target.record_yielded(literal_header_records);
     target.record_yielded(reserved_skipped);
 
     let mut items: IndexMap<DestPath, TargetItem> = IndexMap::new();

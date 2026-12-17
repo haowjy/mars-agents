@@ -37,7 +37,7 @@ impl WorkTree {
     }
 }
 
-pub(crate) fn work_tree(root: &Path) -> Option<WorkTree> {
+fn work_tree(root: &Path) -> Option<WorkTree> {
     let root = dunce::canonicalize(root).ok()?;
     let top = root.ancestors().find(|dir| dir.join(".git").exists())?;
     let dot_git = top.join(".git");
@@ -111,34 +111,6 @@ pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
         .filter_map(|pattern| unpattern(pattern))
         .map(|relative| tree.root.join(relative))
         .collect()
-}
-
-/// The repository's `info/exclude` and the 1-based numbers of its lines inside any work tree's
-/// block, markers included: a path one of them matches is hidden by Mars, not ignored by the
-/// user.
-pub(crate) fn block_lines(layout: &Layout) -> Option<(PathBuf, BTreeSet<usize>)> {
-    let tree = work_tree(layout.root())?;
-    let exclude = tree.exclude();
-    let content = std::fs::read_to_string(&exclude).unwrap_or_default();
-    let mut lines = BTreeSet::new();
-    let mut open: Option<&str> = None;
-    for (index, line) in content.lines().enumerate() {
-        match open {
-            Some(owner) => {
-                lines.insert(index + 1);
-                if line.strip_prefix(END) == Some(owner) {
-                    open = None;
-                }
-            }
-            None => {
-                if let Some(owner) = line.strip_prefix(BEGIN) {
-                    lines.insert(index + 1);
-                    open = Some(owner);
-                }
-            }
-        }
-    }
-    Some((exclude, lines))
 }
 
 /// After a sync published its lock: set this work tree's block to `paths` and drop any block

@@ -138,21 +138,24 @@ That includes a config file (`.mcp.json`, `.codex/hooks.json`, …) that holds o
 entries. Each work tree of a repository has its own block, keyed by its path; lines outside the
 blocks are yours and stay.
 
-A user-level hook or MCP server (or one serving a target only `mars.local.toml` names) is not
-installed, with a warning once, when its entry would go in an unignored config file that also
-holds project or hand-written entries: one entry of a file cannot be kept out of a commit. Each
-config file is judged by what the sync puts in it, in this order:
+**Shared config files.** User-level and host hooks and MCP servers are written into shared config
+files (`.mcp.json`, `.codex/config.toml`, `.claude/settings.local.json`, …) alongside the
+project's own entries, whether or not git tracks or ignores the file. Removing a user-level item
+removes only its entry and leaves the project's entries untouched.
 
-1. A file git ignores: the entry is installed, whatever else the file holds.
-2. A file that also gets the project's own entries: the entry is not installed.
-3. A file that exists, that Mars has no record of writing and that the exclude block does not
-   list: someone else's, so the entry is not installed. Add the file to `.gitignore` to install
-   it.
-4. Otherwise the file is Mars's: the entry is installed and the file is listed in the block.
+**No literal credentials in project config files.** A user-level or host remote MCP server whose
+`headers` hold a literal string (such as `Authorization = "Bearer ..."`) is not installed into a
+project, with a warning naming the server and header. Pass the header through an environment
+variable instead:
 
-Nothing of a withheld hook or MCP server is installed, its copy under `.mars/` and the target
-included, and `mars why` names the reason. Without git, nothing can be committed, so every
-entry is installed.
+```toml
+url = "https://api.example.com/mcp"
+headers = { Authorization = { from = "env", var = "MY_API_TOKEN", prefix = "Bearer " } }
+```
+
+`env` entries on stdio servers already use `{ from = "env", var = "..." }`, so no secret is ever
+written to a project config file. `mars list` and `mars why` show any server skipped for a literal
+header.
 
 Git reads one `info/exclude` for all work trees of a repository, so a path one work tree's
 block lists is hidden from `git add` in every other work tree too (`git add -f` still adds it).
@@ -171,11 +174,14 @@ root.
 ## Committing target folders
 
 Before Mars 0.50, a sync did not install a user-level or host item whose target path git tracks,
-and said so once. From 0.50 it writes the winning copy to every managed target path, tracked or
-not. Mars still lists the paths it writes for this machine in `.git/info/exclude`,
-which keeps untracked files out of `git status`, but git ignores exclude rules for tracked files.
-So if your repository commits target folders such as `.claude/agents/`, a sync can leave tracked
-files modified in `git status`.
+or into an unignored shared config file that also held the project's entries, and said so once.
+From 0.50 it writes the winning copy to every managed target path and shared config file, tracked
+or not (except a user-level or host remote MCP server with a literal `headers` value, which is
+skipped so credentials stay out of project config files). Mars still lists the paths it writes for
+this machine in `.git/info/exclude` (including a config file that holds only machine-local
+entries), which keeps untracked files out of `git status`, but git ignores exclude rules for
+tracked files. So if your repository commits target folders such as `.claude/agents/` or shared
+config files such as `.mcp.json`, a sync can leave tracked files modified in `git status`.
 
 - The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
   and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).

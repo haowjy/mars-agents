@@ -483,7 +483,6 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -513,7 +512,6 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -544,7 +542,6 @@ fn dry_run_produces_plan_without_changes() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -581,7 +578,6 @@ fn pipeline_only_skills_filter() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -609,7 +605,6 @@ fn pipeline_only_agents_filter() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -632,7 +627,6 @@ fn pipeline_only_agents_no_agents_source() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();

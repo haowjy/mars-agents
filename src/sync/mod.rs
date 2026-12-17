@@ -486,26 +486,17 @@ pub(crate) struct BuiltTarget {
 ///
 /// A dependency hook whose `hook.toml` is invalid keeps what `old_lock` installed; a
 /// build with no previous install passes `None` and keeps nothing.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_target_state(
     graph: &crate::resolve::ResolvedGraph,
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
     project: &machine_local::ProjectClaims,
-    machine_local: Option<&machine_local::Context<'_>>,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
     let (mut target, explicit_renames, collision_renames, invalid_hooks) =
-        target::build_with_collisions_and_diag(
-            graph,
-            effective,
-            local_source,
-            project,
-            machine_local,
-            diag,
-        )?;
+        target::build_with_collisions_and_diag(graph, effective, local_source, project, diag)?;
     extend(&mut target, diag)?;
     let managed_targets = crate::config::targets::managed_targets(&effective.project.settings);
     target.kept_hooks = kept_hooks::settle(
@@ -568,37 +559,26 @@ pub(crate) fn build_target(
     let local_source = crate::types::SourceOrigin::LocalPackage.to_string().into();
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
-    let project_targets = crate::config::targets::project_targets(&resolved.loaded.config);
     let facts = machine_local::Facts::load(&ctx.layout);
     let project = machine_local::ProjectClaims::new(&local_items, &managed);
-    let mut built = {
-        let ml_ctx = machine_local::Context {
-            layout: &ctx.layout,
-            facts: &facts,
-            managed_targets: &managed,
-            project_targets: &project_targets,
-            old_lock: &resolved.loaded.old_lock,
-        };
-        build_target_state(
-            &resolved.graph,
-            &resolved.loaded.effective,
-            &local_source,
-            Some(&resolved.loaded.old_lock),
-            &project,
-            Some(&ml_ctx),
-            diag,
-            |target_state, diag| {
-                local_items::merge_local_items(
-                    ctx,
-                    &resolved,
-                    &local_items,
-                    request,
-                    target_state,
-                    diag,
-                )
-            },
-        )?
-    };
+    let mut built = build_target_state(
+        &resolved.graph,
+        &resolved.loaded.effective,
+        &local_source,
+        Some(&resolved.loaded.old_lock),
+        &project,
+        diag,
+        |target_state, diag| {
+            local_items::merge_local_items(
+                ctx,
+                &resolved,
+                &local_items,
+                request,
+                target_state,
+                diag,
+            )
+        },
+    )?;
 
     // Prevent managed installs from overwriting unmanaged files. This runs over
     // every item, hook and MCP directories included, and before renames rewrite

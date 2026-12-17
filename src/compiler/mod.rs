@@ -96,32 +96,6 @@ fn compile_inner(
         ctx.meridian.as_ref(),
         diag,
     );
-    let mars_dir = ctx.layout.store();
-    let effective_settings = &ir.resolved.loaded.effective.project.settings;
-    let catalog_providers = effective_settings
-        .catalog_providers
-        .clone()
-        .unwrap_or_else(crate::models::default_catalog_providers);
-    // The catalog is settled here, before any model or effort is resolved against it.
-    // `exclude_paths` and native agent emission route with the same router over this one catalog
-    // so the exclude block and emitted native files agree on which targets get each agent.
-    let models_cache = if request.options.dry_run {
-        crate::models::read_cache(mars_dir, &catalog_providers).unwrap_or_default()
-    } else {
-        refreshed_models_cache(
-            mars_dir,
-            effective_settings.models_cache_ttl_hours(),
-            refresh.catalog_mode,
-            &catalog_providers,
-            diag,
-        )
-    };
-    let model_aliases = native_agents::merged_model_aliases_for_native_agents(&ir.resolved);
-    let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
-        &model_aliases,
-        &models_cache,
-        ir.resolved.loaded.effective.project.clone(),
-    );
 
     let targeted = build_target(ctx, ir.resolved, ir.local_items, request, diag)?;
 
@@ -134,28 +108,6 @@ fn compile_inner(
     if enforce_diagnostic_gate {
         diag.fail_on_errors()?;
     }
-    // Collect machine-local paths to list in `info/exclude` before the plan writes anything.
-    let exclude = {
-        let loaded = &targeted.resolved.loaded;
-        crate::sync::machine_local::exclude_paths(
-            &ctx.layout,
-            &targeted.facts,
-            &targeted.decision,
-            &loaded.carried,
-            &targeted.target,
-            &rendered_hooks,
-            &crate::config::targets::managed_targets(&loaded.effective.project.settings),
-            &crate::config::targets::project_targets(&loaded.config),
-            &native_agents_policy,
-            &mut native_model_router,
-            targeted
-                .resolved
-                .graph
-                .nodes
-                .keys()
-                .map(|source| source.as_str()),
-        )
-    };
     let planned = create_plan(ctx, targeted, request, diag)?;
 
     // Frozen gate: no pending changes allowed.
@@ -163,9 +115,6 @@ fn compile_inner(
         check_frozen_gate(&planned)?;
     }
 
-    if !request.options.dry_run {
-        crate::sync::exclude::protect(&ctx.layout, exclude)?;
-    }
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
     let mut applied = apply_plan(ctx, planned, request, &saves, diag)?;
     if !request.options.dry_run {
@@ -191,15 +140,34 @@ fn compile_inner(
     }
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
-    let configured_emit_harnesses = crate::config::targets::configured_emit_harnesses(
-        &applied
-            .planned
-            .targeted
-            .resolved
-            .loaded
-            .effective
-            .project
-            .settings,
+    let effective_project = &applied.planned.targeted.resolved.loaded.effective.project;
+    let effective_settings = &effective_project.settings;
+    let configured_emit_harnesses =
+        crate::config::targets::configured_emit_harnesses(effective_settings);
+    let mars_dir = ctx.layout.store();
+    let catalog_providers = effective_settings
+        .catalog_providers
+        .clone()
+        .unwrap_or_else(crate::models::default_catalog_providers);
+    // The catalog is settled here, before any model or effort is resolved against it: a refresh
+    // after the agents are written would leave them lowered against the catalog it replaced.
+    let models_cache = if request.options.dry_run {
+        crate::models::read_cache(mars_dir, &catalog_providers).unwrap_or_default()
+    } else {
+        refreshed_models_cache(
+            mars_dir,
+            effective_settings.models_cache_ttl_hours(),
+            refresh.catalog_mode,
+            &catalog_providers,
+            diag,
+        )
+    };
+    let model_aliases =
+        native_agents::merged_model_aliases_for_native_agents(&applied.planned.targeted.resolved);
+    let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
+        &model_aliases,
+        &models_cache,
+        effective_project.clone(),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);

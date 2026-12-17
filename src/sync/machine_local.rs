@@ -1,23 +1,18 @@
-//! The one decision for what a sync writes on behalf of this machine only: the content of a
-//! layer other than the project's (`crate::layer`: the user level's `_user-*`, a host's
-//! `_provided-*`), and whatever serves a target only `mars.local.toml` names. For every such
-//! output (an item's folder or file, an entry in a shared config file, a file made only to hold
-//! such entries) the sync computes one [`Decision`] before layer ranking ([`decide`]), choosing
-//! one of:
+//! What a sync writes on behalf of this machine only: the content of a layer other than the
+//! project's (`crate::layer`: the user level's `_user-*`, a host's `_provided-*`), and whatever
+//! serves a target only `mars.local.toml` names.
 //!
-//! - **withhold**: removed before `layer::yielded` so a withheld machine-local item never
-//!   displaces a project package and needs no undo/restore. A shared config file withholds when
-//!   git does not ignore it and it holds unshadowed project entries or is someone else's.
-//!   Machine-local items that collide with an unmanaged `.mars/` path are also pruned before
-//!   ranking so they never displace a project package.
+//! - **withhold**: [`decide`] runs before `layer::yielded` so a withheld shared-config entry
+//!   never displaces a project package and needs no undo/restore. A shared config file withholds
+//!   when git does not ignore it and it holds unshadowed project entries or is someone else's.
 //! - **yield**: the project claims the name, or a better-ranked layer wins (`layer::yielded`,
 //!   applied in `sync::target`). [`ProjectClaims`] is what the claim rule reads. An unmanaged file
 //!   on disk at a target path blocks only that one path, through `surface_ownership`.
 //! - **install and exclude**: sync writes the winning content to every target path whether or not
-//!   git tracks it, and lists the paths it creates for this machine in this work tree's block of
-//!   git's `info/exclude` (`sync::exclude`) before writing so untracked files stay out of
-//!   `git status` (git ignores exclude rules for tracked files). The layers' staged copies and the
-//!   machine lock are listed unless `.gitignore` already covers them ([`exclude_paths`]).
+//!   git tracks it, and [`settled`] lists the machine-local outputs outside `.mars/` (plus shared
+//!   config files holding only machine-local entries) in this work tree's block of git's
+//!   `info/exclude` (`sync::exclude`) after the lock is published, so untracked files stay out of
+//!   `git status` (git ignores exclude rules for tracked files).
 //!
 //! The exclude block and the claim rule read these and nothing else: whether the root is in a git
 //! work tree and what the block lists ([`Facts`]) are read once per sync, paths are resolved
@@ -26,17 +21,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use mars_schema::hooks::HookOutput;
 use mars_schema::item::ItemKind;
 
-use crate::compiler::config_entries::render::RenderedHooks;
 use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layer::Layer;
 use crate::layout::Layout;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, RecordRef};
+use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, RecordRef};
 use crate::sync::kept_hooks::InvalidDependencyHook;
 use crate::sync::package_dir::PackageDir;
-use crate::sync::target::{HookClaim, SelectedMcp, TargetItem, TargetState};
+use crate::sync::target::{HookClaim, SelectedMcp};
 use crate::target::{HOOK_ENTRY_KIND, HOOK_KEY_PREFIX, mcp_file::MCP_KIND};
 
 /// What the work tree says about the paths a sync may write: whether the root is in a git work
@@ -173,97 +166,20 @@ impl ProjectClaims {
     }
 }
 
-/// Inputs needed to compute the one machine-local [`Decision`] before the claim rule runs.
+/// Inputs needed to withhold machine-local shared-config entries before the claim rule runs.
 pub(crate) struct Context<'a> {
     pub layout: &'a Layout,
     pub facts: &'a Facts,
     pub managed_targets: &'a [String],
     pub project_targets: &'a BTreeSet<String>,
     pub old_lock: &'a LockFile,
-    pub force: bool,
 }
 
 impl Context<'_> {
     fn is_machine_local(&self, source: &str, target_root: &str) -> bool {
-        is_machine_local(self.project_targets, source, target_root)
+        crate::layer::is_machine_local(source)
+            || (target_root != CANONICAL_TARGET_ROOT && !self.project_targets.contains(target_root))
     }
-}
-
-/// Whether `source`'s output on `target_root` is for this machine only: a layer's content, or
-/// anything on a target only `mars.local.toml` names (the canonical `.mars` store is not one).
-fn is_machine_local(project_targets: &BTreeSet<String>, source: &str, target_root: &str) -> bool {
-    crate::layer::is_machine_local(source)
-        || (target_root != CANONICAL_TARGET_ROOT && !project_targets.contains(target_root))
-}
-
-/// The one machine-local decision for a sync, computed once before layer ranking:
-/// - withheld candidates have already been removed from the candidate lists,
-/// - `shared_exclude_files` are unignored shared config files holding only machine-local entries,
-///   read directly by [`exclude_paths`],
-/// - `held_back_skills` are machine-local skills pruned on an unmanaged `.mars/` collision.
-#[derive(Debug, Default)]
-pub(crate) struct Decision {
-    pub shared_exclude_files: BTreeSet<PathBuf>,
-    pub held_back_skills: HashSet<String>,
-}
-
-fn outputs(
-    layout: &Layout,
-    item: &TargetItem,
-    managed_targets: &[String],
-    native_agents: &crate::compiler::NativeAgentsPolicy,
-    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
-) -> Vec<(String, PathBuf)> {
-    let kind = item.id.kind;
-    let dest = &item.dest_path;
-    let source = &item.source_name;
-    let mut out = vec![(
-        CANONICAL_TARGET_ROOT.to_string(),
-        dest.resolve(layout.store()),
-    )];
-    let agent_harnesses: Vec<mars_schema::HarnessId> = if kind == ItemKind::Agent {
-        let offered: Vec<mars_schema::HarnessId> = managed_targets
-            .iter()
-            .filter(|target| crate::layer::offered_to(source, kind, target))
-            .filter_map(|target| crate::harness::registry::harness_for_target(target))
-            .collect();
-        crate::compiler::native_agents::qualifying_agent_harnesses_for_item(
-            item,
-            native_agents,
-            &offered,
-            model_router,
-        )
-    } else {
-        Vec::new()
-    };
-    for target in managed_targets {
-        if !crate::layer::offered_to(source, kind, target) {
-            continue;
-        }
-        let relative = match PackageDir::parse_canonical(kind, dest) {
-            Some(dir) if dir.belongs_to(target) => dir.native(),
-            Some(_) => continue,
-            None => dest.to_string(),
-        };
-        let mut push = |rel: &str| {
-            out.push((target.clone(), layout.in_target(target, rel)));
-        };
-        if kind == ItemKind::Agent {
-            if let Some(harness) = crate::harness::registry::harness_for_target(target) {
-                if agent_harnesses.contains(&harness) {
-                    let ext = crate::compiler::lowering::lowering(harness)
-                        .agent
-                        .extension();
-                    push(&format!("agents/{}.{ext}", dest.item_name(kind)));
-                }
-            } else if native_agents.every_agent {
-                push(&relative);
-            }
-        } else {
-            push(&relative);
-        }
-    }
-    out
 }
 
 fn hook_prefix(target_root: &str) -> Option<&'static str> {
@@ -290,11 +206,10 @@ fn display_path(facts: &Facts, path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// Compute the one machine-local [`Decision`] BEFORE the layer claim rule (`layer::yielded`).
+/// Withhold machine-local shared-config entries BEFORE the layer claim rule (`layer::yielded`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decide(
     ctx: &Context<'_>,
-    collected_items: &mut Vec<TargetItem>,
     hook_claims: &mut Vec<HookClaim>,
     selected_mcp: &mut Vec<SelectedMcp>,
     yielded_hooks: &mut HashSet<(String, String, String)>,
@@ -302,7 +217,7 @@ pub(super) fn decide(
     invalid_hooks: &[InvalidDependencyHook],
     mcp_scan_failed: bool,
     diag: &mut DiagnosticCollector,
-) -> (Decision, Vec<crate::lock::YieldedRecord>) {
+) -> Vec<crate::lock::YieldedRecord> {
     let mut non_ml: Vec<(ClaimKey, Layer)> =
         project.names().cloned().map(|k| (k, Layer::Own)).collect();
     let mut ml_candidates: Vec<(ClaimKey, Layer)> = Vec::new();
@@ -314,14 +229,6 @@ pub(super) fn decide(
             non_ml.push((key, layer));
         }
     };
-    for item in collected_items.iter() {
-        let key = (
-            item.id.kind,
-            CANONICAL_TARGET_ROOT.to_string(),
-            item.dest_path.item_name(item.id.kind),
-        );
-        classify(key, &item.source_name, CANONICAL_TARGET_ROOT);
-    }
     for claim in hook_claims.iter() {
         let key = (
             ItemKind::Hook,
@@ -351,79 +258,10 @@ pub(super) fn decide(
         ));
     }
 
-    let owns = LockIndex::new(ctx.old_lock);
-    let mars_dir = ctx.layout.store();
-    let mut decision = Decision::default();
     let mut records = Vec::new();
 
-    // 1. Unmanaged `.mars/` collisions: prune machine-local items before ranking so they never
-    //    displace a project package.
-    collected_items.retain(|item| {
-        if !crate::layer::is_machine_local(&item.source_name) {
-            return true;
-        }
-        let name = item.dest_path.item_name(item.id.kind);
-        let key = (item.id.kind, CANONICAL_TARGET_ROOT.to_string(), name);
-        if shadowed.contains(&(key, Layer::of(&item.source_name))) {
-            return true;
-        }
-        if crate::sync::target::unmanaged_collision(mars_dir, &owns, item, ctx.force) {
-            crate::sync::report_unmanaged_collision(mars_dir, item, diag);
-            if item.id.kind == ItemKind::Skill {
-                decision.held_back_skills.insert(item.id.name.to_string());
-            }
-            return false;
-        }
-        true
-    });
-
-    hook_claims.retain(|claim| {
-        let source = &claim.parsed.source_name;
-        if !ctx.is_machine_local(source, &claim.target_name) {
-            return true;
-        }
-        let name = &claim.parsed.def.name;
-        let key = (ItemKind::Hook, claim.target_name.clone(), name.clone());
-        if shadowed.contains(&(key, Layer::of(source))) {
-            return true;
-        }
-        if crate::sync::target::unmanaged_collision(mars_dir, &owns, &claim.item, ctx.force) {
-            crate::sync::report_unmanaged_collision(mars_dir, &claim.item, diag);
-            yielded_hooks.insert((claim.target_name.clone(), source.clone(), name.clone()));
-            return false;
-        }
-        true
-    });
-
-    selected_mcp.retain(|sel| {
-        let target = sel.dir.target();
-        let source = &sel.item.source_name;
-        if !sel.item.uses_dir_token() || !ctx.is_machine_local(source, target) {
-            return true;
-        }
-        let name = &sel.item.name;
-        let key = (ItemKind::McpServer, target.to_string(), name.clone());
-        if shadowed.contains(&(key, Layer::of(source))) {
-            return true;
-        }
-        let canonical = sel.dir.canonical();
-        let disk_path = canonical.resolve(mars_dir);
-        if !ctx.force
-            && !owns.contains_installed_output(CANONICAL_TARGET_ROOT, &canonical)
-            && disk_path.exists()
-            && !crate::hash::compute_hash(&disk_path, ItemKind::McpServer)
-                .ok()
-                .zip(crate::hash::compute_hash(sel.item.server_dir(), ItemKind::McpServer).ok())
-                .is_some_and(|(disk, src)| disk == src)
-        {
-            crate::sync::report_unmanaged_collision_path(source, &canonical, true, diag);
-            return false;
-        }
-        true
-    });
-
-    // 2. Shared config files: withhold machine-local entries from unignored files that also hold
-    //    unshadowed project entries or belong to someone else; otherwise exclude the file.
+    // Shared config files: withhold machine-local entries from unignored files that also hold
+    // unshadowed project entries or belong to someone else.
     let mut files: BTreeMap<PathBuf, SharedFileInfo> = BTreeMap::new();
     for target_root in ctx.managed_targets {
         let by_prefix = config_files(ctx.layout, target_root);
@@ -556,7 +394,6 @@ pub(super) fn decide(
                 "`{file}` is not Mars's and git does not ignore it, so it can be committed with the entry; add it to `.gitignore` to install it"
             )
         } else {
-            decision.shared_exclude_files.insert(path.clone());
             continue;
         };
         for (kind, target, source, name, noun) in &info.candidates {
@@ -597,73 +434,7 @@ pub(super) fn decide(
         ))
     });
 
-    (decision, records)
-}
-
-/// Every path to list in this work tree's `info/exclude` block before `apply_plan` writes
-/// anything. Read-only: reads [`Decision`] and adds rendered hook files and store paths.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn exclude_paths<'s>(
-    layout: &Layout,
-    facts: &Facts,
-    decision: &Decision,
-    carried: &LockFile,
-    target: &TargetState,
-    rendered: &RenderedHooks,
-    managed_targets: &[String],
-    project_targets: &BTreeSet<String>,
-    native_agents: &crate::compiler::NativeAgentsPolicy,
-    model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
-    sources: impl Iterator<Item = &'s str>,
-) -> BTreeSet<PathBuf> {
-    let machine_local =
-        |source: &str, target_root: &str| is_machine_local(project_targets, source, target_root);
-
-    let mut exclude = decision.shared_exclude_files.clone();
-    for target_root in managed_targets {
-        for (dir, item) in target.selected_hooks_for_target(target_root) {
-            if !machine_local(&item.source_name, target_root) {
-                continue;
-            }
-            let written = match rendered.get(dir) {
-                HookOutput::Merge(_) => &[][..],
-                HookOutput::Keyed(output) => &output.files,
-                HookOutput::File(output) => &output.files,
-            };
-            for file in written {
-                exclude.insert(layout.in_target(target_root, &file.path));
-            }
-        }
-    }
-    for item in target.items.values() {
-        for (target_root, path) in
-            outputs(layout, item, managed_targets, native_agents, model_router)
-        {
-            if machine_local(&item.source_name, &target_root) {
-                exclude.insert(path);
-            }
-        }
-    }
-    for kept in carried.items.values() {
-        for out in &kept.outputs {
-            if machine_local(&kept.source, &out.target_root) {
-                exclude.insert(out.dest_path.resolve(&layout.target(&out.target_root)));
-            }
-        }
-    }
-
-    let mut store: Vec<PathBuf> = sources
-        .filter(|source| crate::layer::is_machine_local(source))
-        .map(|source| layout.store().join("staging").join(source))
-        .collect();
-    store.extend(layout.machine_lock());
-    if store.len() == 1 && exclude.is_empty() && target.yielded_items().is_empty() {
-        store.pop();
-    }
-    let store_refs: Vec<&PathBuf> = store.iter().collect();
-    let ignored = ignored(layout, facts, &store_refs);
-    exclude.extend(store.into_iter().filter(|path| !ignored.contains(path)));
-    exclude
+    records
 }
 
 /// Joins a source's label and the reason in a [`leave_out`] group's subject.
@@ -750,54 +521,32 @@ fn locked_files(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// What a published `lock` says the exclude block holds (`exclude::settle`): every output of its
-/// machine-local half, the shared files only machine-local entries are in, and, to check against
-/// the other work trees' blocks, every path of its committed half.
+/// What a published `lock` says the exclude block holds (`exclude::settle`): every machine-local
+/// output outside `.mars/`, plus shared config files that hold only machine-local entries.
 pub(crate) fn settled(
     layout: &Layout,
     lock: &LockFile,
     project_targets: &BTreeSet<String>,
-) -> crate::sync::exclude::Settled {
+) -> BTreeSet<PathBuf> {
     let (committed, local) = crate::lock::machine::split(lock.clone(), project_targets);
-    let paths = |lock: &LockFile| -> BTreeSet<PathBuf> {
-        lock.items
-            .values()
-            .flat_map(|item| &item.outputs)
-            .map(|output| {
-                output
-                    .dest_path
-                    .resolve(&layout.target(&output.target_root))
-            })
-            .collect()
-    };
+    let mut paths: BTreeSet<PathBuf> = local
+        .items
+        .values()
+        .flat_map(|item| &item.outputs)
+        .filter(|output| output.target_root != CANONICAL_TARGET_ROOT)
+        .map(|output| {
+            output
+                .dest_path
+                .resolve(&layout.target(&output.target_root))
+        })
+        .collect();
     let committed_files = locked_files(layout, &committed);
-    let machine = paths(&local);
-    // Whether the project commits its store is its own choice, not a path to check.
-    // A committed record displaced on this machine by a host item is owned by `machine` here.
-    let mut project: BTreeSet<PathBuf> = paths(&committed)
-        .into_iter()
-        .filter(|path| !path.starts_with(layout.store()) && !machine.contains(path))
-        .collect();
-    project.extend(committed_files.iter().cloned());
-    let mut files: BTreeSet<PathBuf> = locked_files(layout, &local)
-        .into_iter()
-        .filter(|file| !committed_files.contains(file))
-        .collect();
-    // A layer's staged copy and the machine lock: listed while listed, since whether git ignores
-    // them was decided before the sync wrote (`decide`).
-    files.extend(
-        local
-            .dependencies
-            .keys()
-            .filter(|source| crate::layer::is_machine_local(source))
-            .map(|source| layout.store().join("staging").join(source.as_str())),
+    paths.extend(
+        locked_files(layout, &local)
+            .into_iter()
+            .filter(|file| !committed_files.contains(file)),
     );
-    files.extend(layout.machine_lock().filter(|path| path.exists()));
-    crate::sync::exclude::Settled {
-        machine,
-        files,
-        project,
-    }
+    paths
 }
 
 /// Group what one source leaves out for one reason into a single diagnostic. The associated

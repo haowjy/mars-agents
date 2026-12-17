@@ -27,7 +27,7 @@ pub struct TargetState {
     // target takes it: plugin diagnostics and the sync's skip report need that omission.
     accepted_hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
     // `(target, source name, hook name)` of a hook that gave way to a better-ranked layer on
-    // that target (or was withheld by `machine_local::withhold_before_claim`). The hook stays
+    // that target (or was withheld by `machine_local::decide`). The hook stays
     // accepted for the targets it yields on nowhere else.
     yielded_hooks: HashSet<(String, String, String)>,
     // What the yield pass and `machine_local` left out, for `.mars/machine.lock`.
@@ -88,6 +88,14 @@ impl TargetState {
 
     pub(crate) fn displaced_items(&self) -> &[TargetItem] {
         &self.displaced_items
+    }
+
+    /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
+    /// project item it displaced is not recorded in `mars.lock` as installed at that path, or the
+    /// next sync would take the file for that item's and overwrite it.
+    pub(crate) fn prune_collision(&mut self, path: &crate::types::DestPath) -> Option<TargetItem> {
+        self.displaced_items.retain(|item| item.dest_path != *path);
+        self.items.shift_remove(path)
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -588,7 +596,6 @@ pub(crate) type CollectedTarget = (
     Vec<ExplicitRename>,
     Vec<CollisionRename>,
     Vec<InvalidDependencyHook>,
-    crate::sync::machine_local::Decision,
 );
 
 /// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
@@ -962,10 +969,9 @@ pub(crate) fn build_with_collisions_and_diag(
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
 
-    let (decision, withheld_records) = if let Some(ml) = machine_local {
+    let withheld_records = if let Some(ml) = machine_local {
         crate::sync::machine_local::decide(
             ml,
-            &mut collected_items,
             &mut hook_claims,
             &mut target.selected_mcp,
             &mut target.yielded_hooks,
@@ -975,7 +981,7 @@ pub(crate) fn build_with_collisions_and_diag(
             diag,
         )
     } else {
-        (crate::sync::machine_local::Decision::default(), Vec::new())
+        Vec::new()
     };
 
     target.select_and_yield(
@@ -1007,13 +1013,7 @@ pub(crate) fn build_with_collisions_and_diag(
 
     target.items = items;
 
-    Ok((
-        target,
-        explicit_renames,
-        collision_renames,
-        invalid_hooks,
-        decision,
-    ))
+    Ok((target, explicit_renames, collision_renames, invalid_hooks))
 }
 
 pub(crate) fn mcp_config_targets(managed_targets: &[String]) -> Vec<String> {
@@ -1186,7 +1186,7 @@ pub(crate) fn check_unmanaged_collisions(
         .collect()
 }
 
-pub(crate) fn unmanaged_collision(
+fn unmanaged_collision(
     install_target: &Path,
     owns: &LockIndex,
     target_item: &TargetItem,

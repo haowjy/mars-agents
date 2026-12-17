@@ -21,10 +21,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let parsed_target = super::target::normalize_target_name(&args.target)?;
     let target_name = crate::config::migrations::link::normalize_link(&parsed_target).target;
 
-    let mars_dir = ctx.layout.store();
-    std::fs::create_dir_all(mars_dir)?;
-    let lock_path = mars_dir.join("sync.lock");
-    let _sync_lock = crate::fs::FileLock::acquire(&lock_path)?;
+    let _sync_lock = ctx.layout.acquire_sync_lock()?;
 
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;

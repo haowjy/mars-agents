@@ -248,9 +248,10 @@ pub(crate) fn load_config(
     let sync_lock = if request.options.dry_run {
         crate::fs::FileLock::acquire_existing(&mars_dir.join("sync.lock"))?
     } else {
-        // The lock is the sole project-state write allowed before preparation's
-        // complete diagnostic gate. All package trees live in owned scratch space.
-        let lock = crate::fs::FileLock::acquire(&mars_dir.join("sync.lock"))?;
+        // The store's `.gitignore` (if missing) and sync lock are the only
+        // project-state writes allowed before preparation's diagnostic gate.
+        // All package trees live in owned scratch space.
+        let lock = layout.acquire_sync_lock()?;
         if crate::platform::fs::recover_pending_staging(mars_dir)? {
             diag.warn(
                 "sync-recovered-staging",

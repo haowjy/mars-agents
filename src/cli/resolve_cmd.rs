@@ -23,9 +23,8 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             mars_schema::diagnostic::doc_ref("config/retired-keys.md", "`mars resolve`")
         ),
     );
+    let _sync_lock = ctx.layout.acquire_sync_lock()?;
     let mars_dir = ctx.layout.store();
-    let lock_path = mars_dir.join("sync.lock");
-    let _sync_lock = crate::fs::FileLock::acquire(&lock_path)?;
 
     let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
     let mut resolved_files = Vec::new();

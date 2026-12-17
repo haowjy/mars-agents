@@ -133,13 +133,14 @@ every side, as in a project, except your own `.mars-src` item, which keeps its n
 `.mars/machine.lock`, never in `mars.lock`, including what it did not install and why. Remove an item from the user level and the next
 project sync removes it from the project.
 
-**Commits stay clean.** In a git work tree, the paths Mars writes outside `.mars/` for
-user-level items (and for a host's content and for targets only `mars.local.toml` names) are
-listed in a block Mars owns in the repository's `info/exclude`, so `git add -A` leaves them
-out, unless git already tracks them ([Committing target folders](#committing-target-folders)).
-That includes a config file (`.mcp.json`, `.codex/hooks.json`, …) that holds only machine-local
-entries. Each work tree of a repository has its own block, keyed by its path; lines outside the
-blocks are yours and stay.
+**Commits stay clean.** Mars writes `.mars/.gitignore` (`*`) so git ignores `.mars/` (including
+`machine.lock` and staging) automatically without touching the repository's `.gitignore`. In a git
+work tree, the paths Mars writes outside `.mars/` for user-level items (and for a host's content
+and for targets only `mars.local.toml` names) are listed in a block Mars owns in the repository's
+`info/exclude`, so `git add -A` leaves them out, unless git already tracks them ([Committing target
+folders](#committing-target-folders)). That includes a config file (`.mcp.json`,
+`.codex/hooks.json`, …) that holds only machine-local entries. Each work tree of a repository has
+its own block, keyed by its path; lines outside the blocks are yours and stay.
 
 **Shared config files.** User-level and host hooks and MCP servers are written into shared config
 files (`.mcp.json`, `.codex/config.toml`, `.claude/settings.local.json`, …) alongside the

@@ -128,8 +128,7 @@ fn write_native_agent_manifest_file(
     layout: &Layout,
     manifest: &NativeAgentManifestFile,
 ) -> Result<(), MarsError> {
-    let mars_dir = layout.store();
-    std::fs::create_dir_all(mars_dir)?;
+    let mars_dir = layout.ensure_store()?;
     let path = manifest_path(mars_dir);
     let json = serde_json::to_string_pretty(manifest).map_err(|err| {
         MarsError::Config(ConfigError::Invalid {

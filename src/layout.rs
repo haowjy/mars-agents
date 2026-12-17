@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::error::MarsError;
 use crate::lock::CANONICAL_TARGET_ROOT;
 
 /// The file names diagnostics use for a project's config files.
@@ -188,6 +189,30 @@ impl Layout {
     /// The canonical store, the `.mars` target.
     pub fn store(&self) -> &Path {
         &self.store
+    }
+
+    /// Ensure the store directory exists. For a project store, also ensure `.mars/.gitignore`
+    /// exists with `*` so git ignores everything in `.mars/` without editing the repo's
+    /// `.gitignore`. An existing `.mars/.gitignore` is left alone.
+    pub fn ensure_store(&self) -> Result<&Path, MarsError> {
+        std::fs::create_dir_all(&self.store)?;
+        if self.kind == RootKind::Project {
+            let gitignore = self.store.join(".gitignore");
+            match gitignore.symlink_metadata() {
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    crate::fs::atomic_write(&gitignore, b"*\n")?;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(&self.store)
+    }
+
+    /// Ensure the store exists and acquire its exclusive `sync.lock`.
+    pub fn acquire_sync_lock(&self) -> Result<crate::fs::FileLock, MarsError> {
+        let store = self.ensure_store()?;
+        crate::fs::FileLock::acquire(&store.join("sync.lock"))
     }
 
     /// The root's own items, authored by hand (`.mars-src`).

@@ -10,8 +10,8 @@ use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticLevel};
 use crate::error::{ConfigError, MarsError};
 use crate::types::{SourceId, SourceName, SourceOrigin, SourceUrl};
 pub use mars_schema::config::{
-    AgentCopyConfig, AgentEmission, AgentOverlay, Config, FanoutConfig, MeridianSettings, Settings,
-    SkillOverlay,
+    AgentCopyConfig, AgentEmission, AgentOverlay, Config, FanoutConfig, MeridianSettings,
+    NativeAgentsConfig, Settings, SkillOverlay,
 };
 use mars_schema::dependency::{Entry, Source, Strictness};
 use mars_schema::diagnostic::SchemaDiagnostic;
@@ -180,6 +180,12 @@ pub struct LocalSettings {
     pub provider_order: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_providers: Option<Vec<String>>,
+    #[serde(
+        default,
+        alias = "native-agents",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub native_agents: Option<NativeAgentsConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_emission: Option<AgentEmission>,
     #[serde(default, skip_serializing_if = "MeridianSettings::is_empty")]
@@ -242,6 +248,10 @@ pub struct EffectiveProjectConfig {
     pub default_model_file: Option<PathBuf>,
     /// The config file that sets `[settings] cross-family`: the highest layer that does.
     pub cross_family_file: Option<PathBuf>,
+    /// Config layers (lowest first) that set deprecated `settings.agent_emission`.
+    pub agent_emission_sources: Vec<(ConfigFile, Option<PathBuf>)>,
+    /// Config layers (lowest first) that set deprecated `settings.meridian.agent_copy`.
+    pub agent_copy_sources: Vec<(ConfigFile, Option<PathBuf>)>,
     /// Each layer's file as the loader read it, by [`ConfigFile`]; `None` for one with no file.
     pub files: [Option<PathBuf>; 3],
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.

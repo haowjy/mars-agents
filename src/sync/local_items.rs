@@ -1,21 +1,20 @@
 //! Project-local (`_self`) items joining the dependency target state.
 //!
 //! A consumer's `.mars-src/`, or a package repo's own items, never pass through the resolver:
-//! they are folded into the target state here, after the dependency items, and win a destination
-//! over a dependency item. A local item whose destination exists and is not Mars-owned is blocked
-//! (agents, skills) or skipped (hooks) rather than overwritten.
+//! they are folded into the target state here after `select_and_yield` has already dropped any
+//! worse-ranked layer's item at the same name. A local item whose destination exists and is not
+//! Mars-owned is blocked (agents, skills) or skipped (hooks) rather than overwritten.
 
 use std::path::Path;
 
 use mars_schema::item::ItemKind;
 
-use super::ownership::Ownership;
 use super::{LoadedConfig, ResolvedState, SyncRequest};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::hash;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
-use crate::lock::ItemId;
+use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
 use crate::sync::target::{self, RenamableKind, TargetItem, TargetState, default_dest_path};
 use crate::types::{ContentHash, MarsContext, SourceName, SourceOrigin};
 
@@ -33,12 +32,31 @@ pub(super) fn merge_local_items(
         resolved,
         request,
         local_source_name: SourceOrigin::LocalPackage.to_string().into(),
-        owns: resolved.loaded.ownership(),
+        owns: LockIndex::new(&resolved.loaded.old_lock),
     };
     let managed_targets =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let mcp_targets = target::mcp_config_targets(&managed_targets);
+    let present_hosts: Vec<&str> = resolved
+        .graph
+        .order
+        .iter()
+        .filter_map(|source| crate::layer::host_name(source.as_str()))
+        .collect();
     for item in local_items {
+        if !present_hosts.is_empty() {
+            target::check_reserved_host_suffix(
+                (
+                    item.discovered.id.kind,
+                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
+                    item.discovered.id.name.to_string(),
+                ),
+                merge.local_source_name.as_str(),
+                &present_hosts,
+                &mut Vec::new(),
+                diag,
+            );
+        }
         match &item.content {
             LocalItemContent::Mcp(mcp) => {
                 target_state.select_mcp(mcp.as_ref().clone(), &mcp_targets);
@@ -57,7 +75,7 @@ struct LocalMerge<'a> {
     resolved: &'a ResolvedState,
     request: &'a SyncRequest,
     local_source_name: SourceName,
-    owns: Ownership<'a>,
+    owns: LockIndex<'a>,
 }
 
 impl LocalMerge<'_> {
@@ -76,20 +94,13 @@ impl LocalMerge<'_> {
         for (target_name, dest_path, target_item) in
             target::hook_target_items(hook, &self.local_source_name, managed_targets)?
         {
-            if let Some(existing) = target_state.items.shift_remove(&dest_path)
-                && existing.source_hash != target_item.source_hash
-            {
-                diag.warn_advisory(
-                    "local-shadow",
-                    format!(
-                        "local hook `{}` shadows dependency `{}` hook on target `{target_name}`",
-                        hook.def.name, existing.source_name
-                    ),
-                );
-            }
             target_state.select_hook(&target_name, &target_item, hook.clone());
             let disk_path = dest_path.resolve(self.ctx.layout.store());
-            if !self.owns.owns(&dest_path) && disk_path.symlink_metadata().is_ok() {
+            if !self
+                .owns
+                .contains_installed_output(CANONICAL_TARGET_ROOT, &dest_path)
+                && disk_path.symlink_metadata().is_ok()
+            {
                 diag.warn(
                     "unmanaged-collision",
                     format!(
@@ -170,24 +181,11 @@ impl LocalMerge<'_> {
             item.discovered.id.name.as_str(),
         );
 
-        if let Some(existing) = target_state.items.shift_remove(&dest_path)
-            && existing.source_hash != source_hash
-        {
-            diag.warn_advisory(
-                "local-shadow",
-                format!(
-                    "local {} `{}` shadows dependency `{}` {} `{}`",
-                    kind,
-                    item.discovered.id.name,
-                    existing.source_name,
-                    existing.id.kind,
-                    existing.id.name
-                ),
-            );
-        }
-
         let disk_path = dest_path.resolve(self.ctx.layout.store());
-        let unowned_collision = !self.owns.owns(&dest_path) && disk_path.symlink_metadata().is_ok();
+        let unowned_collision = !self
+            .owns
+            .contains_installed_output(CANONICAL_TARGET_ROOT, &dest_path)
+            && disk_path.symlink_metadata().is_ok();
         let adoptable = unowned_collision
             && force_adoptable_self_destination(&disk_path, self.ctx.layout.store(), kind);
         if unowned_collision && !(self.request.options.force && adoptable) {

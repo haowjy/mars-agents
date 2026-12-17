@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::error::MarsError;
 use crate::lock::CANONICAL_TARGET_ROOT;
 
 /// The file names diagnostics use for a project's config files.
@@ -170,14 +171,15 @@ impl Layout {
         self.root.join(LOCK_FILE)
     }
 
-    /// The records only this machine has: provided content (`mars provide`) and the targets
+    /// The records only this machine has: a host's bundle (`--provided-root`) and the targets
     /// `mars.toml` does not name (`lock::machine`). The user level has neither, so it has no
     /// such file, and never reads one an old home project left in its folder.
     pub fn machine_lock(&self) -> Option<PathBuf> {
         (self.kind == RootKind::Project).then(|| self.store.join("machine.lock"))
     }
 
-    /// `mars provide`'s record of the skills it copied into the store. A host provides to
+    /// The record an older Mars's `mars provide` kept of the skills it copied into the store,
+    /// read only to remove them (`provided::cleanup_legacy_provided`). A host provides to
     /// projects, so the user level has none, and never reads one an old home project left in its
     /// folder.
     pub fn provided_lock(&self) -> Option<PathBuf> {
@@ -187,6 +189,30 @@ impl Layout {
     /// The canonical store, the `.mars` target.
     pub fn store(&self) -> &Path {
         &self.store
+    }
+
+    /// Ensure the store directory exists. For a project store, also ensure `.mars/.gitignore`
+    /// exists with `*` so git ignores everything in `.mars/` without editing the repo's
+    /// `.gitignore`. An existing `.mars/.gitignore` is left alone.
+    pub fn ensure_store(&self) -> Result<&Path, MarsError> {
+        std::fs::create_dir_all(&self.store)?;
+        if self.kind == RootKind::Project {
+            let gitignore = self.store.join(".gitignore");
+            match gitignore.symlink_metadata() {
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    crate::fs::atomic_write(&gitignore, b"*\n")?;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(&self.store)
+    }
+
+    /// Ensure the store exists and acquire its exclusive `sync.lock`.
+    pub fn acquire_sync_lock(&self) -> Result<crate::fs::FileLock, MarsError> {
+        let store = self.ensure_store()?;
+        crate::fs::FileLock::acquire(&store.join("sync.lock"))
     }
 
     /// The root's own items, authored by hand (`.mars-src`).

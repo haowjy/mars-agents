@@ -117,7 +117,7 @@ description: Implementation agent for code changes
 
 The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
 
-An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting @agent` prints it).
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it).
 
 ```yaml
 models:
@@ -183,11 +183,11 @@ Mars reads `model` with the concrete [`model-policies`](#model-policies) rules a
 | Default | none (universal agent) |
 
 Routing and model-selection hint. Native emission is controlled separately by
-the agent emission policy. With `agent_emission = "auto"` outside Meridian (or `"always"`), every canonical
-agent is lowered to every configured target harness, whether or not
+`[settings.native_agents]`. When `every_agent = true` (the default outside Meridian), every canonical
+agent is lowered to every selected target harness, whether or not
 `harness:` is set; a nonmatching model field is omitted from that native artifact.
-Under Meridian (`MERIDIAN_MANAGED=1`, or `agent_emission = "never"`) agents stay canonical-only, and
-`[settings.meridian.agent_copy]` emits only the copies it names. An unknown harness name is an error.
+When `every_agent = false` (the default under `MERIDIAN_MANAGED=1`), agents stay canonical-only unless
+`[settings.native_agents].harnesses` lists a harness and the agent routes there. An unknown harness name is an error.
 
 ```yaml
 harness: claude
@@ -567,11 +567,11 @@ A glob is never an entry, and an entry repeated in the list is one entry. Distin
 These rules describe automatic fallback, not equivalent explicit overrides:
 `--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.
 
-**Guide.** `mars models prompting @agent` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/json-output.md#what-an-agent-runs-on).
+**Guide.** `mars models prompting NAME` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/json-output.md#what-an-agent-runs-on).
 
 The list is preserved in `.mars/` but not emitted as a harness-native field. A plugin build (`mars build plugin`) walks the same list to pick each tree's model when the default doesn't run on that harness; see [Fallback models](../publishing.md#fallback-models).
 
-A native copy follows the list. Under `[settings.meridian.agent_copy]`, a `mode: primary` agent and an agent in `[settings.meridian.fanout]` get none, and any other agent gets a copy for a harness only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. Standalone emission (`agent_emission = "always"` or `auto` outside Meridian) writes a file for each configured harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
+A native copy follows the list. When `every_agent = false` (the default under Meridian), a `mode: primary` agent and an agent in `[settings.meridian.fanout]` get none, and any other agent gets a copy for a harness in `[settings.native_agents].harnesses` only when the model `meridian spawn` would run for it, the first of its list that routes, runs on that harness, and the copy has that model. When `every_agent = true` (the default outside Meridian), Mars writes a file for each selected harness, with the first entry of the list that harness can run. Launch fallback filtering does not otherwise change native emission or reconciliation.
 
 Mars parses the `match`/`override` structure when it reads the profile and reports a malformed
 shape as an error; `mars check` also warns when a rule's `alias` is not a defined alias.

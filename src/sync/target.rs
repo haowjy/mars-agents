@@ -9,10 +9,9 @@ use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector, DiagnosticLevel
 use crate::discover;
 use crate::error::MarsError;
 use crate::hash;
-use crate::lock::ItemId;
+use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
 use crate::resolve::ResolvedGraph;
 use crate::sync::kept_hooks::{InvalidDependencyHook, KeptHook};
-use crate::sync::ownership::Ownership;
 use crate::sync::package_dir::PackageDir;
 use crate::types::{ContentHash, DestPath, SourceName};
 use mars_schema::names::{ItemName, RenameMap};
@@ -27,13 +26,14 @@ pub struct TargetState {
     // Every hook that passed the package filters and visibility, kept even when no managed
     // target takes it: plugin diagnostics and the sync's skip report need that omission.
     accepted_hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
-    // `(target, source name, hook name)` of a host's hook that gave way to a package's on that
-    // target. The hook stays accepted for the targets it yields on nowhere else.
+    // `(target, source name, hook name)` of a hook that gave way to a better-ranked layer on
+    // that target. The hook stays accepted for the targets it yields on nowhere else.
     yielded_hooks: HashSet<(String, String, String)>,
-    // What the yield pass left out of a layer other than the project's, for the lock.
+    // What the yield pass and `machine_local` left out, for `.mars/machine.lock`.
     yielded_items: Vec<crate::lock::YieldedRecord>,
-    // Project-package agents that yielded to a host bundle, kept so `mars.lock` stays
-    // byte-identical with and without the host.
+    // Project-package items (agents, skills, hooks, dir-backed MCP servers) that yielded to a
+    // machine-local layer, kept so `mars.lock` retains their canonical `.mars` records while
+    // `machine.lock` holds the machine-local winner's.
     displaced_items: Vec<TargetItem>,
     pub(super) kept_hooks: Vec<KeptHook>,
     // A dependency's MCP scan failed, so its servers are unknown: MCP records of the last
@@ -42,10 +42,10 @@ pub struct TargetState {
 }
 
 /// A hook a source offers one target, before the yield pass decides it.
-struct HookClaim {
-    target_name: String,
-    item: TargetItem,
-    parsed: crate::compiler::hooks::ParsedHookItem,
+pub(super) struct HookClaim {
+    pub(super) target_name: String,
+    pub(super) item: TargetItem,
+    pub(super) parsed: crate::compiler::hooks::ParsedHookItem,
 }
 
 #[derive(Debug, Clone)]
@@ -55,9 +55,9 @@ struct SelectedHook {
 }
 
 #[derive(Debug, Clone)]
-struct SelectedMcp {
-    dir: PackageDir,
-    item: crate::compiler::mcp::ParsedMcpItem,
+pub(super) struct SelectedMcp {
+    pub(super) dir: PackageDir,
+    pub(super) item: crate::compiler::mcp::ParsedMcpItem,
 }
 
 impl TargetState {
@@ -87,6 +87,14 @@ impl TargetState {
 
     pub(crate) fn displaced_items(&self) -> &[TargetItem] {
         &self.displaced_items
+    }
+
+    /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
+    /// project item it displaced is not recorded in `mars.lock` as installed at that path, or the
+    /// next sync would take the file for that item's and overwrite it.
+    pub(crate) fn prune_collision(&mut self, path: &crate::types::DestPath) -> Option<TargetItem> {
+        self.displaced_items.retain(|item| item.dest_path != *path);
+        self.items.shift_remove(path)
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -161,30 +169,27 @@ impl TargetState {
     /// within-layer collision renames, an agent, skill, hook or MCP server that a better-ranked
     /// layer also has on the same target is dropped, with one diagnostic.
     ///
-    /// Rank order (`crate::layer::Layer::rank`): for agents, project `.mars-src` and path claims
-    /// (`Own`), then host (`Host`), then project dependencies (`Project`), then user level
-    /// (`User`); for skills, hooks and MCP servers, `Own`, then `Project`, then `User`, then
-    /// `Host`. `Own` does not drop `Project` here (project dependencies handle `.mars-src` in
-    /// `local_items::merge_local_items` and disk files in `surface_ownership`, identically with
-    /// or without a host). A project-package agent that yields to `Host` is kept in
-    /// `displaced_items` so `mars.lock` stays byte-identical.
+    /// Rank order (`crate::layer::Layer::rank`), the same for every kind: project own (`Own`),
+    /// then user-level own (`UserOwn`), then host (`Host`), then project dependencies (`Project`),
+    /// then user-level packages (`User`). A project-package item that yields to `UserOwn` or
+    /// `Host` is kept in `displaced_items` so `mars.lock` records its canonical `.mars` output.
     fn select_and_yield(
         &mut self,
         collected: &mut Vec<TargetItem>,
         renamed_claims: &[(crate::sync::machine_local::ClaimKey, crate::layer::Layer)],
         collision_renames: &[CollisionRename],
         claims: Vec<HookClaim>,
-        project: &crate::sync::machine_local::ProjectClaims<'_>,
+        project: &crate::sync::machine_local::ProjectClaims,
         diag: &mut DiagnosticCollector,
-    ) {
+    ) -> Result<(), MarsError> {
         use crate::layer::{Layer, yielded};
         use crate::sync::machine_local::ClaimKey;
         use DiagnosticLevel::{Info, Warning};
 
         // An item contends under the name it had before a within-layer collision renamed it, so
         // a better layer's claim on that name still drops every renamed copy. The one exception
-        // is a project package's renamed copy, which yields to the host only under its own name:
-        // other items may reference it, and only the host can be better than it here.
+        // is a project package's renamed copy, which yields only under its own name: other items
+        // may reference it.
         let original_names: HashMap<(&SourceName, ItemKind, &ItemName), &ItemName> =
             collision_renames
                 .iter()
@@ -208,40 +213,27 @@ impl TargetState {
             )
         };
 
-        // Every claim with its layer; a machine-local one whose path the project holds is also
-        // a `Layer::Own` claim, with the path for the warning.
-        let mut own_keys: HashSet<ClaimKey> = project.names().cloned().collect();
+        let own_keys: HashSet<ClaimKey> = project.names().cloned().collect();
         let mut keyed: Vec<(ClaimKey, Layer)> = renamed_claims
             .iter()
             .cloned()
             .chain(own_keys.iter().cloned().map(|key| (key, Layer::Own)))
             .collect();
-        let mut held_paths: HashMap<ClaimKey, String> = HashMap::new();
-        let mut host_agents: HashMap<ClaimKey, String> = HashMap::new();
-        let mut record_claim =
-            |key: ClaimKey, source: &str, kind: ItemKind, dest: Option<&DestPath>| {
-                let layer = Layer::of(source);
-                if layer.machine_local()
-                    && let Some(path) = dest.and_then(|dest| project.path_claim(kind, dest, source))
-                {
-                    own_keys.insert(key.clone());
-                    keyed.push((key.clone(), Layer::Own));
-                    held_paths.entry(key.clone()).or_insert(path);
-                }
-                if layer == Layer::Host && kind == ItemKind::Agent {
-                    host_agents
-                        .entry(key.clone())
-                        .or_insert_with(|| source.to_string());
-                }
-                keyed.push((key, layer));
-            };
+        let mut host_claims: HashMap<ClaimKey, String> = HashMap::new();
+        let mut user_own_keys: HashSet<ClaimKey> = HashSet::new();
+        let mut record_claim = |key: ClaimKey, source: &str| {
+            let layer = Layer::of(source);
+            if layer == Layer::Host {
+                host_claims
+                    .entry(key.clone())
+                    .or_insert_with(|| source.to_string());
+            } else if layer == Layer::UserOwn {
+                user_own_keys.insert(key.clone());
+            }
+            keyed.push((key, layer));
+        };
         for item in collected.iter() {
-            record_claim(
-                item_key(item),
-                &item.source_name,
-                item.id.kind,
-                Some(&item.dest_path),
-            );
+            record_claim(item_key(item), &item.source_name);
         }
         for hook in &claims {
             record_claim(
@@ -251,15 +243,9 @@ impl TargetState {
                     hook.parsed.def.name.clone(),
                 ),
                 &hook.parsed.source_name,
-                ItemKind::Hook,
-                Some(&hook.item.dest_path),
             );
         }
         for selected in &self.selected_mcp {
-            let dest = selected
-                .item
-                .uses_dir_token()
-                .then(|| selected.dir.canonical());
             record_claim(
                 (
                     ItemKind::McpServer,
@@ -267,35 +253,26 @@ impl TargetState {
                     selected.item.name.clone(),
                 ),
                 &selected.item.source_name,
-                ItemKind::McpServer,
-                dest.as_ref(),
             );
         }
 
-        let dropped = yielded(keyed, |key| key.0);
-        let gives_way = |key: &ClaimKey, source: &str| {
-            let layer = Layer::of(source);
-            if layer == Layer::Project && own_keys.contains(key) {
-                return false;
-            }
-            dropped.contains(&(key.clone(), layer))
-        };
+        let dropped = yielded(keyed);
+        let gives_way =
+            |key: &ClaimKey, source: &str| dropped.contains(&(key.clone(), Layer::of(source)));
         let mut yielded_items = Vec::new();
-        let mut report = |diag: &mut DiagnosticCollector,
-                          key: &ClaimKey,
-                          source: &str,
-                          what: String| {
-            let layer = Layer::of(source);
-            let (level, why) = if let Some(path) = held_paths.get(key) {
-                (Warning, format!("the project has its own `{path}`"))
-            } else {
-                match layer {
+        let mut report =
+            |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
+                let layer = Layer::of(source);
+                let (level, why) = match layer {
                     Layer::Host if own_keys.contains(key) => {
                         (Info, "the project also provides it".into())
                     }
-                    Layer::Host => (Info, "a package or the user level also provides it".into()),
+                    Layer::Host => (Info, "user level also provides it".into()),
+                    _ if !own_keys.contains(key) && user_own_keys.contains(key) => {
+                        (Info, "user level provides it".into())
+                    }
                     _ if !own_keys.contains(key)
-                        && let Some(host_source) = host_agents.get(key) =>
+                        && let Some(host_source) = host_claims.get(key) =>
                     {
                         (
                             Info,
@@ -303,18 +280,17 @@ impl TargetState {
                         )
                     }
                     _ => (Warning, "the project also provides it".into()),
-                }
+                };
+                yielded_items.push(crate::sync::machine_local::leave_out(
+                    diag,
+                    level,
+                    "provided-shadowed",
+                    key.clone(),
+                    source,
+                    what,
+                    why,
+                ));
             };
-            yielded_items.push(crate::sync::machine_local::leave_out(
-                diag,
-                level,
-                "provided-shadowed",
-                key.clone(),
-                source,
-                what,
-                why,
-            ));
-        };
 
         let mut kept_items = Vec::with_capacity(collected.len());
         for item in std::mem::take(collected) {
@@ -329,7 +305,7 @@ impl TargetState {
                 &item.source_name,
                 format!("{} `{}`", item.id.kind, key.2),
             );
-            if Layer::of(&item.source_name) == Layer::Project {
+            if Layer::of(&item.source_name) == Layer::Project && !own_keys.contains(&key) {
                 self.displaced_items.push(item);
             }
         }
@@ -347,6 +323,9 @@ impl TargetState {
                     name.to_string(),
                 ));
                 report(diag, &key, source, format!("hook `{name}` on `.{target}`"));
+                if Layer::of(source) == Layer::Project && !own_keys.contains(&key) {
+                    self.displaced_items.push(claim.item);
+                }
                 continue;
             }
             self.select_hook(&claim.target_name, &claim.item, claim.parsed);
@@ -379,37 +358,34 @@ impl TargetState {
                 &selected.item.source_name,
                 format!("MCP server `{}` on `{target}`", selected.item.name),
             );
+            if Layer::of(&selected.item.source_name) == Layer::Project
+                && !own_keys.contains(&key)
+                && selected.item.uses_dir_token()
+            {
+                let source_hash = ContentHash::from(hash::compute_hash(
+                    selected.item.server_dir(),
+                    ItemKind::McpServer,
+                )?);
+                let source_name = SourceName::from(selected.item.source_name.clone());
+                self.displaced_items.push(package_dir_target_item(
+                    &selected.dir,
+                    selected.item.server_dir(),
+                    &source_name,
+                    &source_hash,
+                ));
+            }
         }
         self.yielded_items = yielded_items;
+        Ok(())
     }
 
-    /// What the claim rule and `machine_local::decide` left out, with why, for the lock.
+    /// What the claim rule and `machine_local` left out, with why, for the lock.
     pub(crate) fn yielded_items(&self) -> &[crate::lock::YieldedRecord] {
         &self.yielded_items
     }
 
     pub(crate) fn record_yielded(&mut self, records: Vec<crate::lock::YieldedRecord>) {
         self.yielded_items.extend(records);
-    }
-
-    /// Drop the hooks and MCP servers of `dirs`, whose config entries are withheld
-    /// (`machine_local::decide`): nothing of them is installed, so no loss is recorded for them.
-    pub(crate) fn withhold(&mut self, dirs: &[PackageDir]) {
-        for dir in dirs {
-            self.items.shift_remove(&dir.canonical());
-            if let Some(hook) = self.selected_hooks.shift_remove(&dir.canonical()) {
-                self.yielded_hooks.insert((
-                    dir.target().to_string(),
-                    hook.item.source_name.to_string(),
-                    hook.item.def.name.to_string(),
-                ));
-            }
-        }
-        self.selected_mcp.retain(|selected| {
-            !dirs
-                .iter()
-                .any(|dir| dir.lock_key() == selected.dir.lock_key())
-        });
     }
 
     pub(crate) fn accept_hook(&mut self, hook: &crate::compiler::hooks::ParsedHookItem) {
@@ -621,6 +597,57 @@ pub(crate) type CollectedTarget = (
     Vec<InvalidDependencyHook>,
 );
 
+/// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
+/// out a dependency's or user-level item with that suffix, warned once through the record pushed
+/// to `skipped` (`machine_local::leave_out`). `target` is the item's claim target (`.mars` for
+/// the kinds installed once for every target). Returns `true` when the item is refused or left
+/// out.
+pub(crate) fn check_reserved_host_suffix(
+    (kind, target, name): crate::sync::machine_local::ClaimKey,
+    source_name: &str,
+    present_hosts: &[&str],
+    skipped: &mut Vec<crate::lock::YieldedRecord>,
+    diag: &mut DiagnosticCollector,
+) -> bool {
+    if crate::layer::is_host(source_name) {
+        return false;
+    }
+    let Some(host) = crate::layer::reserved_host_suffix(&name, present_hosts) else {
+        return false;
+    };
+    if crate::layer::Layer::of(source_name) == crate::layer::Layer::Own {
+        diag.error_with_category(
+            "reserved-host-suffix",
+            format!(
+                "{kind} `{name}` from the project uses the reserved suffix `__{host}` \
+                 (reserved for host `{host}`); rename it"
+            ),
+            DiagnosticCategory::Validation,
+        );
+    } else {
+        let noun = if kind == ItemKind::McpServer {
+            "MCP server".to_string()
+        } else {
+            kind.to_string()
+        };
+        let what = if target == crate::lock::CANONICAL_TARGET_ROOT {
+            format!("{noun} `{name}`")
+        } else {
+            format!("{noun} `{name}` on `{target}`")
+        };
+        skipped.push(crate::sync::machine_local::leave_out(
+            diag,
+            crate::diagnostic::DiagnosticLevel::Warning,
+            "reserved-host-suffix",
+            (kind, target, name),
+            source_name,
+            what,
+            format!("the suffix `__{host}` is reserved for host `{host}`; rename it"),
+        ));
+    }
+    true
+}
+
 /// `local_source` names the consumer's own package. It keeps its installed name
 /// when a dependency lands on the same destination; sync's local package is
 /// `_self`, a plugin build's is its root package.
@@ -628,7 +655,7 @@ pub(crate) fn build_with_collisions_and_diag(
     graph: &ResolvedGraph,
     config: &EffectiveConfig,
     local_source: &SourceName,
-    project: &crate::sync::machine_local::ProjectClaims<'_>,
+    project: &crate::sync::machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();
@@ -861,8 +888,87 @@ pub(crate) fn build_with_collisions_and_diag(
         }
     }
 
+    let present_hosts: Vec<&str> = graph
+        .order
+        .iter()
+        .filter_map(|source| crate::layer::host_name(source.as_str()))
+        .collect();
+    let mut reserved_skipped = Vec::new();
+    if !present_hosts.is_empty() {
+        collected_items.retain(|item| {
+            !check_reserved_host_suffix(
+                (
+                    item.id.kind,
+                    CANONICAL_TARGET_ROOT.to_string(),
+                    item.id.name.to_string(),
+                ),
+                item.source_name.as_str(),
+                &present_hosts,
+                &mut reserved_skipped,
+                diag,
+            )
+        });
+        let mut checked: HashMap<(ItemKind, String, String, String), bool> = HashMap::new();
+        let mut rejected = |kind: ItemKind, target: &str, source: &str, name: &str| -> bool {
+            *checked
+                .entry((
+                    kind,
+                    target.to_string(),
+                    source.to_string(),
+                    name.to_string(),
+                ))
+                .or_insert_with(|| {
+                    check_reserved_host_suffix(
+                        (kind, target.to_string(), name.to_string()),
+                        source,
+                        &present_hosts,
+                        &mut reserved_skipped,
+                        diag,
+                    )
+                })
+        };
+        hook_claims.retain(|claim| {
+            !rejected(
+                ItemKind::Hook,
+                &claim.target_name,
+                &claim.parsed.source_name,
+                &claim.parsed.def.name,
+            )
+        });
+        // A hook accepted for a target it claims nothing on is left out with its claims.
+        target.accepted_hooks.retain(|hook| {
+            crate::layer::is_host(&hook.source_name)
+                || crate::layer::reserved_host_suffix(&hook.def.name, &present_hosts).is_none()
+        });
+        let mut checked_mcp: HashMap<(String, String, String), bool> = HashMap::new();
+        target.selected_mcp.retain(|selected| {
+            !*checked_mcp
+                .entry((
+                    selected.dir.target().to_string(),
+                    selected.item.source_name.clone(),
+                    selected.item.name.clone(),
+                ))
+                .or_insert_with(|| {
+                    check_reserved_host_suffix(
+                        (
+                            ItemKind::McpServer,
+                            selected.dir.target().to_string(),
+                            selected.item.name.clone(),
+                        ),
+                        &selected.item.source_name,
+                        &present_hosts,
+                        &mut reserved_skipped,
+                        diag,
+                    )
+                })
+        });
+    }
+
     let (collision_renames, renamed_claims) =
         rename_destination_collisions(&mut collected_items, local_source, diag)?;
+
+    let literal_header_records =
+        crate::sync::machine_local::filter_literal_headers(&mut target.selected_mcp, diag);
 
     target.select_and_yield(
         &mut collected_items,
@@ -871,7 +977,9 @@ pub(crate) fn build_with_collisions_and_diag(
         hook_claims,
         project,
         diag,
-    );
+    )?;
+    target.record_yielded(literal_header_records);
+    target.record_yielded(reserved_skipped);
 
     let mut items: IndexMap<DestPath, TargetItem> = IndexMap::new();
     for target_item in collected_items {
@@ -1011,8 +1119,7 @@ fn rename_destination_collisions(
             let item = &mut items[index];
             // The consumer's own package keeps the destination it declares; every
             // dependency that landed on it takes the suffix instead.
-            // So does the user level's (`_user-self`): a collision here is within its layer.
-            if item.source_name == *local_source || item.source_name == crate::layer::USER_SELF {
+            if item.source_name == *local_source {
                 continue;
             }
             let original_name = item.id.name.clone();
@@ -1050,7 +1157,7 @@ pub struct UnmanagedCollision {
 
 pub(crate) fn check_unmanaged_collisions(
     install_target: &Path,
-    owns: &Ownership,
+    owns: &LockIndex,
     target: &TargetState,
     force: bool,
 ) -> Vec<UnmanagedCollision> {
@@ -1067,11 +1174,11 @@ pub(crate) fn check_unmanaged_collisions(
 
 fn unmanaged_collision(
     install_target: &Path,
-    owns: &Ownership,
+    owns: &LockIndex,
     target_item: &TargetItem,
     force: bool,
 ) -> bool {
-    if owns.owns(&target_item.dest_path) {
+    if owns.contains_installed_output(CANONICAL_TARGET_ROOT, &target_item.dest_path) {
         return false;
     }
 

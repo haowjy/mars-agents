@@ -28,8 +28,7 @@ pub const LAUNCH_BUNDLE_VERSION: u32 = 4;
 
 pub struct LaunchBundleRequest {
     pub agent: Option<String>,
-    pub fallback_root: Option<PathBuf>,
-    /// A host's bundle directory, the last content layer; see `ContentRoots`.
+    /// A host's bundle directory, read in place for host-won items and unrecorded names; see `ContentRoots`.
     pub provided_root: Option<PathBuf>,
     /// The provided root's items the host left out (`--exclude-provided`).
     pub provided_exclude: Vec<String>,
@@ -69,7 +68,6 @@ pub fn build_launch_bundle(
     let agent_source_path: Option<PathBuf>;
     let content_roots = ContentRoots::new(
         &ctx.layout,
-        request.fallback_root.as_deref(),
         request.provided_root.as_deref(),
         &request.provided_exclude,
     )?;
@@ -167,6 +165,7 @@ pub fn build_launch_bundle(
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
+            target_harness: None,
             excluded_harnesses: &request.excluded_harnesses,
             effort_override: request.effort,
             config_effort: request.config_effort,

@@ -2,11 +2,11 @@
 
 During `mars sync`, every agent is compiled to a canonical full-fidelity
 artifact in `.mars/agents/`. Native harness artifacts
-(`.claude/agents/`, `.codex/agents/`, etc.) are emitted when native agent
-emission policy allows them. Standalone/default emission lowers every agent to
-every configured target harness; Meridian-managed mode suppresses them unless
-policy requests all or selective copies through
-`[settings.meridian.agent_copy]`.
+(`.claude/agents/`, `.codex/agents/`, etc.) are emitted according to
+`[settings.native_agents]`. Outside Meridian, Mars defaults to writing every
+agent to every configured target harness; under Meridian (`MERIDIAN_MANAGED=1`),
+Mars defaults to withholding native copies unless `[settings.native_agents]`
+names the harnesses that should receive them.
 
 ## The Two Surfaces
 
@@ -25,13 +25,14 @@ When native emission selects an agent for a harness, a second artifact is emitte
 Harness-native artifacts are format-translated and field-stripped. They serve as agent discovery surfaces for harness-native invocation (e.g. `codex --agent coder`). Meridian always uses the `.mars/` artifact for its own spawn logic and applies all policy fields through its own projection layer.
 
 Universal agents (no `harness:`) are always installed to `.mars/agents/` and
-can be launched by Meridian against any harness. With `agent_emission = "auto"` outside Meridian (or `"always"`), they are also lowered to every configured target harness. Under
-Meridian-managed suppression they remain canonical-only unless
-`[settings.meridian.agent_copy]` creates a qualifying native copy through the
-agent's list of models: it qualifies when the first model of the list that routes, the one
-`meridian spawn` would run, runs on that harness, and the copy has that model. A `mode: primary`
-agent and an agent in `[settings.meridian.fanout]` never qualify: neither is launched through a
-harness's own agent tool.
+can be launched by Meridian against any harness. When `every_agent = true` (the
+default outside Meridian), every agent is lowered to each harness in
+`[settings.native_agents].harnesses`. When `every_agent = false` (the default
+under Meridian), an agent gets a copy in a listed harness only when the first
+model of its list that routes — the one `meridian spawn` would run — runs on
+that harness, and the copy names that model. A `mode: primary` agent and an
+agent in `[settings.meridian.fanout]` never qualify when `every_agent = false`:
+neither is launched through a harness's own agent tool.
 
 ### Models Mars does not know
 
@@ -47,51 +48,40 @@ every candidate is unknown (then the first one). `mars models alias sonnet <mode
 
 ## Emission Control
 
-Native artifact emission is controlled by `settings.agent_emission` in `mars.toml`:
-
-| Value | Behavior |
-|---|---|
-| `auto` (default) | Emit native artifacts in standalone mode; when `MERIDIAN_MANAGED=1`, suppress them for the harnesses whose agents Meridian delivers and emit them for the others (Antigravity, unless `MERIDIAN_DELIVERS_AGENTS` names it) |
-| `always` | Always emit native artifacts, even in Meridian-managed mode |
-| `never` | Emit no native artifacts for the harnesses whose agents Meridian delivers; still emit them for the others |
+Native artifact emission is controlled by `[settings.native_agents]` (also accepted as `[settings.native-agents]`) in `mars.toml`, `mars.local.toml`, or `~/.mars/config.toml`:
 
 ```toml
 [settings]
-agent_emission = "always"
-```
+targets = [".claude", ".codex"]
 
-**`MERIDIAN_MANAGED=1`** — when Meridian invokes Mars, it sets this env var. Under `auto`, native artifacts are suppressed for each harness whose agents Meridian delivers: Claude, Codex, OpenCode, Pi, and any harness named in `MERIDIAN_DELIVERS_AGENTS` (below). Antigravity (`agy`) has plugin-hosted interactive sessions and still needs `.agy/agents/` for `agy --agent <profile>` unless Meridian delivers its agents itself. Set `agent_emission = "always"` to emit all native artifacts under Meridian, or `"never"` to emit none for the delivered harnesses (`agent_copy` below still applies to them). `never` does not reach a harness whose agents Meridian does not deliver: Mars still writes its native agents and warns `agent_emission = "never" does not apply to .agy` on the sync that writes or changes one (`--verbose` lists it every time).
-
-**`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of plugin-hosted harness IDs (`agy`) whose agents Meridian delivers itself. Meridian sets `agy` when its agy custom-agent setting is off: it omits `--agent` and delivers the profile itself. For each named harness, `auto` and `never` withhold its native agents and the next sync removes the ones Mars wrote (files the lock records; a file you wrote yourself stays). `always` still writes them. `agent_copy` can write a selective `.agy` agent when the agent's model routes there. Nothing else changes for it: Antigravity keeps its skills, hooks and MCP server in `.agy/`, and routing is independent of agent delivery. Unknown IDs and empty entries are ignored, so a Meridian naming a harness this Mars lacks changes nothing. The variable is read only under `MERIDIAN_MANAGED=1`: run without Meridian, nothing else delivers a harness's agents, so a stray value must not withhold them.
-
-Use `[settings.meridian.agent_copy]` for a selective override under managed mode or `agent_emission = "never"`:
-
-```toml
-[settings]
-targets = [".claude"]
-agent_emission = "never"  # optional
-
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
+every_agent = false
 ```
 
-Each harness in `harnesses` must also have an effective managed target (from
-`settings.targets`). Mars
-then emits only agents that qualify for that harness: profiles with a
-matching `harness:`, and profiles whose list of models routes there: the first entry that
-routes anywhere, with the agent's `harness` preference first and the project's targets as the
-scope, runs on that harness, and the copy names that model. A config's `models` therefore
-decides whether a copy exists. A `mode: primary` agent and an agent named in
-`[settings.meridian.fanout]` get no copy whatever their models. This is the
-intentional path for Claude-native `Agent()` copies of leaf agents while Meridian still owns
-normal delegation through `.mars/agents/`; a lead is started as its own session, and a fan-out
-agent through `meridian spawn`. The next sync removes copies that no longer qualify.
+Both fields are optional and merge field by field across config layers (`~/.mars/config.toml < mars.toml < mars.local.toml`). Their defaults depend on `MERIDIAN_MANAGED` independently of each other:
 
-`include_fanout` is deprecated and read as nothing: a sync that finds it warns
-(`agent-copy-include-fanout-deprecated`). Delete it; it goes in the next minor release.
+| Field | Outside Meridian (`MERIDIAN_MANAGED` unset) | Under Meridian (`MERIDIAN_MANAGED=1`) |
+|---|---|---|
+| `harnesses` | Every configured harness in `settings.targets` | `[]` |
+| `every_agent` | `true` | `false` |
 
-When a native artifact is not emitted because emission is disabled or
-selective copy does not qualify it, Mars reconciles all harness shapes in
+An explicit `harnesses` list applies outside Meridian too: if you set `harnesses = ["claude"]`, a plain `mars sync` writes native agents only to `.claude/agents/` (while still syncing skills, hooks, and MCP servers to `.codex/`). `harnesses` never activates a target that is not in `settings.targets`: an unknown harness warns (`native-agents-invalid-harness`) and a harness not in `settings.targets` warns (`native-agents-harness-not-in-targets`) and is skipped. Setting `every_agent = true` when no harness is selected and no generic target is configured warns (`native-agents-no-harnesses`): nothing would be written.
+
+Generic (non-harness) targets in `settings.targets` follow `every_agent` alone: they receive canonical `.mars/agents/` copies when `every_agent = true` and withhold them when `every_agent = false`.
+
+Both paths pick the model the way `meridian spawn` and `mars build launch-bundle` do:
+- **`every_agent = true` (unfiltered):** every agent (including `mode: primary` and `[settings.meridian.fanout]`) is written to every selected harness. For each harness, Mars routes the agent's model list pinned to that harness; if a model cannot be named for that harness, the file is written without a `model` field (or verbatim as an unchecked token if every candidate is unknown).
+- **`every_agent = false` (routing-filtered):** `mode: primary` agents and agents in `[settings.meridian.fanout]` are skipped. For every other agent, Mars routes once across `settings.targets`; if the winning harness is in `harnesses` and `copy_model` can name its model, Mars writes that one copy. Otherwise no copy is written, so a selective copy never runs a different model than `meridian spawn`.
+
+**`MERIDIAN_MANAGED=1`** — when Meridian invokes Mars, it sets this env var, switching the defaults of `[settings.native_agents]` to `harnesses = []` and `every_agent = false`.
+
+**`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of plugin-hosted harness IDs (`agy`) whose agents Meridian delivers itself. Any configured plugin-hosted harness not named in `MERIDIAN_DELIVERS_AGENTS` always receives every agent in its native directory (today: `.agy/agents/` for `agy --agent <profile>`), regardless of `harnesses` or `every_agent`, both inside and outside Meridian. When Meridian's agy custom-agent setting is off, Meridian sets `MERIDIAN_DELIVERS_AGENTS=agy`, so Mars treats `agy` like any other delivered harness and withholds `.agy/agents/` unless `agy` is listed in `harnesses`. Nothing else changes for it: Antigravity keeps its skills, hooks, and MCP servers in `.agy/`, and routing is independent of agent delivery.
+
+> **Deprecated in Mars 0.50 (removed in 0.51):** `settings.agent_emission` and `settings.meridian.agent_copy` still work during 0.50 and emit a deprecation warning with the exact `[settings.native_agents]` replacement. If any config file sets `[settings.native_agents]`, old keys are ignored with a warning. `agent_copy.include_fanout` was removed in Mars 0.50.
+
+When a native artifact is not emitted because `harnesses` excludes it or
+routing-filtered mode does not qualify it, Mars reconciles all harness shapes in
 scope for agents currently in `.mars/agents/`. Removal requires an exact prior
 lock ownership record, so changing an agent's `harness:` value does not leave
 the previously owned native artifact behind.

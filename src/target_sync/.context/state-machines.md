@@ -121,9 +121,7 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
 - **The file is read fail-closed.** A symlink or other non-file, unreadable JSON, `version != 1` or
   a path that leaves the skill fails the command (`LockError::PendingWrite`); `--diff` and
   `doctor` only read it. Unknown fields are ignored, for a later version-1 writer.
-- **Known gaps.** `mars provide` replaces `.mars` outside a sync, so no `BeforeApply` is recorded:
-  a provided update that drops a file reads as `Edited` (`conflict-overwrite`) and the dropped file
-  stays. A first install whose package changes or drops the skill before the retry leaves its
+- **Known gaps.** A first install whose package changes or drops the skill before the retry leaves its
   partial files as unclaimed. A `.mars` update killed and then updated again upstream before the
   retry reads as a `.mars` conflict (sync's per-path classification).
 - **A projection that cannot be prepared only pushes to `errors`.** The item is not installed for

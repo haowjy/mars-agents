@@ -37,9 +37,9 @@ stateDiagram-v2
 ```
 
 - **Every phase before `apply_plan` is read-only.** The only writes before the gates are
-  `.mars/sync.lock`, removing a leftover `.staging.pending`, and removing skill temp
-  directories (`.mars/skills/.tmpXXXXXX`), all in `load_config`. A write in `build_target` or
-  `create_plan` breaks "resolve first, then act".
+  `.mars/.gitignore` (if missing), `.mars/sync.lock`, removing a leftover `.staging.pending`, and
+  removing skill temp directories (`.mars/skills/.tmpXXXXXX`), all in `load_config`. A write in
+  `build_target` or `create_plan` breaks "resolve first, then act".
 - **The dry-run branch is a mode on each phase, not a separate pipeline.** It uses scratch
   staging in `resolve_graph`, `dry_run_action` instead of `execute_action`, no
   `recovery::prepare`, no staging publish, and no lock write or `recovery::complete` in

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::build::policy::PolicyLayer;
 use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
-use crate::compiler::agent_copy::is_native_route;
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
+use crate::compiler::native_agents::is_native_route;
 use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
@@ -86,12 +86,8 @@ struct AgentDetail<'a> {
 /// Arguments for `mars agents`.
 #[derive(Debug, clap::Args)]
 pub struct AgentsArgs {
-    /// Deprecated (removed in the next minor). Secondary Mars project used only for missing agents.
-    #[arg(long, global = true)]
-    pub fallback_root: Option<PathBuf>,
-
-    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
-    /// it outranks installed packages and the user level, not the project's own `.mars-src`.
+    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 
@@ -259,7 +255,7 @@ fn visible_agents(
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where
-        // `agent_emission = "always"` wrote its file.
+        // `every_agent = true` wrote its file.
         let native_harnesses = if is_native_route(&name, Some(mode), fanout) {
             native.get(&name).cloned().unwrap_or_default()
         } else {
@@ -288,7 +284,6 @@ fn visible_agents(
 fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -386,7 +381,6 @@ fn run_show(
 ) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -630,7 +624,7 @@ pub(super) fn installed_agents(
     config: &EffectiveProjectConfig,
     names: &[String],
 ) -> Result<Vec<(String, AgentProfile)>, MarsError> {
-    let roots = ContentRoots::new(&ctx.layout, None, None, &[])?;
+    let roots = ContentRoots::new(&ctx.layout, None, &[])?;
     let mut warnings = Vec::new();
     let visible = visible_agents(&roots, config, None, &mut warnings)?;
     output::print_diagnostics(&warnings, false);
@@ -738,12 +732,11 @@ fn path_stem(path: &std::path::Path) -> String {
 /// `show`'s error for a name no visible agent matches: renamed when sync renamed it on a
 /// collision, so the caller learns which names to use instead.
 fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
-    match roots.agent(name) {
-        crate::content::Lookup::Renamed(renamed) => {
-            crate::content::not_found(ItemKind::Agent, name, &renamed)
-        }
-        _ => crate::content::not_found(ItemKind::Agent, name, &[]),
-    }
+    roots
+        .agent(name)
+        .require(ItemKind::Agent, name)
+        .err()
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Agent, name, &[]))
 }
 
 #[cfg(test)]

@@ -184,7 +184,7 @@ pub(crate) fn newer_release(source: &str) -> String {
             "`{}`",
             crate::layout::root_cmd(&format!("upgrade {source}"))
         ),
-        Layer::User => format!(
+        Layer::UserOwn | Layer::User => format!(
             "`{}`",
             crate::layout::RootKind::User.cmd(&format!("upgrade {}", &source[USER_PREFIX.len()..]))
         ),

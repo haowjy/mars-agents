@@ -118,13 +118,8 @@ pub struct LaunchBundleArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Deprecated (removed in the next minor). Secondary Mars project used only for missing agents and skills.
-    #[arg(long)]
-    pub fallback_root: Option<PathBuf>,
-
-    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place:
-    /// its agents outrank installed packages and the user level (not the project's own `.mars-src`),
-    /// while its skills answer when no installed layer has them.
+    /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR")]
     pub provided_root: Option<PathBuf>,
 
@@ -311,7 +306,6 @@ fn run_launch_bundle(args: &LaunchBundleArgs, ctx: &MarsContext) -> Result<i32, 
         ctx,
         LaunchBundleRequest {
             agent: args.agent.clone(),
-            fallback_root: args.fallback_root.clone(),
             provided_root: args.provided_root.clone(),
             provided_exclude: args.exclude_provided.clone(),
             model: args.model.clone(),

@@ -42,12 +42,11 @@ mars agents show reviewer # the agent as a launch would see it: model, harness, 
 mars doctor               # the files on disk against mars.lock
 ```
 
-`mars doctor` warns `.mars/ is not in .gitignore` right after `init`, because `mars init` leaves
-`.gitignore` alone. Add the entries yourself, for the files Mars generates (see the table below
-for why):
+Mars writes `.mars/.gitignore` (`*`) so git ignores `.mars/` automatically. It leaves your
+repository's `.gitignore` alone, so add the other generated files and local overlays yourself (see
+the table below for why):
 
 ```text
-.mars/
 mars.local.toml
 mars.curated.local.toml
 .claude/
@@ -67,7 +66,7 @@ mars.curated.local.toml
 | `.mars-src/` | Agents and skills you wrote for this project ([your own agents](project-items.md)) | Yes |
 | `mars.lock` | The exact version of every dependency and every file Mars installed | Optional: commit it in a team project so everyone stays on the same versions |
 | `mars.curated.toml` | Models you hide or show in `mars models list` ([choosing models](config/choosing-models.md#curated-model-rules-the-file-format)) | Yes: it is shared by the team |
-| `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No |
+| `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No (Mars ignores it for you via `.mars/.gitignore`) |
 | `mars.local.toml`, `mars.curated.local.toml` | Settings that are yours alone on this machine, such as a local path to a package or your own hidden models | No |
 | `.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`, `.agents/` (the **targets**) | Copies of the installed agents and skills, which the harness reads | No |
 | `.mcp.json`, `.opencode/opencode.json` | MCP servers Mars registered for a harness | No |

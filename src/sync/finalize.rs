@@ -24,11 +24,13 @@ pub(crate) fn finalize(
     // Native-agent surface deltas for the summary: removals are unambiguous; emits
     // are filtered to new/changed outputs so steady-state re-emits stay quiet.
     let native_removed: Vec<(String, String)> = state.native_removals.deleted.clone();
-    let native_emitted: Vec<(String, String)> = state
+    let native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)> = state
         .compiled_native_outputs
         .iter()
-        .filter(|out| crate::lock::native_output_is_new_or_changed(old_lock, out))
-        .map(|out| (out.target_root.clone(), out.dest_path.clone()))
+        .filter_map(|out| {
+            crate::lock::native_output_change(old_lock, out)
+                .map(|change| (out.target_root.clone(), out.dest_path.clone(), change))
+        })
         .collect();
 
     let dropped = &state.applied.planned.targeted.resolved.loaded.dropped;
@@ -66,10 +68,11 @@ pub(crate) fn finalize(
             old_lock,
             state.config_entries,
             provided_entries,
-            &state.applied.planned.targeted.resolved.loaded.provided,
+            &state.applied.planned.targeted.resolved.loaded.hosts,
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
-        new_lock.displaced_committed = state.displaced_committed;
+        new_lock.displaced_committed =
+            displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
         new_lock.yielded = state
             .applied
             .planned
@@ -90,12 +93,6 @@ pub(crate) fn finalize(
             .collect();
         confirmed_output_removals.extend(state.removed_config_entry_outputs.iter().cloned());
         confirmed_output_removals.extend(state.native_removals.dropped_records().cloned());
-        crate::lock::record_provided_skills(
-            &mut new_lock,
-            old_lock,
-            &state.provided_skills,
-            &state.target_outcomes,
-        );
         crate::lock::apply_target_sync_outputs(&mut new_lock, &state.target_outcomes);
         crate::lock::apply_removed_native_outputs(
             &mut new_lock,
@@ -157,8 +154,6 @@ pub(crate) fn finalize(
         for warning in recovery::publish(layout, &new_lock, &project_targets, &completed)? {
             diag.warn("recovery-publish", warning);
         }
-        // A path has one owner: a provided copy this sync's lock now records is the sync's.
-        crate::provided::retire_claimed(layout, &new_lock)?;
     }
 
     dropped_outputs.retain(|(root, _)| root != crate::lock::CANONICAL_TARGET_ROOT);
@@ -207,6 +202,46 @@ pub(crate) fn finalize(
         engine_fallbacks: diag.take_engine_fallbacks(),
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })
+}
+
+/// Build the committed `mars.lock` records for project-package items displaced on this machine
+/// by a machine-local layer, with their canonical `.mars` output only.
+fn displaced_committed_records(
+    target: &crate::sync::target::TargetState,
+    graph: &crate::resolve::ResolvedGraph,
+) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
+    let mut displaced = IndexMap::new();
+    for item in target.displaced_items() {
+        let key = crate::lock::item_key(&item.id);
+        let installed_checksum = item.expected_installed_hash()?;
+        let version = graph
+            .nodes
+            .get(&item.source_name)
+            .and_then(|node| node.resolved_ref.version_tag.clone());
+        let source_path = (item.id.kind == ItemKind::Hook)
+            .then(|| {
+                graph.nodes.get(&item.source_name).and_then(|node| {
+                    kept_hooks::lock_source_path(&node.rooted_ref.package_root, &item.source_path)
+                })
+            })
+            .flatten();
+        displaced.insert(
+            key,
+            crate::lock::LockedItemV2 {
+                source: item.source_name.clone(),
+                kind: item.id.kind,
+                version,
+                source_checksum: item.source_hash.clone(),
+                source_path,
+                outputs: vec![crate::lock::OutputRecord::installed(
+                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
+                    item.dest_path.clone(),
+                    installed_checksum,
+                )],
+            },
+        );
+    }
+    Ok(displaced)
 }
 
 /// Record where each hook directory sits in its package, so a later sync finds the install

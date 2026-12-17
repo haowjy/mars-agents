@@ -160,13 +160,13 @@ Rewrite each list by hand as rule entries:
 
 ## `mars provide`
 
-`mars provide` is deprecated (`command.deprecated`) and goes in the next minor release. A host program that used it to hand Mars its skills, hooks and MCP servers now gives the bundle directory to `mars sync --provided-root HOST@VERSION=DIR` and to lookups as `--provided-root DIR`. Nothing is recorded in `.mars/provided.lock` any more; delete it. The flags are in [the CLI reference](../cli/commands.md#mars-sync).
+`mars provide` was removed in Mars 0.50.0 (deprecated in 0.41.0). A host program that used it to hand Mars its skills, hooks and MCP servers now passes the bundle directory to `mars sync --provided-root HOST@VERSION=DIR` and to lookups (`mars agents`, `mars skills`, `mars build launch-bundle`) as `--provided-root DIR`.
+
+Upgrading a project that previously ran `mars provide` requires no manual cleanup: the next `mars sync` removes any leftover skill copies recorded in `.mars/provided.lock` that are not claimed by `mars.lock`, then deletes `.mars/provided.lock` and `.mars/provided/`. The flags are in [the CLI reference](../cli/commands.md#mars-sync).
 
 ## `--fallback-root`
 
-`mars agents`, `mars skills` and `mars build launch-bundle` still accept `--fallback-root`, a
-second project consulted for items the root lacks, and warn that it is deprecated. It goes in
-the next minor release: install those items at the user level instead.
+`--fallback-root` on `mars agents`, `mars skills` and `mars build launch-bundle` was removed in Mars 0.50.0 (deprecated in 0.41.0). Install shared agents and skills at the [user level](../cli/user-level.md) (`mars --user add <source>`), which project syncs install and lookups outside a project read automatically.
 
 ## `MARS_CONFIG_DIR` and the Mars 0.40 config folder
 
@@ -186,13 +186,14 @@ Before the user level, a `~/mars.toml` was how people installed for themselves. 
 
 While `~/mars.toml` or `~/mars.lock` exists, home holds that project and `~/.mars` holds its
 files, so the user level is not written there: every write with `--user` (`sync`, `add`,
-`remove`, `upgrade`, …) fails, and a project's sync installs no user level. Any command that
+`remove`, `upgrade`, …) fails, and a project's sync installs no user level. Passing `--root ~`
+is refused (the 0.41–0.49 `--root ~` unlink window was removed in 0.50.0). Any command that
 meets the home project (a walk-up that passes home, `--root ~`, a project sync, `--user doctor`,
 a refused write) ends with one `home-project` warning listing the steps still left, after the
 command has run; under `--json` it is in `diagnostics`. To move it:
 
-1. Run `mars --root ~ unlink <target>` for each target `~/mars.lock` records, which removes what
-   Mars installed there. This works from the lock alone if `~/mars.toml` is already gone.
+1. Remove any old Mars-installed files from the target directories `~/mars.lock` recorded (such as
+   `~/.claude`, `~/.codex`, `~/.opencode`).
 2. Delete `~/mars.lock` and the old store's files in `~/.mars/` (all generated; the warning names
    them, and keeps any `config.toml`, `curated.toml`, `mars.toml` and `.mars-src/` you already
    moved in).
@@ -206,11 +207,6 @@ A file in `~/.mars` that the user `mars.lock` does not record is not the user le
 sync does not delete it, and replaces it only with `mars --user sync --force` (without, it warns
 that the path is taken, as in a project); lookups do not serve it, and `mars --user doctor` lists
 it. The user level reads no `machine.lock` or `provided.lock` there.
-
-For this minor release, `--root` naming the home directory exactly still opens it, but only to
-read it and to `unlink` its targets: any other write (`sync`, `add`, `link`, `repair`, …) is
-refused, since it could adopt the user level's files in `~/.mars` and later delete them as its
-own. The next minor release refuses `--root ~` entirely.
 
 ## Older hook and MCP installs
 

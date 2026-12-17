@@ -2,12 +2,7 @@
 //! installed for themselves before the user level. Its store is `~/.mars`, which is also the user
 //! level's folder unless `MARS_HOME` moves it. While both share the folder, the files in it are
 //! the home project's: every user-level write is refused (`cli::dispatch_result`) and a project
-//! sync installs no user level (`sync::layers`). `--root ~` opens it, for one minor release, only
-//! to read it and to `unlink` its targets (`src/cli/.context/TODO`): another write could adopt
-//! the user level's files and later delete them as its own orphans.
-//!
-//! Either file makes it the home project, everywhere: `unlink` works from the lock's records once
-//! the manifest is gone, so the steps printed always run.
+//! sync installs no user level (`sync::layers`). `--root ~` is refused.
 
 use std::path::Path;
 
@@ -104,37 +99,25 @@ impl HomeProject {
         )
     }
 
-    /// Why `--root ~` refuses a command that writes: the home project is opened only to unlink.
-    pub(crate) fn refuses_writes(&self) -> String {
-        raise_notice();
-        format!(
-            "your home directory is no longer a Mars project: `--root {}` opens it only to read it and to `unlink` its targets; the home-project warning lists the steps to move it to the user level",
-            self.layout.root().display(),
-        )
-    }
-
-    /// The steps left to move the home project to the user level, one per line, in the order a
-    /// shared folder needs: unlink its targets while its lock still records them, delete its lock
-    /// and store, move the manifest and `.mars-src/` in, then sync the user level.
+    /// The steps left to move the home project to the user level, one per line: remove any old
+    /// target files, delete its lock and store, move the manifest and `.mars-src/` in, then sync
+    /// the user level.
     fn steps(&self) -> String {
         let home = self.layout.root();
         let mut steps = Vec::new();
-        let unlink = |target: &str| {
-            format!(
-                "`{}`",
-                managed_cmd(&format!("mars --root {} unlink {target}", home.display()))
-            )
-        };
-        if self.layout.lock().exists() {
-            match crate::lock::load(&self.layout) {
-                Err(_) => steps.push(format!("run {} for each target", unlink("<target>"))),
-                Ok(lock) => {
-                    let targets = lock.recorded_targets();
-                    if !targets.is_empty() {
-                        let unlinks: Vec<_> = targets.iter().map(|target| unlink(target)).collect();
-                        steps.push(format!("run {}", unlinks.join(", ")));
-                    }
-                }
+        if self.layout.lock().exists()
+            && let Ok(lock) = crate::lock::load(&self.layout)
+        {
+            let targets = lock.recorded_targets();
+            if !targets.is_empty() {
+                let dirs: Vec<_> = targets
+                    .iter()
+                    .map(|target| home.join(target).display().to_string())
+                    .collect();
+                steps.push(format!(
+                    "remove old Mars-installed files from {}",
+                    dirs.join(", ")
+                ));
             }
         }
         let mut deletes = Vec::new();
@@ -235,10 +218,4 @@ pub(crate) fn name_leftovers(leftovers: &[String]) -> String {
         0 => listed,
         rest => format!("{listed} and {rest} more"),
     }
-}
-
-/// Whether `layout` is the home project, which only `--root ~` opens.
-pub(crate) fn is_home_project(layout: &Layout) -> bool {
-    layout.kind() == crate::layout::RootKind::Project
-        && Some(layout.root()) == crate::platform::home::canonical_home().as_deref()
 }

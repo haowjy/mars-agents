@@ -571,7 +571,7 @@ fn standalone_overlay_model_does_not_leak_into_declared_codex_harness() {
     // E2E regression (thermo-nuclear review): a per-agent overlay model that resolves
     // to a different harness than the agent's authored `harness:` must not be pinned
     // into the declared-harness native file. Here `explorer` is authored harness=codex
-    // with `model: gpt-5.3-codex`. Under standalone EmitAll:
+    // with `model: gpt-5.3-codex`. Standalone (`every_agent = true`):
     // - `model = "opus"` keeps `gpt-5.3-codex` as backup, so `.claude` carries `opus`
     //   and `.codex` falls back to `gpt-5.3-codex` (never `claude-opus-4-6`).
     // - `models = ["opus"]` replaces the list whole, so `.codex` has no compatible
@@ -604,7 +604,7 @@ path = "{source_path}"
     };
 
     write_config(r#"model = "opus""#);
-    // Standalone (MERIDIAN_MANAGED unset) -> EmitAll: every agent to every target.
+    // Standalone (MERIDIAN_MANAGED unset) -> `every_agent = true`: every agent to every target.
     sync_project(&project, None);
 
     let claude = claude_native_content(&project, "explorer");
@@ -616,7 +616,7 @@ path = "{source_path}"
     let codex_path = project.path().join(".codex/agents/explorer.toml");
     assert!(
         codex_path.exists(),
-        ".codex copy should still be emitted under EmitAll"
+        ".codex copy should still be emitted under `every_agent = true`"
     );
     let codex = fs::read_to_string(&codex_path).unwrap();
     assert!(

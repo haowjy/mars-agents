@@ -85,59 +85,48 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 
 ## Native model decision
 
-Which model string goes into one native agent file for one harness (`Set`), the author's own
-token kept as written (`Unchecked`), or no model (`Clear`). `NativeModelDecision` is in
-`native_agents.rs`, over `NativeModel` (`agents/lower.rs`). A copy of what `meridian spawn` runs is
-the launch's own `build::policy::resolve_policy_in` result (every harness installed and each native one assumed signed in, so the
-same ranking as `agents list`, and an alias the catalog resolves to no model is skipped: a copy names a model ID, a launch would run the token; an error of the walk is a `native-route-failed` warning naming the agent): `copy_model` takes `Routing.harness_model` when the launch runs on a delivered harness and `Routing` shows the file can name it, and no file is written otherwise. `emit_all` walks the candidates itself with
-`emit_all_decision`; `route_candidate` (memoised per run) calls `accepted_model_id`,
-acceptance and `native_model_id` (the model ID the launch passes to that harness: Pi gets `provider/model`, and OpenCode needs it). The routing evaluator is `crate::routing`
-(see [harness routing](../../routing/.context/state-machines.md)).
+Which model string goes into one native agent file for one harness (`NativeModel::Set`), the
+author's own token kept as written (`Unchecked`), or no model (`Clear`). Both unfiltered
+(`every_agent = true` or a required plugin-hosted harness) and routing-filtered (`every_agent =
+false`) paths delegate to `build::policy::resolve_policy_in` (every harness installed and each
+native one assumed signed in, so the same ranking as `agents list`) and share one tail,
+`emission_from_launch` -> `copy_model` (`native_agents.rs`).
 
 ```mermaid
 stateDiagram-v2
-  [*] --> candidate
-  candidate --> constrained_out: policy names another harness
-  constrained_out --> candidate: next candidate
-  candidate --> routing: profile.model, then each model-policy entry
-  routing --> set: route accepted and the model id is usable
-  routing --> candidate: harness or acceptance rejected
-  candidate --> unchecked: none routes, every candidate named no alias or catalog model, emit_all
-  candidate --> clear: the agent has no default (the harness picks), or no candidate left, emit_all
+  [*] --> policy: resolve_policy_in (pinned to H if unfiltered, else project targets)
+  policy --> copy_check: Ok(launch)
+  copy_check --> set: copy_model names a concrete model
+  copy_check --> clear: copy_model returns Clear, or None on unfiltered path
+  copy_check --> skipped: copy_model returns None on selective path, or H not selected
+  policy --> unchecked: model_candidates_exhausted, every entry unknown, unfiltered path
+  policy --> clear: model_candidates_exhausted (known candidate), or router error on unfiltered path
+  policy --> skipped: model_candidates_exhausted or router error on selective path
   set --> [*]
   unchecked --> [*]
   clear --> [*]
+  skipped --> [*]
 ```
 
 An instance of [an ordered fallback walk](../../../.context/state-machines/fallback-walk.md).
 
-- **One concrete model per file, or none; never a token the harness cannot run.** When routing
-  accepts a token but OpenCode has no provider/model slug, `native_model_id` (`emit_all`) returns
-  `None` and the next candidate is tried; for a selective copy `copy_model` returns `None` and
-  there is no copy. A bare model id is never written for OpenCode.
-- **`Route` keeps two rejections apart.** `Unsupported` is a model Mars knows that the harness
-  cannot run: nothing is written. `Unknown` names no alias and no model of any catalog provider,
-  `catalog_providers` or not (`sonnet` in a project with no such alias, a typo, a model newer than
-  the catalog); a model of a provider the list leaves out is known, so it is `Unsupported` where
-  the harness can't run it: Mars cannot say it is
-  wrong. That needs a loaded catalog: with an empty one (offline first sync, failed refresh, the
-  lossiness preview) `names_no_model` is false, the token is `Unsupported`, and nothing is written. It is the walk's deferred candidate: a later candidate that routes outranks it, and a
-  known candidate the harness cannot run (`Unsupported`) cancels it, since that shows the
-  author meant a model this harness cannot run. When every candidate is unknown, the first
-  unknown token is written verbatim (`NativeModel::Unchecked`) to every
-  `EmitAll` harness whose file has a model field (not OpenCode when the token is not
-  `provider/model`: OpenCode drops the whole agent file for it), with one held `agent.model-unchecked` warning
-  per agent naming those files. `EmitSelective` (harnesses whose agents Meridian delivers) never takes it: the launch
-  bundle refuses an unroutable model, and must not pass one through.
-- **`Clear` writes the agent without a model; no file is a different outcome.** A selective
-  copy is written only for the harness the launch runs on, and only when `copy_model` can name
-  its model; `EmitAll` with nothing left clears.
-- **`EmitSelective` writes only where the harness's own agent tool is a route.** `AgentCopySpec::copies`
-  withholds a `mode: primary` agent and one in `[settings.meridian.fanout]` before any model is
-  routed; the reconcile pass uses the same function, so the next sync removes copies that stopped
-  qualifying.
-- Nothing is persisted. The decision is recomputed every run; the memo is keyed on (token,
-  harness). Effort resolves per target harness: the same Agent can send `low` to Claude and `minimal` to Codex.
+- **One concrete model per file, or none; never a token the harness cannot run.** `copy_model`
+  takes `Routing.harness_model` when `Routing` shows the file can name it (native passthrough or
+  proven probe slug, and `provider/model` for OpenCode). When `copy_model` returns `None`, the
+  unfiltered path writes the file without a model (`Clear`) and the selective path writes no file
+  so a selective copy never runs a different model than `meridian spawn`.
+- **Unchecked fallback applies only on the unfiltered path.** When `resolve_policy_in` returns
+  `model_candidates_exhausted` and every entry in the agent's list satisfies `names_no_model`
+  (requiring a loaded catalog), the first token is written verbatim (`NativeModel::Unchecked`) to
+  every unfiltered harness whose file has a model field (not OpenCode unless `provider/model`),
+  with one held `agent.model-unchecked` warning per agent. Any other router error on the
+  unfiltered path still writes the file with `Clear` plus a `native-route-failed` warning.
+- **Selective copies write only where the harness's own agent tool is a route.**
+  `is_native_route` withholds `mode: primary` agents and `[settings.meridian.fanout]` agents when
+  `every_agent = false`; the reconcile pass uses the same function, so the next sync removes
+  copies that stopped qualifying.
+- Nothing is persisted. The decision is recomputed every run. Effort resolves per target harness:
+  the same Agent can send `low` to Claude and `minimal` to Codex.
 - The plugin build resolves a model separately in `src/build/plugin/model.rs`
   (`NativeModel::Set` or `Clear`, with no routing and no `Skip`). A change to what a model token
   means here has to be made there too.

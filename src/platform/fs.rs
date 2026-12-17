@@ -203,7 +203,7 @@ pub(crate) fn recover_pending_staging(mars_dir: &Path) -> Result<bool, MarsError
 
 /// [`crate::fs::atomic_install_dir`] stages a whole skill there as a `tempfile` directory
 /// (`.tmp` plus six alphanumerics) and renames it into place; a SIGKILL between the two leaves
-/// the copy behind, invisible to `mars.lock`, `provided.lock` and every reader. The caller holds
+/// the copy behind, invisible to `mars.lock` and every reader. The caller holds
 /// the sync lock, so no live Mars run owns the name, and a dot-prefixed entry at this level is
 /// never installed content: skill discovery skips hidden directories. Returns whether anything
 /// was reclaimed.
@@ -466,10 +466,6 @@ pub(crate) fn installed_mode(metadata: &fs::Metadata) -> u32 {
         let _ = metadata;
         0o644
     }
-}
-
-pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
-    installed_mode(metadata) & 0o111 != 0
 }
 
 /// Files are copied with plain `fs::read`+`fs::write` because the destination

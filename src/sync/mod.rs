@@ -8,7 +8,6 @@ pub(crate) mod layers;
 mod local_items;
 pub(crate) mod machine_local;
 pub mod mutation;
-pub(crate) mod ownership;
 pub(crate) mod package_dir;
 mod package_tools;
 pub mod plan;
@@ -60,9 +59,9 @@ pub struct SyncReport {
     /// Native harness agent outputs emitted this run that are new or content-changed
     /// vs the previous lock, as `(target_root, dest_path)`. Surfaced so native
     /// emission is not silent in the summary.
-    pub native_emitted: Vec<(String, String)>,
+    pub native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)>,
     /// Native harness agent outputs removed this run, as `(target_root, dest_path)`.
-    /// Surfaced so SuppressAll / selective prunes are not reported as "up to date".
+    /// Surfaced so prunes (withheld or no longer qualifying agents) are not reported as "up to date".
     pub native_removed: Vec<(String, String)>,
     /// Hook files this run wrote (or, in a dry run, would): generated files
     /// (`mars-<name>.hooks.ts`, a native hook written to a file target) and merged ones
@@ -135,8 +134,8 @@ pub(crate) struct LoadedConfig {
     pub carried: LockFile,
     /// The records that serve a target no config file names: the sync removes what they record.
     pub dropped: LockFile,
-    /// What `mars provide` installed here, read under the sync lock. Never written by sync.
-    pub provided: crate::provided::ProvidedNames,
+    /// What the lock records on each host dependency's row, by provider.
+    pub hosts: BTreeMap<String, crate::provided::HostRecord>,
     /// The skills a host makes available here, which the skill-ref judge counts.
     pub host_skills: layers::HostSkills,
     /// The user level's roots and lock rows, the only pins its `_user-*` sources replay.
@@ -145,12 +144,6 @@ pub(crate) struct LoadedConfig {
     /// Intentional keepalive — holds the sync file lock for the duration of the pipeline. Dropping this field releases the lock. A dry run holds it only when `.mars/sync.lock` already exists, and never creates it: it mutates nothing the lock guards.
     #[allow(dead_code)]
     pub sync_lock: Option<FileLock>,
-}
-
-impl LoadedConfig {
-    pub(crate) fn ownership(&self) -> ownership::Ownership<'_> {
-        ownership::Ownership::new(&self.old_lock, &self.provided)
-    }
 }
 
 pub(crate) struct ResolvedState {
@@ -165,7 +158,7 @@ pub(crate) struct ResolvedState {
 pub(crate) struct TargetedState {
     pub resolved: ResolvedState,
     pub target: TargetState,
-    /// What git and the exclude block said about this sync's paths, for `machine_local::decide`.
+    /// What git and the exclude block said about this sync's paths, for `native_agents` listing checks.
     pub facts: machine_local::Facts,
 }
 
@@ -190,10 +183,6 @@ pub(crate) struct SyncedState {
     pub removed_config_entry_outputs: Vec<(String, String)>,
     pub compiled_native_outputs: Vec<crate::lock::CompiledNativeOutput>,
     pub native_removals: crate::compiler::NativeRemovals,
-    /// The provided skills this sync projected into targets (`provided::skill_outcomes`).
-    pub provided_skills: Vec<apply::ActionOutcome>,
-    /// Project-package records displaced on this machine by a host bundle, kept for `mars.lock`.
-    pub displaced_committed: indexmap::IndexMap<String, crate::lock::LockedItemV2>,
 }
 
 pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, MarsError> {
@@ -259,9 +248,10 @@ pub(crate) fn load_config(
     let sync_lock = if request.options.dry_run {
         crate::fs::FileLock::acquire_existing(&mars_dir.join("sync.lock"))?
     } else {
-        // The lock is the sole project-state write allowed before preparation's
-        // complete diagnostic gate. All package trees live in owned scratch space.
-        let lock = crate::fs::FileLock::acquire(&mars_dir.join("sync.lock"))?;
+        // The store's `.gitignore` (if missing) and sync lock are the only
+        // project-state writes allowed before preparation's diagnostic gate.
+        // All package trees live in owned scratch space.
+        let lock = layout.acquire_sync_lock()?;
         if crate::platform::fs::recover_pending_staging(mars_dir)? {
             diag.warn(
                 "sync-recovered-staging",
@@ -366,22 +356,13 @@ pub(crate) fn load_config(
     // Injected here, not in `merge_with_root`, which publish and the plugin build also call: the
     // user level's and a host's content belong to this machine's sync and to nothing it builds
     // or publishes.
-    let layers = layers::load(
-        layout,
-        &managed,
-        &old_lock,
-        request.options.host.as_ref(),
-        diag,
-    )?;
+    let layers = layers::load(layout, &old_lock, request.options.host.as_ref(), diag)?;
     effective.dependencies.extend(layers.dependencies);
     let (old_lock, unmanaged) =
         old_lock.split_targets(|target| managed.iter().any(|m| m == target));
     let named = crate::config::targets::named_targets(&config, &local);
     let (carried, dropped) = unmanaged.split_targets(|target| named.contains(target));
-    let mut provided = crate::provided::ProvidedNames::load(layout, diag)?;
-    provided.record_hosts(layers.hosts);
-    let host_skills =
-        layers::HostSkills::new(layout, &old_lock, request.options.host.as_ref(), &provided);
+    let host_skills = layers::HostSkills::new(layout, &old_lock, request.options.host.as_ref());
 
     Ok(LoadedConfig {
         config,
@@ -391,7 +372,7 @@ pub(crate) fn load_config(
         old_lock,
         carried,
         dropped,
-        provided,
+        hosts: layers.hosts,
         host_skills,
         user_layer: layers.user_layer,
         dependency_changes,
@@ -511,7 +492,7 @@ pub(crate) fn build_target_state(
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
-    project: &machine_local::ProjectClaims<'_>,
+    project: &machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
     extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
 ) -> Result<BuiltTarget, MarsError> {
@@ -550,6 +531,7 @@ pub(crate) fn apply_target_renames(
         mut target,
         explicit_renames,
         collision_renames,
+        ..
     } = built;
     let rename_index = rewrite::RenameIndex::new(&explicit_renames, &collision_renames, &target);
     let dep_precedence: Vec<SourceName> = effective.dependencies.keys().cloned().collect();
@@ -578,16 +560,8 @@ pub(crate) fn build_target(
     let local_source = crate::types::SourceOrigin::LocalPackage.to_string().into();
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
-    let facts = machine_local::Facts::load(&ctx.layout, &managed);
-    let project = machine_local::ProjectClaims::new(
-        &local_items,
-        &ctx.layout,
-        &facts,
-        &resolved.loaded.old_lock,
-        &resolved.loaded.provided,
-        &managed,
-    );
-
+    let facts = machine_local::Facts::load(&ctx.layout);
+    let project = machine_local::ProjectClaims::new(&local_items, &managed);
     let mut built = build_target_state(
         &resolved.graph,
         &resolved.loaded.effective,
@@ -612,42 +586,20 @@ pub(crate) fn build_target(
     // references, so a pruned item is neither referenced nor installed. A pruned skill still
     // exists on disk, and the collision says why it is not Mars's: an agent that names it is
     // not also reported as missing it.
-    let mut held_back_skills = std::collections::HashSet::new();
+    let old_lock_index = crate::lock::LockIndex::new(&resolved.loaded.old_lock);
+    let mut held_back_skills = HashSet::new();
     for collision in target::check_unmanaged_collisions(
         mars_dir,
-        &resolved.loaded.ownership(),
+        &old_lock_index,
         &built.target,
         request.options.force,
     ) {
-        // `--force` cannot replace a wrong-shaped destination (a directory where an agent file
-        // goes), so name it only where it works.
-        let force_works = built.target.items.get(&collision.path).is_none_or(|item| {
-            !matches!(
-                item.id.kind,
-                mars_schema::item::ItemKind::Agent | mars_schema::item::ItemKind::Skill
-            ) || local_items::force_adoptable_self_destination(
-                &collision.path.resolve(mars_dir),
-                mars_dir,
-                item.id.kind,
-            )
-        });
-        let item = if force_works {
-            format!("`{}`", collision.path)
+        if let Some(item) = built.target.items.get(&collision.path) {
+            report_unmanaged_collision(mars_dir, item, diag);
         } else {
-            format!(
-                "`{}` (`--force` cannot replace it; remove it by hand)",
-                collision.path
-            )
-        };
-        diag.warn_each(
-            ItemGroup {
-                code: "unmanaged-collision",
-                subject: collision.source_name.as_str(),
-                describe: describe_unmanaged_collisions,
-            },
-            item,
-        );
-        if let Some(pruned) = built.target.items.shift_remove(&collision.path)
+            report_unmanaged_collision_path(&collision.source_name, &collision.path, true, diag);
+        }
+        if let Some(pruned) = built.target.prune_collision(&collision.path)
             && pruned.id.kind == mars_schema::item::ItemKind::Skill
         {
             held_back_skills.insert(pruned.id.name.to_string());
@@ -709,6 +661,50 @@ pub(crate) fn build_target(
         target: target_state,
         facts,
     })
+}
+
+fn report_unmanaged_collision(
+    mars_dir: &std::path::Path,
+    item: &target::TargetItem,
+    diag: &mut DiagnosticCollector,
+) {
+    // `--force` cannot replace a wrong-shaped destination (a directory where an agent file
+    // goes), so name it only where it works.
+    let force_works = !matches!(
+        item.id.kind,
+        mars_schema::item::ItemKind::Agent | mars_schema::item::ItemKind::Skill
+    ) || local_items::force_adoptable_self_destination(
+        &item.dest_path.resolve(mars_dir),
+        mars_dir,
+        item.id.kind,
+    );
+    report_unmanaged_collision_path(
+        item.source_name.as_str(),
+        &item.dest_path,
+        force_works,
+        diag,
+    );
+}
+
+fn report_unmanaged_collision_path(
+    source_name: &str,
+    path: &crate::types::DestPath,
+    force_works: bool,
+    diag: &mut DiagnosticCollector,
+) {
+    let item = if force_works {
+        format!("`{path}`")
+    } else {
+        format!("`{path}` (`--force` cannot replace it; remove it by hand)")
+    };
+    diag.warn_each(
+        ItemGroup {
+            code: "unmanaged-collision",
+            subject: source_name,
+            describe: describe_unmanaged_collisions,
+        },
+        item,
+    );
 }
 
 fn describe_disk_divergence(_: &str, count: usize, names: &str) -> String {
@@ -892,7 +888,7 @@ pub(crate) fn sync_targets(
     ctx: &MarsContext,
     applied: AppliedState,
     request: &SyncRequest,
-    agent_surface_policy: crate::compiler::AgentSurfacePolicy,
+    native_agents_policy: crate::compiler::NativeAgentsPolicy,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
@@ -920,8 +916,6 @@ pub(crate) fn sync_targets(
             removed_config_entry_outputs: Vec::new(),
             compiled_native_outputs: Vec::new(),
             native_removals: Default::default(),
-            provided_skills: Vec::new(),
-            displaced_committed: indexmap::IndexMap::new(),
         };
     }
 
@@ -935,12 +929,11 @@ pub(crate) fn sync_targets(
             .project
             .settings,
     );
-    let (target_outcomes, provided_skills) = crate::compiler::sync_targets_under_policy(
+    let target_outcomes = crate::compiler::sync_targets_under_policy(
         &ctx.layout,
         &targets,
         &applied.applied.outcomes,
-        &applied.planned.targeted.resolved.loaded.provided,
-        &agent_surface_policy,
+        &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
         request.options.force,
         saves,
@@ -957,8 +950,6 @@ pub(crate) fn sync_targets(
         removed_config_entry_outputs: Vec::new(),
         compiled_native_outputs: Vec::new(),
         native_removals: Default::default(),
-        provided_skills,
-        displaced_committed: indexmap::IndexMap::new(),
     }
 }
 

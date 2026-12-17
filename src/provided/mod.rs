@@ -1,99 +1,180 @@
-//! `mars provide` — a host installs the skills, hooks and MCP servers it ships.
+//! Host-provided bundles (`--provided-root`) and one-time cleanup of legacy `mars provide` state.
 //!
-//! A host ships them beside its binary and hands Mars the directory holding them:
-//! `mars provide meridian@0.15.0=<package dir>`. Mars copies the skills into the canonical store
-//! (`.mars/skills/`, which launched harnesses read directly), stages the validated hooks and MCP
-//! servers at `.mars/provided/<provider>/`, and records the skill names in `.mars/provided.lock`,
-//! which only this command writes.
-//!
-//! The rule behind every edge case here: **a provider never changes committed state.** Nothing
-//! in this module writes `mars.toml`, `mars.lock` or a harness target, so a project stays
-//! byte-identical with or without a host until someone runs `mars sync`. Sync then projects the
-//! content into the targets that take it (`harness::registry::takes_provided`): skills through
-//! [`skill_outcomes`], hooks and MCP servers through the staged directory, which it resolves as
-//! the path dependency `_provided-<provider>`. Everything sync records for them goes in
-//! `.mars/machine.lock`, so `mars.lock` stays the same with or without the host.
-//!
-//! ```text
-//! cli/provide.rs ─→ reconcile                               design steps 2-8
-//!                    ├ spec::parse                           `<provider>@<version>=<dir>`
-//!                    ├ entries::discover                     names, digests, validation
-//!                    ├ fs::FileLock::try_acquire(.mars/sync.lock)
-//!                    ├ lock::{ProvidedLock::load, save}       tmp + rename
-//!                    └ fs::atomic_install_dir, platform::fs::safe_remove
-//! ```
+//! Hosts pass their bundle directory to `mars sync --provided-root <host>@<version>=<dir>` (the
+//! host layer, `sync::layers`) and to lookups (`build launch-bundle`, `agents`, `skills`) as
+//! `--provided-root <dir>`. Nothing here installs into `.mars/skills/` outside sync.
 
-mod entries;
-mod lock;
-mod names;
-mod reconcile;
 mod source;
 mod spec;
 
-use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::Path;
 
-pub(crate) use entries::is_entry_name;
-pub(crate) use names::{
-    HostRecord, ProvidedNames, recorded_skills, retire_claimed, skill_outcomes,
-};
-pub(crate) use reconcile::reconcile;
-pub(crate) use source::{display_path, source_name, staged_dependencies, takes_provided_any};
+use mars_schema::provider::provider_of;
+use serde::Deserialize;
+
+use crate::diagnostic::DiagnosticCollector;
+use crate::error::MarsError;
+use crate::layout::Layout;
+use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex};
+use crate::types::DestPath;
+
+pub(crate) use source::{display_path, source_name};
 pub(crate) use spec::{ProvideSpec, excluded_items};
 
-/// What one `mars provide` run did, or why it wrote nothing.
-#[derive(Debug, Serialize)]
-pub(crate) struct ProvideReport {
-    pub status: Status,
-    pub provider: String,
+const LEGACY_PROVIDED_LOCK_VERSION: i64 = 1;
+
+/// What the lock records on a `_provided-<host>` row beyond where the bundle is.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HostRecord {
     pub version: String,
-    /// The provider's recorded names after the run. Nothing was recorded for `busy` and
-    /// `sync-pending`, which write nothing.
-    pub skills: Vec<String>,
-    pub installed: Vec<String>,
-    pub replaced: Vec<String>,
-    pub adopted: Vec<String>,
-    pub removed: Vec<String>,
-    /// Provided skills a package owns in `mars.lock`; left to the package. Reported on every run
-    /// while the claim lasts, on `up-to-date` as well as `applied`.
-    pub shadowed: Vec<String>,
-    /// Destinations Mars did not create and cannot adopt; left untouched. Reported on every run
-    /// while the directory stays in the way.
-    pub collisions: Vec<String>,
-    /// Diagnostics this run produced: schema warnings from the bundle, and a `provided.lock` it
-    /// could not use. JSON carries them on every status; plain text prints them only for
-    /// `applied`, so a no-op launch stays quiet.
-    pub warnings: Vec<String>,
+    pub exclude: Vec<mars_schema::names::ItemName>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Status {
-    /// A re-plan would write nothing: the record already describes what is on disk.
-    UpToDate,
-    /// The record was rewritten to match the source.
-    Applied,
-    /// Another Mars process holds the sync lock; nothing was written.
-    Busy,
-    /// An interrupted sync owns canonical destinations this run would have to reconcile
-    /// against; nothing was written until a sync completes recovery.
-    SyncPending,
+/// Whether `name` can be a bundle's entry: not `_`/`.` plumbing (`__pycache__/`), and one path
+/// component.
+pub(crate) fn is_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('_')
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
 }
 
-impl ProvideReport {
-    /// A run that wrote nothing: no recorded names to report, and no per-name actions.
-    fn without_record(status: Status, spec: &ProvideSpec, warnings: Vec<String>) -> Self {
-        Self {
-            status,
-            provider: spec.provider.clone(),
-            version: spec.version.clone(),
-            skills: Vec::new(),
-            installed: Vec::new(),
-            replaced: Vec::new(),
-            adopted: Vec::new(),
-            removed: Vec::new(),
-            shadowed: Vec::new(),
-            collisions: Vec::new(),
-            warnings,
+#[derive(Deserialize)]
+struct LegacyProvidedLock {
+    version: Option<i64>,
+    #[serde(default)]
+    providers: BTreeMap<String, LegacyProviderRecord>,
+}
+
+#[derive(Deserialize)]
+struct LegacyProviderRecord {
+    #[serde(default)]
+    skills: Vec<String>,
+}
+
+/// Remove leftover skill copies, staged hooks/MCP directories, and `.mars/provided.lock` written
+/// by `mars provide` in older builds.
+///
+/// Called by `mars sync` under the sync lock after resolution succeeds and before target building,
+/// so a skill replaced by `--provided-root` or a package does not collide with the stale copy and
+/// an upgraded project keeps no leftover files. A skill directory already claimed by `old_lock`
+/// is left to the lock; a corrupt or unknown-version `provided.lock` is left untouched with a
+/// warning.
+pub(crate) fn cleanup_legacy_provided(
+    layout: &Layout,
+    old_lock: &LockFile,
+    diag: &mut DiagnosticCollector,
+) -> Result<(), MarsError> {
+    let Some(lock_path) = layout.provided_lock() else {
+        return Ok(());
+    };
+    let staging_dir = layout.store().join("provided");
+    let has_lock = lock_path.symlink_metadata().is_ok();
+    let has_staging = staging_dir.symlink_metadata().is_ok();
+    if !has_lock && !has_staging {
+        return Ok(());
+    }
+
+    if has_lock {
+        let content = match std::fs::read_to_string(&lock_path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(source) => {
+                return Err(MarsError::Io {
+                    operation: "read legacy provided lock".to_string(),
+                    path: lock_path,
+                    source,
+                });
+            }
+        };
+        if !content.is_empty() {
+            let wire: LegacyProvidedLock = match toml::from_str(&content) {
+                Ok(wire) => wire,
+                Err(error) => {
+                    diag.warn_advisory(
+                        "provided-lock-unusable",
+                        format!(
+                            "{} is unusable (failed to parse it: {error}); leaving legacy provided files untouched",
+                            lock_path.display()
+                        ),
+                    );
+                    return Ok(());
+                }
+            };
+            if wire.version != Some(LEGACY_PROVIDED_LOCK_VERSION) {
+                diag.warn_advisory(
+                    "provided-lock-unusable",
+                    format!(
+                        "{} uses unsupported provided lock version {:?}; leaving legacy provided files untouched",
+                        lock_path.display(),
+                        wire.version
+                    ),
+                );
+                return Ok(());
+            }
+            for (provider, record) in &wire.providers {
+                if let Some(name) = record.skills.iter().find(|name| !is_skill_dir_name(name)) {
+                    diag.warn_advisory(
+                        "provided-lock-unusable",
+                        format!(
+                            "{} records `{name}` under provider `{provider}`, which is not a skill directory name; leaving legacy provided files untouched",
+                            lock_path.display()
+                        ),
+                    );
+                    return Ok(());
+                }
+                if let Some(name) = record
+                    .skills
+                    .iter()
+                    .find(|name| provider_of(name) != Some(provider.as_str()))
+                {
+                    diag.warn_advisory(
+                        "provided-lock-unusable",
+                        format!(
+                            "{} records `{name}` under provider `{provider}`, which is not one of its own `<skill>__{provider}` names; leaving legacy provided files untouched",
+                            lock_path.display()
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+
+            let claims = LockIndex::new(old_lock);
+            let skills_dir = layout.store().join("skills");
+            for record in wire.providers.values() {
+                for name in &record.skills {
+                    let dest = DestPath::from(format!("skills/{name}"));
+                    if !claims.contains_installed_output(CANONICAL_TARGET_ROOT, &dest) {
+                        crate::platform::fs::safe_remove(&skills_dir.join(name))?;
+                    }
+                }
+            }
+        }
+        match std::fs::remove_file(&lock_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(MarsError::Io {
+                    operation: "remove legacy provided lock".to_string(),
+                    path: lock_path,
+                    source,
+                });
+            }
         }
     }
+
+    if has_staging {
+        crate::platform::fs::safe_remove(&staging_dir)?;
+    }
+
+    Ok(())
+}
+
+/// A recorded name resolves to one path component under `.mars/skills/`; a record from another
+/// build must not be able to point a removal anywhere else.
+fn is_skill_dir_name(name: &str) -> bool {
+    use std::path::Component;
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }

@@ -131,7 +131,7 @@ requires-meridian = ">=0.15.0"                       # optional
 
 #### Provided skills and `uses-providers`
 
-A host program (Meridian) can install skills of its own with [`mars provide`](../cli/commands.md#mars-provide). They are named `<skill>__<provider>` and live in `.mars/skills/`, recorded in a machine-local `.mars/provided.lock`, outside `mars.toml`, `mars.lock` and the dependency graph. A package whose agents list such a skill under `skills:` declares the provider so the ref is valid on every machine:
+A host program (Meridian) can supply skills of its own via `mars sync --provided-root`. They are named `<skill>__<provider>` and recorded in machine-local `.mars/machine.lock`, outside `mars.toml` and `mars.lock`. A package whose agents list such a skill under `skills:` declares the provider so the ref is valid on every machine:
 
 ```toml
 [package]
@@ -153,9 +153,9 @@ A dependency's agent that lists `x__meridian`, when no package ships it:
 
 Sync never fails on a skill ref. `mars check` ignores what is provided here, so it fails an undeclared ref on every machine, naming `uses-providers`.
 
-A skill is provided here when a host's bundle the sync knows ships it (`mars sync --provided-root`, or the bundle an earlier sync recorded in `.mars/machine.lock`), whatever the managed targets take. A sync records the bundle it was given, so a later sync without the flag keeps it while its directory exists. A skill `mars provide` installed is provided here too. Whether a ref is deferred to a provider reads only the requesting package's own list, never what the machine has provided, so a package means the same everywhere and a typo such as `x__meridain` stays a missing skill. A package skill named `x__meridian` is always found first, and wins its destination from a provided copy: the next `mars sync` replaces it and the next `mars provide` drops its record. `mars.lock` is the same with or without the provider.
+A skill is provided here when a host's bundle the sync knows ships it (`mars sync --provided-root`, or the bundle an earlier sync recorded in `.mars/machine.lock`), whatever the managed targets take. A sync records the bundle it was given, so a later sync without the flag keeps it while its directory exists. Whether a ref is deferred to a provider reads only the requesting package's own list, never what the machine has provided, so a package means the same everywhere and a typo such as `x__meridain` stays a missing skill. While a host `<host>` is present at sync, the `__<host>` suffix is reserved for that host: the project's own item whose name ends in `__<host>` fails the sync, and a package's or the user level's is left out with one warning (`reserved-host-suffix`); rename the item.
 
-Project-local agents (`.mars-src/`, or a package repository's own items) are checked by sync against what is provided here. A consumer project needs no `[package]` table and no declaration. In a package repository, a ref to a skill that is provided here but whose provider is not listed warns `provided-skill-undeclared`, so the author sees what consumers will hit, and `mars check` (the publish gate, which ignores `.mars/provided.lock`) fails naming `uses-providers`. A package that sets `uses-providers` also sets `requires-mars` to a Mars that understands it; an older Mars fails on the requirement instead of not finding the skill. `mars build plugin` never ships a provided skill and reports `provided-skill-unavailable` for an agent that lists a declared provider's skill.
+Project-local agents (`.mars-src/`, or a package repository's own items) are checked by sync against what is provided here. A consumer project needs no `[package]` table and no declaration. In a package repository, a ref to a skill that is provided here but whose provider is not listed warns `provided-skill-undeclared`, so the author sees what consumers will hit, and `mars check` (the publish gate) fails naming `uses-providers`. A package that sets `uses-providers` also sets `requires-mars` to a Mars that understands it; an older Mars fails on the requirement instead of not finding the skill. `mars build plugin` never ships a provided skill and reports `provided-skill-unavailable` for an agent that lists a declared provider's skill.
 
 Bare engine versions such as `"0.11"` mean a minimum (`">=0.11.0"`).
 Full semver ranges are also accepted. During dependency resolution Mars skips
@@ -381,8 +381,7 @@ Rules:
 ```toml
 [settings]
 targets = [".claude", ".opencode"]
-agent_emission = "auto"
-min_mars_version = "0.42.0"
+min_mars_version = "0.50.0"
 models_cache_ttl_hours = 24
 default-network = "allowlist"
 network-allow = ["github.com", "*.github.com", "**.pypi.org"]
@@ -390,7 +389,7 @@ network-deny = ["blocked.example"]
 # Catalog ingest only. Pins still run if the harness can resolve the provider.
 catalog_providers = ["anthropic", "openai", "google", "meta", "deepseek", "xai", "openrouter"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 ```
@@ -398,8 +397,9 @@ harnesses = ["claude"]
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `targets` | string[] | unset | Managed target directories copied from `.mars/`. A sync writes and removes only what it recorded in these targets. The next sync removes what Mars installed in a target you take out of the list (as `mars unlink <target>` does) when neither `mars.toml` nor `mars.local.toml` names it, except an output you changed after Mars wrote it: that stays, is no longer tracked, and the sync says which; `mars link <target>` installs it again. `mars.local.toml`'s `targets` adds to `mars.toml`'s on this machine (`mars link --local <target>` writes it); a target only the local file names has its lock records in `.mars/machine.lock`, not the committed `mars.lock`. `.cursor` is retired: a sync warns (`retired-target`) while it is listed and writes nothing there ([Cursor](retired-keys.md#cursor)) |
-| `agent_emission` | string | `"auto"` | Native harness agent emission: `auto`, `always`, or `never`. Under `MERIDIAN_MANAGED=1`, `auto` withholds the agents Meridian delivers; `never` withholds them always. Both still write Antigravity's unless `MERIDIAN_DELIVERS_AGENTS` names it (`never` warns) |
-| `agent_copy` | table | unset | Selective native agent copy override under managed mode / `agent_emission = "never"` |
+| `native_agents` | table | unset | Controls which harnesses receive native agent files (`harnesses`) and whether every agent is written (`every_agent`). Also accepted as `native-agents`. Needs Mars 0.50.0 (older Mars ignores it as `field.unknown`). See [`[settings.native_agents]`](#settingsnative_agents) |
+| `agent_emission` | string | unset | **Deprecated in Mars 0.50 (removed in 0.51).** Replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
+| `agent_copy` | table | unset | **Deprecated in Mars 0.50 (removed in 0.51).** Under `[settings.meridian.agent_copy]`; replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
@@ -586,16 +586,18 @@ model = "opus"
   project before reading any config; `mars build launch-bundle` is the one command that falls
   back to the user file alone when the project has no `mars.toml`.
 
-`[settings.meridian.agent_copy]` is the intentional exception to blanket native-agent suppression. It emits selected harness-native copies, for the harnesses Meridian launches, even when `MERIDIAN_MANAGED=1` or `agent_emission = "never"`; it selects by model routing. Antigravity qualifies when Meridian delivers its agents (`MERIDIAN_DELIVERS_AGENTS=agy`); otherwise Mars writes its native agents under `auto` with `MERIDIAN_MANAGED=1` and under `never`. Antigravity agent files carry no model; `agent_emission = "always"` still emits all native agents instead.
+#### `[settings.native_agents]`
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `harnesses` | string[] | `[]` | Harnesses to receive selective native agent copies; each harness target must also be an effective managed target |
-| `include_fanout` | bool | unset | Deprecated, read as nothing; a sync warns. Delete it: it goes in the next minor release |
+`[settings.native_agents]` (also accepted as `[settings.native-agents]`) controls which harnesses receive native agent files and whether every agent is written or only routing-qualified copies. Both fields are optional and merge field by field across `~/.mars/config.toml < mars.toml < mars.local.toml`:
 
-Qualifying agents have a matching `harness:`, or a list whose first model that routes (the model `meridian spawn` would run) runs on the listed harness; the copy has that model. A `mode: primary` agent and an agent in `[settings.meridian.fanout]` never qualify, and a copy that no longer qualifies is removed by the next sync. For Claude, use `harnesses = ["claude"]` with `.claude` as an effective managed target (from `settings.targets`) to materialize Claude-native `Agent()` copies while Meridian continues to use `.mars/agents/` for normal `meridian spawn` delegation.
+| Field | Type | Outside Meridian | Under `MERIDIAN_MANAGED=1` | Description |
+|---|---|---|---|---|
+| `harnesses` | string[] | Every configured harness in `settings.targets` | `[]` | Harnesses that receive native agent files; each must be in `settings.targets`. Applies outside Meridian too when set explicitly |
+| `every_agent` | bool | `true` | `false` | When `true`, write every agent (including `mode: primary` and `fanout`) to every listed harness, and copy canonical agents to generic (non-harness) targets. When `false`, write only routing-qualified non-primary non-fanout agents to listed harnesses and withhold agents from generic targets |
 
-`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy under `agent_copy`, and `mars agents` reports them with `fanout: true`:
+Each default is independent of the other field: `every_agent = true` alone under Meridian writes no native agent files until `harnesses` names where (it warns, `native-agents-no-harnesses`, unless a generic target is configured, which receives the canonical copies). Plugin-hosted harnesses whose agents Meridian does not deliver (today: `agy` unless `MERIDIAN_DELIVERS_AGENTS=agy`) always receive every agent regardless of `harnesses` or `every_agent`. See [Emission Control](agent-compilation.md#emission-control).
+
+`[settings.meridian.fanout]` names agents that are launched by `meridian spawn` only: they get no native copy when `every_agent = false`, and `mars agents` reports them with `fanout: true`:
 
 ```toml
 [settings.meridian.fanout]
@@ -1011,5 +1013,5 @@ See [Your own agents and skills](../project-items.md) and [Writing and publishin
 
 ## Reserved Names
 
-- `_provided-<provider>` is reserved: it is the source name the records of a host's provided hooks, MCP servers and skills carry (see [`mars provide`](../cli/commands.md#mars-provide)). A `[dependencies]` or `[local-dependencies]` name starting `_provided-` is a config error.
+- `_provided-<provider>` is reserved: it is the source name the records of a host's provided hooks, MCP servers and skills carry (see [`mars sync --provided-root`](../cli/commands.md#mars-sync)). A `[dependencies]` or `[local-dependencies]` name starting `_provided-` is a config error.
 - `_self` is reserved for project-local items, including `.mars-src/` and the declared package's own agents and skills. `_self` is the synthetic source name used in the lock file and in `mars list --status` output for these items.

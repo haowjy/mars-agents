@@ -161,7 +161,7 @@ pub fn harness_for_target(target: &str) -> Option<HarnessId> {
         .find(|id| id.as_str() == name)
 }
 
-/// Whether `target` takes the content a host provides (`mars provide`): a native directory of a
+/// Whether `target` takes the content a host provides (`--provided-root`): a native directory of a
 /// plugin-hosted harness, where the host's skills, hooks and MCP servers need native files.
 /// `.agents` and a custom directory take none.
 pub fn takes_provided(target: &str) -> bool {

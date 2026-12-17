@@ -1,40 +1,34 @@
-//! Layered lookup for agent and skill content, in `crate::layer::Layer::rank` order:
-//! - Agents: the project's own items (`.mars-src` / `_self`), a host's provided root, the
-//!   project's installed packages, then the user level (a fallback root, or the primary root
-//!   outside a project).
-//! - Skills: the project's own items and installed packages, then the user level, then a host's
-//!   provided root.
+//! Lookup for agent and skill content.
+//!
+//! Lookup reads the winner sync recorded in the primary root's lock and store; layer ranking
+//! lives in `crate::layer::Layer::rank` and runs once at sync. When the winner's lock record is a
+//! host's (`_provided-*`) and `--provided-root` is given, lookup reads that file from the bundle
+//! in place so a host upgrade takes effect without a sync. Lookup falls back to `--provided-root`
+//! only for a name no sync recorded (including host skills on targets that do not take provided
+//! content, and projects not yet synced with the host).
+//!
+//! The user level's sync never includes a host, so no record there says whether the host won.
+//! At the user level the bundle beats a recorded item whose layer `Layer::rank` puts after the
+//! host's (its packages), as it does in a project's sync.
 //!
 //! The files under `.mars/` are whatever Mars version installed them, not authored package files:
 //! every reader parses them with `mars_schema::agent::read` or `skill::read`.
 //!
-//! The layers are looked up in rank order and the first that claims a name answers. A layer
-//! claims a name when its store has the file, or when its lock records collision renames of it:
-//! a renamed name never falls through to a later layer's copy. The user level claims only what its
-//! lock records: its folder can hold files it did not write (an old home project's store, which
-//! shares `~/.mars`), while a project's `.mars/` is Mars's alone. This is `crate::layer`'s claim
-//! rule, which sync applies as `layer::yielded`. A layer whose lock does not load is skipped
-//! whole, with a warning ([`ContentRoots::warnings`]): its files without its renames would let a
-//! renamed name fall through.
+//! The user level claims only what its lock records: its folder can hold files it did not write
+//! (an old home project's store, which shares `~/.mars`), while a project's `.mars/` is Mars's
+//! alone. A root whose lock does not load is skipped whole, with a warning
+//! ([`ContentRoots::warnings`]): its files without its renames would let a renamed name fall
+//! through.
 //!
-//! The primary root remains the sole authority for project configuration. A fallback root
-//! contributes only files from its canonical store. A nonexistent or manifest-less fallback is
-//! intentionally ignored because callers may pass the user content root before it has been
-//! initialized. Harness-specific skill variants resolve beside the selected skill, including
-//! when that skill came from the fallback or provided root.
+//! Harness-specific skill variants resolve beside the selected skill, including when that skill
+//! came from the provided root.
 //!
-//! A host's content is read only in place. Its copies in a store (records of a `_provided-*`
-//! source, and skills `mars provide` recorded in `provided.lock` that no record owns) are
-//! invisible here, so a copy an older host installed never outranks the host's own bundle.
-//!
-//! A provided root is a host's bundle directory, read in place in the layout `mars provide`
-//! reads (`agents/<name>.md`, `skills/<name>/SKILL.md`), under its entry rule
-//! ([`crate::provided::is_entry_name`]) and refusing what it refuses: a symlink anywhere in the
-//! entry, and leaving out what the host excluded (`--exclude-provided`, by slug or path as sync's
-//! exclusion reads it), so an excluded item is missing unless an installed layer has its own.
-//! Nothing from it is installed or recorded. A rename is read from the layer's lock,
-//! never from the file name: `mars provide`'s `<skill>__<provider>` and a package's own `a__b`
-//! look the same on disk.
+//! A provided root is a host's bundle directory, read in place (`agents/<name>.md`,
+//! `skills/<name>/SKILL.md`), under [`crate::provided::is_entry_name`], refusing a symlink
+//! anywhere in the entry, and leaving out what the host excluded (`--exclude-provided`, by slug or
+//! path as sync's exclusion reads it). Nothing from it is installed or recorded. A rename is read
+//! from the lock, never from the file name: `<skill>__<provider>` and a package's own `a__b` look
+//! the same on disk.
 
 use crate::layout::Layout;
 use std::collections::{BTreeMap, HashSet};
@@ -48,7 +42,6 @@ use mars_schema::names::ItemName;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentScope {
     Root,
-    Fallback,
     Provided,
 }
 
@@ -56,7 +49,6 @@ impl ContentScope {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Root => "root",
-            Self::Fallback => "fallback",
             Self::Provided => "provided",
         }
     }
@@ -80,14 +72,14 @@ impl ContentRoot {
 
 #[derive(Debug)]
 pub(crate) struct ContentRoots {
-    /// The installed layers whose lock loaded: the primary root, then the fallback root.
-    roots: Vec<InstalledLayer>,
+    /// The primary root, when its lock loaded.
+    root: Option<InstalledLayer>,
     /// The primary root's store, whether or not its lock loaded.
     primary_store: PathBuf,
     provided_root: Option<PathBuf>,
     /// The provided root's items the host left out.
     provided_exclude: Vec<ItemName>,
-    /// The installed layers skipped because their lock did not load.
+    /// Warnings emitted when loading the primary root's lock failed.
     warnings: Vec<Diagnostic>,
 }
 
@@ -98,29 +90,26 @@ struct InstalledLayer {
     claims: Claims,
 }
 
-/// What a layer's lock says beyond its files: the collision renames of each original name,
-/// which items belong to packages (so a host's provided root beats them), and the store paths
-/// holding a host's copies, which lookup never serves.
+/// What the lock records beyond the store's files: collision renames of each original name,
+/// which store paths a host won (read from `--provided-root` in place when given), and for the
+/// user level, the set of paths its lock owns.
 #[derive(Debug, Default)]
 struct Claims {
     agents: BTreeMap<String, Vec<String>>,
     skills: BTreeMap<String, Vec<String>>,
-    /// An agent's `.md` or a skill's directory.
-    hidden: HashSet<PathBuf>,
-    /// Store paths owned by a package or the user level (not the project's own `_self`), which
-    /// lose to `provided_root`.
-    packages: HashSet<PathBuf>,
-    /// Names the project's sync kept from the host because the project claims them itself (its
-    /// `.mars-src` item, or a file it holds where the host's copy would go): the installed copy is
-    /// what the targets got, so the provided root does not answer for them either.
-    held_from_host: HashSet<(ItemKind, String)>,
+    /// Store paths (an agent's `.md` or a skill's directory) whose lock winner is a host source
+    /// (`_provided-*`).
+    host: HashSet<PathBuf>,
+    /// For the user level, whose sync never includes a host: store paths of layers ranked after
+    /// the host's, which the bundle's copy beats.
+    after_host: HashSet<PathBuf>,
     /// For the user level, the only paths it serves: what its lock records.
     only: Option<HashSet<PathBuf>>,
 }
 
 impl Claims {
     fn serves(&self, item: &Path) -> bool {
-        !self.hidden.contains(item) && self.only.as_ref().is_none_or(|only| only.contains(item))
+        self.only.as_ref().is_none_or(|only| only.contains(item))
     }
 }
 
@@ -130,6 +119,8 @@ pub(crate) enum Lookup {
     Found(PathBuf),
     /// The first layer that claims the name has these collision renames of it and no copy.
     Renamed(Vec<String>),
+    /// The last sync installed the host's copy, which the bundle now excludes or no longer ships.
+    StaleHost,
     Missing,
 }
 
@@ -146,6 +137,7 @@ impl Lookup {
         match self {
             Self::Found(path) => Ok(path),
             Self::Renamed(renamed) => Err(not_found(kind, name, &renamed)),
+            Self::StaleHost => Err(stale_host_not_found(kind, name)),
             Self::Missing => Err(not_found(kind, name, &[])),
         }
     }
@@ -180,6 +172,26 @@ pub(crate) fn not_found(kind: ItemKind, name: &str, renamed: &[String]) -> MarsE
     }
 }
 
+/// The error for a host-won `kind` named `name` that the bundle now excludes or no longer ships.
+pub(crate) fn stale_host_not_found(kind: ItemKind, name: &str) -> MarsError {
+    let code = match kind {
+        ItemKind::Agent => "agent_not_found",
+        _ => "skill_not_found",
+    };
+    MarsError::NotFound {
+        code,
+        message: stale_host_message(kind, name),
+    }
+}
+
+/// [`stale_host_not_found`]'s text, for a caller that reports it as a warning.
+pub(crate) fn stale_host_message(kind: ItemKind, name: &str) -> String {
+    format!(
+        "{kind} `{name}` not found: the last sync installed the host's copy, which is now \
+         excluded or absent; run `mars sync` to update"
+    )
+}
+
 /// [`not_found`]'s text, for a caller that reports it as a warning.
 pub(crate) fn not_found_message(kind: ItemKind, name: &str, renamed: &[String]) -> String {
     if renamed.is_empty() {
@@ -198,7 +210,6 @@ impl ContentRoots {
     /// provided root, which the global lookup flags cannot leave to clap.
     pub(crate) fn new(
         primary: &Layout,
-        fallback_root: Option<&Path>,
         provided_root: Option<&Path>,
         provided_exclude: &[String],
     ) -> Result<Self, MarsError> {
@@ -209,21 +220,6 @@ impl ContentRoots {
             .into());
         }
         let provided_exclude = crate::provided::excluded_items(provided_exclude)?;
-        let mut layers = vec![ContentRoot {
-            layout: primary.clone(),
-            scope: ContentScope::Root,
-        }];
-
-        if let Some(fallback_root) = fallback_root {
-            let fallback = Layout::project(absolute_path(fallback_root));
-            if fallback.root() != primary.root() && fallback.manifest().is_file() {
-                layers.push(ContentRoot {
-                    layout: fallback,
-                    scope: ContentScope::Fallback,
-                });
-            }
-        }
-
         let provided_root = provided_root
             .map(|root| {
                 if root.is_dir() {
@@ -236,26 +232,34 @@ impl ContentRoots {
             })
             .transpose()?;
 
-        let mut roots = Vec::new();
         let mut warnings = Vec::new();
-        for root in layers {
-            match crate::lock::load(&root.layout) {
-                Ok(lock) => {
-                    let claims = Claims::read(&root, &lock);
-                    roots.push(InstalledLayer { root, lock, claims });
-                }
-                Err(err) => warnings.push(Diagnostic::warning(
+        let primary_root = ContentRoot {
+            layout: primary.clone(),
+            scope: ContentScope::Root,
+        };
+        let root = match crate::lock::load(&primary_root.layout) {
+            Ok(lock) => {
+                let claims = Claims::read(&primary_root, &lock);
+                Some(InstalledLayer {
+                    root: primary_root,
+                    lock,
+                    claims,
+                })
+            }
+            Err(err) => {
+                warnings.push(Diagnostic::warning(
                     "content-skipped",
                     format!(
                         "skipping the agents and skills installed in {}: {err}",
-                        root.layout.root().display()
+                        primary_root.layout.root().display()
                     ),
-                )),
+                ));
+                None
             }
-        }
+        };
 
         Ok(Self {
-            roots,
+            root,
             primary_store: primary.store().to_path_buf(),
             provided_root,
             provided_exclude,
@@ -281,58 +285,29 @@ impl ContentRoots {
         self.lookup(ItemKind::Skill, skill)
     }
 
-    /// The first layer that claims `name` answers, in `crate::layer::Layer::rank` order:
-    /// - Agents: the project's own items (`_self` or unlocked local files), then the host's
-    ///   provided root, then the project's packages and collision renames, then the fallback/user
-    ///   level. A name the project's sync held from the host ranks the host last, so launch gets
-    ///   the copy the targets got.
-    /// - Skills: every installed layer (project own, packages, collision renames, fallback/user
-    ///   level), then the host's provided root.
+    /// Reads the winner sync recorded in the primary root's lock and store. When that record is a
+    /// host's (`_provided-*`) and `--provided-root` is given, reads the file from the bundle in
+    /// place so a host upgrade takes effect without a sync. Falls back to `--provided-root` only
+    /// for a name no sync recorded.
     fn lookup(&self, kind: ItemKind, name: &str) -> Lookup {
-        let relative = entry_path(kind, name);
-        let host_before_packages = kind == ItemKind::Agent
-            && !self.roots.iter().any(|layer| {
-                layer
-                    .claims
-                    .held_from_host
-                    .contains(&(kind, name.to_string()))
-            });
-        if host_before_packages {
-            // Rank 1: the project's own items (never a fallback or user-level root, and never a
-            // package item).
-            for layer in &self.roots {
-                if layer.root.scope() != ContentScope::Root
-                    || layer.root.layout.kind() != crate::layout::RootKind::Project
-                {
-                    continue;
-                }
-                let path = layer.root.mars_dir().join(&relative);
-                let item = match kind {
-                    ItemKind::Agent => Some(path.as_path()),
-                    _ => path.parent(),
-                };
-                if path.is_file()
-                    && item.is_some_and(|item| {
-                        layer.claims.serves(item) && !layer.claims.packages.contains(item)
-                    })
-                {
-                    return Lookup::Found(path);
-                }
-            }
-            // Rank 2: the host's provided root.
-            if let Some(path) = self.provided_entry(kind, name) {
-                return Lookup::Found(path);
-            }
-        }
-        // Remaining installed layers: project (own if not checked above, packages, collision
-        // renames), then fallback/user level.
-        for layer in &self.roots {
-            let path = layer.root.mars_dir().join(&relative);
+        if let Some(layer) = &self.root {
+            let path = layer.root.mars_dir().join(entry_path(kind, name));
             let item = match kind {
-                ItemKind::Agent => Some(path.as_path()),
-                _ => path.parent(),
+                ItemKind::Agent => path.as_path(),
+                _ => path.parent().expect("skill entry has a parent dir"),
             };
-            if path.is_file() && item.is_some_and(|item| layer.claims.serves(item)) {
+            let host_won = layer.claims.host.contains(item);
+            if (host_won || layer.claims.after_host.contains(item))
+                && let Some(entry) = self.provided_entry(kind, name)
+            {
+                return Lookup::Found(entry);
+            }
+            // Given a bundle, the store's copy of a host-won item is stale: a name the bundle
+            // now excludes or lacks is not served from the store. Collision renames still answer
+            // immediately; otherwise the caller needs `mars sync` to install any displaced package
+            // copy or drop the stale record.
+            let stale_host_copy = host_won && self.provided_root.is_some();
+            if !stale_host_copy && path.is_file() && layer.claims.serves(item) {
                 return Lookup::Found(path);
             }
             let renames = match kind {
@@ -342,14 +317,14 @@ impl ContentRoots {
             if let Some(renamed) = renames.get(name) {
                 return Lookup::Renamed(renamed.clone());
             }
+            if stale_host_copy {
+                return Lookup::StaleHost;
+            }
         }
-        match (!host_before_packages)
-            .then(|| self.provided_entry(kind, name))
-            .flatten()
-        {
-            Some(path) => Lookup::Found(path),
-            None => Lookup::Missing,
+        if let Some(path) = self.provided_entry(kind, name) {
+            return Lookup::Found(path);
         }
+        Lookup::Missing
     }
 
     /// The provided root's entry for `name`: an entry name the host did not exclude, and a
@@ -380,7 +355,7 @@ impl ContentRoots {
     pub(crate) fn visible_items(&self, kind: ItemKind) -> Result<VisibleItems, MarsError> {
         let mut items = Vec::new();
 
-        for layer in &self.roots {
+        if let Some(layer) = &self.root {
             let mars_dir = layer.root.mars_dir();
             for (dest_path, item) in layer.lock.canonical_flat_items() {
                 if item.kind != kind {
@@ -433,25 +408,24 @@ impl ContentRoots {
 }
 
 impl Claims {
-    /// A layer's collision renames, as sync records them: an item at
-    /// `<name><collision_suffix(source)>` in the lock, with at least two in the layer, because
-    /// sync renames every dependency on a collision and the consumer's own package keeps the
-    /// bare name. And its host copies: a host source's records, and the skills `mars provide`
-    /// recorded that no record owns.
+    /// Collision renames and host winners from the lock: an item at
+    /// `<name><collision_suffix(source)>` with at least two in the lock is a collision rename,
+    /// because sync renames every dependency on a collision and the consumer's own package keeps
+    /// the bare name. Host records (`_provided-*`) redirect to `--provided-root` in place.
     fn read(root: &ContentRoot, lock: &crate::lock::LockFile) -> Self {
         let mut claims = Self::default();
         let mut owned = HashSet::new();
         let (mut agents, mut skills) = (BTreeMap::new(), BTreeMap::new());
+        let user_level = root.layout.kind() == crate::layout::RootKind::User;
+        let host_rank = crate::layer::Layer::Host.rank();
         for (dest_path, item) in lock.canonical_flat_items() {
             let disk_path = dest_path.resolve(root.mars_dir());
             if crate::layer::is_host(&item.source) {
-                claims.hidden.insert(disk_path);
+                claims.host.insert(disk_path);
                 continue;
             }
-            if root.layout.kind() == crate::layout::RootKind::User
-                || crate::layer::Layer::of(&item.source) != crate::layer::Layer::Own
-            {
-                claims.packages.insert(disk_path.clone());
+            if user_level && crate::layer::Layer::of(&item.source).rank() > host_rank {
+                claims.after_host.insert(disk_path.clone());
             }
             owned.insert(disk_path);
             let by_name: &mut BTreeMap<String, Vec<String>> = match item.kind {
@@ -470,12 +444,6 @@ impl Claims {
                     .push(renamed);
             }
         }
-        for name in crate::provided::recorded_skills(&root.layout) {
-            let dir = root.mars_dir().join("skills").join(name);
-            if !owned.contains(&dir) {
-                claims.hidden.insert(dir);
-            }
-        }
         for (into, from) in [(&mut claims.agents, agents), (&mut claims.skills, skills)] {
             for (original, mut names) in from.into_iter().filter(|(_, names)| names.len() > 1) {
                 names.sort();
@@ -483,20 +451,8 @@ impl Claims {
                 into.insert(original, names);
             }
         }
-        if root.layout.kind() == crate::layout::RootKind::User {
+        if user_level {
             claims.only = Some(owned);
-        }
-        if root.scope == ContentScope::Root {
-            claims.held_from_host = lock
-                .yielded
-                .iter()
-                .filter(|record| {
-                    crate::layer::is_host(&record.source)
-                        && record.target == crate::lock::CANONICAL_TARGET_ROOT
-                        && record.kind == ItemKind::Agent
-                })
-                .map(|record| (record.kind, record.name.clone()))
-                .collect();
         }
         claims
     }
@@ -590,66 +546,6 @@ mod tests {
         dunce::canonicalize(path).unwrap()
     }
 
-    fn make_fallback(root: &Path) {
-        fs::create_dir_all(root).unwrap();
-        fs::write(root.join("mars.toml"), "").unwrap();
-    }
-
-    #[test]
-    fn primary_content_shadows_fallback_content() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
-
-        let primary_agent = write_agent(&primary, "reviewer");
-        write_agent(&fallback, "reviewer");
-        let primary_skill = write_skill(&primary, "planning");
-        write_skill(&fallback, "planning");
-
-        let roots =
-            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
-
-        assert_eq!(roots.agent("reviewer"), Lookup::Found(primary_agent));
-        assert_eq!(roots.skill("planning"), Lookup::Found(primary_skill));
-    }
-
-    #[test]
-    fn fallback_fills_missing_agent_and_skill() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
-
-        let fallback_agent = write_agent(&fallback, "reviewer");
-        let fallback_skill = write_skill(&fallback, "planning");
-
-        let roots =
-            ContentRoots::new(&Layout::project(&primary), Some(&fallback), None, &[]).unwrap();
-
-        assert_eq!(roots.agent("reviewer"), Lookup::Found(fallback_agent));
-        assert_eq!(roots.skill("planning"), Lookup::Found(fallback_skill));
-    }
-
-    #[test]
-    fn absent_or_manifestless_fallback_contributes_nothing() {
-        let temp = TempDir::new().unwrap();
-        // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
-        let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let absent = temp.path().join("absent");
-        let manifestless = temp.path().join("manifestless");
-        write_agent(&manifestless, "reviewer");
-
-        for fallback in [&absent, &manifestless] {
-            let roots =
-                ContentRoots::new(&Layout::project(&primary), Some(fallback), None, &[]).unwrap();
-            assert_eq!(roots.roots.len(), 1);
-            assert_eq!(roots.agent("reviewer"), Lookup::Missing);
-        }
-    }
-
     fn locked_agent(name: &str, source: &str) -> String {
         format!(
             "[items.\"agent/{name}\"]\nsource = \"{source}\"\nkind = \"agent\"\n\
@@ -660,47 +556,60 @@ mod tests {
         )
     }
 
-    /// A host bundle outranks project-package collision renames, while locked collision renames
-    /// still shadow a fallback/user-level copy (and a lone `a__b` does not).
+    /// Lookup reads the winner sync recorded: host-won items read from the bundle in place
+    /// (returning missing when excluded), locked collision renames report `Renamed` without
+    /// re-ranking the bundle over them, and unrecorded names (including a lone `a__b`) fall back
+    /// to the bundle.
     #[test]
-    fn host_beats_package_renames_while_locked_renames_shadow_fallback() {
+    fn lookup_reads_sync_winners_and_falls_back_only_for_unrecorded_names() {
         let temp = TempDir::new().unwrap();
         // Canonical, as the walk-up gives it: the expected paths are canonical (Windows 8.3 names).
         let primary = dunce::canonicalize(temp.path()).unwrap().join("primary");
-        let fallback = temp.path().join("fallback");
-        make_fallback(&fallback);
         let provided = temp.path().join("provided");
-        for name in ["dup__pkg-a", "dup__pkg-b", "solo__pkg-a"] {
+        for name in [
+            "hosted",
+            "hosted__pkg-a",
+            "hosted__pkg-b",
+            "lone",
+            "dup__pkg-a",
+            "dup__pkg-b",
+            "solo__pkg-a",
+        ] {
             write_agent(&primary, name);
         }
         write_skill(&primary, "sessions__meridian");
         fs::write(
             primary.join("mars.lock"),
             format!(
-                "version = 3\n{}{}{}",
+                "version = 3\n{}{}{}{}{}{}{}",
+                locked_agent("hosted", "_provided-meridian"),
+                locked_agent("hosted__pkg-a", "pkg-a"),
+                locked_agent("hosted__pkg-b", "pkg-b"),
+                locked_agent("lone", "_provided-meridian"),
                 locked_agent("dup__pkg-a", "pkg-a"),
                 locked_agent("dup__pkg-b", "pkg-b"),
                 locked_agent("solo__pkg-a", "pkg-a"),
             ),
         )
         .unwrap();
-        let fallback_dup = write_agent(&fallback, "dup");
-        let fallback_solo = write_agent(&fallback, "solo");
-        let provided_dup = write_agent(&provided, "dup");
+        let provided_hosted = write_agent(&provided, "hosted");
+        let _provided_dup = write_agent(&provided, "dup");
         let provided_solo = write_agent(&provided, "solo");
         let provided_sessions = write_skill(&provided, "sessions");
         // The provided root has the bundle layout, not a `.mars` store.
         let provided_root = provided.join(".mars");
 
-        let roots = ContentRoots::new(
-            &Layout::project(&primary),
-            Some(&fallback),
-            Some(&provided_root),
-            &[],
-        )
-        .unwrap();
+        let roots =
+            ContentRoots::new(&Layout::project(&primary), Some(&provided_root), &[]).unwrap();
 
-        assert_eq!(roots.agent("dup"), Lookup::Found(provided_dup.clone()));
+        assert_eq!(
+            roots.agent("hosted"),
+            Lookup::Found(provided_hosted.clone())
+        );
+        assert_eq!(
+            roots.agent("dup"),
+            Lookup::Renamed(vec!["dup__pkg-a".into(), "dup__pkg-b".into()])
+        );
         assert_eq!(roots.agent("solo"), Lookup::Found(provided_solo));
         assert_eq!(roots.skill("sessions"), Lookup::Found(provided_sessions));
         let listed: Vec<PathBuf> = roots
@@ -710,21 +619,67 @@ mod tests {
             .into_iter()
             .map(|item| item.disk_path)
             .collect();
-        assert!(listed.contains(&provided_dup));
-        assert!(!listed.contains(&fallback_dup));
+        assert!(listed.contains(&provided_hosted));
+        assert!(!listed.contains(&primary.join(".mars/agents/hosted.md")));
 
-        // Without the host's copy (or when excluded), primary's collision renames shadow fallback.
+        // When the host excludes (or no longer has) a name it won, the stale store copy is never
+        // served: `hosted` reports its collision renames, `lone` tells the caller to run
+        // `mars sync`, and `solo` (not won by the host) is missing.
         let excluded = ContentRoots::new(
             &Layout::project(&primary),
-            Some(&fallback),
             Some(&provided_root),
-            &["dup".to_string(), "solo".to_string()],
+            &["hosted".to_string(), "solo".to_string()],
         )
         .unwrap();
         assert_eq!(
-            excluded.agent("dup"),
-            Lookup::Renamed(vec!["dup__pkg-a".into(), "dup__pkg-b".into()])
+            excluded.agent("hosted"),
+            Lookup::Renamed(vec!["hosted__pkg-a".into(), "hosted__pkg-b".into()])
         );
-        assert_eq!(excluded.agent("solo"), Lookup::Found(fallback_solo));
+        assert_eq!(excluded.agent("lone"), Lookup::StaleHost);
+        assert_eq!(excluded.agent("solo"), Lookup::Missing);
+
+        // Without a bundle, the host-won store copy is what sync installed.
+        let unbundled = ContentRoots::new(&Layout::project(&primary), None, &[]).unwrap();
+        assert_eq!(
+            unbundled.agent("hosted"),
+            Lookup::Found(primary.join(".mars/agents/hosted.md"))
+        );
+    }
+
+    /// The user level's sync never includes a host, so the bundle beats its packages there and
+    /// loses to its own items, in `Layer::rank` order.
+    #[test]
+    fn user_level_packages_yield_to_the_bundle_and_its_own_items_do_not() {
+        let temp = TempDir::new().unwrap();
+        let home = dunce::canonicalize(temp.path()).unwrap().join("home");
+        let provided = temp.path().join("provided");
+        write_agent(&home, "explorer");
+        let own = write_agent(&home, "mine");
+        write_agent(&home, "pkg-only");
+        fs::write(
+            home.join(".mars/mars.lock"),
+            format!(
+                "version = 3\n{}{}{}",
+                locked_agent("explorer", "pkg"),
+                locked_agent("mine", "_self"),
+                locked_agent("pkg-only", "pkg"),
+            ),
+        )
+        .unwrap();
+        let provided_explorer = write_agent(&provided, "explorer");
+        write_agent(&provided, "mine");
+        let roots = ContentRoots::new(
+            &Layout::user(home.join(".mars")),
+            Some(&provided.join(".mars")),
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(roots.agent("explorer"), Lookup::Found(provided_explorer));
+        assert_eq!(roots.agent("mine"), Lookup::Found(own));
+        assert_eq!(
+            roots.agent("pkg-only"),
+            Lookup::Found(home.join(".mars/agents/pkg-only.md"))
+        );
     }
 }

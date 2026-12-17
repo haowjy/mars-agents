@@ -141,7 +141,6 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
     }
 
-    check_mars_gitignore(&ctx.layout, &mut diag);
     check_legacy_agents_directory(
         &ctx.layout,
         project_config
@@ -236,31 +235,6 @@ fn check_user_folder(layout: &crate::layout::Layout, diag: &mut DiagnosticCollec
                 leftovers.join(", "),
                 layout.local_source().display(),
             ),
-        );
-    }
-}
-
-fn check_mars_gitignore(layout: &crate::layout::Layout, diag: &mut DiagnosticCollector) {
-    // The user level's store is its own folder, in no repo.
-    if layout.kind() != crate::layout::RootKind::Project
-        || layout.store().symlink_metadata().is_err()
-    {
-        return;
-    }
-
-    let gitignore_path = layout.root().join(".gitignore");
-    let is_ignored = match std::fs::read_to_string(&gitignore_path) {
-        Ok(content) => content.lines().any(|line| {
-            let trimmed = line.trim();
-            trimmed == ".mars" || trimmed == ".mars/" || trimmed == "/.mars" || trimmed == "/.mars/"
-        }),
-        Err(_) => false,
-    };
-
-    if !is_ignored {
-        diag.warn(
-            "mars-not-gitignored",
-            ".mars/ is not in .gitignore — add `.mars/` to your .gitignore to avoid committing cached data",
         );
     }
 }

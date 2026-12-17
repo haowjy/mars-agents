@@ -40,27 +40,24 @@ An explicit `harness_order` changes the preference order, not that verification 
 Meridian 0.31 or later runs agy headless for spawns and execs it for `meridian agy`; older
 Meridian versions still refuse agy launches.
 
-The setting behind this is `agent_emission`:
+The setting behind this is `[settings.native_agents]`:
 
-| `[settings] agent_emission` | Without Meridian | Under `MERIDIAN_MANAGED=1` |
+| Field | Without Meridian | Under `MERIDIAN_MANAGED=1` |
 |---|---|---|
-| `"auto"` (default) | native agent files written | withheld for the harnesses whose agents Meridian delivers |
-| `"always"` | written | written |
-| `"never"` | withheld for the harnesses whose agents Meridian delivers | withheld |
+| `harnesses` | Every configured harness in `settings.targets` | `[]` |
+| `every_agent` | `true` | `false` |
 
-Use `"always"` when you want the files under Meridian too, for example to open the project in
-Claude Code directly.
+Each default is independent of the other field: setting `every_agent = true` alone under Meridian writes nothing until `harnesses` names where. Setting `harnesses` explicitly applies outside Meridian too — a plain `mars sync` writes native agents only to the harnesses you list (plus any plugin-hosted harness Meridian does not deliver, such as `agy`).
 
-## Get a Claude-native copy of some agents
+## Get native agent files under Meridian
 
-To have Claude Code's own `Agent()` tool see your leaf agents while Meridian still delegates
-through `.mars/agents/`, copy only those:
+To have Claude Code's own `Agent()` tool see your leaf agents while Meridian still delegates through `.mars/agents/`, name `claude` in `harnesses`:
 
 ```toml
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 ```
 
@@ -71,10 +68,18 @@ $ MERIDIAN_MANAGED=1 mars sync
   emitted     1 native agents
 ```
 
-An agent gets a copy when it pins that harness, when the first model in its list that routes runs
-there, or when it names neither a harness nor a model, and the copy names that model. A `mode: primary` agent never gets one, because a lead is
-its own session. The next sync removes copies that stop qualifying. `include_fanout` is
-deprecated and read as nothing; delete it.
+With `every_agent` unset (defaulting to `false` under Meridian), an agent gets a copy when it pins that harness, when the first model in its list that routes runs there, or when it names neither a harness nor a model, and the copy names that model. A `mode: primary` agent and an agent in `[settings.meridian.fanout]` never get one, because a lead is its own session and a fan-out agent runs through `meridian spawn`. The next sync removes copies that stop qualifying. If you later drop Meridian and run a plain `mars sync`, `every_agent` defaults to `true` so `.claude/agents/` gets every agent.
+
+To write every agent (including `mode: primary` leads for `claude --agent <lead>`, fan-out agents, and agents whose default model routes elsewhere) to Claude under Meridian too, add `every_agent = true`:
+
+```toml
+[settings]
+targets = [".claude", ".codex"]
+
+[settings.native_agents]
+harnesses = ["claude"]
+every_agent = true
+```
 
 ## Keep an agent for `meridian spawn` only
 
@@ -85,8 +90,8 @@ Name agents that only `meridian spawn` should launch under `fanout`:
 agents = ["reviewer", "prober"]
 ```
 
-They get no native copy even with `agent_copy`, and `mars agents show` reports them with
-`fanout: true`. If a [rename](packages.md#when-two-packages-ship-the-same-name) makes a listed name
+They get no native copy when `every_agent = false`, and `mars agents show` reports them with
+`fanout: true` (and keeps `native-harnesses` empty even when `every_agent = true` wrote their files). If a [rename](packages.md#when-two-packages-ship-the-same-name) makes a listed name
 point at no agent, sync warns `config-rename-dangle`.
 
 ## What Meridian passes to Mars
@@ -111,6 +116,6 @@ write them as described in [Writing and publishing a package](publishing.md#ship
 
 ## Reference
 
-- [`[settings]`, `agent_copy`, `fanout`](config/mars-toml.md#settings)
+- [`[settings]`, `native_agents`, `fanout`](config/mars-toml.md#settings)
 - [Emission control and what each harness gets](config/agent-compilation.md)
 - [`--provided-root`](cli/commands.md#mars-sync)

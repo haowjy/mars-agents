@@ -23,12 +23,8 @@ struct SkillEntry {
 /// Arguments for `mars skills`.
 #[derive(Debug, clap::Args)]
 pub struct SkillsArgs {
-    /// Deprecated (removed in the next minor). Secondary Mars project used only for missing skills.
-    #[arg(long, global = true)]
-    pub fallback_root: Option<PathBuf>,
-
     /// A host's bundle directory (`agents/<name>.md`, `skills/<name>/SKILL.md`), read in place
-    /// for skills no installed layer has.
+    /// for host-won items and names no sync recorded.
     #[arg(long, value_name = "DIR", global = true)]
     pub provided_root: Option<PathBuf>,
 
@@ -168,7 +164,6 @@ struct SkillDetail {
 fn run_list(args: &SkillsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -211,7 +206,6 @@ fn run_show(
 ) -> Result<i32, MarsError> {
     let roots = ContentRoots::new(
         &ctx.layout,
-        args.fallback_root.as_deref(),
         args.provided_root.as_deref(),
         &args.exclude_provided,
     )?;
@@ -250,12 +244,11 @@ fn dir_name(path: &std::path::Path) -> String {
 /// `show`'s error for a name no visible skill matches: renamed when sync renamed it on a
 /// collision, so the caller learns which names to use instead.
 fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
-    match roots.skill(name) {
-        crate::content::Lookup::Renamed(renamed) => {
-            crate::content::not_found(ItemKind::Skill, name, &renamed)
-        }
-        _ => crate::content::not_found(ItemKind::Skill, name, &[]),
-    }
+    roots
+        .skill(name)
+        .require(ItemKind::Skill, name)
+        .err()
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Skill, name, &[]))
 }
 
 #[cfg(test)]

@@ -27,17 +27,17 @@ repository's `.git/info/exclude`, so `git add -A` leaves them out:
 
 ```text
 /.claude/agents/reviewer.md
-/.mars/machine.lock
-/.mars/staging/_user-pkgB
 ```
 
 The reason to do it this way: the project stays yours and your teammates' to define, while your own
 tools follow you. A user-level sync writes only `~/.mars` and never touches `~/.claude`, so no
 harness reads your items outside a project that has synced them.
 
-**The project wins.** If the project's own packages or `.mars-src/` provide an agent or skill with
-the same name, your copy is not installed there, and `mars list` shows it under NOT INSTALLED HERE
-with the reason.
+**The project wins.** If the project's `.mars-src/` provides an agent or skill with the same name,
+your copy is not installed there, and `mars list` shows it under NOT INSTALLED HERE with the
+reason. The project's packages beat your installed packages too, but not your own items in
+`~/.mars/.mars-src/`, which rank just below the project's own
+([rank order](commands.md#mars-sync)).
 
 **Update** with `mars --user upgrade`; each project installs the change on its next sync. A
 project's own `mars upgrade` leaves the user level alone. **Remove** with `mars --user remove`.
@@ -83,8 +83,7 @@ is an error.
 - `--user` works with `sync`, `add`, `remove`, `upgrade`, `outdated`, `list`, `why`,
   `rename`, `override`, `adopt`, `repair`, `doctor`, `validate`, `agents`, `skills`,
   `models`, `resolve`, `export` and `build launch-bundle`. It is refused, with the reason, by
-  `init`, `link`, `unlink` (the user level has no targets), `provide` (a host provides to
-  projects) and `version`, `check` and `build plugin` (they author a package).
+  `init`, `link`, `unlink` (the user level has no targets), and `version`, `check` and `build plugin` (they author a package).
 
 The user level never restricts routing: it has no `targets`, so every harness is allowed.
 
@@ -118,12 +117,13 @@ nothing, and the sync warns with what to run. So does a user dependency whose ma
 changed since the last `mars --user sync`. A user dependency whose pinned commit is not in the
 cache is fetched at that commit; offline, the project sync fails and changes nothing.
 
-**The project wins.** An agent, skill, hook or MCP server the project's packages or
-`.mars-src` provide is not installed from the user level, even when the project's copies were
-renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
-lists the renamed names, instead of running your copy. Neither is one whose path in a target
-(`.claude/skills/foo`) holds something git tracks or Mars did not install; `--force` does not
-adopt over it. The sync warns once, when the record is new, one line per source and reason:
+**The project wins.** An agent, skill, hook or MCP server the project's `.mars-src` provides is
+not installed from the user level. One the project's packages provide is not installed from a
+user-level package, though your own `~/.mars/.mars-src` item still wins over it. This holds even
+when the project's copies were renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
+lists the renamed names, instead of running your copy. A file Mars did not write sitting at a
+target path (`.claude/skills/foo`) leaves only that one path untouched, with a warning naming
+`mars adopt <path>`. The sync warns once, when the record is new, one line per source and reason:
 `2 items from upkg (user level) are not installed here: skill `foo`, agent `bar`. For each: the
 project also provides it`. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
 `--json`), and `mars why <name>` gives the reason. Within the user level, a collision renames
@@ -133,36 +133,62 @@ every side, as in a project, except your own `.mars-src` item, which keeps its n
 `.mars/machine.lock`, never in `mars.lock`, including what it did not install and why. Remove an item from the user level and the next
 project sync removes it from the project.
 
-**Commits stay clean.** In a git work tree, the paths Mars writes for user-level items (and
-for a host's content and for targets only `mars.local.toml` names) are listed in a block Mars
-owns in the repository's `info/exclude`, so `git add -A` leaves them out. That includes a
-config file (`.mcp.json`, `.codex/hooks.json`, …) that holds only user-level entries, and,
-unless the project ignores `.mars/`, the user level's staged copy (`.mars/staging/_user-*`) and
-`.mars/machine.lock`. A config file, staged copy or machine lock that your own ignore rules
-already cover is not listed. Each work tree of a repository has its own block, keyed by its path; lines outside the
-blocks are yours and stay.
+**Commits stay clean.** Mars writes `.mars/.gitignore` (`*`) so git ignores `.mars/` (including
+`machine.lock` and staging) automatically without touching the repository's `.gitignore`. In a git
+work tree, the paths Mars writes outside `.mars/` for user-level items (and for a host's content
+and for targets only `mars.local.toml` names) are listed in a block Mars owns in the repository's
+`info/exclude`, so `git add -A` leaves them out, unless git already tracks them ([Committing target
+folders](#committing-target-folders)). That includes a config file (`.mcp.json`,
+`.codex/hooks.json`, …) that holds only machine-local entries. Each work tree of a repository has
+its own block, keyed by its path; lines outside the blocks are yours and stay.
 
-A user-level hook or MCP server (or one serving a target only `mars.local.toml` names) is not
-installed, with a warning once, when its entry would go in a config file that could be
-committed: one entry of a file cannot be kept out of a commit. Each config file is judged by
-what the sync puts in it, in this order:
+**Shared config files.** User-level and host hooks and MCP servers are written into shared config
+files (`.mcp.json`, `.codex/config.toml`, `.claude/settings.local.json`, …) alongside the
+project's own entries, whether or not git tracks or ignores the file. Removing a user-level item
+removes only its entry and leaves the project's entries untouched.
 
-1. A file git tracks: the entry is not installed.
-2. A file git ignores: the entry is installed, whatever else the file holds.
-3. A file that also gets the project's own entries: the entry is not installed.
-4. A file that exists, that Mars has no record of writing and that the exclude block does not
-   list: someone else's, so the entry is not installed. Add the file to `.gitignore` to install
-   it.
-5. Otherwise the file is Mars's: the entry is installed and the file is listed in the block.
+**No literal credentials in project config files.** A user-level or host remote MCP server whose
+`headers` hold a literal string is not installed into a project at all, since the token would be
+written into the project's `.mcp.json` or `.codex/config.toml`. For example, with this
+`~/.mars/.mars-src/mcp/docs/mcp.toml`:
 
-Nothing of a withheld hook or MCP server is installed, its copy under `.mars/` and the target
-included, and `mars why` names the reason. Without git, nothing can be committed, so every
-entry is installed.
+```toml
+url = "https://api.example.com/mcp"
+headers = { Authorization = "Bearer sk-live-1234" }
+```
+
+a project sync installs nothing for `docs` and warns once:
+
+```text
+  warning: 2 items from user level are not installed here: MCP server `docs` on `.claude`, MCP server `docs` on `.codex`. For each: header `Authorization` has a literal value; use `{ from = "env", var = "VAR" }` (or with `prefix = "Bearer "`) so credentials stay out of project config files
+```
+
+Name the environment variable instead; each harness reads it when it starts the server, and only
+the variable's name is written:
+
+```toml
+url = "https://api.example.com/mcp"
+headers = { Authorization = { from = "env", var = "DOCS_TOKEN", prefix = "Bearer " } }
+```
+
+```text
+$ mars sync
+  ~ .mcp.json (MCP servers, .claude)
+  ~ .codex/config.toml (MCP servers, .codex)
+
+  updated     2 config files
+```
+
+`.mcp.json` gets `"Authorization": "Bearer ${DOCS_TOKEN}"` and `.codex/config.toml` gets
+`bearer_token_env_var = "DOCS_TOKEN"`. Until then, `mars list` shows the server under NOT
+INSTALLED HERE and `mars why docs` gives the reason. A project package's or the project's own
+server with a literal header is the project's to commit and is installed as written. The check
+covers `headers` only: a token in a server's `url` or `args` is written as it stands, so pass it
+in a header or an `env` entry instead.
 
 Git reads one `info/exclude` for all work trees of a repository, so a path one work tree's
-block lists is hidden from `git add` in every other work tree too. When another work tree's
-block lists a path this project holds, the sync warns once, naming the path and that work
-tree; `git add -f` adds it. Without git there is nothing to write.
+block lists is hidden from `git add` in every other work tree too (`git add -f` still adds it).
+Without git there is nothing to write.
 
 A directory outside every project installs nothing; lookups there read the user store. A
 lookup serves only what the user `mars.lock` records: a file in `~/.mars` it does not record (one
@@ -173,6 +199,28 @@ run with no user config and no user level (an `info` note under `--verbose`), an
 A lookup outside a project then has no user level to read: it runs in the working directory, finds
 nothing installed there, and reports `{"kind": "project", "path": "<working directory>"}` as its
 root.
+
+## Committing target folders
+
+Before Mars 0.50, a sync did not install a user-level or host item whose target path git tracks,
+or into an unignored shared config file that also held the project's entries, and said so once.
+From 0.50 it writes the winning copy to every managed target path and shared config file, tracked
+or not (except a user-level or host remote MCP server with a literal `headers` value, which is
+skipped so credentials stay out of project config files). Mars still lists the paths it writes for
+this machine in `.git/info/exclude` (including a config file that holds only machine-local
+entries), which keeps untracked files out of `git status`, but git ignores exclude rules for
+tracked files. So if your repository commits target folders such as `.claude/agents/` or shared
+config files such as `.mcp.json`, a sync can leave tracked files modified in `git status`.
+
+- The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
+  and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).
+- To keep a host built-in out of a project so the project's package copy wins instead, pass
+  `--exclude-provided NAME` to `mars sync`.
+- To keep the project's own copy of an agent ahead of both user-level and host items, put it in
+  `.mars-src/agents/<name>.md`. Editing the copy Mars wrote in the target does not do this: Mars
+  keeps your edit with a warning, but the user-level or host item still wins the name.
+- There is no setting or command in Mars to turn off user-level items for a single project or keep
+  them out of a shared target.
 
 ## The home directory is never a project
 

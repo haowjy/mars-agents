@@ -769,7 +769,7 @@ path = "{}"
         project
             .child(".codex/agents/integration-tester.toml")
             .exists(),
-        "EmitAll should emit every agent to every configured harness target"
+        "every_agent = true should emit every agent to every configured harness target"
     );
 
     let codex_toml =
@@ -799,7 +799,7 @@ path = "{}"
     );
     assert!(
         project.child(".opencode/agents/explorer.md").exists(),
-        "EmitAll should emit explorer to opencode even when profile.harness is codex"
+        "every_agent = true should emit explorer to opencode even when profile.harness is codex"
     );
     let opencode_native = fs::read_to_string(
         project
@@ -1567,7 +1567,7 @@ path = "{}"
         .success();
 
     // A genuinely unmanaged, user-authored agent uses a name mars does not emit.
-    // Under full-coverage EmitAll, mars owns every *source* agent name on every
+    // Under `every_agent = true`, mars owns every *source* agent name on every
     // configured target, so an edit to design-lead.md is managed drift that sync
     // restores. Unmanaged-collision protection only guards non-source names.
     fs::create_dir_all(project.child(".opencode/agents").path()).unwrap();
@@ -2280,5 +2280,50 @@ fn user_level_copies_renamed_within_their_layer_still_yield_to_the_project() {
     assert!(
         skills.iter().all(|name| !name.starts_with("review_")),
         "a renamed user-level copy reached the project: {skills:?}"
+    );
+}
+
+/// Deleting `.mars/` loses the record of an agent file Mars wrote for this machine; its listing in
+/// Mars's `info/exclude` block still marks it as Mars's, so the file is not adopted as the
+/// project's own, and a hand edit is saved before the copy is replaced.
+#[test]
+fn a_listed_agent_file_without_a_record_is_not_adopted_and_its_edit_is_saved() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    run_git(project.path(), &["init", "-q"]);
+    let user = dir.child(".mars/test-env/mars-home");
+    user.child(".mars-src/agents/helper.md")
+        .write_str("---\nname: helper\ndescription: d\n---\nUser copy\n")
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    sync_project(&dir, &project);
+
+    let native = project.child(".claude/agents/helper.md");
+    native
+        .write_str("---\nname: helper\ndescription: d\n---\nHand edit\n")
+        .unwrap();
+    fs::remove_dir_all(project.child(".mars").path()).unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains("local modifications"));
+
+    let lock = fs::read_to_string(project.child("mars.lock").path()).unwrap();
+    assert!(!lock.contains("helper"), "adopted into mars.lock: {lock}");
+    assert!(
+        fs::read_to_string(native.path())
+            .unwrap()
+            .contains("User copy")
+    );
+    let conflicts = project.child(".mars/conflicts");
+    let saved: Vec<String> = fs::read_dir(conflicts.path())
+        .unwrap()
+        .filter_map(|run| {
+            fs::read_to_string(run.unwrap().path().join(".claude/agents/helper.md")).ok()
+        })
+        .collect();
+    assert!(
+        saved.iter().any(|body| body.contains("Hand edit")),
+        "{saved:?}"
     );
 }

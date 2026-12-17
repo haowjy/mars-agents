@@ -21,21 +21,9 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let parsed_target = super::target::normalize_target_name(&args.target)?;
     let target_name = crate::config::migrations::link::normalize_link(&parsed_target).target;
 
-    let mars_dir = ctx.layout.store();
-    std::fs::create_dir_all(mars_dir)?;
-    let lock_path = mars_dir.join("sync.lock");
-    let _sync_lock = crate::fs::FileLock::acquire(&lock_path)?;
+    let _sync_lock = ctx.layout.acquire_sync_lock()?;
 
-    // What unlink removes is what the lock records, so a root whose manifest is gone (the home
-    // project, moved out of order: `crate::home_project`) is unlinked from its lock alone.
-    let mut config = match crate::config::load(&ctx.layout) {
-        Err(MarsError::Config(crate::error::ConfigError::NotFound { .. }))
-            if ctx.layout.lock().exists() =>
-        {
-            crate::config::Config::default()
-        }
-        loaded => loaded?,
-    };
+    let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
     let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
     let mut settings_updated = false;

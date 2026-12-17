@@ -116,7 +116,7 @@ pub(super) fn initialize_project(
     }
 
     let layout = Layout::project(&project_root);
-    std::fs::create_dir_all(layout.store())?;
+    layout.ensure_store()?;
 
     let already_initialized = ensure_consumer_config(&layout)?;
 

@@ -300,14 +300,13 @@ pub(crate) fn publish(
             "could not clear the record of finished target writes: {error}"
         ));
     }
-    match super::exclude::settle(
+    if let Err(error) = super::exclude::settle(
         layout,
         super::machine_local::settled(layout, lock, project_targets),
     ) {
-        Ok(hidden) => warnings.extend(hidden),
-        Err(error) => warnings.push(format!(
+        warnings.push(format!(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
-        )),
+        ));
     }
     Ok(warnings)
 }

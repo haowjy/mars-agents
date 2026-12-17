@@ -179,7 +179,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             dest_path,
             source_name,
             installed_checksum,
-            ..
         } => ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Skipped,

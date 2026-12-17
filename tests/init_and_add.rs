@@ -428,30 +428,6 @@ fn doctor_reports_healthy_state() {
 }
 
 #[test]
-fn doctor_warns_when_mars_not_gitignored() {
-    let dir = TempDir::new().unwrap();
-
-    mars()
-        .args([
-            "init",
-            "--root",
-            dir.child("project").path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
-    mars()
-        .args([
-            "doctor",
-            "--root",
-            dir.child("project").path().to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(".mars/ is not in .gitignore"));
-}
-
-#[test]
 fn doctor_reports_semantic_config_errors_from_merge() {
     let dir = TempDir::new().unwrap();
     let project_root = dir.child("project");

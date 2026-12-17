@@ -7,7 +7,7 @@ use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{
     AgentOverlay, Config, ConfigFile, EffectiveProjectConfig, ListLayer, LocalConfig,
-    LocalSettings, Settings, SkillOverlay, UserConfig,
+    LocalSettings, NativeAgentsConfig, Settings, SkillOverlay, UserConfig,
 };
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
@@ -140,6 +140,16 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         if layer.settings.cross_family.is_some() && layer.file.is_some() {
             composed.cross_family_file = layer.file.clone();
         }
+        if layer.settings.agent_emission.is_some() {
+            composed
+                .agent_emission_sources
+                .push((layer.tier, layer.file.clone()));
+        }
+        if layer.settings.meridian.agent_copy.is_some() {
+            composed
+                .agent_copy_sources
+                .push((layer.tier, layer.file.clone()));
+        }
         composed.models = overlay_aliases(&composed.models, layer.models);
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
@@ -177,6 +187,7 @@ impl From<&Settings> for LocalSettings {
             harness_order,
             provider_order,
             catalog_providers,
+            native_agents,
             agent_emission,
             meridian,
             model_policies,
@@ -196,6 +207,7 @@ impl From<&Settings> for LocalSettings {
             harness_order,
             provider_order,
             catalog_providers,
+            native_agents,
             agent_emission,
             meridian,
             model_policies,
@@ -219,6 +231,7 @@ impl LocalSettings {
             && self.harness_order.is_none()
             && self.provider_order.is_none()
             && self.catalog_providers.is_none()
+            && self.native_agents.is_none()
             && self.agent_emission.is_none()
             && self.meridian.is_empty()
             && self.model_policies.is_none()
@@ -288,6 +301,17 @@ impl LocalSettings {
         }
         if let Some(value) = &self.catalog_providers {
             merged.catalog_providers = Some(value.clone());
+        }
+        if let Some(value) = &self.native_agents {
+            let target = merged
+                .native_agents
+                .get_or_insert_with(NativeAgentsConfig::default);
+            if let Some(harnesses) = &value.harnesses {
+                target.harnesses = Some(harnesses.clone());
+            }
+            if let Some(every_agent) = value.every_agent {
+                target.every_agent = Some(every_agent);
+            }
         }
         if let Some(value) = &self.agent_emission {
             merged.agent_emission = Some(value.clone());

@@ -29,13 +29,15 @@ pub struct LockFile {
     /// can be provided ([`can_be_provided`]).
     pub provided_entries: std::collections::BTreeSet<(String, String)>,
     /// What of a layer other than the project's, or of a local-only target, this project does
-    /// not install, with why (`sync::machine_local`): an item the project claims, an entry kept
-    /// out of a file that can be committed. What `mars list` and `mars why` show of them, and the
-    /// record whose change makes the warning news. Always machine-local.
+    /// not install, with why (`sync::machine_local`): an item a better layer claims, a reserved
+    /// host suffix, or a machine-local remote MCP server with a literal header value. What
+    /// `mars list` and `mars why` show of them, and the record whose change makes the warning
+    /// news. Always machine-local.
     pub yielded: Vec<YieldedRecord>,
     /// Project-package records displaced on this machine by a host item: never serialized directly,
-    /// folded into the committed `mars.lock` by `machine::split` so `mars.lock` stays
-    /// machine-independent while `machine.lock` overrides them on read.
+    /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`
+    /// output only (never recording native target outputs that were not written) while
+    /// `machine.lock` overrides them on read.
     pub(crate) displaced_committed: IndexMap<String, LockedItemV2>,
 }
 
@@ -555,14 +557,7 @@ pub fn load_with_diagnostics(layout: &Layout) -> Result<(LockFile, Vec<Diagnosti
     };
     let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
     diagnostics.extend(local_diagnostics);
-    Ok((
-        {
-            let mut joined = committed;
-            joined.join(local);
-            joined
-        },
-        diagnostics,
-    ))
+    Ok((machine::join(committed, local), diagnostics))
 }
 
 fn read_lock_file(
@@ -765,8 +760,7 @@ pub fn write(
         return write_lock_file(&layout.lock(), &committed, false);
     };
     let (old_local, _) = read_lock_file(layout, &local_path, true)?;
-    let mut widened = old_local;
-    widened.join(local.clone());
+    let widened = machine::join(old_local, local.clone());
     if !widened.is_empty() {
         write_lock_file(&local_path, &widened, true)?;
     }
@@ -839,7 +833,7 @@ pub(crate) fn build(
     old_lock: &LockFile,
     config_entries: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     provided_entries: std::collections::BTreeSet<(String, String)>,
-    provided: &crate::provided::ProvidedNames,
+    hosts: &BTreeMap<String, crate::provided::HostRecord>,
 ) -> Result<LockFile, MarsError> {
     use crate::sync::apply::ActionTaken;
 
@@ -891,9 +885,9 @@ pub(crate) fn build(
     for (name, node) in &graph.nodes {
         let mut locked = to_locked_source(node);
         if crate::layer::is_host(name.as_ref()) {
-            // A host's path dependency has no version of its own: the lock records the host's,
-            // or the digest of what `mars provide` staged, and what the host is installed without.
-            if let Some(host) = provided.host(&crate::layer::source_label(name.as_ref())) {
+            // A host's path dependency has no version of its own: the lock records the host's
+            // version and what it is installed without.
+            if let Some(host) = hosts.get(&crate::layer::source_label(name.as_ref())) {
                 locked.version = Some(host.version.clone());
                 locked.exclude = host.exclude.clone();
             }
@@ -1274,20 +1268,35 @@ pub struct CompiledNativeOutput {
     pub installed_checksum: ContentHash,
 }
 
+/// How a freshly compiled native output compares to the previous lock at the same
+/// `(target_root, dest_path)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeOutputChange {
+    Added,
+    Updated,
+}
+
 /// Whether a freshly compiled native output is new or content-changed vs the
 /// previous lock at the same `(target_root, dest_path)`. Lets the sync summary
 /// count only real emissions — steady-state re-emits don't inflate the count.
-pub fn native_output_is_new_or_changed(old: &LockFile, out: &CompiledNativeOutput) -> bool {
+pub fn native_output_change(
+    old: &LockFile,
+    out: &CompiledNativeOutput,
+) -> Option<NativeOutputChange> {
     for item in old.items.values() {
         for output in &item.outputs {
             if output.target_root == out.target_root
                 && crate::target::dest_paths_equivalent(output.dest_path.as_str(), &out.dest_path)
             {
-                return output.installed_checksum() != Some(&out.installed_checksum);
+                return match output.installed_checksum() {
+                    Some(checksum) if checksum == &out.installed_checksum => None,
+                    Some(_) => Some(NativeOutputChange::Updated),
+                    None => Some(NativeOutputChange::Added),
+                };
             }
         }
     }
-    true
+    Some(NativeOutputChange::Added)
 }
 
 pub fn apply_removed_native_outputs<'a>(
@@ -1320,63 +1329,6 @@ pub fn apply_compiled_native_outputs(
         }
     }
     Ok(())
-}
-
-/// Records the provided skills a target sync projected. They have no `.mars` output in the lock
-/// (`mars provide` owns that copy), so [`upsert_target_output`] has no owner to attach a target
-/// output to: the item is built here from what the last sync recorded plus the outputs this one
-/// wrote. Call it before [`apply_target_sync_outputs`], which drops the outputs a sync removed.
-pub(crate) fn record_provided_skills(
-    lock: &mut LockFile,
-    old_lock: &LockFile,
-    outcomes: &[crate::sync::apply::ActionOutcome],
-    target_outcomes: &[crate::target_sync::TargetSyncOutcome],
-) {
-    for outcome in outcomes {
-        let key = item_key(&outcome.item_id);
-        let mut outputs = old_lock
-            .items
-            .get(&key)
-            .map(|item| item.outputs.clone())
-            .unwrap_or_default();
-        for target in target_outcomes {
-            let Some(dest_rel) = crate::target_sync::target_dest_rel(outcome, &target.target)
-            else {
-                continue;
-            };
-            for synced in target
-                .synced_outputs
-                .iter()
-                .filter(|synced| synced.dest_path == dest_rel)
-            {
-                let record = OutputRecord::installed(
-                    target.target.clone(),
-                    DestPath::from(dest_rel.as_str()),
-                    synced.installed_checksum.clone(),
-                );
-                match outputs.iter_mut().find(|output| {
-                    output.target_root == target.target && output.dest_path == record.dest_path
-                }) {
-                    Some(existing) => *existing = record,
-                    None => outputs.push(record),
-                }
-            }
-        }
-        lock.items.insert(
-            key,
-            LockedItemV2 {
-                source: outcome.source_name.clone(),
-                kind: outcome.item_id.kind,
-                version: None,
-                source_checksum: outcome
-                    .source_checksum
-                    .clone()
-                    .expect("a provided skill outcome carries its checksum"),
-                source_path: None,
-                outputs,
-            },
-        );
-    }
 }
 
 /// Preserve unresolved noncanonical removal authority as a retry tombstone.
@@ -1606,8 +1558,6 @@ pub(crate) enum RecordRef {
         name: String,
         source: String,
     },
-    /// News when any of them is.
-    Any(Vec<RecordRef>),
 }
 
 impl RecordRef {
@@ -1676,7 +1626,6 @@ impl RecordRef {
                 let now = find(new);
                 now.is_some() && now != find(old)
             }
-            Self::Any(records) => records.iter().any(|record| record.is_news(old, new)),
         }
     }
 }

@@ -115,7 +115,6 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
         _ => true,
     };
     if !takes_copy
-        || outcome.skip_targets.iter().any(|t| t == target_name)
         || !crate::layer::offered_to(
             outcome.source_name.as_ref(),
             outcome.item_id.kind,
@@ -750,7 +749,6 @@ mod tests {
             source_name: "test-source".into(),
             source_checksum: None,
             installed_checksum: None,
-            skip_targets: Vec::new(),
         }
     }
 

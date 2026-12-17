@@ -732,12 +732,11 @@ fn path_stem(path: &std::path::Path) -> String {
 /// `show`'s error for a name no visible agent matches: renamed when sync renamed it on a
 /// collision, so the caller learns which names to use instead.
 fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
-    match roots.agent(name) {
-        crate::content::Lookup::Renamed(renamed) => {
-            crate::content::not_found(ItemKind::Agent, name, &renamed)
-        }
-        _ => crate::content::not_found(ItemKind::Agent, name, &[]),
-    }
+    roots
+        .agent(name)
+        .require(ItemKind::Agent, name)
+        .err()
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Agent, name, &[]))
 }
 
 #[cfg(test)]

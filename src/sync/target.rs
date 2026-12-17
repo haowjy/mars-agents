@@ -543,8 +543,6 @@ pub struct TargetItem {
     pub source_hash: ContentHash,
     pub is_flat_skill: bool,
     pub rewritten_content: Option<String>,
-    /// Targets held out by `machine_local` because git tracks this item's output there.
-    pub skip_targets: Vec<String>,
 }
 
 impl TargetItem {
@@ -652,7 +650,7 @@ pub(crate) fn build_with_collisions_and_diag(
     config: &EffectiveConfig,
     local_source: &SourceName,
     project: &crate::sync::machine_local::ProjectClaims,
-    machine_local: Option<&mut crate::sync::machine_local::Context<'_, '_>>,
+    machine_local: Option<&crate::sync::machine_local::Context<'_>>,
     diag: &mut DiagnosticCollector,
 ) -> Result<CollectedTarget, MarsError> {
     let mut collected_items = Vec::new();
@@ -879,7 +877,6 @@ pub(crate) fn build_with_collisions_and_diag(
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
-                skip_targets: Vec::new(),
             };
 
             collected_items.push(target_item);
@@ -1078,7 +1075,6 @@ pub(crate) fn package_dir_target_item(
         source_hash: source_hash.clone(),
         is_flat_skill: false,
         rewritten_content: None,
-        skip_targets: Vec::new(),
     }
 }
 

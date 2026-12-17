@@ -244,12 +244,11 @@ fn dir_name(path: &std::path::Path) -> String {
 /// `show`'s error for a name no visible skill matches: renamed when sync renamed it on a
 /// collision, so the caller learns which names to use instead.
 fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
-    match roots.skill(name) {
-        crate::content::Lookup::Renamed(renamed) => {
-            crate::content::not_found(ItemKind::Skill, name, &renamed)
-        }
-        _ => crate::content::not_found(ItemKind::Skill, name, &[]),
-    }
+    roots
+        .skill(name)
+        .require(ItemKind::Skill, name)
+        .err()
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Skill, name, &[]))
 }
 
 #[cfg(test)]

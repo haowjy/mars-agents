@@ -276,6 +276,13 @@ fn found_skill(
             ));
             None
         }
+        Lookup::StaleHost => {
+            warnings.push(Diagnostic::warning(
+                "skill.stale_host",
+                crate::content::stale_host_message(ItemKind::Skill, skill_name),
+            ));
+            None
+        }
         Lookup::Missing => None,
     })
 }

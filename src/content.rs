@@ -119,6 +119,8 @@ pub(crate) enum Lookup {
     Found(PathBuf),
     /// The first layer that claims the name has these collision renames of it and no copy.
     Renamed(Vec<String>),
+    /// The last sync installed the host's copy, which the bundle now excludes or no longer ships.
+    StaleHost,
     Missing,
 }
 
@@ -135,6 +137,7 @@ impl Lookup {
         match self {
             Self::Found(path) => Ok(path),
             Self::Renamed(renamed) => Err(not_found(kind, name, &renamed)),
+            Self::StaleHost => Err(stale_host_not_found(kind, name)),
             Self::Missing => Err(not_found(kind, name, &[])),
         }
     }
@@ -167,6 +170,26 @@ pub(crate) fn not_found(kind: ItemKind, name: &str, renamed: &[String]) -> MarsE
         code,
         message: not_found_message(kind, name, renamed),
     }
+}
+
+/// The error for a host-won `kind` named `name` that the bundle now excludes or no longer ships.
+pub(crate) fn stale_host_not_found(kind: ItemKind, name: &str) -> MarsError {
+    let code = match kind {
+        ItemKind::Agent => "agent_not_found",
+        _ => "skill_not_found",
+    };
+    MarsError::NotFound {
+        code,
+        message: stale_host_message(kind, name),
+    }
+}
+
+/// [`stale_host_not_found`]'s text, for a caller that reports it as a warning.
+pub(crate) fn stale_host_message(kind: ItemKind, name: &str) -> String {
+    format!(
+        "{kind} `{name}` not found: the last sync installed the host's copy, which is now \
+         excluded or absent; run `mars sync` to update"
+    )
 }
 
 /// [`not_found`]'s text, for a caller that reports it as a warning.
@@ -280,7 +303,9 @@ impl ContentRoots {
                 return Lookup::Found(entry);
             }
             // Given a bundle, the store's copy of a host-won item is stale: a name the bundle
-            // now excludes or lacks answers as the next sync would, with its collision renames.
+            // now excludes or lacks is not served from the store. Collision renames still answer
+            // immediately; otherwise the caller needs `mars sync` to install any displaced package
+            // copy or drop the stale record.
             let stale_host_copy = host_won && self.provided_root.is_some();
             if !stale_host_copy && path.is_file() && layer.claims.serves(item) {
                 return Lookup::Found(path);
@@ -291,6 +316,9 @@ impl ContentRoots {
             };
             if let Some(renamed) = renames.get(name) {
                 return Lookup::Renamed(renamed.clone());
+            }
+            if stale_host_copy {
+                return Lookup::StaleHost;
             }
         }
         if let Some(path) = self.provided_entry(kind, name) {
@@ -595,8 +623,8 @@ mod tests {
         assert!(!listed.contains(&primary.join(".mars/agents/hosted.md")));
 
         // When the host excludes (or no longer has) a name it won, the stale store copy is never
-        // served: `hosted` reports its collision renames and `lone` is missing. `solo` is missing
-        // too (a lone `solo__pkg-a` is not a collision rename).
+        // served: `hosted` reports its collision renames, `lone` tells the caller to run
+        // `mars sync`, and `solo` (not won by the host) is missing.
         let excluded = ContentRoots::new(
             &Layout::project(&primary),
             Some(&provided_root),
@@ -607,7 +635,7 @@ mod tests {
             excluded.agent("hosted"),
             Lookup::Renamed(vec!["hosted__pkg-a".into(), "hosted__pkg-b".into()])
         );
-        assert_eq!(excluded.agent("lone"), Lookup::Missing);
+        assert_eq!(excluded.agent("lone"), Lookup::StaleHost);
         assert_eq!(excluded.agent("solo"), Lookup::Missing);
 
         // Without a bundle, the host-won store copy is what sync installed.

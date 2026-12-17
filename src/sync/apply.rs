@@ -24,8 +24,6 @@ pub struct ActionOutcome {
     pub source_name: SourceName,
     pub source_checksum: Option<ContentHash>,
     pub installed_checksum: Option<ContentHash>,
-    /// Targets held out by `machine_local` because git tracks this item's output there.
-    pub skip_targets: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +70,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: target.source_name.clone(),
                 source_checksum: Some(target.source_hash.clone()),
                 installed_checksum: Some(installed_checksum),
-                skip_targets: target.skip_targets.clone(),
             })
         }
 
@@ -88,7 +85,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: target.source_name.clone(),
                 source_checksum: Some(target.source_hash.clone()),
                 installed_checksum: Some(installed_checksum),
-                skip_targets: target.skip_targets.clone(),
             })
         }
 
@@ -114,7 +110,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
-                skip_targets: Vec::new(),
             })
         }
 
@@ -123,7 +118,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             dest_path,
             source_name,
             installed_checksum,
-            skip_targets,
         } => Ok(ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Skipped,
@@ -131,14 +125,12 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: installed_checksum.clone(),
-            skip_targets: skip_targets.clone(),
         }),
 
         PlannedAction::KeepLocal {
             item_id,
             dest_path,
             source_name,
-            skip_targets,
         } => Ok(ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Kept,
@@ -146,7 +138,6 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: None,
-            skip_targets: skip_targets.clone(),
         }),
     }
 }
@@ -160,7 +151,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: target.source_name.clone(),
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None, // Can't know without actually installing
-            skip_targets: target.skip_targets.clone(),
         },
         PlannedAction::Overwrite { target, .. } => ActionOutcome {
             item_id: target.id.clone(),
@@ -169,7 +159,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: target.source_name.clone(),
             source_checksum: Some(target.source_hash.clone()),
             installed_checksum: None,
-            skip_targets: target.skip_targets.clone(),
         },
         PlannedAction::Remove { locked, .. } => {
             let item_id = ItemId {
@@ -183,7 +172,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
                 source_name: locked.source.clone(),
                 source_checksum: None,
                 installed_checksum: None,
-                skip_targets: Vec::new(),
             }
         }
         PlannedAction::Skip {
@@ -191,7 +179,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             dest_path,
             source_name,
             installed_checksum,
-            skip_targets,
         } => ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Skipped,
@@ -199,13 +186,11 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: installed_checksum.clone(),
-            skip_targets: skip_targets.clone(),
         },
         PlannedAction::KeepLocal {
             item_id,
             dest_path,
             source_name,
-            skip_targets,
         } => ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Kept,
@@ -213,7 +198,6 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             source_name: source_name.clone(),
             source_checksum: None,
             installed_checksum: None,
-            skip_targets: skip_targets.clone(),
         },
     }
 }
@@ -333,7 +317,6 @@ mod tests {
             source_hash: hash::hash_bytes(content).into(),
             is_flat_skill: false,
             rewritten_content: None,
-            skip_targets: Vec::new(),
         }
     }
 
@@ -351,7 +334,6 @@ mod tests {
             dest_path: format!("bootstrap/{name}/BOOTSTRAP.md").into(),
             is_flat_skill: false,
             rewritten_content: None,
-            skip_targets: Vec::new(),
         }
     }
 
@@ -609,7 +591,6 @@ mod tests {
                 dest_path: "agents/stable.md".into(),
                 source_name: "base".into(),
                 installed_checksum: Some("sha256:stable".into()),
-                skip_targets: Vec::new(),
             }],
         };
 
@@ -640,7 +621,6 @@ mod tests {
                 },
                 dest_path: "agents/modified.md".into(),
                 source_name: "base".into(),
-                skip_targets: Vec::new(),
             }],
         };
 
@@ -678,7 +658,6 @@ mod tests {
             source_hash: skill_hash.into(),
             is_flat_skill: false,
             rewritten_content: None,
-            skip_targets: Vec::new(),
         };
 
         let plan = SyncPlan {
@@ -731,7 +710,6 @@ mod tests {
             source_hash: source_hash.into(),
             is_flat_skill: true,
             rewritten_content: None,
-            skip_targets: Vec::new(),
         };
 
         let plan = SyncPlan {

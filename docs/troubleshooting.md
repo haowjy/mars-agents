@@ -7,7 +7,7 @@ one before, and none of the first three changes anything.
    breaks [schema v1](config/schema-v1.md), a skill an agent names that nothing ships, a key Mars
    doesn't read. Fix what it prints first.
 2. **`mars doctor`** compares the files on disk with `mars.lock`: missing, edited or misplaced
-   items, and a `.mars/` that isn't ignored.
+   items.
 3. **`mars why <name>`** and **`mars agents show <name>`** explain one item: which dependency
    provides it, and what a launch would use (model, harness, effort, skills), including why a model
    was skipped.
@@ -22,7 +22,7 @@ $ mars doctor
   ⚠ target divergence detected; run `mars sync` to restore missing files
 $ mars sync
 $ mars doctor
-  ⚠ .mars/ is not in .gitignore — add `.mars/` to your .gitignore to avoid committing cached data
+  ✓ all checks passed
 ```
 
 `mars sync --verbose` adds the notes a default sync leaves out: keys Mars doesn't read in a

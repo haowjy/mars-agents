@@ -29,9 +29,10 @@ pub struct LockFile {
     /// can be provided ([`can_be_provided`]).
     pub provided_entries: std::collections::BTreeSet<(String, String)>,
     /// What of a layer other than the project's, or of a local-only target, this project does
-    /// not install, with why (`sync::machine_local`): an item the project claims, an entry kept
-    /// out of a file that can be committed. What `mars list` and `mars why` show of them, and the
-    /// record whose change makes the warning news. Always machine-local.
+    /// not install, with why (`sync::machine_local`): an item a better layer claims, a reserved
+    /// host suffix, or a machine-local remote MCP server with a literal header value. What
+    /// `mars list` and `mars why` show of them, and the record whose change makes the warning
+    /// news. Always machine-local.
     pub yielded: Vec<YieldedRecord>,
     /// Project-package records displaced on this machine by a host item: never serialized directly,
     /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`

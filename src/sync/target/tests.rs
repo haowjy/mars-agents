@@ -148,7 +148,6 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut diag,
     )
     .unwrap();
@@ -191,7 +190,6 @@ fn build_with_invalid_rename_destination_returns_error() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -221,7 +219,6 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -246,7 +243,6 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap_err();
@@ -281,7 +277,6 @@ fn duplicate_source_in_cross_source_group_stays_hard_error_without_auto_warning(
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut diag,
     )
     .unwrap_err();
@@ -317,7 +312,6 @@ fn build_with_agents_filter_pulls_transitive_skills() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -344,7 +338,6 @@ fn build_with_exclude_filter() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -368,7 +361,6 @@ fn unmanaged_disk_path_collision_reported() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -406,7 +398,6 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -441,7 +432,6 @@ fn unmanaged_collision_reported_on_different_content() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
@@ -478,7 +468,6 @@ fn unmanaged_collision_skipped_under_force() {
         &config,
         &test_local_source(),
         &Default::default(),
-        None,
         &mut DiagnosticCollector::new(),
     )
     .unwrap();

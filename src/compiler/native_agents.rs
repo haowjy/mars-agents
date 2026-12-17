@@ -995,10 +995,11 @@ fn emit_lowered_native_agent(
 
     let mut lowered =
         lower_for_harness_with_model(*agent.harness, agent.profile, agent.body, agent.model);
+    let unstamped = std::mem::take(&mut lowered.bytes);
     lowered.bytes = if is_toml {
-        stamp::apply_toml(&lowered.bytes)
+        stamp::apply_toml(&unstamped)
     } else {
-        stamp::apply_markdown(&lowered.bytes)
+        stamp::apply_markdown(&unstamped)
     };
 
     let dest_exists = surface_ownership::target_dest_exists(&native_path);
@@ -1025,15 +1026,18 @@ fn emit_lowered_native_agent(
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
     use crate::target_sync::classify::TargetAction;
-    // A stamped file, or one listed in Mars's `info/exclude` block (from an older Mars before
-    // stamping, when `.mars/` was deleted), is Mars's even when the lock record is missing:
-    // overwrite or record it cleanly.
-    let existing_excluded = ctx.facts.is_listed(&native_path);
-    let action = if recorded.is_none() && (existing_stamped || existing_excluded) {
+    // A file Mars wrote whose lock record is lost (`.mars/` or `mars.lock` deleted, an
+    // interrupted sync) is known by its stamp, or, for one an older Mars wrote before stamping,
+    // by its listing in Mars's `info/exclude` block. Without the record a hand edit looks like
+    // older output, so only what Mars would write now (with or without the stamp) is replaced
+    // as is; anything else is saved first.
+    let action = if recorded.is_none() && (existing_stamped || ctx.facts.is_listed(&native_path)) {
         if unchanged {
             TargetAction::Record
-        } else {
+        } else if existing_bytes.as_deref() == Some(unstamped.as_slice()) {
             TargetAction::Write
+        } else {
+            TargetAction::ReplaceEdit
         }
     } else {
         state.action(package_changed, ctx.options.force)

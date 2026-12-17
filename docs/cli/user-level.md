@@ -134,7 +134,8 @@ project sync removes it from the project.
 
 **Commits stay clean.** In a git work tree, the paths Mars writes for user-level items (and
 for a host's content and for targets only `mars.local.toml` names) are listed in a block Mars
-owns in the repository's `info/exclude`, so `git add -A` leaves them out. That includes a
+owns in the repository's `info/exclude`, so `git add -A` leaves them out, unless git already
+tracks them ([Committing target folders](#committing-target-folders)). That includes a
 config file (`.mcp.json`, `.codex/hooks.json`, …) that holds only user-level entries, and,
 unless the project ignores `.mars/`, the user level's staged copy (`.mars/staging/_user-*`) and
 `.mars/machine.lock`. A config file, staged copy or machine lock that your own ignore rules
@@ -174,18 +175,20 @@ root.
 
 ## Committing target folders
 
-From Mars 0.50, `mars sync` writes the winning user-level and host built-in content into every
-managed target path, whether or not git tracks those files. Mars still lists machine-local paths
-in `.git/info/exclude`, which keeps untracked files out of `git status`, but git ignores exclude
-rules for tracked files — so if your repository commits target folders such as `.claude/agents/`,
-a sync can leave tracked files modified in `git status`.
+Before Mars 0.50, a sync did not install a user-level or host item whose target path git tracks,
+and said so once. From 0.50 it writes the winning copy to every managed target path, tracked or
+not. Mars still lists the paths it writes for this machine in `.git/info/exclude`,
+which keeps untracked files out of `git status`, but git ignores exclude rules for tracked files.
+So if your repository commits target folders such as `.claude/agents/`, a sync can leave tracked
+files modified in `git status`.
 
 - The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
   and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).
 - To keep a host built-in out of a project so the project's package copy wins instead, pass
   `--exclude-provided NAME` to `mars sync`.
 - To keep the project's own copy of an agent ahead of both user-level and host items, put it in
-  `.mars-src/` (or leave an unstamped hand-written `<target>/agents/<name>.md` in place).
+  `.mars-src/agents/<name>.md`. Editing the copy Mars wrote in the target does not do this: Mars
+  keeps your edit with a warning, but the user-level or host item still wins the name.
 - There is no setting or command in Mars to turn off user-level items for a single project or keep
   them out of a shared target.
 

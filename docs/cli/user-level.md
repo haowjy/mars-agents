@@ -33,9 +33,11 @@ The reason to do it this way: the project stays yours and your teammates' to def
 tools follow you. A user-level sync writes only `~/.mars` and never touches `~/.claude`, so no
 harness reads your items outside a project that has synced them.
 
-**The project wins.** If the project's own packages or `.mars-src/` provide an agent or skill with
-the same name, your copy is not installed there, and `mars list` shows it under NOT INSTALLED HERE
-with the reason.
+**The project wins.** If the project's `.mars-src/` provides an agent or skill with the same name,
+your copy is not installed there, and `mars list` shows it under NOT INSTALLED HERE with the
+reason. The project's packages beat your installed packages too, but not your own items in
+`~/.mars/.mars-src/`, which rank just below the project's own
+([rank order](commands.md#mars-sync)).
 
 **Update** with `mars --user upgrade`; each project installs the change on its next sync. A
 project's own `mars upgrade` leaves the user level alone. **Remove** with `mars --user remove`.
@@ -115,9 +117,10 @@ nothing, and the sync warns with what to run. So does a user dependency whose ma
 changed since the last `mars --user sync`. A user dependency whose pinned commit is not in the
 cache is fetched at that commit; offline, the project sync fails and changes nothing.
 
-**The project wins.** An agent, skill, hook or MCP server the project's packages or
-`.mars-src` provide is not installed from the user level, even when the project's copies were
-renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
+**The project wins.** An agent, skill, hook or MCP server the project's `.mars-src` provides is
+not installed from the user level. One the project's packages provide is not installed from a
+user-level package, though your own `~/.mars/.mars-src` item still wins over it. This holds even
+when the project's copies were renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
 lists the renamed names, instead of running your copy. A file Mars did not write sitting at a
 target path (`.claude/skills/foo`) leaves only that one path untouched, with a warning naming
 `mars adopt <path>`. The sync warns once, when the record is new, one line per source and reason:
@@ -144,18 +147,43 @@ project's own entries, whether or not git tracks or ignores the file. Removing a
 removes only its entry and leaves the project's entries untouched.
 
 **No literal credentials in project config files.** A user-level or host remote MCP server whose
-`headers` hold a literal string (such as `Authorization = "Bearer ..."`) is not installed into a
-project, with a warning naming the server and header. Pass the header through an environment
-variable instead:
+`headers` hold a literal string is not installed into a project at all, since the token would be
+written into the project's `.mcp.json` or `.codex/config.toml`. For example, with this
+`~/.mars/.mars-src/mcp/docs/mcp.toml`:
 
 ```toml
 url = "https://api.example.com/mcp"
-headers = { Authorization = { from = "env", var = "MY_API_TOKEN", prefix = "Bearer " } }
+headers = { Authorization = "Bearer sk-live-1234" }
 ```
 
-`env` entries on stdio servers already use `{ from = "env", var = "..." }`, so no secret is ever
-written to a project config file. `mars list` and `mars why` show any server skipped for a literal
-header.
+a project sync installs nothing for `docs` and warns once:
+
+```text
+  warning: 2 items from user level are not installed here: MCP server `docs` on `.claude`, MCP server `docs` on `.codex`. For each: header `Authorization` has a literal value; use `{ from = "env", var = "VAR" }` (or with `prefix = "Bearer "`) so credentials stay out of project config files
+```
+
+Name the environment variable instead; each harness reads it when it starts the server, and only
+the variable's name is written:
+
+```toml
+url = "https://api.example.com/mcp"
+headers = { Authorization = { from = "env", var = "DOCS_TOKEN", prefix = "Bearer " } }
+```
+
+```text
+$ mars sync
+  ~ .mcp.json (MCP servers, .claude)
+  ~ .codex/config.toml (MCP servers, .codex)
+
+  updated     2 config files
+```
+
+`.mcp.json` gets `"Authorization": "Bearer ${DOCS_TOKEN}"` and `.codex/config.toml` gets
+`bearer_token_env_var = "DOCS_TOKEN"`. Until then, `mars list` shows the server under NOT
+INSTALLED HERE and `mars why docs` gives the reason. A project package's or the project's own
+server with a literal header is the project's to commit and is installed as written. The check
+covers `headers` only: a token in a server's `url` or `args` is written as it stands, so pass it
+in a header or an `env` entry instead.
 
 Git reads one `info/exclude` for all work trees of a repository, so a path one work tree's
 block lists is hidden from `git add` in every other work tree too (`git add -f` still adds it).

@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.49.5] - 2026-12-17
+
+### Fixed
+- Preserve `skill(name): deny` when projecting an Agent's tool rules to Meridian Flow.
+- Stop warning that a named skill allow grants nothing on Meridian Flow when the skill tool is already granted.
+
 ## [0.49.4] - 2026-12-16
 
 ### Added

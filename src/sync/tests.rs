@@ -226,24 +226,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    let policy =
-        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
-    let aliases = indexmap::IndexMap::new();
-    let mut router = crate::compiler::native_agents::NativeModelRoutingRuntime::collect(
-        &aliases,
-        &crate::models::ModelsCache::default(),
-        resolved.loaded.effective.project.clone(),
-    );
-    let targeted = build_target(
-        &ctx,
-        resolved,
-        Vec::new(),
-        &request,
-        &policy,
-        &mut router,
-        &mut diag,
-    )
-    .unwrap();
+    let targeted = build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
 
     assert!(!targeted.target.items.contains_key("skills/planning"));
     let rewritten = targeted.target.items["agents/coder.md"]
@@ -308,24 +291,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     };
     let mut diag = DiagnosticCollector::new();
 
-    let policy =
-        crate::compiler::native_agents_policy(&resolved.loaded.effective.project, None, &mut diag);
-    let aliases = indexmap::IndexMap::new();
-    let mut router = crate::compiler::native_agents::NativeModelRoutingRuntime::collect(
-        &aliases,
-        &crate::models::ModelsCache::default(),
-        resolved.loaded.effective.project.clone(),
-    );
-    build_target(
-        &ctx,
-        resolved,
-        Vec::new(),
-        &request,
-        &policy,
-        &mut router,
-        &mut diag,
-    )
-    .unwrap();
+    build_target(&ctx, resolved, Vec::new(), &request, &mut diag).unwrap();
 
     let dangles: Vec<String> = diag
         .drain()

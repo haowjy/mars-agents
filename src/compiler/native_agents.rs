@@ -71,9 +71,11 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
     /// `(target_root, "agents/<file>.md")` pairs left untouched and unowned in the lock:
-    /// unstamped target agent files adopted in place, plus git-tracked outputs held out by
-    /// `machine_local`.
+    /// unstamped target agent files adopted in place.
     pub adopted_paths: &'a HashSet<(String, String)>,
+    /// What this work tree's `info/exclude` block lists: unstamped files Mars wrote in an older
+    /// release (e.g. after `.mars/` is deleted) still appear there and are treated as Mars's.
+    pub facts: &'a crate::sync::machine_local::Facts,
     /// Where an edited file is saved before it is replaced.
     pub saves: &'a crate::conflict_saves::ConflictSaves,
     pub options: NativeAgentSurfaceCompileOptions,
@@ -95,6 +97,7 @@ struct NativeAgentEmitCtx<'a> {
     old_lock: &'a crate::lock::LockFile,
     changed_canonical: &'a HashSet<String>,
     adopted_paths: &'a HashSet<(String, String)>,
+    facts: &'a crate::sync::machine_local::Facts,
     saves: &'a crate::conflict_saves::ConflictSaves,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
@@ -613,6 +616,7 @@ pub(crate) fn compile_native_agents(
         old_lock: ctx.old_lock,
         changed_canonical: ctx.changed_canonical,
         adopted_paths: ctx.adopted_paths,
+        facts: ctx.facts,
         saves: ctx.saves,
         options: &ctx.options,
     };
@@ -977,8 +981,7 @@ fn emit_lowered_native_agent(
     let dest_rel = format!("agents/{file_name}");
     let target_dir = &agent.harness.target_dir();
 
-    // An unstamped target agent file adopted in place, or a git-tracked output held out by
-    // `machine_local`, is left untouched and unowned in the lock.
+    // An unstamped target agent file adopted in place is left untouched and unowned in the lock.
     if ctx
         .adopted_paths
         .contains(&(target_dir.to_string(), dest_rel.clone()))
@@ -1022,9 +1025,11 @@ fn emit_lowered_native_agent(
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
     use crate::target_sync::classify::TargetAction;
-    // A stamped file is Mars's even when the lock record is missing (e.g. `.mars/` or
-    // `mars.lock` deleted, or an interrupted prior sync): overwrite or record it cleanly.
-    let action = if recorded.is_none() && existing_stamped {
+    // A stamped file, or one listed in Mars's `info/exclude` block (from an older Mars before
+    // stamping, when `.mars/` was deleted), is Mars's even when the lock record is missing:
+    // overwrite or record it cleanly.
+    let existing_excluded = ctx.facts.is_listed(&native_path);
+    let action = if recorded.is_none() && (existing_stamped || existing_excluded) {
         if unchanged {
             TargetAction::Record
         } else {

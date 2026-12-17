@@ -96,8 +96,9 @@ pub fn discover_local_items(
 }
 
 /// Discover unstamped agent `.md` files under `targets` (`<target>/agents/<name>.md`)
-/// that Mars did not write (neither carrying Mars's managed stamp nor recorded in `old_lock`,
-/// which keeps unstamped files from older Mars builds from being adopted on upgrade). Each
+/// that Mars did not write (neither carrying Mars's managed stamp, recorded in `old_lock`, nor
+/// listed in this work tree's Mars block of git's `info/exclude`, which keeps unstamped files
+/// from older Mars builds from being adopted on upgrade even after `.mars/` is deleted). Each
 /// readable file joins the project's own `_self` items in place without moving or rewriting it;
 /// an unreadable file stays untouched with one warning naming the problem.
 ///
@@ -116,9 +117,12 @@ pub(crate) fn discover_adopted_target_agents(
     if layout.kind() != crate::layout::RootKind::Project {
         return (adopted, adopted_paths);
     }
+    let excluded = crate::sync::exclude::listed(layout);
 
     for target_name in targets {
         let target_root = layout.target(target_name);
+        let canonical_target =
+            dunce::canonicalize(&target_root).unwrap_or_else(|_| target_root.clone());
         let agents_dir = target_root.join("agents");
         let Ok(read_dir) = std::fs::read_dir(&agents_dir) else {
             continue;
@@ -144,7 +148,10 @@ pub(crate) fn discover_adopted_target_agents(
                 continue;
             };
             let dest_rel = format!("agents/{file_name}");
-            if old_lock.contains_output(target_name, &dest_rel) {
+            if old_lock.contains_output(target_name, &dest_rel)
+                || excluded.contains(&path)
+                || excluded.contains(&canonical_target.join(&dest_rel))
+            {
                 continue;
             }
             let item_id = crate::lock::ItemId {

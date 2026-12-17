@@ -90,7 +90,7 @@ fn compile_inner(
     if !request.options.dry_run {
         crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
     }
-    let mut adopted_target_paths = ir.adopted_target_paths;
+    let adopted_target_paths = ir.adopted_target_paths;
     let native_agents_policy = native_agents_policy(
         &ir.resolved.loaded.effective.project,
         ctx.meridian.as_ref(),
@@ -102,10 +102,9 @@ fn compile_inner(
         .catalog_providers
         .clone()
         .unwrap_or_else(crate::models::default_catalog_providers);
-    // The catalog is settled here, before any model or effort is resolved against it. The
-    // machine-local decision and the native agent emission route with the same router over this
-    // one catalog: routed on different catalogs they disagree on which targets get an agent, and
-    // a tracked file the decision did not expect gets written.
+    // The catalog is settled here, before any model or effort is resolved against it.
+    // `exclude_paths` and native agent emission route with the same router over this one catalog
+    // so the exclude block and emitted native files agree on which targets get each agent.
     let models_cache = if request.options.dry_run {
         crate::models::read_cache(mars_dir, &catalog_providers).unwrap_or_default()
     } else {
@@ -124,15 +123,7 @@ fn compile_inner(
         ir.resolved.loaded.effective.project.clone(),
     );
 
-    let targeted = build_target(
-        ctx,
-        ir.resolved,
-        ir.local_items,
-        request,
-        &native_agents_policy,
-        &mut native_model_router,
-        diag,
-    )?;
+    let targeted = build_target(ctx, ir.resolved, ir.local_items, request, diag)?;
 
     if enforce_diagnostic_gate {
         diag.fail_on_errors()?;
@@ -271,16 +262,6 @@ fn compile_inner(
     } else {
         &ownership_lock
     };
-    adopted_target_paths.extend(
-        synced
-            .applied
-            .planned
-            .targeted
-            .decision
-            .held_out_outputs
-            .iter()
-            .cloned(),
-    );
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
@@ -300,6 +281,7 @@ fn compile_inner(
         configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
         adopted_paths: &adopted_target_paths,
+        facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,

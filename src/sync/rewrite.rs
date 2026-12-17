@@ -456,7 +456,6 @@ mod tests {
             source_hash,
             is_flat_skill: false,
             rewritten_content: None,
-            skip_targets: Vec::new(),
         }
     }
 

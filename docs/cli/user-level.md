@@ -142,17 +142,16 @@ already cover is not listed. Each work tree of a repository has its own block, k
 blocks are yours and stay.
 
 A user-level hook or MCP server (or one serving a target only `mars.local.toml` names) is not
-installed, with a warning once, when its entry would go in a config file that could be
-committed: one entry of a file cannot be kept out of a commit. Each config file is judged by
-what the sync puts in it, in this order:
+installed, with a warning once, when its entry would go in an unignored config file that also
+holds project or hand-written entries: one entry of a file cannot be kept out of a commit. Each
+config file is judged by what the sync puts in it, in this order:
 
-1. A file git tracks: the entry is not installed.
-2. A file git ignores: the entry is installed, whatever else the file holds.
-3. A file that also gets the project's own entries: the entry is not installed.
-4. A file that exists, that Mars has no record of writing and that the exclude block does not
+1. A file git ignores: the entry is installed, whatever else the file holds.
+2. A file that also gets the project's own entries: the entry is not installed.
+3. A file that exists, that Mars has no record of writing and that the exclude block does not
    list: someone else's, so the entry is not installed. Add the file to `.gitignore` to install
    it.
-5. Otherwise the file is Mars's: the entry is installed and the file is listed in the block.
+4. Otherwise the file is Mars's: the entry is installed and the file is listed in the block.
 
 Nothing of a withheld hook or MCP server is installed, its copy under `.mars/` and the target
 included, and `mars why` names the reason. Without git, nothing can be committed, so every
@@ -172,6 +171,23 @@ run with no user config and no user level (an `info` note under `--verbose`), an
 A lookup outside a project then has no user level to read: it runs in the working directory, finds
 nothing installed there, and reports `{"kind": "project", "path": "<working directory>"}` as its
 root.
+
+## Committing target folders
+
+From Mars 0.50, `mars sync` writes the winning user-level and host built-in content into every
+managed target path, whether or not git tracks those files. Mars still lists machine-local paths
+in `.git/info/exclude`, which keeps untracked files out of `git status`, but git ignores exclude
+rules for tracked files — so if your repository commits target folders such as `.claude/agents/`,
+a sync can leave tracked files modified in `git status`.
+
+- The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
+  and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).
+- To keep a host built-in out of a project so the project's package copy wins instead, pass
+  `--exclude-provided NAME` to `mars sync`.
+- To keep the project's own copy of an agent ahead of both user-level and host items, put it in
+  `.mars-src/` (or leave an unstamped hand-written `<target>/agents/<name>.md` in place).
+- There is no setting or command in Mars to turn off user-level items for a single project or keep
+  them out of a shared target.
 
 ## The home directory is never a project
 

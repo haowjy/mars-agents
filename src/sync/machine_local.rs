@@ -1,30 +1,27 @@
 //! The one decision for what a sync writes on behalf of this machine only: the content of a
 //! layer other than the project's (`crate::layer`: the user level's `_user-*`, a host's
-//! `_provided-*`), and whatever serves a target only `mars.local.toml` names. None of it may reach
-//! a commit, and none of it may take a path the project holds. For every such output (an item's
-//! folder or file, an entry in a shared config file, a file made only to hold such entries) the
-//! sync computes one [`Decision`] before layer ranking ([`decide`]), choosing exactly one of:
+//! `_provided-*`), and whatever serves a target only `mars.local.toml` names. For every such
+//! output (an item's folder or file, an entry in a shared config file, a file made only to hold
+//! such entries) the sync computes one [`Decision`] before layer ranking ([`decide`]), choosing
+//! one of:
 //!
 //! - **withhold**: removed before `layer::yielded` so a withheld machine-local item never
 //!   displaces a project package and needs no undo/restore. A shared config file withholds when
-//!   git tracks it, or when git does not ignore it and it holds unshadowed project entries or is
-//!   someone else's. A machine-local item with a git-tracked output is withheld whole when a
-//!   project package also claims that name, when `.mars/` itself is tracked, or when the item is
-//!   per-target (a hook or directory-backed MCP server); when no project package claims a
-//!   multi-target item and `.mars/` is untracked, only the tracked target output is held out
-//!   (dropped from the pipeline's `old_lock` and taken out of the item's targets). Machine-local
-//!   items that collide with an unmanaged `.mars/` path are also pruned before ranking so they
-//!   never displace a project package.
+//!   git does not ignore it and it holds unshadowed project entries or is someone else's.
+//!   Machine-local items that collide with an unmanaged `.mars/` path are also pruned before
+//!   ranking so they never displace a project package.
 //! - **yield**: the project claims the name, or a better-ranked layer wins (`layer::yielded`,
 //!   applied in `sync::target`). [`ProjectClaims`] is what the claim rule reads. An unmanaged file
 //!   on disk at a target path blocks only that one path, through `surface_ownership`.
-//! - **install and exclude**: everything it creates that git does not already ignore is listed
-//!   in this work tree's block of git's `info/exclude` (`sync::exclude`) before it is written,
-//!   the layers' staged copies and the machine lock included ([`exclude_paths`]).
+//! - **install and exclude**: sync writes the winning content to every target path whether or not
+//!   git tracks it, and lists the paths it creates for this machine in this work tree's block of
+//!   git's `info/exclude` (`sync::exclude`) before writing so untracked files stay out of
+//!   `git status` (git ignores exclude rules for tracked files). The layers' staged copies and the
+//!   machine lock are listed unless `.gitignore` already covers them ([`exclude_paths`]).
 //!
-//! The exclude block, the tracked check and the claim rule read these and nothing else: what git
-//! tracks and what the block lists ([`Facts`]) are read once per sync, paths are resolved through
-//! `Layout` to the project root, and without git nothing is tracked and nothing is excluded.
+//! The exclude block and the claim rule read these and nothing else: whether the root is in a git
+//! work tree and what the block lists ([`Facts`]) are read once per sync, paths are resolved
+//! through `Layout` to the project root, and without git nothing is excluded.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -41,22 +38,19 @@ use crate::sync::kept_hooks::InvalidDependencyHook;
 use crate::sync::package_dir::PackageDir;
 use crate::sync::target::{HookClaim, SelectedMcp, TargetItem, TargetState};
 use crate::target::{HOOK_ENTRY_KIND, HOOK_KEY_PREFIX, mcp_file::MCP_KIND};
-use crate::types::DestPath;
 
-/// What the work tree says about the paths a sync may write: which files git tracks under the
-/// managed targets and their config files, and what this work tree's exclude block lists.
+/// What the work tree says about the paths a sync may write: whether the root is in a git work
+/// tree, and what this work tree's exclude block lists.
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     root: PathBuf,
     /// Whether the root is in a git work tree; without one nothing can be committed.
     git: bool,
-    /// Root-relative, with `/`.
-    tracked: BTreeSet<String>,
     listed: BTreeSet<PathBuf>,
 }
 
 impl Facts {
-    pub(crate) fn load(layout: &Layout, managed_targets: &[String]) -> Self {
+    pub(crate) fn load(layout: &Layout) -> Self {
         let root = layout.root().to_path_buf();
         let Some(_) = crate::sync::exclude::work_tree(&root) else {
             return Self {
@@ -64,27 +58,10 @@ impl Facts {
                 ..Self::default()
             };
         };
-        let mut specs: BTreeSet<String> = managed_targets
-            .iter()
-            .flat_map(|target| {
-                std::iter::once(target.clone()).chain(
-                    crate::target::keyed_sections(target)
-                        .into_iter()
-                        .map(|(_, section)| section.path.to_string()),
-                )
-            })
-            .collect();
-        if let Ok(store) = layout.store().strip_prefix(&root) {
-            specs.insert(slash(store));
-        }
-        let tracked = git_fields(&root, &["ls-files", "-z"], &specs, Specs::Args)
-            .into_iter()
-            .collect();
         Self {
             listed: crate::sync::exclude::listed(layout),
             root,
             git: true,
-            tracked,
         }
     }
 
@@ -92,18 +69,10 @@ impl Facts {
         path.strip_prefix(&self.root).ok().map(slash)
     }
 
-    /// Whether git tracks `path` or, for a folder, anything in it.
-    pub(crate) fn tracked(&self, path: &Path) -> bool {
-        let Some(relative) = self.relative(path) else {
-            return false;
-        };
-        let folder = format!("{relative}/");
-        self.tracked.contains(&relative)
-            || self
-                .tracked
-                .range(folder.clone()..)
-                .next()
-                .is_some_and(|first| first.starts_with(&folder))
+    /// Whether this work tree's Mars exclude block lists `path`.
+    pub(crate) fn is_listed(&self, path: &Path) -> bool {
+        self.listed.contains(path)
+            || dunce::canonicalize(path).is_ok_and(|canonical| self.listed.contains(&canonical))
     }
 }
 
@@ -111,18 +80,9 @@ fn slash(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }
 
-/// How [`git_fields`] hands git its paths.
-#[derive(Clone, Copy)]
-enum Specs {
-    /// After `--`, as `ls-files` takes them.
-    Args,
-    /// NUL-separated on standard input, as `check-ignore --stdin -z` takes them.
-    Stdin,
-}
-
-/// The NUL-separated fields `git <args>` prints run in `root` for `specs`; none when git fails or
-/// is missing, which counts as nothing tracked or ignored.
-fn git_fields(root: &Path, args: &[&str], specs: &BTreeSet<String>, how: Specs) -> Vec<String> {
+/// The NUL-separated fields `git <args>` prints run in `root` with `specs` passed NUL-separated on
+/// standard input; none when git fails or is missing, which counts as nothing ignored.
+fn git_fields(root: &Path, args: &[&str], specs: &BTreeSet<String>) -> Vec<String> {
     use std::io::Write;
     if specs.is_empty() {
         return Vec::new();
@@ -134,19 +94,13 @@ fn git_fields(root: &Path, args: &[&str], specs: &BTreeSet<String>, how: Specs) 
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    if let Specs::Args = how {
-        command.arg("--").args(specs);
-    }
     let Ok(mut child) = command.spawn() else {
         return Vec::new();
     };
-    let input: Vec<u8> = match how {
-        Specs::Args => Vec::new(),
-        Specs::Stdin => specs
-            .iter()
-            .flat_map(|spec| spec.bytes().chain(std::iter::once(0)))
-            .collect(),
-    };
+    let input: Vec<u8> = specs
+        .iter()
+        .flat_map(|spec| spec.bytes().chain(std::iter::once(0)))
+        .collect();
     // `check-ignore --stdin` prints as it reads: write from another thread, so a full output
     // pipe cannot stall the write.
     let writer = child.stdin.take().map(|mut stdin| {
@@ -220,18 +174,16 @@ impl ProjectClaims {
 }
 
 /// Inputs needed to compute the one machine-local [`Decision`] before the claim rule runs.
-pub(crate) struct Context<'a, 'b> {
+pub(crate) struct Context<'a> {
     pub layout: &'a Layout,
     pub facts: &'a Facts,
     pub managed_targets: &'a [String],
     pub project_targets: &'a BTreeSet<String>,
-    pub native_agents: &'a crate::compiler::NativeAgentsPolicy,
-    pub model_router: &'a mut crate::compiler::native_agents::NativeModelRoutingRuntime<'b>,
     pub old_lock: &'a LockFile,
     pub force: bool,
 }
 
-impl Context<'_, '_> {
+impl Context<'_> {
     fn is_machine_local(&self, source: &str, target_root: &str) -> bool {
         is_machine_local(self.project_targets, source, target_root)
     }
@@ -246,56 +198,41 @@ fn is_machine_local(project_targets: &BTreeSet<String>, source: &str, target_roo
 
 /// The one machine-local decision for a sync, computed once before layer ranking:
 /// - withheld candidates have already been removed from the candidate lists,
-/// - `held_out_outputs` are git-tracked outputs whose records are dropped from `old_lock` (with
-///   non-agent folder records carried on `loaded.carried` so `info/exclude` keeps hiding Mars's
-///   untracked files in those folders) and whose writes are skipped (via `adopted_paths` and
-///   `TargetItem::skip_targets`),
-/// - `shared_exclude_files` are unignored, untracked shared config files holding only
-///   machine-local entries, read directly by [`exclude_paths`].
+/// - `shared_exclude_files` are unignored shared config files holding only machine-local entries,
+///   read directly by [`exclude_paths`],
+/// - `held_back_skills` are machine-local skills pruned on an unmanaged `.mars/` collision.
 #[derive(Debug, Default)]
 pub(crate) struct Decision {
-    pub held_out_outputs: HashSet<(String, String)>,
     pub shared_exclude_files: BTreeSet<PathBuf>,
     pub held_back_skills: HashSet<String>,
 }
 
-struct Output {
-    target: String,
-    dest_rel: String,
-    path: PathBuf,
-}
-
-#[allow(clippy::too_many_arguments)]
 fn outputs(
     layout: &Layout,
-    kind: ItemKind,
-    dest: &DestPath,
-    source: &str,
-    item: Option<&TargetItem>,
+    item: &TargetItem,
     managed_targets: &[String],
     native_agents: &crate::compiler::NativeAgentsPolicy,
     model_router: &mut crate::compiler::native_agents::NativeModelRoutingRuntime<'_>,
-) -> Vec<Output> {
-    let mut out = vec![Output {
-        target: CANONICAL_TARGET_ROOT.to_string(),
-        dest_rel: dest.to_string(),
-        path: dest.resolve(layout.store()),
-    }];
+) -> Vec<(String, PathBuf)> {
+    let kind = item.id.kind;
+    let dest = &item.dest_path;
+    let source = &item.source_name;
+    let mut out = vec![(
+        CANONICAL_TARGET_ROOT.to_string(),
+        dest.resolve(layout.store()),
+    )];
     let agent_harnesses: Vec<mars_schema::HarnessId> = if kind == ItemKind::Agent {
         let offered: Vec<mars_schema::HarnessId> = managed_targets
             .iter()
             .filter(|target| crate::layer::offered_to(source, kind, target))
             .filter_map(|target| crate::harness::registry::harness_for_target(target))
             .collect();
-        match item {
-            Some(item) => crate::compiler::native_agents::qualifying_agent_harnesses_for_item(
-                item,
-                native_agents,
-                &offered,
-                model_router,
-            ),
-            None => native_agents.partition_harnesses(&offered).0,
-        }
+        crate::compiler::native_agents::qualifying_agent_harnesses_for_item(
+            item,
+            native_agents,
+            &offered,
+            model_router,
+        )
     } else {
         Vec::new()
     };
@@ -309,11 +246,7 @@ fn outputs(
             None => dest.to_string(),
         };
         let mut push = |rel: &str| {
-            out.push(Output {
-                path: layout.in_target(target, rel),
-                dest_rel: rel.to_string(),
-                target: target.clone(),
-            })
+            out.push((target.clone(), layout.in_target(target, rel)));
         };
         if kind == ItemKind::Agent {
             if let Some(harness) = crate::harness::registry::harness_for_target(target) {
@@ -331,30 +264,6 @@ fn outputs(
         }
     }
     out
-}
-
-fn tracked_outputs(
-    ctx: &mut Context<'_, '_>,
-    kind: ItemKind,
-    dest: &DestPath,
-    source: &str,
-    item: Option<&TargetItem>,
-) -> Vec<Output> {
-    outputs(
-        ctx.layout,
-        kind,
-        dest,
-        source,
-        item,
-        ctx.managed_targets,
-        ctx.native_agents,
-        ctx.model_router,
-    )
-    .into_iter()
-    .filter(|out| {
-        is_machine_local(ctx.project_targets, source, &out.target) && ctx.facts.tracked(&out.path)
-    })
-    .collect()
 }
 
 fn hook_prefix(target_root: &str) -> Option<&'static str> {
@@ -381,43 +290,10 @@ fn display_path(facts: &Facts, path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn record_tracked_leave_out(
-    ctx: &Context<'_, '_>,
-    decision: &mut Decision,
-    records: &mut Vec<crate::lock::YieldedRecord>,
-    diag: &mut DiagnosticCollector,
-    key: ClaimKey,
-    source: &str,
-    what: String,
-    tracked: &[Output],
-    project_claims: bool,
-) {
-    if !project_claims {
-        for out in tracked {
-            decision
-                .held_out_outputs
-                .insert((out.target.clone(), out.dest_rel.clone()));
-        }
-    }
-    records.push(leave_out(
-        diag,
-        DiagnosticLevel::Warning,
-        "machine-local-tracked-target",
-        key,
-        source,
-        what,
-        format!(
-            "`{}` is tracked by git",
-            display_path(ctx.facts, &tracked[0].path)
-        ),
-    ));
-}
-
 /// Compute the one machine-local [`Decision`] BEFORE the layer claim rule (`layer::yielded`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decide(
-    ctx: &mut Context<'_, '_>,
+    ctx: &Context<'_>,
     collected_items: &mut Vec<TargetItem>,
     hook_claims: &mut Vec<HookClaim>,
     selected_mcp: &mut Vec<SelectedMcp>,
@@ -430,13 +306,11 @@ pub(super) fn decide(
     let mut non_ml: Vec<(ClaimKey, Layer)> =
         project.names().cloned().map(|k| (k, Layer::Own)).collect();
     let mut ml_candidates: Vec<(ClaimKey, Layer)> = Vec::new();
-    let mut project_keys: HashSet<ClaimKey> = HashSet::new();
     let mut classify = |key: ClaimKey, source: &str, target: &str| {
         let layer = Layer::of(source);
         if ctx.is_machine_local(source, target) {
             ml_candidates.push((key, layer));
         } else {
-            project_keys.insert(key.clone());
             non_ml.push((key, layer));
         }
     };
@@ -482,65 +356,18 @@ pub(super) fn decide(
     let mut decision = Decision::default();
     let mut records = Vec::new();
 
-    // 1. Tracked outputs and unmanaged `.mars/` collisions.
-    collected_items.retain_mut(|item| {
-        let name = item.dest_path.item_name(item.id.kind);
-        let key = (
-            item.id.kind,
-            CANONICAL_TARGET_ROOT.to_string(),
-            name.clone(),
-        );
-        if shadowed.contains(&(key.clone(), Layer::of(&item.source_name))) {
+    // 1. Unmanaged `.mars/` collisions: prune machine-local items before ranking so they never
+    //    displace a project package.
+    collected_items.retain(|item| {
+        if !crate::layer::is_machine_local(&item.source_name) {
             return true;
         }
-        let tracked = tracked_outputs(
-            ctx,
-            item.id.kind,
-            &item.dest_path,
-            &item.source_name,
-            Some(item),
-        );
-        if !tracked.is_empty() {
-            let canonical_tracked = tracked.iter().any(|o| o.target == CANONICAL_TARGET_ROOT);
-            let project_claims = project_keys.contains(&key);
-            if crate::layer::is_machine_local(&item.source_name)
-                && (project_claims || canonical_tracked)
-            {
-                record_tracked_leave_out(
-                    ctx,
-                    &mut decision,
-                    &mut records,
-                    diag,
-                    key,
-                    &item.source_name,
-                    format!("{} `{name}`", item.id.kind),
-                    &tracked,
-                    project_claims,
-                );
-                return false;
-            }
-            for out in tracked
-                .into_iter()
-                .filter(|o| o.target != CANONICAL_TARGET_ROOT)
-            {
-                let target = out.target.clone();
-                item.skip_targets.push(target.clone());
-                record_tracked_leave_out(
-                    ctx,
-                    &mut decision,
-                    &mut records,
-                    diag,
-                    (item.id.kind, target.clone(), name.clone()),
-                    &item.source_name,
-                    format!("{} `{name}` on `{target}`", item.id.kind),
-                    &[out],
-                    false,
-                );
-            }
+        let name = item.dest_path.item_name(item.id.kind);
+        let key = (item.id.kind, CANONICAL_TARGET_ROOT.to_string(), name);
+        if shadowed.contains(&(key, Layer::of(&item.source_name))) {
+            return true;
         }
-        if crate::layer::is_machine_local(&item.source_name)
-            && crate::sync::target::unmanaged_collision(mars_dir, &owns, item, ctx.force)
-        {
+        if crate::sync::target::unmanaged_collision(mars_dir, &owns, item, ctx.force) {
             crate::sync::report_unmanaged_collision(mars_dir, item, diag);
             if item.id.kind == ItemKind::Skill {
                 decision.held_back_skills.insert(item.id.name.to_string());
@@ -550,7 +377,6 @@ pub(super) fn decide(
         true
     });
 
-    // Per-target items (hooks, dir-backed MCP): hold-out unit is the item on that target.
     hook_claims.retain(|claim| {
         let source = &claim.parsed.source_name;
         if !ctx.is_machine_local(source, &claim.target_name) {
@@ -558,31 +384,8 @@ pub(super) fn decide(
         }
         let name = &claim.parsed.def.name;
         let key = (ItemKind::Hook, claim.target_name.clone(), name.clone());
-        if shadowed.contains(&(key.clone(), Layer::of(source))) {
+        if shadowed.contains(&(key, Layer::of(source))) {
             return true;
-        }
-        let tracked = tracked_outputs(
-            ctx,
-            ItemKind::Hook,
-            &claim.item.dest_path,
-            source,
-            Some(&claim.item),
-        );
-        if !tracked.is_empty() {
-            let project_claims = project_keys.contains(&key);
-            record_tracked_leave_out(
-                ctx,
-                &mut decision,
-                &mut records,
-                diag,
-                key,
-                source,
-                format!("hook `{name}` on `{}`", claim.target_name),
-                &tracked,
-                project_claims,
-            );
-            yielded_hooks.insert((claim.target_name.clone(), source.clone(), name.clone()));
-            return false;
         }
         if crate::sync::target::unmanaged_collision(mars_dir, &owns, &claim.item, ctx.force) {
             crate::sync::report_unmanaged_collision(mars_dir, &claim.item, diag);
@@ -600,26 +403,10 @@ pub(super) fn decide(
         }
         let name = &sel.item.name;
         let key = (ItemKind::McpServer, target.to_string(), name.clone());
-        if shadowed.contains(&(key.clone(), Layer::of(source))) {
+        if shadowed.contains(&(key, Layer::of(source))) {
             return true;
         }
         let canonical = sel.dir.canonical();
-        let tracked = tracked_outputs(ctx, ItemKind::McpServer, &canonical, source, None);
-        if !tracked.is_empty() {
-            let project_claims = project_keys.contains(&key);
-            record_tracked_leave_out(
-                ctx,
-                &mut decision,
-                &mut records,
-                diag,
-                key,
-                source,
-                format!("MCP server `{name}` on `{target}`"),
-                &tracked,
-                project_claims,
-            );
-            return false;
-        }
         let disk_path = canonical.resolve(mars_dir);
         if !ctx.force
             && !owns.contains_installed_output(CANONICAL_TARGET_ROOT, &canonical)
@@ -635,35 +422,8 @@ pub(super) fn decide(
         true
     });
 
-    // 2. Shared config files: use `layer::yielded` on surviving claims so only unshadowed
-    //    project entries force withholding.
-    let post_tracked_yielded = crate::layer::yielded(
-        project
-            .names()
-            .cloned()
-            .map(|k| (k, Layer::Own))
-            .chain(hook_claims.iter().map(|c| {
-                (
-                    (
-                        ItemKind::Hook,
-                        c.target_name.clone(),
-                        c.parsed.def.name.clone(),
-                    ),
-                    Layer::of(&c.parsed.source_name),
-                )
-            }))
-            .chain(selected_mcp.iter().map(|s| {
-                (
-                    (
-                        ItemKind::McpServer,
-                        s.dir.target().to_string(),
-                        s.item.name.clone(),
-                    ),
-                    Layer::of(&s.item.source_name),
-                )
-            })),
-    );
-
+    // 2. Shared config files: withhold machine-local entries from unignored files that also hold
+    //    unshadowed project entries or belong to someone else; otherwise exclude the file.
     let mut files: BTreeMap<PathBuf, SharedFileInfo> = BTreeMap::new();
     for target_root in ctx.managed_targets {
         let by_prefix = config_files(ctx.layout, target_root);
@@ -694,7 +454,7 @@ pub(super) fn decide(
                         noun,
                     ));
                 }
-            } else if !post_tracked_yielded.contains(&(key, layer)) {
+            } else if !shadowed.contains(&(key, layer)) {
                 files.entry(path).or_default().has_unshadowed_project = true;
             }
         };
@@ -777,21 +537,19 @@ pub(super) fn decide(
     }
     files.retain(|_, info| info.has_machine_local);
 
-    let untracked: Vec<&PathBuf> = files.keys().filter(|p| !ctx.facts.tracked(p)).collect();
-    let ignored = ignored(ctx.layout, ctx.facts, &untracked);
+    let file_paths: Vec<&PathBuf> = files.keys().collect();
+    let ignored = ignored(ctx.layout, ctx.facts, &file_paths);
     let recorded = locked_files(ctx.layout, ctx.old_lock);
 
     let mut withheld: HashSet<(ItemKind, String, String, String)> = HashSet::new();
     for (path, info) in &files {
         let file = display_path(ctx.facts, path);
-        let why = if ctx.facts.tracked(path) {
-            format!("`{file}` is committed, and an entry in it would be too")
-        } else if ignored.contains(path) {
+        let why = if ignored.contains(path) {
             continue;
         } else if info.has_unshadowed_project {
             format!("`{file}` holds the project's entries too, so it can be committed with them")
         } else if path.symlink_metadata().is_ok()
-            && !ctx.facts.listed.contains(path)
+            && !ctx.facts.is_listed(path)
             && !recorded.contains(path)
         {
             format!(
@@ -842,50 +600,6 @@ pub(super) fn decide(
     (decision, records)
 }
 
-/// Drop any previously-recorded machine-local output that git now tracks (even when the source
-/// no longer offers the item, e.g. `--exclude-provided`), so removal passes never delete it.
-pub(crate) fn hold_out_tracked_old_records(
-    ctx: &mut Context<'_, '_>,
-    target: &TargetState,
-    decision: &mut Decision,
-) {
-    let mut project_owned: HashSet<(String, String)> = HashSet::new();
-    for i in target
-        .items
-        .values()
-        .filter(|i| !crate::layer::is_machine_local(&i.source_name))
-    {
-        for o in outputs(
-            ctx.layout,
-            i.id.kind,
-            &i.dest_path,
-            &i.source_name,
-            Some(i),
-            ctx.managed_targets,
-            ctx.native_agents,
-            ctx.model_router,
-        ) {
-            if !is_machine_local(ctx.project_targets, &i.source_name, &o.target) {
-                project_owned.insert((o.target, o.dest_rel));
-            }
-        }
-    }
-    for item in ctx.old_lock.items.values() {
-        for out in &item.outputs {
-            let key = (out.target_root.clone(), out.dest_path.as_str().to_string());
-            if ctx.is_machine_local(&item.source, &out.target_root)
-                && !decision.held_out_outputs.contains(&key)
-                && !project_owned.contains(&key)
-                && ctx
-                    .facts
-                    .tracked(&out.dest_path.resolve(&ctx.layout.target(&out.target_root)))
-            {
-                decision.held_out_outputs.insert(key);
-            }
-        }
-    }
-}
-
 /// Every path to list in this work tree's `info/exclude` block before `apply_plan` writes
 /// anything. Read-only: reads [`Decision`] and adds rendered hook files and store paths.
 #[allow(clippy::too_many_arguments)]
@@ -917,30 +631,16 @@ pub(crate) fn exclude_paths<'s>(
                 HookOutput::File(output) => &output.files,
             };
             for file in written {
-                let path = layout.in_target(target_root, &file.path);
-                if !facts.tracked(&path) {
-                    exclude.insert(path);
-                }
+                exclude.insert(layout.in_target(target_root, &file.path));
             }
         }
     }
     for item in target.items.values() {
-        for out in outputs(
-            layout,
-            item.id.kind,
-            &item.dest_path,
-            &item.source_name,
-            Some(item),
-            managed_targets,
-            native_agents,
-            model_router,
-        ) {
-            if machine_local(&item.source_name, &out.target)
-                && !decision
-                    .held_out_outputs
-                    .contains(&(out.target, out.dest_rel))
-            {
-                exclude.insert(out.path);
+        for (target_root, path) in
+            outputs(layout, item, managed_targets, native_agents, model_router)
+        {
+            if machine_local(&item.source_name, &target_root) {
+                exclude.insert(path);
             }
         }
     }
@@ -960,9 +660,8 @@ pub(crate) fn exclude_paths<'s>(
     if store.len() == 1 && exclude.is_empty() && target.yielded_items().is_empty() {
         store.pop();
     }
-    let store_candidates: Vec<&PathBuf> =
-        store.iter().filter(|path| !facts.tracked(path)).collect();
-    let ignored = ignored(layout, facts, &store_candidates);
+    let store_refs: Vec<&PathBuf> = store.iter().collect();
+    let ignored = ignored(layout, facts, &store_refs);
     exclude.extend(store.into_iter().filter(|path| !ignored.contains(path)));
     exclude
 }
@@ -995,7 +694,6 @@ fn ignored(layout: &Layout, facts: &Facts, paths: &[&PathBuf]) -> BTreeSet<PathB
         &facts.root,
         &["check-ignore", "-z", "-v", "--stdin", "--no-index"],
         &specs,
-        Specs::Stdin,
     );
     let (matches, _) = fields.as_chunks::<4>();
     matches

@@ -1,0 +1,57 @@
+{
+  "host": "meridian-flow",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "skill"
+      ],
+      "native_tools": [
+        "skill"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "skill",
+        "pattern": "review",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "skill"
+  ],
+  "deny": [],
+  "ask": [],
+  "available": [
+    "skill"
+  ]
+}

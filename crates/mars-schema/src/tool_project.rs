@@ -271,7 +271,7 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
         ),
         Capability::Unknown(_) => ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME)),
         Capability::Builtin("skill") if host == Host::MeridianFlow && rule.pattern.is_some() => {
-            project_flow_skill(rule, restricted)
+            project_flow_skill(rule)
         }
         Capability::Builtin(name) => {
             project_builtin_capability(name, rule.pattern.as_deref(), host)
@@ -279,16 +279,13 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
     }
 }
 
-fn project_flow_skill(rule: &ToolRule, restricted: bool) -> ProjectedRule {
+fn project_flow_skill(rule: &ToolRule) -> ProjectedRule {
     let pattern = rule.pattern.as_deref().unwrap();
     let note = match rule.action {
         ToolAction::Deny if match_tool_pattern("skill", pattern, pattern) == Some(true) => {
             return ProjectedRule::known(vec![NativeBinding::direct("skill", Some(pattern))], None);
         }
         ToolAction::Deny => Some("Flow can only deny skills by literal name; this rule is ignored"),
-        _ if restricted => {
-            Some("Flow doesn't grant skills by name through tool rules; none is granted")
-        }
         ToolAction::Ask => Some("Flow doesn't ask before loading a skill; this rule is ignored"),
         ToolAction::Allow => None,
     };
@@ -402,6 +399,22 @@ pub fn project(policy: &EffectiveToolPolicy, host: impl Into<Host>) -> PolicyPro
     keep_strictest_per_native(&mut rules);
     for (index, by) in covered(policy) {
         rules[index].1.beat(CoveredBy::new(by));
+    }
+    if host == Host::MeridianFlow
+        && restricted
+        && !rules.iter().any(|(rule, projected)| {
+            rule.action != ToolAction::Deny && projected.native_names().any(|name| name == "skill")
+        })
+    {
+        for (rule, projected) in &mut rules {
+            if rule.capability == Capability::Builtin("skill")
+                && rule.pattern.is_some()
+                && rule.action != ToolAction::Deny
+            {
+                projected.note =
+                    Some("Flow doesn't grant skills by name through tool rules; none is granted");
+            }
+        }
     }
     PolicyProjection { host, rules }
 }

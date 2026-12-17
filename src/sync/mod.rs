@@ -618,7 +618,7 @@ pub(crate) fn build_target(
         } else {
             report_unmanaged_collision_path(&collision.source_name, &collision.path, true, diag);
         }
-        if let Some(pruned) = built.target.items.shift_remove(&collision.path)
+        if let Some(pruned) = built.target.prune_collision(&collision.path)
             && pruned.id.kind == mars_schema::item::ItemKind::Skill
         {
             held_back_skills.insert(pruned.id.name.to_string());

@@ -7,6 +7,44 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-17
+
+### Upgrade notes
+- `mars provide`, `--fallback-root` and opening `--root ~` as a project are removed (deprecated since 0.41). A project that used `mars provide` is cleaned up on its next `mars sync`: the skill copies `.mars/provided.lock` records, the lock and `.mars/provided/` are removed. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/config/retired-keys.md#mars-provide).
+- `settings.agent_emission` and `[settings.meridian.agent_copy]` are replaced by `[settings.native_agents]` (`harnesses`, `every_agent`). The old keys still work in 0.50, with a warning that prints the exact replacement, and are removed in 0.51. An explicit `harnesses` list now applies outside Meridian too. See [Emission Control](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-compilation.md#emission-control).
+- Every item kind now follows one layer order: the project's own items, then the user level's own items (`~/.mars/.mars-src`), then a host's bundle (Meridian's built-ins), then project packages, then user-level packages. Skills, hooks and MCP servers used to put packages ahead of the host. While a host is present, an item named `*__<host>` (such as `*__meridian`) is refused if it is the project's own and skipped with a warning if a package or the user level ships it. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-sync).
+- Mars stamps every target agent file it writes with a `# managed by mars` comment (inside Markdown frontmatter, or line 1 of Codex TOML). Files an older Mars wrote are stamped on the next sync. See [project items](https://github.com/haowjy/mars-agents/blob/main/docs/project-items.md#bring-a-file-you-already-have-under-mars).
+- On a machine with a host bundle, `mars.lock` records a package item the host displaces with its canonical `.mars` output only, for every kind. A machine without the host writes the package's full outputs, so `mars.lock` differs between the two. See [what changed](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-sync).
+- Teams that commit target folders such as `.claude/agents/`: `mars sync` now writes user-level and host built-in content into those files whether or not git tracks them, so they can appear in `git status`. Files Mars creates that git does not track stay in Mars's `.git/info/exclude` block. See [committing target folders](https://github.com/haowjy/mars-agents/blob/main/docs/cli/user-level.md#committing-target-folders).
+
+### Added
+- `[settings.native_agents]`: `harnesses` lists the harnesses that get native agent files (default: every configured target outside Meridian, none under it) and `every_agent = true` writes every agent regardless of routing. Plugin-hosted harnesses whose agents Meridian does not deliver (`.agy`) always get them.
+
+### Changed
+- An agent file in a target `mars.toml` names that has no `# managed by mars` stamp and no lock record (a hand-written `.claude/agents/explorer.md`) is adopted in place as the project's own agent: `.mars/`, the other targets, `mars agents show` and `mars build launch-bundle` all serve it, and the file is never moved or rewritten. Claude and Meridian now run the same copy (#572).
+- Launch lookups (`mars build launch-bundle`, `mars agents`, `mars skills`) serve the winner `mars sync` recorded instead of ranking layers again. A host's winning item is read from `--provided-root` in place, so a host upgrade takes effect without a sync; the bundle is the fallback only for names no sync recorded.
+- Native agent files for every harness pick their model through the same router `mars build launch-bundle` uses.
+- An updated native agent file prints `~` in sync output instead of `+`.
+- `mars sync` no longer asks git which files it tracks or ignores: a host's or the user level's winning content is written to every target copy and shared config file (`.mcp.json`, `.codex/config.toml`, hook settings), tracked or not. A user-level or host remote MCP server whose `headers` hold a literal value is skipped with a warning so credentials stay out of project config files (use `{ from = "env", var = "VAR" }` instead).
+- Mars writes `.mars/.gitignore` (`*`) when creating or opening a project store so git ignores `.mars/` automatically (and `mars doctor` no longer warns `mars-not-gitignored`). Mars's `.git/info/exclude` block lists only the target files and shared config files it writes for this machine, written once from the lock after a sync, and no longer warns when another work tree's block hides a file you commit.
+
+### Deprecated
+- `settings.agent_emission` and `[settings.meridian.agent_copy]`, removed in 0.51.
+
+### Removed
+- `mars provide`, `.mars/provided.lock` and `.mars/provided/` staging.
+- `--fallback-root` on `mars agents`, `mars skills` and `mars build launch-bundle`.
+- `--root ~` opening a legacy home project.
+- `[settings.meridian.agent_copy] include_fanout` (deprecated in 0.49).
+
+### Fixed
+- A committed agent file Mars wrote (with its `# managed by mars` line) in one target no longer removes a host's agent of that name from `.mars/` and every other target.
+- `mars.lock` no longer records a checksum for a file Mars did not write.
+- Outside a project, a user-level package no longer outranks a host's agent in lookups.
+- Upgrading from 0.49 after deleting `.mars/` no longer adopts the agent files 0.49 wrote for a host or the user level as the project's own: files listed in Mars's `.git/info/exclude` block are Mars's.
+- A target agent file Mars wrote whose record was lost (`.mars/` deleted) is saved to `.mars/conflicts/`, with a warning, before it is replaced when it differs from what Mars would write.
+- `mars agents show`, `mars skills show` and `mars build launch-bundle` say to run `mars sync` when the item the last sync installed from the host is now excluded, instead of "not found".
+
 ## [0.49.5] - 2026-12-17
 
 ### Fixed

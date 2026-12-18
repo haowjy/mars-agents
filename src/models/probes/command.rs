@@ -163,3 +163,21 @@ pub(super) fn strip_ansi(s: &str) -> String {
 
     result
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn timeout_returns_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let result = run_command(
+            Path::new("/bin/sh"),
+            &["-c", "sleep 30 & sleep 30"],
+            Duration::from_secs(1),
+        );
+        assert!(matches!(result, Err(CommandError::Failed(ref message)) if message == "timeout"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}

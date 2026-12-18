@@ -451,3 +451,44 @@ fn a_failing_probe_runs_once_when_the_route_is_unconfirmed() {
     let runs = fs::read_to_string(&marker).unwrap().lines().count();
     assert_eq!(runs, 1, "the failed listing must not be read again");
 }
+
+/// A listing that has never succeeded is not run again on every command: within the freshness
+/// window the recorded failure stands, and `--refresh-models` reads it again.
+#[test]
+#[serial]
+#[cfg(unix)]
+fn a_cold_failed_probe_is_not_rerun_within_the_freshness_window() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new().unwrap();
+    let project_root = temp.path().join("project");
+    let cache_dir = temp.path().join("mars-cache");
+    let bin_dir = temp.path().join("bin");
+    let marker = temp.path().join("opencode-probe-ran");
+    fs::create_dir_all(&bin_dir).unwrap();
+    setup_alias_project(&project_root);
+    let opencode = bin_dir.join("opencode");
+    fs::write(
+        &opencode,
+        format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    let resolve = |extra: &[&str]| {
+        mars_cmd()
+            .arg("--root")
+            .arg(&project_root)
+            .args(["--json", "models", "resolve", "fast"])
+            .args(extra)
+            .env("MARS_CACHE_DIR", &cache_dir)
+            .env("PATH", prepend_path(&bin_dir))
+            .output()
+            .unwrap()
+    };
+    let runs = || fs::read_to_string(&marker).unwrap().lines().count();
+
+    resolve(&[]);
+    resolve(&[]);
+    assert_eq!(runs(), 1, "a recent failure is served from the cache");
+    resolve(&["--refresh-models"]);
+    assert_eq!(runs(), 2, "--refresh-models reads the listing again");
+}

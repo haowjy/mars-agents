@@ -298,6 +298,30 @@ fn agents_list_default_equals_the_launch_for_every_agent() {
         .to_string(),
     )
     .unwrap();
+    std::fs::write(
+        cache_root.join("availability/opencode-probe.json"),
+        json!({
+            "schema_version": 1,
+            "harness": "opencode",
+            "fetched_at": now,
+            "last_attempt_at": now,
+            "last_error": null,
+            "result": {
+                "model_slugs": [
+                    "openai/gpt-5",
+                    "openai/gpt-5.4-mini",
+                    "openai/gpt-5.5",
+                    "anthropic/claude-opus-4-6",
+                    "anthropic/claude-opus-4-7",
+                    "google/gemini-2.5-pro"
+                ],
+                "model_probe_success": true,
+                "error": null
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
     let agents = [
         (
             "prober",
@@ -422,7 +446,7 @@ Rows not chosen on a tiered harness.",
     assert_eq!(
         rows,
         [
-            ("sonnet", Some("claude"), Some("medium")),
+            ("sonnet", Some("opencode"), Some("medium")),
             ("gem", Some("agy"), Some("medium")),
             ("gemini-3.8-flash-high", Some("agy"), Some("high")),
         ]

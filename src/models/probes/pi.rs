@@ -71,7 +71,9 @@ impl super::cache::CachedProbe for PiProbeResult {
             slugs: self.model_slugs.iter().cloned().collect(),
             succeeded: self.model_probe_success,
             error: self.error.clone(),
-            incompatible: !self.compatible,
+            // Only a completed `--help` check that found missing flags proves incompatibility;
+            // a timeout or failed `--version`/`--help` run leaves support unknown instead.
+            incompatible: !self.help_surface_tokens_missing.is_empty(),
             ..super::Listing::default()
         }
     }

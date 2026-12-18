@@ -271,8 +271,7 @@ fn agents_show_reports_the_launch_per_row_and_per_file() {
     assert!(nodef["selected"]["decided_by"].is_null());
 }
 
-/// `agents list` ranks as a launch does without starting an auth command: an entry whose route
-/// is unverified (OpenCode's ungated listing) loses to an eligible backup in both, for every agent.
+/// `agents list` ranks as a launch does without starting an auth command, for every agent.
 /// An on-request entry ahead of the default is shown but is no launch candidate: it neither makes
 /// the default a fallback nor stands in for it when nothing runs.
 #[test]

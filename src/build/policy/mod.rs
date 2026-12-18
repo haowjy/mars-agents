@@ -739,7 +739,6 @@ impl<'a> Routes<'a> {
                 let eligible = selected.is_some_and(|assessment| {
                     assessment.eligibility() == routing::Eligibility::Eligible
                 });
-                let verified = eligible || resolution.route_trace.selected_by_preference;
                 let elsewhere = preference
                     .filter(|preferred| preferred.harness != resolution.harness.value)
                     .and_then(|preferred| {
@@ -756,7 +755,7 @@ impl<'a> Routes<'a> {
                         })
                     });
                 let note = elsewhere.or_else(|| {
-                    if verified {
+                    if eligible {
                         return None;
                     }
                     Some(walk::Reason::new(
@@ -779,28 +778,23 @@ impl<'a> Routes<'a> {
                     resolution,
                     note,
                 };
-                let same_spawner_lab = verified
-                    && matches!(
-                        named,
-                        walk::Candidate::Entry(_) | walk::Candidate::Inherited(_)
-                    )
-                    && mars_schema::agent::crosses_lab(
-                        &effective_cross_family(self.input.profile, self.overlay, self.config)
-                            .categories,
-                    )
-                    && self.env.spawner_lab().is_some_and(|spawner_lab| {
-                        let candidate_lab = (!attempt.model.unresolved_alias)
-                            .then(|| {
-                                models::model_family(&attempt.model.model, &self.env.cache.catalog)
-                            })
-                            .flatten();
-                        candidate_lab
-                            .as_deref()
-                            .is_none_or(|lab| lab == spawner_lab)
-                    });
-                Ok(if !verified {
-                    Evaluation::unverified(attempt)
-                } else if same_spawner_lab {
+                let same_spawner_lab = matches!(
+                    named,
+                    walk::Candidate::Entry(_) | walk::Candidate::Inherited(_)
+                ) && mars_schema::agent::crosses_lab(
+                    &effective_cross_family(self.input.profile, self.overlay, self.config)
+                        .categories,
+                ) && self.env.spawner_lab().is_some_and(|spawner_lab| {
+                    let candidate_lab = (!attempt.model.unresolved_alias)
+                        .then(|| {
+                            models::model_family(&attempt.model.model, &self.env.cache.catalog)
+                        })
+                        .flatten();
+                    candidate_lab
+                        .as_deref()
+                        .is_none_or(|lab| lab == spawner_lab)
+                });
+                Ok(if same_spawner_lab {
                     Evaluation::cross_family_lab(attempt)
                 } else {
                     Evaluation::eligible(attempt)
@@ -937,14 +931,9 @@ pub(crate) fn resolve_policy_in(
     let first_warnings = first_warnings(&walked);
     let first_was_cross_family_lab =
         walked.first_evaluated_rank() == Some(walk::Rank::CrossFamilyLab);
-    let skipped_inherited = match walked.first_evaluated() {
-        Some((walk::Candidate::Inherited(model), evaluation)) => Some(SkippedInherited {
-            model,
-            reason: match evaluation {
-                Evaluation::Unroutable { reason, .. } => Some(reason.message.clone()),
-                Evaluation::Routable { .. } => None,
-            },
-        }),
+    let first_reason = first_unroutable_reason(&walked);
+    let inherited_model = match walked.first_evaluated() {
+        Some((walk::Candidate::Inherited(model), _)) => Some(model),
         _ => None,
     };
     let reasons = exhaustion_reasons(&walked);
@@ -954,7 +943,7 @@ pub(crate) fn resolve_policy_in(
         ..
     }) = walked.into_selected()
     else {
-        return Err(routes.exhausted(report, &reasons, skipped_inherited.as_ref()));
+        return Err(routes.exhausted(report, &reasons, inherited_model));
     };
     Ok(routes.chosen(
         attempt,
@@ -962,14 +951,16 @@ pub(crate) fn resolve_policy_in(
         position,
         first_warnings,
         first_was_cross_family_lab,
-        skipped_inherited.as_ref(),
+        inherited_model,
+        first_reason.as_deref(),
     ))
 }
 
-/// An inherited model the launch tried first and did not run, and why when it could not.
-struct SkippedInherited<'a> {
-    model: &'a str,
-    reason: Option<String>,
+fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<String> {
+    match walked.first_evaluated()? {
+        (_, Evaluation::Unroutable { reason, .. }) => Some(reason.message.clone()),
+        (_, Evaluation::Routable { .. }) => None,
+    }
 }
 
 fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
@@ -1011,6 +1002,7 @@ pub(crate) fn assess_entries(
     let first_warnings = first_warnings(&walked);
     let first_was_cross_family_lab =
         walked.first_evaluated_rank() == Some(walk::Rank::CrossFamilyLab);
+    let first_reason = first_unroutable_reason(&walked);
     let reasons = exhaustion_reasons(&walked);
     let chosen = walked.chosen_index();
     let mut launch = None;
@@ -1035,6 +1027,7 @@ pub(crate) fn assess_entries(
                         first_warnings.clone(),
                         first_was_cross_family_lab,
                         None,
+                        first_reason.as_deref(),
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -1083,23 +1076,16 @@ impl Routes<'_> {
             .to_string()
     }
 
-    fn linked_exhaustion(&self) -> bool {
-        !matches!(
-            self.env.harness_scope,
-            crate::config::targets::HarnessScope::Unrestricted
-        )
-    }
-
     /// The launch that ran out of candidates; `reasons` is why each could not run.
     fn exhausted(
         &self,
         report: routing::report::RouteDecisionReport,
         reasons: &str,
-        inherited: Option<&SkippedInherited<'_>>,
+        inherited_model: Option<&str>,
     ) -> MarsError {
         let token = self.primary_token();
-        let primary = if let Some(inherited) = inherited {
-            format!("inherited model `{}`", inherited.model)
+        let primary = if let Some(model) = inherited_model {
+            format!("inherited model `{model}`")
         } else if token.is_empty() {
             "the harness's default model (the agent sets none)".to_string()
         } else {
@@ -1107,20 +1093,14 @@ impl Routes<'_> {
         };
         MarsError::Selection {
             code: "model_candidates_exhausted",
-            message: format!(
-                "model fallback candidates exhausted for {primary}{}{reasons}",
-                if self.linked_exhaustion() {
-                    " on linked harnesses"
-                } else {
-                    ""
-                }
-            ),
+            message: format!("model fallback candidates exhausted for {primary}{reasons}"),
             report: Box::new(report),
         }
     }
 
     /// The policy of the candidate the walk chose, at `position` in its route report, with what
     /// the launch says when that is not the first one tried.
+    #[allow(clippy::too_many_arguments)]
     fn chosen(
         &self,
         attempt: Attempt<'_>,
@@ -1128,7 +1108,8 @@ impl Routes<'_> {
         position: usize,
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
-        inherited: Option<&SkippedInherited<'_>>,
+        inherited_model: Option<&str>,
+        first_reason: Option<&str>,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -1136,7 +1117,7 @@ impl Routes<'_> {
         let mut provenance = BTreeMap::new();
         let fallback = position != 0;
         if fallback {
-            let from = inherited.map_or_else(|| self.primary_token(), |i| i.model.to_string());
+            let from = inherited_model.map_or_else(|| self.primary_token(), str::to_string);
             warnings.extend(attempt.model.warnings.iter().cloned());
             let reason = if first_was_cross_family_lab {
                 "cross_family_lab"
@@ -1146,32 +1127,20 @@ impl Routes<'_> {
                 } else {
                     format!("`{}`", attempt.model.model_token)
                 };
-                if let Some(inherited) = inherited {
-                    let why = inherited
-                        .reason
-                        .as_ref()
-                        .map(|reason| format!(": {reason}"))
-                        .unwrap_or_default();
-                    warnings.push(format!(
-                        "skipped inherited model `{from}`{why}; fell back to {to_model} on `{}`",
-                        attempt.resolution.harness.value
-                    ));
+                let subject = if let Some(model) = inherited_model {
+                    format!("inherited model `{model}`")
+                } else if from.is_empty() {
+                    "the harness's default model (the agent sets none)".to_string()
                 } else {
-                    let primary_model = if from.is_empty() {
-                        "the harness's default model (the agent sets none)".to_string()
-                    } else {
-                        format!("model `{from}`")
-                    };
-                    warnings.push(format!(
-                        "no eligible route for {primary_model}{}; fell back to {to_model} on `{}`",
-                        if self.linked_exhaustion() {
-                            " on linked harnesses"
-                        } else {
-                            ""
-                        },
-                        attempt.resolution.harness.value
-                    ));
-                }
+                    format!("model `{from}`")
+                };
+                let why = first_reason
+                    .map(|reason| format!(": {reason}"))
+                    .unwrap_or_default();
+                warnings.push(format!(
+                    "skipped {subject}{why}; fell back to {to_model} on `{}`",
+                    attempt.resolution.harness.value
+                ));
                 "no_route"
             };
             provenance.insert("model_fallback_from".to_string(), from);

@@ -186,12 +186,19 @@ fn refresh_models_ignores_prepopulated_probe_cache_and_uses_live_probe() {
     assert_eq!(stdout["resolved_model"].as_str(), Some("gpt-5"));
     assert_eq!(stdout["harness"].as_str(), Some("opencode"));
     assert_eq!(stdout["probe_cache"].as_str(), Some("miss"));
-    assert_eq!(stdout["availability"].as_str(), Some("unknown"));
+    assert_eq!(stdout["availability"].as_str(), Some("runnable"));
     assert_eq!(
         stdout["availability_source"].as_str(),
-        Some("route_unverified")
+        Some("opencode_probe")
     );
-    assert_eq!(stdout["runnable_paths"], json!([]));
+    assert_eq!(
+        stdout["runnable_paths"],
+        json!([{
+            "harness": "opencode",
+            "mars_provider": "openai",
+            "harness_model_id": "openai/gpt-5"
+        }])
+    );
     let assessment = stdout["route_trace"]["model_attempts"][0]["assessments"]
         .as_array()
         .unwrap()
@@ -199,8 +206,8 @@ fn refresh_models_ignores_prepopulated_probe_cache_and_uses_live_probe() {
         .find(|assessment| assessment["harness"] == "opencode")
         .unwrap();
     assert_eq!(assessment["chosen_slug"], "openai/gpt-5");
-    assert_eq!(assessment["verdict"], "unverified");
-    assert_eq!(assessment["reason"], "auth_unchecked");
+    assert_eq!(assessment["verdict"], "eligible");
+    assert!(assessment["reason"].is_null());
 }
 
 #[test]
@@ -250,7 +257,19 @@ fn resolve_raw_model_prefers_native_auth_over_supported_stale_probe() {
     install_fake_opencode(&bin_dir, &["openai/not-gpt-5"], None);
     install_fake_codex(&bin_dir);
 
-    write_probe_cache(&cache_dir, &probe_cache_json(1, &["openai/gpt-5"]));
+    let stale_failed_cache = serde_json::to_string_pretty(&json!({
+        "schema_version": 1,
+        "fetched_at": 1,
+        "last_attempt_at": 2,
+        "last_error": "probe timed out",
+        "result": {
+            "model_slugs": ["openai/gpt-5"],
+            "model_probe_success": true,
+            "error": null
+        }
+    }))
+    .unwrap();
+    write_probe_cache(&cache_dir, &stale_failed_cache);
 
     let output = mars_cmd()
         .arg("--root")
@@ -278,7 +297,7 @@ fn resolve_raw_model_prefers_native_auth_over_supported_stale_probe() {
     assert_eq!(opencode["skip_reason"], Value::Null);
     assert_eq!(opencode["chosen_slug"], "openai/gpt-5");
     assert_eq!(opencode["verdict"], "unverified");
-    assert_eq!(opencode["reason"], "auth_unchecked");
+    assert_eq!(opencode["reason"], "auth_listing_failed");
     let codex = assessments
         .iter()
         .find(|assessment| assessment["harness"] == "codex")
@@ -288,7 +307,7 @@ fn resolve_raw_model_prefers_native_auth_over_supported_stale_probe() {
 
 #[test]
 #[serial]
-fn resolve_alias_prefix_uses_loaded_live_probe_for_unverified_availability() {
+fn resolve_alias_prefix_uses_loaded_live_probe_for_runnable_availability() {
     let temp = TempDir::new().unwrap();
     let project_root = temp.path().join("project");
     let cache_dir = temp.path().join("mars-cache");
@@ -311,12 +330,19 @@ fn resolve_alias_prefix_uses_loaded_live_probe_for_unverified_availability() {
     let stdout: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(stdout["source"].as_str(), Some("alias_prefix"));
     assert_eq!(stdout["harness"].as_str(), Some("opencode"));
-    assert_eq!(stdout["availability"].as_str(), Some("unknown"));
+    assert_eq!(stdout["availability"].as_str(), Some("runnable"));
     assert_eq!(
         stdout["availability_source"].as_str(),
-        Some("route_unverified")
+        Some("opencode_probe")
     );
-    assert_eq!(stdout["runnable_paths"], json!([]));
+    assert_eq!(
+        stdout["runnable_paths"],
+        json!([{
+            "harness": "opencode",
+            "mars_provider": "openai",
+            "harness_model_id": "openai/gpt-5"
+        }])
+    );
     let assessment = stdout["route_trace"]["model_attempts"][0]["assessments"]
         .as_array()
         .unwrap()
@@ -324,14 +350,13 @@ fn resolve_alias_prefix_uses_loaded_live_probe_for_unverified_availability() {
         .find(|assessment| assessment["harness"] == "opencode")
         .unwrap();
     assert_eq!(assessment["chosen_slug"], "openai/gpt-5");
-    assert_eq!(assessment["verdict"], "unverified");
-    assert_eq!(assessment["reason"], "auth_unchecked");
+    assert_eq!(assessment["verdict"], "eligible");
+    assert!(assessment["reason"].is_null());
 }
 
 #[test]
 #[serial]
-fn resolve_passthrough_uses_loaded_live_probe_for_unverified_availability_without_extra_probe_runs()
-{
+fn resolve_passthrough_uses_loaded_live_probe_for_runnable_availability_without_extra_probe_runs() {
     let temp = TempDir::new().unwrap();
     let project_root = temp.path().join("project");
     let cache_dir = temp.path().join("mars-cache");
@@ -361,12 +386,19 @@ harness_order = ["opencode"]
     let stdout: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(stdout["source"].as_str(), Some("passthrough"));
     assert_eq!(stdout["harness"].as_str(), Some("opencode"));
-    assert_eq!(stdout["availability"].as_str(), Some("unknown"));
+    assert_eq!(stdout["availability"].as_str(), Some("runnable"));
     assert_eq!(
         stdout["availability_source"].as_str(),
-        Some("route_unverified")
+        Some("opencode_probe")
     );
-    assert_eq!(stdout["runnable_paths"], json!([]));
+    assert_eq!(
+        stdout["runnable_paths"],
+        json!([{
+            "harness": "opencode",
+            "mars_provider": "openai",
+            "harness_model_id": "openai/gpt-5"
+        }])
+    );
     let assessment = stdout["route_trace"]["model_attempts"][0]["assessments"]
         .as_array()
         .unwrap()
@@ -374,8 +406,8 @@ harness_order = ["opencode"]
         .find(|assessment| assessment["harness"] == "opencode")
         .unwrap();
     assert_eq!(assessment["chosen_slug"], "openai/gpt-5");
-    assert_eq!(assessment["verdict"], "unverified");
-    assert_eq!(assessment["reason"], "auth_unchecked");
+    assert_eq!(assessment["verdict"], "eligible");
+    assert!(assessment["reason"].is_null());
 
     let probe_runs = fs::read_to_string(&marker).expect("probe marker should exist");
     assert_eq!(

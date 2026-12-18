@@ -461,7 +461,7 @@ default_harness = "claude""#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("pi,opencode,codex,claude,agy")
+        Some("pi,opencode")
     );
     assert!(bundle["routing"]["route_trace"].is_object());
     assert_eq!(
@@ -1128,7 +1128,7 @@ harness_order = ["pi", "opencode"]"#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("claude,pi,opencode,codex,agy")
+        Some("claude,pi,opencode")
     );
 }
 
@@ -1521,7 +1521,7 @@ Review code changes."#;
     );
     assert_eq!(
         bundle["provenance"]["candidates_tried"].as_str(),
-        Some("claude,codex,pi,opencode,agy")
+        Some("claude,codex,pi,opencode")
     );
 }
 
@@ -1797,7 +1797,7 @@ default_harness = "pi""#;
         warning
             .as_str()
             .unwrap_or_default()
-            .contains("settings.default_harness is excluded by known linked harness constraints")
+            .contains("settings.default_harness is excluded")
     }));
 }
 
@@ -2525,9 +2525,10 @@ provider = "openai""#;
     assert_eq!(bundle["routing"]["harness"], "opencode");
     assert_eq!(bundle["provenance"]["harness_source"], "profile");
     assert_eq!(
-        selected_attempt(&bundle)["assessments"][0]["reason"],
-        "auth_unchecked"
+        selected_attempt(&bundle)["assessments"][0]["verdict"],
+        "eligible"
     );
+    assert!(selected_attempt(&bundle)["assessments"][0]["reason"].is_null());
     assert_eq!(
         bundle["routing"]["route_trace"]["model_attempts"]
             .as_array()

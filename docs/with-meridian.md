@@ -33,10 +33,9 @@ harness is permitted, including agy; a project that sets `targets` without `.agy
 project with no target restriction.
 
 The shipped default order is Claude, Codex, Pi, OpenCode, then agy. Verified candidates
-beat unverified ones: when agy and OpenCode both list a model and agy's latest listing
-succeeded, agy wins because OpenCode's listing never confirms sign-in. For example, the
-same cached listings can route `neon` and `gemini-4-carbon` to agy rather than OpenCode.
-An explicit `harness_order` changes the preference order, not that verification rule.
+beat unverified ones: a harness whose latest listing succeeded or whose native login check
+passed beats one whose listing failed or is missing. An explicit `harness_order` changes
+the preference order, not that verification rule.
 Meridian 0.31 or later runs agy headless for spawns and execs it for `meridian agy`; older
 Meridian versions still refuse agy launches.
 

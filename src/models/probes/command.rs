@@ -57,10 +57,14 @@ pub(super) fn run_command(
     args: &[&str],
     timeout: Duration,
 ) -> Result<String, CommandError> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|error| CommandError::NotStarted(format!("spawn failed: {error}")))?;
 
@@ -108,10 +112,20 @@ pub(super) fn run_command(
             })
         }
         None => {
+            #[cfg(unix)]
+            {
+                // SAFETY: `child` was spawned in its own process group (`process_group(0)`),
+                // so signalling `-pid` reaches any grandchild holding stdout/stderr pipes.
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
+            // Detach reader threads instead of joining: if a grandchild escaped with an open pipe
+            // (e.g. on Windows), joining would exceed the probe timeout.
+            drop(stdout_reader);
+            drop(stderr_reader);
             Err(CommandError::failed("timeout"))
         }
     }

@@ -477,7 +477,7 @@ fn retained_failed_listings_warn_once_per_harness_even_when_hidden() {
     for row in all["models"].as_array().unwrap() {
         assert_eq!(row["provenance"]["latest_attempt_ok"], false, "{all}");
         assert!(row["provenance"]["last_error"].is_string(), "{all}");
-        if let Some("pi" | "agy") = row["harness"].as_str() {
+        if let Some("pi" | "agy" | "opencode") = row["harness"].as_str() {
             assert_eq!(row["reason"], "auth_listing_failed", "{all}");
         }
     }

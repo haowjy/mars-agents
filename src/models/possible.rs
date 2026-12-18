@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::config::targets::HarnessScope;
 use crate::harness::host::{CapabilitySession, ListingEvidence};
-use crate::harness::registry::{self, ListingAuth, ProbeSpec, SlugShape};
+use crate::harness::registry::{self, ProbeSpec, SlugShape};
 use crate::models::harness_model::resolve_harness_model;
 use crate::models::probes::ProbeObservation;
 use crate::routing::slug;
@@ -226,7 +226,8 @@ fn project_enumerated(
     listing: ListingEvidence,
     observation: ProbeObservation,
 ) -> HarnessPossible {
-    let auth_gated = spec.listing == ListingAuth::Gated;
+    // Every probe-backed harness (Pi, OpenCode, Antigravity) gates its listing on credentials.
+    let auth_gated = true;
     // A lock-less, command-local probe may succeed without a cache write. In
     // that case there is no retained timestamp; it was observed in this call.
     let observed_at = observation.observed_at.unwrap_or_else(now_unix_secs);

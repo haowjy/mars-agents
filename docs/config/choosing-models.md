@@ -195,7 +195,7 @@ match = ["*sonnet*"]
 models = ["...", { model = "gemini", no-fallback = true, when = "Second opinion from Gemini" }]
 ```
 
-Mars can select `agy` without a CLI pin, including for a Meridian launch. With no `targets` key, every harness is permitted; a project that sets `targets` without `.agy` gets `disabled_target`. The default harness order is Claude, Codex, Pi, OpenCode, then agy. Verified candidates beat unverified ones, so agy wins over OpenCode for a model both list when agy's latest listing succeeded: OpenCode's listing never confirms sign-in. Meridian 0.31 or later is needed to launch agy spawns; earlier Meridian versions still refuse them. Mars's `.agy/agents/` copy does not carry a model: [agy takes it per session](agent-compilation.md#agy-model-and-effort).
+Mars can select `agy` without a CLI pin, including for a Meridian launch. With no `targets` key, every harness is permitted; a project that sets `targets` without `.agy` gets `disabled_target`. The default harness order is Claude, Codex, Pi, OpenCode, then agy. Verified candidates beat unverified ones (a harness whose latest listing succeeded or native sign-in check passed beats one whose listing failed or is missing). Meridian 0.31 or later is needed to launch agy spawns; earlier Meridian versions still refuse them. Mars's `.agy/agents/` copy does not carry a model: [agy takes it per session](agent-compilation.md#agy-model-and-effort).
 
 ## Define an alias
 

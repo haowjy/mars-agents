@@ -77,13 +77,13 @@ fn report_records_failed_primary_and_selected_backup_with_local_scope() {
 }
 
 #[test]
-fn report_points_back_to_deferred_primary_after_all_backups() {
-    // No Pi listing fixture is installed: both attempts are support-unknown,
-    // so the first unverified primary remains selected rather than a backup.
+fn report_selects_unverified_primary_without_swapping_to_backup() {
+    // No Pi listing fixture is installed: the primary is support-unknown (unverified),
+    // and still runs instead of swapping to a backup model.
     let (bundle, code, calls) = launch("targets=[\".pi\"]", None, &[]);
     assert_eq!(code, 0);
     let report = &bundle["routing"]["route_trace"];
-    assert_eq!(report["model_attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(report["model_attempts"].as_array().unwrap().len(), 1);
     assert_eq!(report["selected"]["attempt_index"], 0);
     let index = report["selected"]["assessment_index"].as_u64().unwrap() as usize;
     assert_eq!(

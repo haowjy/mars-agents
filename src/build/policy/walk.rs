@@ -39,15 +39,15 @@ impl<'a> Candidate<'a> {
     }
 }
 
-/// How well a runnable candidate is known to run. The walk stops at the first of the best rank;
-/// until then the highest rank seen stands, the earliest of equals.
+/// How well a runnable candidate fits the walk. The walk stops at the first of the best rank;
+/// until then the highest rank seen stands, the earliest of equals. Harness verification ranks
+/// harnesses within one model, never across models: a model that can run stands rather than
+/// falling back to a different model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rank {
-    /// Runs on weaker evidence.
-    Unverified,
-    /// Runs, verified, but from the spawner's lab while the agent sets `cross-family: lab`.
+    /// Runs, but from the spawner's lab while the agent sets `cross-family: lab`.
     CrossFamilyLab,
-    /// Runs, verified.
+    /// Runs.
     Eligible,
 }
 
@@ -98,13 +98,6 @@ impl<T, D> Evaluation<T, D> {
     pub(crate) fn cross_family_lab(value: T) -> Self {
         Self::Routable {
             rank: Rank::CrossFamilyLab,
-            value,
-        }
-    }
-
-    pub(crate) fn unverified(value: T) -> Self {
-        Self::Routable {
-            rank: Rank::Unverified,
             value,
         }
     }
@@ -311,7 +304,8 @@ mod tests {
         }
     }
 
-    /// Verdicts by token: `e` eligible, `u` unverified, anything else unroutable.
+    /// Verdicts by token: `e` eligible, `l` same spawner lab (`CrossFamilyLab`), anything else
+    /// unroutable.
     fn run(
         list: &ModelList,
         asked: Option<&str>,
@@ -345,7 +339,7 @@ mod tests {
                     .unwrap_or("-");
                 Ok(match verdict {
                     "e" => Evaluation::eligible(true),
-                    "u" => Evaluation::unverified(false),
+                    "l" => Evaluation::cross_family_lab(false),
                     _ => Evaluation::unroutable(format!("{name} does not run")),
                 })
             },
@@ -358,14 +352,14 @@ mod tests {
 
     #[test]
     fn the_first_eligible_entry_wins_and_on_request_is_skipped() {
-        let (seen, selected) = run(&list(LIST), None, "a=u,fable=e,b=e,c=e");
+        let (seen, selected) = run(&list(LIST), None, "a=l,fable=e,b=e,c=e");
         assert_eq!(seen, ["a", "b"]);
         assert_eq!(selected, Some((1, "b".into(), true)));
     }
 
     #[test]
-    fn an_unverified_entry_stands_when_none_is_eligible() {
-        let (seen, selected) = run(&list(LIST), None, "a=u,b=u,c=");
+    fn a_same_lab_entry_stands_when_no_other_lab_runs() {
+        let (seen, selected) = run(&list(LIST), None, "a=l,b=l,c=");
         assert_eq!(seen, ["a", "b", "c"]);
         assert_eq!(selected, Some((0, "a".into(), false)));
         assert_eq!(run(&list(LIST), None, "").1, None);
@@ -381,7 +375,7 @@ mod tests {
     #[test]
     fn an_agent_with_no_default_starts_unset() {
         let rules = list("model-policies:\n  - {match: {alias: sonnet}}");
-        let (seen, selected) = run(&rules, None, "=u,sonnet=e");
+        let (seen, selected) = run(&rules, None, "=l,sonnet=e");
         assert_eq!(seen, ["", "sonnet"]);
         assert_eq!(selected, Some((1, "sonnet".into(), true)));
     }
@@ -389,7 +383,7 @@ mod tests {
     #[test]
     fn assessing_all_evaluates_every_entry_and_still_skips_on_request_for_the_choice() {
         let list = list(LIST);
-        let (seen, walked) = run_walk(&list, None, true, "a=e,fable=e,b=e,c=u");
+        let (seen, walked) = run_walk(&list, None, true, "a=e,fable=e,b=e,c=l");
         assert_eq!(seen, ["a", "fable", "b", "c"]);
         let reasons: Vec<_> = walked.unroutable_reasons().collect();
         assert!(reasons.is_empty());

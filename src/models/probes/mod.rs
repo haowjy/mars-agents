@@ -32,11 +32,30 @@ pub struct Listing {
     pub empty_is_failure: bool,
 }
 
+/// One usability decision for a probe-backed harness's listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsableListing<'a> {
+    Incompatible,
+    NoEvidence,
+    Slugs(&'a [String]),
+}
+
 impl Listing {
-    /// Whether the listing counts as evidence for routing: it completed and, where an empty
-    /// one proves nothing, listed something.
+    /// Whether the listing counts as evidence for routing: the harness is compatible, the listing
+    /// completed, and where an empty one proves nothing it listed something.
     pub fn is_evidence(&self) -> bool {
-        self.succeeded && !(self.empty_is_failure && self.slugs.is_empty())
+        !self.incompatible && self.succeeded && !(self.empty_is_failure && self.slugs.is_empty())
+    }
+
+    /// Classify the listing for routing: incompatible harness, no usable evidence, or listed slugs.
+    pub fn usable(&self) -> UsableListing<'_> {
+        if self.incompatible {
+            UsableListing::Incompatible
+        } else if !self.is_evidence() {
+            UsableListing::NoEvidence
+        } else {
+            UsableListing::Slugs(&self.slugs)
+        }
     }
 }
 

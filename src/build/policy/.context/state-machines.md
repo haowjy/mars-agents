@@ -22,20 +22,20 @@ and what a failure means.
 stateDiagram-v2
   [*] --> candidate: the asked model alone; or Inherited, the entries, then Unset; or Unset or the default, then each backup
   candidate --> skipped_on_request: an on-request entry (never chosen unless asked)
-  candidate --> not_reached: an earlier candidate already ran verified
+  candidate --> not_reached: an earlier candidate already won
   candidate --> evaluate: next candidate
   evaluate --> unroutable: no_model, no_route, or a harness denial
-  evaluate --> eligible: a verified route
-  evaluate --> unverified: a route with weaker evidence
+  evaluate --> eligible: a runnable route (from another lab when cross-family: lab is set)
+  evaluate --> same_lab: runnable, but from the spawner's lab under cross-family: lab
   evaluate --> error_asked: the asked model fails to resolve, or the CLI harness pin is rejected
   unroutable --> candidate
-  unverified --> candidate: remember the first of its rank
+  same_lab --> candidate: remember the first same-lab route
   skipped_on_request --> candidate
   eligible --> selected: the walk stops
-  candidate --> selected_unverified: list ended, an unverified route stands
+  candidate --> selected_same_lab: list ended, the remembered same-lab route stands
   candidate --> error_exhausted: list ended, nothing runs
   selected --> [*]
-  selected_unverified --> [*]: warning with the fallback
+  selected_same_lab --> [*]
   error_asked --> [*]
   error_exhausted --> [*]
 ```
@@ -45,8 +45,9 @@ An instance of [an ordered fallback walk](../../../../.context/state-machines/fa
 - **`no-fallback` excludes its own entry, not the chain.**
 - **A CLI model pin disables backups.** A CLI harness pin restricts every attempt to that harness
   and, if target scope excludes it, is an error.
-- **An unverified route is ranked below a verified one, not accepted outright**: the walk keeps the
-  best rank seen (the earliest of equals) and stops at the first verified route.
+- **Harness verification stays within one model**: an unverified route (inconclusive auth or
+  passthrough listing) still runs its model with an `unverified` note rather than swapping to a
+  backup model. Only `cross-family: lab` ranks a runnable candidate below an eligible backup.
 - **A list entry or inherited candidate that cannot resolve is skipped with `no_model`**; only a model the caller asked
   for (`-m`) fails the launch. Under `below-profile`, an inherited candidate that a reachable
   harness declared by the agent's profile, overlay or `--harness` can't run is also `unroutable`

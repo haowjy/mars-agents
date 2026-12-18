@@ -15,12 +15,12 @@ pub enum HarnessClass {
     ProbeBacked(ProbeSpec),
 }
 
-/// What a probe-backed harness is: how its listing is fetched and cached, what a good listing
-/// proves about credentials, and how it spells models.
+/// What a probe-backed harness is: how its listing is fetched and cached, and how it spells
+/// models. Every probe-backed harness's listing is credential-gated: a successful listing is
+/// auth evidence that credentials are configured, not proven valid or funded.
 #[derive(Debug, Clone, Copy)]
 pub struct ProbeSpec {
     pub probe: ProbeDriver,
-    pub listing: ListingAuth,
     pub slugs: SlugShape,
 }
 
@@ -32,18 +32,6 @@ pub enum SlugShape {
     /// The harness's own flat names, with no provider. Antigravity lists one slug per effort level
     /// of a model, spelled `<model>-<level>` (`gemini-3.8-flash-low`); a launch resolves model and effort to one of them.
     Bare,
-}
-
-/// Whether a probe-backed harness lists models only when credentials are configured.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListingAuth {
-    /// The listing requires configured credentials (Pi lists only providers with auth
-    /// configured). A successful listing is auth
-    /// evidence: credentials are configured, not proven valid.
-    Gated,
-    /// The listing enumerates the provider catalog without checking credentials
-    /// (OpenCode). It proves support only.
-    Ungated,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -92,7 +80,6 @@ const CODEX: HarnessDescriptor = HarnessDescriptor {
 const PI: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<PiProbeResult>(),
-        listing: ListingAuth::Gated,
         slugs: SlugShape::Qualified,
     }),
     plugin_hosted: false,
@@ -101,7 +88,6 @@ const PI: HarnessDescriptor = HarnessDescriptor {
 const OPENCODE: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<OpenCodeProbeResult>(),
-        listing: ListingAuth::Ungated,
         slugs: SlugShape::Qualified,
     }),
     plugin_hosted: false,
@@ -110,7 +96,6 @@ const OPENCODE: HarnessDescriptor = HarnessDescriptor {
 const AGY: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<AgyProbeResult>(),
-        listing: ListingAuth::Gated,
         slugs: SlugShape::Bare,
     }),
     plugin_hosted: true,
@@ -198,24 +183,6 @@ fn derive_provider_candidate_order(native_harness: Option<HarnessId>) -> Vec<Har
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn listing_auth_is_gated_only_for_credential_filtered_listings() {
-        use HarnessId::*;
-        for (harness, expected) in [
-            (Claude, None),
-            (Codex, None),
-            (Pi, Some(ListingAuth::Gated)),
-            (OpenCode, Some(ListingAuth::Ungated)),
-            (Agy, Some(ListingAuth::Gated)),
-        ] {
-            let listing = match descriptor(harness).class {
-                HarnessClass::Native { .. } => None,
-                HarnessClass::ProbeBacked(spec) => Some(spec.listing),
-            };
-            assert_eq!(listing, expected, "{harness}");
-        }
-    }
 
     #[test]
     fn provider_candidates_prefer_native_then_follow_default_order() {

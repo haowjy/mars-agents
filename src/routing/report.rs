@@ -105,7 +105,7 @@ impl ModelAttemptReport {
             model_source: model_source.into(),
             source: trace.source.label().to_string(),
             selection_kind: trace.selected_selection_kind().label().to_string(),
-            selected_by_preference: trace.selected_by_preference,
+            selected_by_preference: false,
             match_evidence: trace.selected_match_evidence().label().to_string(),
             harness: trace.selected_harness().to_string(),
             harness_order_position: trace.selected_harness_order_position(),

@@ -32,6 +32,9 @@ stateDiagram-v2
   [*] --> FailedOnly: a result that never succeeded
   NoCache --> Probing: Synchronous or Background, not offline
   NoCache --> Unavailable: Skip mode or MARS_OFFLINE
+  FailedOnly --> Probing: Synchronous, or Background with last_attempt_at past the TTL
+  FailedOnly --> RecentFailure: Background with last_attempt_at within the TTL
+  FailedOnly --> Unavailable: Skip mode or MARS_OFFLINE
   Stale --> Probing: Synchronous
   Stale --> StaleSpawning: Background spawns a detached refresh
   Stale --> StaleNoLock: the try-lock is held, so no spawn
@@ -40,6 +43,7 @@ stateDiagram-v2
   Probing --> Stale: probe failed but a last-good exists, kept with a newer attempt time
   Fresh --> [*]: Hit
   Stale --> [*]: Stale, or StaleFailed when the last attempt was a failure
+  RecentFailure --> [*]: Failed (served from disk)
   FailedOnly --> [*]: Failed, or Miss when the probe just ran
   Unavailable --> [*]
 ```

@@ -1,7 +1,7 @@
 use crate::config::targets::HarnessScope;
 use crate::harness::host::{AuthState, CapabilitySession, ListingEvidence};
 use crate::harness::registry;
-use crate::harness::registry::{HarnessClass, ListingAuth, ProbeSpec, SlugShape};
+use crate::harness::registry::{HarnessClass, SlugShape};
 use crate::models::slug_tiers;
 use mars_schema::HarnessId;
 use std::collections::HashSet;
@@ -15,7 +15,7 @@ pub mod slug;
 pub(crate) use probe_match::{SlugSelection, select_probe_slug};
 
 use crate::models;
-use crate::models::probes::Listing;
+use crate::models::probes::{Listing, UsableListing};
 
 pub use evidence::{RoutingEvidence, RoutingSettingsEvidence};
 
@@ -53,11 +53,6 @@ impl MatchEvidence {
             Self::None => "none",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExhaustionReason {
-    LinkedHarnessConstraints,
 }
 
 /// How the harness was selected.
@@ -128,6 +123,20 @@ impl Eligibility {
 }
 
 impl CandidateAssessment {
+    fn blocked(harness: &str, installed: bool, reason: &'static str) -> Self {
+        Self {
+            auth: None,
+            harness: harness.to_string(),
+            installed,
+            candidate_slugs: Vec::new(),
+            filtered_slugs: Vec::new(),
+            chosen_slug: None,
+            chosen_model: None,
+            match_evidence: None,
+            skip_reason: Some(reason),
+        }
+    }
+
     pub fn eligibility(&self) -> Eligibility {
         if !self.installed
             || self.skip_reason.is_some()
@@ -196,7 +205,6 @@ pub fn reason_text(code: &str, harness: &str) -> String {
 pub struct RoutingTrace {
     pub source: RouteSource,
     pub selection_kind: SelectionKind,
-    pub selected_by_preference: bool,
     pub match_evidence: MatchEvidence,
     pub harness: String,
     pub harness_order_position: Option<usize>,
@@ -204,7 +212,6 @@ pub struct RoutingTrace {
     pub assessments: Vec<CandidateAssessment>,
     /// Warnings a launch shows its user.
     pub diagnostics: Vec<String>,
-    pub exhaustion_reason: Option<ExhaustionReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,14 +336,12 @@ pub fn trace_for_fixed_harness(
     RoutingTrace {
         source,
         selection_kind: SelectionKind::Fixed,
-        selected_by_preference: false,
         match_evidence,
         harness: harness.to_string(),
         harness_order_position: None,
         candidates_tried: vec![harness.to_string()],
         assessments: vec![assessment],
         diagnostics,
-        exhaustion_reason: None,
     }
 }
 
@@ -400,15 +405,13 @@ where
     let provider_order = parse_settings_provider_order(input.settings_provider_order);
     let default_harness =
         normalize_config_default_harness(input.config_default_harness, &mut diagnostics);
-    let constrained = !matches!(input.harness_scope, HarnessScope::Unrestricted)
-        || !input.excluded_harnesses.is_empty();
     if default_harness.as_ref().is_some_and(|harness| {
         matches!(
             permission_denial(&input.harness_scope, input.excluded_harnesses, harness),
             Some("disabled_target" | "excluded_by_caller")
         )
     }) {
-        diagnostics.push("settings.default_harness is excluded by known linked harness constraints; ignoring fallback".to_string());
+        diagnostics.push("settings.default_harness is excluded; ignoring fallback".to_string());
     }
 
     let candidates = candidate_order(input, default_harness, &mut diagnostics);
@@ -420,14 +423,12 @@ where
             RouteSource::Provider
         },
         selection_kind: SelectionKind::Auto,
-        selected_by_preference: false,
         match_evidence: MatchEvidence::None,
         harness: String::new(),
         harness_order_position: None,
         candidates_tried: Vec::new(),
         assessments: Vec::new(),
         diagnostics,
-        exhaustion_reason: None,
     };
     let mut unverified = None;
     for (harness, position, source) in candidates {
@@ -442,27 +443,6 @@ where
         let eligibility = assessment.eligibility();
         trace.candidates_tried.push(harness.clone());
         trace.assessments.push(assessment);
-        let preferred_supported = input.preferred_harness.is_some_and(|(preferred, source)| {
-            source != RouteSource::Cli
-                && preferred == harness
-                && eligibility != Eligibility::Blocked
-                && matches!(
-                    evidence,
-                    MatchEvidence::Confirmed | MatchEvidence::Constrained
-                )
-                && trace
-                    .assessments
-                    .last()
-                    .is_some_and(|assessment| assessment.auth != Some(AuthState::ListingFailed))
-        });
-        if preferred_supported {
-            trace.harness = harness;
-            trace.harness_order_position = position;
-            trace.source = source;
-            trace.match_evidence = evidence;
-            trace.selected_by_preference = true;
-            return trace;
-        }
         match eligibility {
             Eligibility::Eligible => {
                 trace.harness = harness;
@@ -483,14 +463,9 @@ where
         trace.source = source;
         trace.match_evidence = evidence;
     } else {
-        if constrained {
-            trace.exhaustion_reason = Some(ExhaustionReason::LinkedHarnessConstraints);
-            trace.diagnostics.push("known linked harness constraints left no linked harness eligible for this model after routing assessments".to_string());
-        } else {
-            trace
-                .diagnostics
-                .push("no fallback harness is available after routing assessments".to_string());
-        }
+        trace
+            .diagnostics
+            .push("no fallback harness is available after routing assessments".to_string());
     }
     trace
 }
@@ -579,10 +554,7 @@ where
     if assessment.match_evidence.is_some() && assessment.skip_reason.is_none() {
         let auth = match harness_id.map(|id| registry::descriptor(id).class) {
             Some(HarnessClass::Native { .. }) => auth_check(harness),
-            Some(HarnessClass::ProbeBacked(ProbeSpec {
-                listing: ListingAuth::Gated,
-                ..
-            })) => {
+            Some(HarnessClass::ProbeBacked(_)) => {
                 let listing =
                     probe_resolver.listing_evidence(harness_id.expect("registry harness"));
                 if listing.succeeded && !listing.latest_attempt_ok {
@@ -593,7 +565,7 @@ where
                     AuthState::Unchecked
                 }
             }
-            _ => AuthState::Unchecked,
+            None => AuthState::Unchecked,
         };
         if auth == crate::harness::host::AuthState::Unauthenticated {
             assessment.skip_reason = Some("native_auth_unavailable");
@@ -615,47 +587,21 @@ where
 {
     if let Some(reason) = permission_denial(&input.harness_scope, input.excluded_harnesses, harness)
     {
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: input.installed_harnesses.contains(harness),
-            candidate_slugs: Vec::new(),
-            filtered_slugs: Vec::new(),
-            chosen_slug: None,
-            chosen_model: None,
-            match_evidence: None,
-            skip_reason: Some(reason),
-        };
+        return CandidateAssessment::blocked(
+            harness,
+            input.installed_harnesses.contains(harness),
+            reason,
+        );
     }
 
     if !input.installed_harnesses.contains(harness) {
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: false,
-            candidate_slugs: Vec::new(),
-            filtered_slugs: Vec::new(),
-            chosen_slug: None,
-            chosen_model: None,
-            match_evidence: None,
-            skip_reason: Some("not_installed"),
-        };
+        return CandidateAssessment::blocked(harness, false, "not_installed");
     }
 
     if harness_id.is_some_and(|id| registry::native_provider(id).is_some())
         && provider_constraint_excludes_native_harness(input.provider_constraint, harness)
     {
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: true,
-            candidate_slugs: Vec::new(),
-            filtered_slugs: Vec::new(),
-            chosen_slug: None,
-            chosen_model: None,
-            match_evidence: None,
-            skip_reason: Some("provider_constraint_unsatisfied"),
-        };
+        return CandidateAssessment::blocked(harness, true, "provider_constraint_unsatisfied");
     }
 
     if input.model_id.trim().is_empty() {
@@ -705,17 +651,7 @@ where
             };
         }
 
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: true,
-            candidate_slugs: Vec::new(),
-            filtered_slugs: Vec::new(),
-            chosen_slug: None,
-            chosen_model: None,
-            match_evidence: None,
-            skip_reason: Some("no_model_match"),
-        };
+        return CandidateAssessment::blocked(harness, true, "no_model_match");
     }
 
     if let Some(spec) = harness_id.and_then(registry::probe_spec) {
@@ -729,17 +665,7 @@ where
         };
     }
 
-    CandidateAssessment {
-        auth: None,
-        harness: harness.to_string(),
-        installed: true,
-        candidate_slugs: Vec::new(),
-        filtered_slugs: Vec::new(),
-        chosen_slug: None,
-        chosen_model: None,
-        match_evidence: None,
-        skip_reason: Some("unsupported_candidate"),
-    }
+    CandidateAssessment::blocked(harness, true, "unsupported_candidate")
 }
 
 /// A harness with bare slugs lists no provider, so a model matches by `slug_tiers::find`: a
@@ -749,11 +675,15 @@ fn bare_listing_assessment(
     harness: &str,
     listing: Option<&Listing>,
 ) -> CandidateAssessment {
-    let Some(listing) = listing.filter(|listing| listing.is_evidence()) else {
-        return passthrough_assessment(harness);
+    let slugs = match listing.map(Listing::usable) {
+        Some(UsableListing::Incompatible) => {
+            return CandidateAssessment::blocked(harness, true, "incompatible_harness");
+        }
+        Some(UsableListing::Slugs(slugs)) => slugs,
+        Some(UsableListing::NoEvidence) | None => return passthrough_assessment(harness),
     };
 
-    if let Some(found) = slug_tiers::find(input.model_id, &listing.slugs) {
+    if let Some(found) = slug_tiers::find(input.model_id, slugs) {
         let candidate_slugs = found.slugs();
         return CandidateAssessment {
             auth: None,
@@ -787,17 +717,7 @@ fn bare_listing_assessment(
         };
     }
 
-    CandidateAssessment {
-        auth: None,
-        harness: harness.to_string(),
-        installed: true,
-        candidate_slugs: Vec::new(),
-        filtered_slugs: Vec::new(),
-        chosen_slug: None,
-        chosen_model: None,
-        match_evidence: None,
-        skip_reason: Some("no_model_match"),
-    }
+    CandidateAssessment::blocked(harness, true, "no_model_match")
 }
 
 /// A `provider/model` listing: the model must appear under a provider the constraint and
@@ -809,63 +729,21 @@ fn qualified_listing_assessment(
     provider_order: Option<&[String]>,
     listing: Option<&Listing>,
 ) -> CandidateAssessment {
-    let Some(listing) = listing else {
-        return passthrough_assessment(harness);
+    let slugs = match listing.map(Listing::usable) {
+        Some(UsableListing::Incompatible) => {
+            return CandidateAssessment::blocked(harness, true, "incompatible_harness");
+        }
+        Some(UsableListing::Slugs(slugs)) => slugs,
+        Some(UsableListing::NoEvidence) | None => return passthrough_assessment(harness),
     };
-    if listing.incompatible {
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: true,
-            candidate_slugs: Vec::new(),
-            filtered_slugs: Vec::new(),
-            chosen_slug: None,
-            chosen_model: None,
-            match_evidence: None,
-            skip_reason: Some("incompatible_harness"),
-        };
-    }
-    if !listing.succeeded {
-        return passthrough_assessment(harness);
-    }
     let selection = select_probe_slug(
         input.model_id,
         input.provider_constraint,
         input.provider_for_order,
         provider_order,
-        listing.slugs.iter().map(String::as_str),
+        slugs.iter().map(String::as_str),
     );
-
-    if let Some(chosen_slug) = selection.chosen_slug.clone() {
-        return CandidateAssessment {
-            auth: None,
-            harness: harness.to_string(),
-            installed: true,
-            candidate_slugs: selection.candidate_slugs,
-            filtered_slugs: selection.filtered_slugs,
-            chosen_model: slug::parse(&chosen_slug).map(|parts| parts.model_id.to_string()),
-            chosen_slug: Some(chosen_slug),
-            match_evidence: Some(match_evidence_for_match(input.provider_constraint)),
-            skip_reason: None,
-        };
-    }
-
-    let skip_reason = if selection.candidate_slugs.is_empty() {
-        "no_model_match"
-    } else {
-        "provider_constraint_unsatisfied"
-    };
-    CandidateAssessment {
-        auth: None,
-        harness: harness.to_string(),
-        installed: true,
-        candidate_slugs: selection.candidate_slugs,
-        filtered_slugs: selection.filtered_slugs,
-        chosen_slug: None,
-        chosen_model: None,
-        match_evidence: None,
-        skip_reason: Some(skip_reason),
-    }
+    assessment_from_slug_selection(harness, selection, input.provider_constraint)
 }
 
 fn passthrough_assessment(harness: &str) -> CandidateAssessment {

@@ -60,7 +60,7 @@ fn explicit_empty_targets_do_not_autodiscover() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         error.contains("model fallback candidates exhausted")
-            && error.contains("on linked harnesses"),
+            && error.contains("is not a target of this project"),
         "{error}"
     );
 }

@@ -1411,14 +1411,12 @@ mod tests {
         crate::routing::RoutingTrace {
             source: crate::routing::RouteSource::Provider,
             selection_kind: crate::routing::SelectionKind::Auto,
-            selected_by_preference: false,
             match_evidence,
             harness: "opencode".to_string(),
             harness_order_position: None,
             candidates_tried: vec!["opencode".to_string()],
             assessments: Vec::new(),
             diagnostics: Vec::new(),
-            exhaustion_reason: None,
         }
     }
 

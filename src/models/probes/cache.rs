@@ -56,6 +56,11 @@ impl<R: CachedProbe> CacheEntry<R> {
         self.result.as_ref().filter(|result| result.is_usable())
     }
 
+    fn failed_result(&self) -> Option<&R> {
+        self.last_error.as_ref()?;
+        self.result.as_ref().filter(|result| !result.is_usable())
+    }
+
     fn latest_attempt_ok(&self) -> bool {
         self.last_attempt_at <= self.fetched_at
     }
@@ -140,6 +145,13 @@ fn now_unix_secs() -> u64 {
 fn is_fresh<R>(entry: &CacheEntry<R>) -> bool {
     let now = now_unix_secs();
     entry.fetched_at <= now && (now - entry.fetched_at) < ttl_secs()
+}
+
+fn is_attempt_fresh<R>(entry: &CacheEntry<R>) -> bool {
+    let now = now_unix_secs();
+    entry.last_attempt_at > 0
+        && entry.last_attempt_at <= now
+        && (now - entry.last_attempt_at) < ttl_secs()
 }
 
 fn is_fresh_and_usable<R: CachedProbe>(entry: &CacheEntry<R>) -> bool {
@@ -277,12 +289,15 @@ fn probe_cached_observed<R: CachedProbe>(
         mars_offline,
         probe_refresh,
         |entry| entry.last_good(),
+        |entry| entry.failed_result(),
         is_fresh,
+        is_attempt_fresh,
         trigger_background_refresh::<R>,
     );
     let outcome = match branch {
         ProbeCacheBranch::Hit(result) => cached_outcome(latest_attempt_ok, result, true),
         ProbeCacheBranch::Stale(result) => cached_outcome(latest_attempt_ok, result, false),
+        ProbeCacheBranch::RecentFailure(result) => CachedProbeOutcome::Failed(result),
         ProbeCacheBranch::Unavailable => CachedProbeOutcome::Unavailable,
         ProbeCacheBranch::SynchronousProbe => {
             return synchronous_probe(path.as_deref());

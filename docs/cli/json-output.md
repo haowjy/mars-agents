@@ -44,7 +44,7 @@ Each entry of `models` (in `list` and `show`) carries the existing `model`, `rol
 - `model_id`, `harness`, `effort`: as above, for that entry alone.
 - `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
 - `runs`: `false` when no route exists for the entry.
-- `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `excluded_by_caller` (`--exclude-harness`), `disabled_target` (the project's targets leave the harness out), `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the listing is unconfirmed, so a launch prefers a verified backup), `no_model` (the alias names no model), or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; so does the harness the model's provider is made for (`claude` for an Anthropic model, `codex` for an OpenAI one) when the targets or `--exclude-harness` leave it out. Otherwise an entry with no route is `no_route`, and says "no alias or model named" only when no provider of the catalog lists the model, whatever `catalog_providers` leaves in. A launch that finds no route prints the same reason for each entry. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
+- `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `excluded_by_caller` (`--exclude-harness`), `disabled_target` (the project's targets leave the harness out), `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the harness's cached model listing is unconfirmed, such as a failed OpenCode listing refresh; the model still runs with this note rather than swapping to a backup model), `no_model` (the alias names no model), or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; so does the harness the model's provider is made for (`claude` for an Anthropic model, `codex` for an OpenAI one) when the targets or `--exclude-harness` leave it out. Otherwise an entry with no route is `no_route`, and says "no alias or model named" only when no provider of the catalog lists the model, whatever `catalog_providers` leaves in. A launch that finds no route prints the same reason for each entry. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
 
 Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
 
@@ -77,6 +77,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "catalog_row": { "provider_key": "anthropic", "id": "claude-opus-4-8", "cost_input": 5.0, "cost_output": 25.0, "cost_cache_read": 0.5, "cost_cache_write": 6.25 },
     "route_trace": { "version": 3, "model_attempts": [{ "selected_by_preference": false }], "..." }
   },
+  // `selected_by_preference` is kept for wire compatibility and is always `false`.
   "execution_policy": {
     "effort": "high",
     "approval": "auto",

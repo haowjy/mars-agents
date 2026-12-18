@@ -289,23 +289,15 @@ provider="openai"
 }
 
 #[test]
-fn eligible_backup_beats_unverified_primary_and_earlier_backup() {
+fn unverified_primary_runs_without_swapping_to_backup_model() {
     let value = profile_model_selection("primary", &[".codex", ".opencode"], &[]);
-    assert_eq!(value["routing"]["model_token"], "backup", "{value}");
-    assert_eq!(value["routing"]["model"], "gpt-5", "{value}");
-    assert_eq!(value["routing"]["harness"], "codex", "{value}");
-    assert_eq!(value["routing"]["harness_model"], "gpt-5", "{value}");
-    assert_eq!(value["execution_policy"]["effort"], "high", "{value}");
+    assert_eq!(value["routing"]["model_token"], "primary", "{value}");
+    assert_eq!(value["routing"]["model"], "claude-opus-4-6", "{value}");
+    assert_eq!(value["routing"]["harness"], "opencode", "{value}");
+    assert_eq!(value["execution_policy"]["effort"], "low", "{value}");
+    assert_eq!(value["provenance"]["model_source"], "profile", "{value}");
     assert_eq!(
-        value["provenance"]["model_source"], "profile-model-policy",
-        "{value}"
-    );
-    assert_eq!(
-        value["provenance"]["model_fallback_from"], "primary",
-        "{value}"
-    );
-    assert_eq!(
-        value["provenance"]["model_fallback_to"], "backup",
+        value["provenance"]["model_fallback_applied"], "false",
         "{value}"
     );
 }

@@ -26,6 +26,8 @@ pub const PI_REQUIRED_HELP_TOKEN_GROUPS: &[&[&str]] = &[
 pub struct PiProbeResult {
     pub binary_path: String,
     pub version: Option<String>,
+    /// Kept for older builds reading schema v3 `pi.json`; `listing()` derives incompatibility
+    /// from `help_surface_tokens_missing` so startup/timeout failures are not misclassified.
     pub compatible: bool,
     /// `--list-models` completed, independently of help-surface compatibility.
     #[serde(default)]
@@ -71,7 +73,9 @@ impl super::cache::CachedProbe for PiProbeResult {
             slugs: self.model_slugs.iter().cloned().collect(),
             succeeded: self.model_probe_success,
             error: self.error.clone(),
-            incompatible: !self.compatible,
+            // Only a completed `--help` check that found missing flags proves incompatibility;
+            // a timeout or failed `--version`/`--help` run leaves support unknown instead.
+            incompatible: !self.help_surface_tokens_missing.is_empty(),
             ..super::Listing::default()
         }
     }
@@ -289,4 +293,25 @@ fn classify_help_tokens(help_output: &str) -> (Vec<String>, Vec<String>) {
     }
 
     (present, missing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::probes::cache::CachedProbe;
+
+    #[test]
+    fn only_missing_help_flags_make_pi_incompatible() {
+        let timed_out = PiProbeResult {
+            error: Some("pi --version probe failed: timeout".to_string()),
+            ..PiProbeResult::default()
+        };
+        assert!(!timed_out.listing().incompatible);
+
+        let missing_flags = PiProbeResult {
+            help_surface_tokens_missing: vec!["--mode rpc".to_string()],
+            ..PiProbeResult::default()
+        };
+        assert!(missing_flags.listing().incompatible);
+    }
 }

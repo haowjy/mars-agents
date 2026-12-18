@@ -28,17 +28,19 @@ its agy custom-agent setting is off. With custom agents on, Mars writes `.agy/ag
 `agy --agent <profile>`. Routing to agy does not change this plugin layout.
 
 Mars can route a launch to agy without `--harness agy`. With no `targets` key, every
-harness is permitted, including agy; a project that sets `targets` without `.agy` gets
-`disabled_target`. Linking `.agy` installs the plugin files, not routing permission for a
-project with no target restriction.
+harness is permitted, including agy; once `settings.targets` is set, `.agy` must be listed
+in `targets` for agy to be permitted (otherwise agy is refused with `disabled_target`).
+Adding `.agy` to `targets` also installs the plugin files.
 
-The shipped default order is Claude, Codex, Pi, OpenCode, then agy. Verified candidates
-beat unverified ones: when agy and OpenCode both list a model and agy's latest listing
-succeeded, agy wins because OpenCode's listing never confirms sign-in. For example, the
-same cached listings can route `neon` and `gemini-4-carbon` to agy rather than OpenCode.
-An explicit `harness_order` changes the preference order, not that verification rule.
-Meridian 0.31 or later runs agy headless for spawns and execs it for `meridian agy`; older
-Meridian versions still refuse agy launches.
+The shipped default order is Claude, Codex, Pi, OpenCode, then agy. Within one model,
+verified harnesses beat unverified ones: a harness whose cached model listing succeeded or
+whose native sign-in check passed beats one whose listing failed or is missing (for example,
+with `harness_order = ["opencode", "pi"]`, a healthy Pi listing still beats an OpenCode
+listing whose last refresh failed; if no harness is verified, the first unverified harness
+still runs that model with a note). An explicit `harness_order` changes the preference
+order, not that verification rule. Meridian 0.31 or later runs agy headless for spawns and
+launches it in the foreground for `meridian agy`; older Meridian versions still refuse agy
+launches.
 
 The setting behind this is `[settings.native_agents]`:
 

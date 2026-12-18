@@ -26,6 +26,8 @@ pub const PI_REQUIRED_HELP_TOKEN_GROUPS: &[&[&str]] = &[
 pub struct PiProbeResult {
     pub binary_path: String,
     pub version: Option<String>,
+    /// Kept for older builds reading schema v3 `pi.json`; `listing()` derives incompatibility
+    /// from `help_surface_tokens_missing` so startup/timeout failures are not misclassified.
     pub compatible: bool,
     /// `--list-models` completed, independently of help-surface compatibility.
     #[serde(default)]

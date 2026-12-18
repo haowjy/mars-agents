@@ -32,8 +32,8 @@ stateDiagram-v2
   [*] --> FailedOnly: a result that never succeeded
   NoCache --> Probing: Synchronous or Background, not offline
   NoCache --> Unavailable: Skip mode or MARS_OFFLINE
-  FailedOnly --> Probing: Synchronous, or Background past TTL
-  FailedOnly --> RecentFailure: Background within TTL (no re-probe)
+  FailedOnly --> Probing: Synchronous, or Background with last_attempt_at past the TTL
+  FailedOnly --> RecentFailure: Background with last_attempt_at within the TTL
   FailedOnly --> Unavailable: Skip mode or MARS_OFFLINE
   Stale --> Probing: Synchronous
   Stale --> StaleSpawning: Background spawns a detached refresh

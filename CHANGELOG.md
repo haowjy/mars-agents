@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-18
+
+### Fixed
+- Treat OpenCode's model listing (`opencode models`) as credential-gated so models listed by OpenCode route as `eligible` instead of `unverified` (`auth_unchecked`), stopping agents from falling back past working OpenCode routes.
+- Keep harness verification ranking within one model instead of swapping to a backup model on inconclusive auth or passthrough listings.
+- Replace `"on linked harnesses"` in fallback and exhaustion messages with the skipped model's actual reason.
+- Stop treating Pi probe timeouts and startup failures as `incompatible_harness`; only missing `--help` flags mark Pi incompatible.
+- Serve recent cold probe failures from disk within the probe cache TTL instead of re-probing synchronously on every command (`--refresh-models` still retries immediately).
+- Cap probe timeout wall time by signalling the child process group on Unix and detaching stdout/stderr reader threads on timeout.
+
 ## [0.50.0] - 2026-12-17
 
 ### Upgrade notes

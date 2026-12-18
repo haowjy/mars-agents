@@ -8,7 +8,7 @@ use crate::config::targets::HarnessScope;
 use crate::harness::host::{CapabilitySession, ListingEvidence};
 use crate::harness::registry::{self, ProbeSpec, SlugShape};
 use crate::models::harness_model::resolve_harness_model;
-use crate::models::probes::ProbeObservation;
+use crate::models::probes::{Listing, ProbeObservation, UsableListing};
 use crate::routing::slug;
 use mars_schema::HarnessId;
 
@@ -193,16 +193,15 @@ impl<'a> SessionPossibleSource<'a> {
         // The session memoizes each outcome and owns the listing-success and latest-attempt
         // policy for every probe-backed harness.
         let spec = registry::probe_spec(harness).expect("native harness handled above");
-        let result = self.session.outcome(harness).result();
-        if result.is_some_and(|listing| listing.incompatible) {
-            return HarnessPossible::Unlisted(UnlistedReason::Incompatible);
-        }
-        if !result.is_some_and(|listing| listing.succeeded) {
-            return HarnessPossible::Unlisted(UnlistedReason::ListingUnavailable);
-        }
-        let slugs = result
-            .map(|listing| listing.slugs.clone())
-            .unwrap_or_default();
+        let slugs = match self.session.outcome(harness).result().map(Listing::usable) {
+            Some(UsableListing::Incompatible) => {
+                return HarnessPossible::Unlisted(UnlistedReason::Incompatible);
+            }
+            Some(UsableListing::Slugs(slugs)) => slugs.to_vec(),
+            Some(UsableListing::NoEvidence) | None => {
+                return HarnessPossible::Unlisted(UnlistedReason::ListingUnavailable);
+            }
+        };
         let listing = self.session.listing_evidence(harness);
         let observation = self.session.probe_observation(harness).unwrap_or_default();
         project_enumerated(harness, spec, slugs, listing, observation)
@@ -226,8 +225,6 @@ fn project_enumerated(
     listing: ListingEvidence,
     observation: ProbeObservation,
 ) -> HarnessPossible {
-    // Every probe-backed harness (Pi, OpenCode, Antigravity) gates its listing on credentials.
-    let auth_gated = true;
     // A lock-less, command-local probe may succeed without a cache write. In
     // that case there is no retained timestamp; it was observed in this call.
     let observed_at = observation.observed_at.unwrap_or_else(now_unix_secs);
@@ -257,7 +254,8 @@ fn project_enumerated(
                 provenance: Provenance::Enumerated {
                     probe: harness,
                     observed_at,
-                    auth_gated,
+                    // Every probe-backed harness's listing is credential-gated.
+                    auth_gated: true,
                     latest_attempt_ok: listing.latest_attempt_ok,
                     last_error: if listing.latest_attempt_ok {
                         None

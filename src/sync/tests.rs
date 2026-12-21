@@ -211,10 +211,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
         },
         graph,
         upgrades: Vec::new(),
-        preparation: crate::platform::fs::PendingStagingGeneration::create(
-            &fixture.project_root().join(".mars"),
-        )
-        .unwrap(),
+        preparation: crate::platform::fs::PendingStagingGeneration::scratch().unwrap(),
     };
     let ctx = MarsContext::for_test(fixture.project_root().to_path_buf());
     let request = SyncRequest {
@@ -276,10 +273,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
         },
         graph,
         upgrades: Vec::new(),
-        preparation: crate::platform::fs::PendingStagingGeneration::create(
-            &fixture.project_root().join(".mars"),
-        )
-        .unwrap(),
+        preparation: crate::platform::fs::PendingStagingGeneration::scratch().unwrap(),
     };
     let ctx = MarsContext::for_test(fixture.project_root().to_path_buf());
     let request = SyncRequest {

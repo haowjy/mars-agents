@@ -37,5 +37,5 @@ The rules that go wrong in practice:
 | Machine | What is swapped |
 |---|---|
 | [Plugin output tree](../../src/build/.context/state-machines.md) | the output directory, with `.mars-new` and `.mars-old` siblings |
-| [Staging generation](../../src/platform/.context/state-machines.md) | `.mars/.staging.pending` over `.mars/staging`, with `.staging.old`; and skill installs through `.tmpXXXXXX` |
+| [Skill install temp dir](../../src/platform/.context/state-machines.md) | skill installs under `.mars/skills` through `.tmpXXXXXX` |
 | [Archive cache entry](../../src/source/.context/state-machines.md) | a tarball extracted to `<key>.tmp.<pid>`, renamed in only if the path is absent |

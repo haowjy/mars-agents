@@ -685,3 +685,41 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
         assert_eq!(fs::read(dir.path().join("mars.lock")).unwrap(), before);
     }
 }
+
+#[test]
+fn sync_uses_ephemeral_staging_and_cleans_up_legacy_staging_dirs() {
+    let dir = TempDir::new().unwrap();
+    let source = interrupted_package();
+    dir.child("mars.toml")
+        .write_str(&format!(
+            "[dependencies.pkg]\npath = \"{}\"\n\n[settings]\ntargets = [\".claude\"]\n",
+            portable_path(source.path())
+        ))
+        .unwrap();
+
+    // Seed legacy durable staging directories from an older Mars version.
+    for legacy in [
+        ".mars/staging/pkg",
+        ".mars/.staging.pending/pkg",
+        ".mars/.staging.old/pkg",
+    ] {
+        dir.child(legacy).create_dir_all().unwrap();
+        dir.child(format!("{legacy}/stale.md"))
+            .write_str("stale\n")
+            .unwrap();
+    }
+
+    // Dry run must leave legacy staging directories untouched.
+    sync(dir.path()).arg("--diff").assert().success();
+    assert!(dir.path().join(".mars/staging").exists());
+    assert!(dir.path().join(".mars/.staging.pending").exists());
+    assert!(dir.path().join(".mars/.staging.old").exists());
+
+    // Real sync removes legacy staging directories and never recreates them.
+    sync(dir.path()).assert().success();
+    assert!(!dir.path().join(".mars/staging").exists());
+    assert!(!dir.path().join(".mars/.staging.pending").exists());
+    assert!(!dir.path().join(".mars/.staging.old").exists());
+    assert!(dir.path().join(".mars/agents/muse.md").is_file());
+    assert!(dir.path().join(".claude/agents/muse.md").is_file());
+}

@@ -20,7 +20,7 @@ after `build_target` and after the hook and MCP preflight, before any write.
 ```mermaid
 stateDiagram-v2
   [*] --> Loaded: load_config takes .mars/sync.lock
-  Loaded --> Resolved: resolve_graph, scratch generation created
+  Loaded --> Resolved: resolve_graph, ephemeral staging TempDir created
   Loaded --> Failed: config, lock or --frozen-with-recovery error
   Resolved --> Halted: unreadable hook surface and policy defers
   Resolved --> Failed: preparation error at the gate
@@ -37,13 +37,13 @@ stateDiagram-v2
 ```
 
 - **Every phase before `apply_plan` is read-only.** The only writes before the gates are
-  `.mars/.gitignore` (if missing), `.mars/sync.lock`, removing a leftover `.staging.pending`, and
-  removing skill temp directories (`.mars/skills/.tmpXXXXXX`), all in `load_config`. A write in
-  `build_target` or `create_plan` breaks "resolve first, then act".
-- **The dry-run branch is a mode on each phase, not a separate pipeline.** It uses scratch
-  staging in `resolve_graph`, `dry_run_action` instead of `execute_action`, no
-  `recovery::prepare`, no staging publish, and no lock write or `recovery::complete` in
-  `finalize`. A new write phase that forgets the flag writes in `mars sync --diff`.
+  `.mars/.gitignore` (if missing), `.mars/sync.lock`, best-effort removal of legacy `.mars/staging*`
+  directories, and removing skill temp directories (`.mars/skills/.tmpXXXXXX`), all in
+  `load_config`. A write in `build_target` or `create_plan` breaks "resolve first, then act".
+- **The dry-run branch is a mode on each phase, not a separate pipeline.** It skips lock creation
+  and cleanup sweeps in `load_config`, uses `dry_run_action` instead of `execute_action`, skips
+  `recovery::prepare`, and skips lock write and `recovery::complete` in `finalize`. A new write
+  phase that forgets the flag writes in `mars sync --diff`.
 - **`apply_plan`'s order is load-bearing**: validate every destination, persist the user's config
   mutation, record what each target skill copy the plan changes was installed with
   (`target_sync::before_apply`, `.mars/pending-targets.json`), journal canonical writes, write
@@ -56,7 +56,7 @@ stateDiagram-v2
   actions never run and earlier ones stay on disk with the old lock. The write journal exists to
   describe that half-applied world.
 - Nothing about the phase is persisted. The on-disk evidence is `.mars/sync.lock`,
-  `.mars/.staging.pending`, `.mars/pending-canonical.json`, `.mars/pending-targets.json`
+  `.mars/pending-canonical.json`, `.mars/pending-targets.json`
   (target skill writes, [target sync](../../target_sync/.context/state-machines.md)), the
   written outputs and `mars.lock`; a crash leaves whichever of those had happened.
 

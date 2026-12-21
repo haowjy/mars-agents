@@ -116,28 +116,7 @@ fn compile_inner(
     }
 
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
-    let mut applied = apply_plan(ctx, planned, request, &saves, diag)?;
-    if !request.options.dry_run {
-        let pending = applied
-            .planned
-            .targeted
-            .resolved
-            .preparation
-            .path()
-            .to_path_buf();
-        let published = ctx.layout.store().join("staging");
-        crate::platform::fs::publish_staging_generation(&pending, ctx.layout.store())?;
-        applied
-            .planned
-            .targeted
-            .target
-            .rebase_source_root(&pending, &published);
-        for node in applied.planned.targeted.resolved.graph.nodes.values_mut() {
-            if let Ok(relative) = node.rooted_ref.package_root.strip_prefix(&pending) {
-                node.rooted_ref.package_root = published.join(relative);
-            }
-        }
-    }
+    let applied = apply_plan(ctx, planned, request, &saves, diag)?;
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
     let effective_project = &applied.planned.targeted.resolved.loaded.effective.project;

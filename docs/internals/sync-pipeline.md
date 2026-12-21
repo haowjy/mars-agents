@@ -27,7 +27,7 @@ user config.toml + mars.toml + mars.local.toml
 ┌─────────────────┐
 │  Gate           │  Any prepared error fails the sync here, before anything
 └────────┬────────┘  is materialized. Then project prepared bytes + overlays
-         │           into the scratch generation .mars/.staging.pending
+         │           into an ephemeral staging TempDir
          ▼
 ┌─────────────────┐
 │ Recovery Halt?  │  For recovery commands, persist user intent and return
@@ -69,10 +69,10 @@ user config.toml + mars.toml + mars.local.toml
 | 6 | `SyncedState` | `AppliedState` + `Vec<TargetSyncOutcome>` + what the compiler's later stages recorded: config-entry records and outputs, rewritten hook files, changed MCP files, and compiled and removed native agent outputs |
 
 In a dry run, phase 1 takes the sync flock only when `.mars/sync.lock` already exists (it never
-creates it or reclaims a leftover pending generation), and phase 2 puts the scratch generation in a
-temporary directory instead of `.mars/.staging.pending`, so a preview (`mars sync --diff`,
-`mars validate`, `mars version`'s validation) creates no project paths. Taking an existing lock
-keeps the preview from reading `mars.lock` and the intent journal while a real sync rewrites them.
+creates it or runs cleanup sweeps), so a preview (`mars sync --diff`, `mars validate`,
+`mars version`'s validation) creates no project paths. Taking an existing lock keeps the preview
+from reading `mars.lock` and the intent journal while a real sync rewrites them. Both real and
+dry-run syncs stage into an ephemeral temporary directory outside the project.
 
 A `DiagnosticCollector` is threaded through all phases. No `eprintln!` in library code — all warnings/info go through structured diagnostics.
 
@@ -147,11 +147,11 @@ flowchart TD
     R["Resolve: prepare each dependency"] --> L["Prepare .mars-src and the local package"]
     L --> G1{"Prepared<br/>errors?"}
     G1 -- yes --> F["Exit 2<br/>no content written"]
-    G1 -- no --> M["Project prepared bytes and overlays<br/>into .mars/.staging.pending"]
+    G1 -- no --> M["Project prepared bytes and overlays<br/>into ephemeral TempDir"]
     M --> B["Build target, plan,<br/>hook and MCP preflight"]
     B --> G2{"Any<br/>errors?"}
     G2 -- yes --> F
-    G2 -- no --> A["Apply: config mutation,<br/>canonical store, publish staging"]
+    G2 -- no --> A["Apply: config mutation,<br/>canonical store"]
 ```
 
 What preparation decides for a package root:
@@ -167,10 +167,10 @@ What preparation decides for a package root:
 The order inside one `mars sync`:
 
 1. **Prepare.** Each dependency is prepared during resolution. The project's own `.mars-src` and `[package]` follow. Preparation reads manifests, definitions and directory listings, never the bytes of payload files.
-2. **Gate.** Every error-level diagnostic collected so far (`field.removed`, `field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*`, `frontmatter.*`, config errors) fails the sync with exit 2. The only writes before this point are `.mars/sync.lock`, the removal of an interrupted pending generation and the removal of a skill directory a killed install left staged under `.mars/skills` (a dry run makes none of them). A `mars add` rejected here has not written the dependency, because the config mutation is saved only when the plan applies.
-3. **Project.** The prepared bytes, the payload files the crate listed, and the binary-owned hook, MCP, bootstrap and plugin-manifest surfaces are written into a scratch generation: `.mars/.staging.pending` in a real sync, a temporary directory outside the project in a dry run. `[skills.<name>]` overlays and dependency renames apply here, after preparation. Nothing outside the scratch generation changes.
+2. **Gate.** Every error-level diagnostic collected so far (`field.removed`, `field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*`, `frontmatter.*`, config errors) fails the sync with exit 2. The only writes before this point are `.mars/sync.lock`, best-effort removal of any legacy `.mars/staging*` directories, and the removal of a skill directory a killed install left staged under `.mars/skills` (a dry run makes none of them). A `mars add` rejected here has not written the dependency, because the config mutation is saved only when the plan applies.
+3. **Project.** The prepared bytes, the payload files the crate listed, and the binary-owned hook, MCP, bootstrap and plugin-manifest surfaces are written into an ephemeral temporary directory (`TempDir`) outside the project. `[skills.<name>]` overlays and dependency renames apply here, after preparation. Nothing outside the temporary directory changes.
 4. **Binary and compiler checks.** Building the target, planning, and the hook and MCP preflight report their own errors, and the gate runs after the target is built and again after the preflight, so those errors also fail before apply.
-5. **Apply and publish.** `apply_plan` saves the config mutation and applies the plan to the `.mars/` canonical store; it does not publish. Back in `compile` (`src/compiler/mod.rs`), the generation at `.mars/.staging.pending` is then renamed over `.mars/staging` (nothing is copied) and the packages' source roots are rebased onto the published path, which the target, config-entry and native-agent stages read. The next sync that takes the lock removes a leftover pending path.
+5. **Apply.** `apply_plan` saves the config mutation and applies the plan to the `.mars/` canonical store. The target, config-entry and native-agent stages read from the ephemeral staging directory, which is removed automatically when `sync::execute` returns.
 
 Warnings never stop a sync: the lossiness a target cannot express, and a `field.retired` key are printed and the run continues. Unknown keys (`field.unknown`) are `Info`: `mars sync --verbose`, `mars validate` and `mars check` print them. `--diff` runs the same steps and writes nothing.
 

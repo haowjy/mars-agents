@@ -82,7 +82,7 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         crate::build::plugin::output::recover(output)?;
     }
     progress.status("Checking package...");
-    require_package_check(ctx.layout.root(), args.force)?;
+    require_package_check(ctx.layout.root(), args.force, Some(progress.shared()))?;
     progress.clear();
 
     let package = config
@@ -435,7 +435,11 @@ fn require_clean_working_tree(
     Ok(())
 }
 
-fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsError> {
+fn require_package_check(
+    project_root: &Path,
+    force: bool,
+    progress: Option<SharedProgress>,
+) -> Result<(), MarsError> {
     let has_agents = project_root.join("agents").is_dir();
     let has_skills = project_root.join("skills").is_dir();
     let has_root_skill = project_root.join("SKILL.md").is_file();
@@ -443,7 +447,11 @@ fn require_package_check(project_root: &Path, force: bool) -> Result<(), MarsErr
         return Ok(());
     }
 
-    match check::check_dir(project_root) {
+    let result = check::check_dir(project_root);
+    if let Some(progress) = &progress {
+        progress.clear();
+    }
+    match result {
         Ok(report) if report.errors().is_empty() => Ok(()),
         Ok(report) if force => {
             for error in report.errors() {

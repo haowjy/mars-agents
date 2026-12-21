@@ -3,10 +3,10 @@
 <script type="text/markdown">
 ---
 title: Schema Crate, Compiler & Targets
-subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+subtitle: mars-agents v0.50.2 · main @ bd739c45 · 2026-12-20
 parent: index.html | Mars Architecture Atlas
 theme: auto
-source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+source: https://github.com/haowjy/mars-agents/blob/bd739c45/
 ---
 
 # Schema Crate, Compiler & Targets
@@ -128,7 +128,6 @@ Plugin directory referenced by `.agents/plugins.json` (`JsonArrayByField` on `en
 
 ## Core Schema & Config State Machines
 
-::: tabs
 ### Root Classification
 Order is the contract: `.mars-plugin.json` sentinel is checked **first** so Mars never reads its own generated plugin output as package input (`crates/mars-schema/src/dispatch.rs:120`).
 
@@ -197,7 +196,6 @@ stateDiagram-v2
   Edited --> Edited: preserved (warn divergent)
   Owned --> Removed: undesired and still matches emitted_json
 ```
-:::
 
 ## Build Outputs: Launch Bundle & Plugin
 

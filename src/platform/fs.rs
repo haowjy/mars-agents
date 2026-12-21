@@ -412,6 +412,31 @@ pub(crate) fn installed_mode(metadata: &fs::Metadata) -> u32 {
     }
 }
 
+/// Set `path`'s Unix permission bits to `mode` if they differ, returning whether they changed.
+/// No-op returning `Ok(false)` on non-Unix platforms.
+pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let current = fs::metadata(path)
+            .map_err(|e| io_context("inspect", path, e))?
+            .permissions()
+            .mode()
+            & 0o777;
+        if current == mode {
+            return Ok(false);
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|e| io_context("set permissions on", path, e))?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(false)
+    }
+}
+
 /// Files are copied with plain `fs::read`+`fs::write` because the destination
 /// is inside a temp dir — the atomicity guarantee comes from the final rename
 /// of the enclosing temp dir, not from per-file atomics.
@@ -447,15 +472,7 @@ fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsErr
             let content =
                 fs::read(&source_path).map_err(|e| io_context("read", &source_path, e))?;
             fs::write(&dest_path, &content).map_err(|e| io_context("write", &dest_path, e))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(
-                    &dest_path,
-                    fs::Permissions::from_mode(installed_mode(&metadata)),
-                )
-                .map_err(|e| io_context("set permissions on", &dest_path, e))?;
-            }
+            set_mode(&dest_path, installed_mode(&metadata))?;
         } else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

@@ -4,12 +4,16 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use wait_timeout::ChildExt;
 
+use crate::platform::process::ProcessTree;
+
 const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 5;
+const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) fn probe_timeout() -> Duration {
     std::env::var("MARS_PROBE_TIMEOUT_SECS")
@@ -58,41 +62,50 @@ pub(super) fn run_command(
     timeout: Duration,
 ) -> Result<String, CommandError> {
     let mut cmd = Command::new(program);
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .spawn()
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut tree = ProcessTree::spawn(&mut cmd)
         .map_err(|error| CommandError::NotStarted(format!("spawn failed: {error}")))?;
 
-    let stdout = child
+    let stdout = tree
+        .child_mut()
         .stdout
         .take()
         .ok_or_else(|| CommandError::failed("stdout capture unavailable"))?;
-    let stderr = child
+    let stderr = tree
+        .child_mut()
         .stderr
         .take()
         .ok_or_else(|| CommandError::failed("stderr capture unavailable"))?;
-    let stdout_reader = thread::spawn(move || read_stream_to_end(stdout, "stdout"));
-    let stderr_reader = thread::spawn(move || read_stream_to_end(stderr, "stderr"));
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = stdout_tx.send(read_stream_to_end(stdout, "stdout"));
+    });
+    thread::spawn(move || {
+        let _ = stderr_tx.send(read_stream_to_end(stderr, "stderr"));
+    });
 
-    match child
+    match tree
+        .child_mut()
         .wait_timeout(timeout)
         .map_err(|error| CommandError::failed(format!("wait failed: {error}")))?
     {
         Some(status) if status.success() => {
-            let stdout = stdout_reader
-                .join()
-                .map_err(|_| CommandError::failed("stdout reader panicked"))??;
-            let stderr = stderr_reader
-                .join()
-                .map_err(|_| CommandError::failed("stderr reader panicked"))??;
-            let stdout = String::from_utf8(stdout)
+            // Terminate any stray descendants holding stdout/stderr before draining so
+            // pipe readers hit EOF while the kernel buffer retains what `child` wrote.
+            tree.kill_and_reap();
+            let Ok(stdout) = stdout_rx.recv_timeout(PIPE_DRAIN_TIMEOUT) else {
+                return Err(CommandError::failed("timeout"));
+            };
+            let Ok(stderr) = stderr_rx.recv_timeout(PIPE_DRAIN_TIMEOUT) else {
+                return Err(CommandError::failed("timeout"));
+            };
+            let stdout = String::from_utf8(stdout?)
                 .map_err(|error| CommandError::failed(format!("invalid utf8 stdout: {error}")))?;
-            let stderr = String::from_utf8(stderr)
+            let stderr = String::from_utf8(stderr?)
                 .map_err(|error| CommandError::failed(format!("invalid utf8 stderr: {error}")))?;
             Ok(if stdout.trim().is_empty() {
                 stderr
@@ -101,8 +114,6 @@ pub(super) fn run_command(
             })
         }
         Some(status) => {
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
             let code = status.code();
             let message = format!("exit code {}", code.unwrap_or(-1));
             Err(if matches!(code, Some(126 | 127)) {
@@ -112,20 +123,7 @@ pub(super) fn run_command(
             })
         }
         None => {
-            #[cfg(unix)]
-            {
-                // SAFETY: `child` was spawned in its own process group (`process_group(0)`),
-                // so signalling `-pid` reaches any grandchild holding stdout/stderr pipes.
-                unsafe {
-                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            // Detach reader threads instead of joining: if a grandchild escaped with an open pipe
-            // (e.g. on Windows), joining would exceed the probe timeout.
-            drop(stdout_reader);
-            drop(stderr_reader);
+            tree.kill_and_reap();
             Err(CommandError::failed("timeout"))
         }
     }
@@ -164,11 +162,12 @@ pub(super) fn strip_ansi(s: &str) -> String {
     result
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Instant;
 
+    #[cfg(unix)]
     #[test]
     fn timeout_returns_while_a_grandchild_holds_the_output_pipes() {
         let started = Instant::now();
@@ -179,5 +178,52 @@ mod tests {
         );
         assert!(matches!(result, Err(CommandError::Failed(ref message)) if message == "timeout"));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_zero_returns_output_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let output = run_command(
+            Path::new("/bin/sh"),
+            &["-c", "sleep 30 & echo ok"],
+            Duration::from_secs(5),
+        )
+        .expect("exit 0 should kill stray grandchildren and return buffered output");
+        assert_eq!(output.trim(), "ok");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timeout_returns_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let result = run_command(
+            Path::new("cmd.exe"),
+            &[
+                "/C",
+                "start /B cmd.exe /C \"ping -n 30 127.0.0.1 >nul\" & ping -n 30 127.0.0.1 >nul",
+            ],
+            Duration::from_secs(1),
+        );
+        assert!(matches!(result, Err(CommandError::Failed(ref message)) if message == "timeout"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exit_zero_returns_output_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let output = run_command(
+            Path::new("cmd.exe"),
+            &[
+                "/C",
+                "start /B cmd.exe /C \"ping -n 30 127.0.0.1 >nul\" & echo ok",
+            ],
+            Duration::from_secs(5),
+        )
+        .expect("exit 0 should kill stray grandchildren and return buffered output");
+        assert_eq!(output.trim(), "ok");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

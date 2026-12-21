@@ -284,12 +284,14 @@ fn move_item(source: &Path, dest: &Path) -> Result<(), MarsError> {
 
     match std::fs::rename(source, dest) {
         Ok(()) => Ok(()),
-        Err(err) if is_cross_device_rename(&err) => Err(MarsError::InvalidRequest {
-            message: format!(
-                "cannot adopt {} across filesystems in MVP; move it onto the same filesystem as the repo first",
-                source.display()
-            ),
-        }),
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            Err(MarsError::InvalidRequest {
+                message: format!(
+                    "cannot adopt {} across filesystems in MVP; move it onto the same filesystem as the repo first",
+                    source.display()
+                ),
+            })
+        }
         Err(err) => Err(err.into()),
     }
 }
@@ -315,20 +317,4 @@ fn relative_display(project_root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
-}
-
-#[cfg(unix)]
-fn is_cross_device_rename(err: &std::io::Error) -> bool {
-    err.raw_os_error() == Some(libc::EXDEV)
-}
-
-#[cfg(windows)]
-fn is_cross_device_rename(err: &std::io::Error) -> bool {
-    const ERROR_NOT_SAME_DEVICE: i32 = 17;
-    err.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn is_cross_device_rename(_err: &std::io::Error) -> bool {
-    false
 }

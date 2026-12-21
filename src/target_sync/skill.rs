@@ -385,7 +385,7 @@ pub(crate) fn write(
             crate::fs::atomic_write_sweeping(&target, &bytes)?;
             wrote = true;
         }
-        wrote |= set_mode(&target, mode)?;
+        wrote |= crate::platform::fs::set_mode(&target, mode)?;
     }
     remove_killed_writes(dest, files.keys())?;
     Ok(wrote)
@@ -488,27 +488,6 @@ fn through_symlink(dest: &Path, rel: &str) -> bool {
 pub(crate) fn is_real_dir(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.is_dir())
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
-    use std::os::unix::fs::PermissionsExt;
-    let current = std::fs::metadata(path)
-        .map_err(|error| MarsError::io("inspect", path, error))?
-        .permissions()
-        .mode()
-        & 0o777;
-    if current == mode {
-        return Ok(false);
-    }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-        .map_err(|error| MarsError::io("set permissions on", path, error))?;
-    Ok(true)
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<bool, MarsError> {
-    Ok(false)
 }
 
 /// Remove the directories between `removed` and `skill_dir` that its removal left empty.

@@ -4,11 +4,13 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::platform::process::ProcessTree;
 
 use super::logic::{Handler, Run};
 
@@ -58,7 +60,12 @@ fn find_git_bash() -> Option<PathBuf> {
     })
 }
 
-fn spawn(handler: &Handler, stdin: Stdio, async_: bool, cwd: &Path) -> Result<Child, String> {
+fn build_command(
+    handler: &Handler,
+    stdin: Stdio,
+    async_: bool,
+    cwd: &Path,
+) -> Result<Command, String> {
     let (shell, command) = shell(handler)?;
     let output = || {
         if async_ {
@@ -76,11 +83,26 @@ fn spawn(handler: &Handler, stdin: Stdio, async_: bool, cwd: &Path) -> Result<Ch
         .stdin(stdin)
         .stdout(output())
         .stderr(output());
+    Ok(process)
+}
+
+/// Async handlers outlive the runner, so they are NOT wrapped in a `ProcessTree` (dropping a
+/// Windows Job Object with `KILL_ON_JOB_CLOSE` would kill them on return).
+fn spawn_async(handler: &Handler, stdin: Stdio, cwd: &Path) -> Result<(), String> {
+    let mut process = build_command(handler, stdin, true, cwd)?;
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut process, 0);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut process, 0x0800_0000);
-    process.spawn().map_err(|error| error.to_string())
+    crate::platform::process::hide_window(&mut process);
+    process
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn spawn_sync(handler: &Handler, cwd: &Path) -> Result<ProcessTree, String> {
+    let mut process = build_command(handler, Stdio::piped(), false, cwd)?;
+    ProcessTree::spawn(&mut process).map_err(|error| error.to_string())
 }
 
 /// Reads `pipe` into the returned buffer, and sends on `done` at the end of the stream.
@@ -124,17 +146,17 @@ pub(super) fn run(handler: &Handler, stdin: &str, cwd: &Path) -> Option<Run> {
         });
         return match file
             .map_err(|error| error.to_string())
-            .and_then(|file| spawn(handler, Stdio::from(file), true, cwd))
+            .and_then(|file| spawn_async(handler, Stdio::from(file), cwd))
         {
-            Ok(_) => None,
+            Ok(()) => None,
             Err(why) => failed(why),
         };
     }
-    let mut child = match spawn(handler, Stdio::piped(), false, cwd) {
-        Ok(child) => child,
+    let tree = match spawn_sync(handler, cwd) {
+        Ok(tree) => tree,
         Err(why) => return failed(why),
     };
-    let pid = child.id();
+    let (mut child, mut guard) = tree.into_parts();
     let mut pipe = child.stdin.take().expect("stdin is piped");
     let input = stdin.to_owned();
     // A command that never reads its stdin must not stall the write.
@@ -161,8 +183,7 @@ pub(super) fn run(handler: &Handler, stdin: &str, cwd: &Path) -> Option<Run> {
             None => finished.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         if arrived.is_err() {
-            let exited = status.try_recv().is_ok();
-            kill_group(pid, exited);
+            guard.kill();
             return Some(Run {
                 ok: false,
                 status: None,
@@ -172,6 +193,7 @@ pub(super) fn run(handler: &Handler, stdin: &str, cwd: &Path) -> Option<Run> {
             });
         }
     }
+    guard.release();
     let (code, why) = match status.recv() {
         Ok(Ok(status)) => match status.code() {
             Some(code) => (Some(code), format!("exit {code}")),
@@ -187,28 +209,6 @@ pub(super) fn run(handler: &Handler, stdin: &str, cwd: &Path) -> Option<Run> {
         stderr: text(&stderr),
         why,
     })
-}
-
-/// The shell and everything it started. POSIX: the shell leads its own process group, which
-/// outlives the shell while a member runs. Windows: `taskkill /T`, only while the shell is
-/// alive, as its pid may be reused after.
-fn kill_group(pid: u32, shell_exited: bool) {
-    #[cfg(unix)]
-    {
-        let _ = shell_exited;
-        // SAFETY: kill(2) on the process group this runner created for the command.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    if !shell_exited {
-        let _ = Command::new("taskkill")
-            .args(["/pid", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
 }
 
 #[cfg(all(test, unix))]
@@ -251,6 +251,26 @@ mod tests {
         assert!(!run.ok, "{run:?}");
         assert!(run.why.starts_with("timed out"), "{run:?}");
         assert_eq!(run.stdout, "started\n");
+    }
+
+    #[test]
+    fn a_background_job_with_redirected_stdio_survives_normal_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let command = format!(
+            "(sleep 1; touch '{}') >/dev/null 2>&1 </dev/null & echo started",
+            marker.display()
+        );
+        let started = Instant::now();
+        let run = run(&handler(&command, Some(5.0), false), "{}", dir.path()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(3), "{run:?}");
+        assert!(run.ok, "{run:?}");
+        assert_eq!(run.status, Some(0), "{run:?}");
+        assert_eq!(run.stdout, "started\n", "{run:?}");
+        assert!(
+            wait_for(&marker, None),
+            "background job should survive normal hook exit and create marker"
+        );
     }
 
     #[test]

@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.4] - 2026-12-21
+
+### Changed
+- Model catalog refresh now deduplicates background workers and serializes foreground refreshes with a single OS `FileLock` (`.models-cache.lock`), removing the 120-second `.models-cache.refresh-claim` JSON lease and claim-token machinery so crashed refreshes release immediately.
+
 ## [0.50.3] - 2026-12-21
 
 ### Fixed

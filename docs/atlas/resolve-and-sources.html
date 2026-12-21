@@ -29,19 +29,20 @@ group pure "crates/mars-schema/src/resolve (Pure)"
   engine["Engine Fallback\nrequires-mars / meridian"]:::amber file="crates/mars-schema/src/resolve/package.rs:819"
 end
 group io "src/resolve & src/source (I/O)"
-  answers["CliAnswers\nLazy Memoized Answers"]:::primary file="src/resolve/answers.rs:39"
-  upgrades["upgrade.rs &\npending_upgrades"]:::primary file="src/resolve/upgrade.rs:25"
-  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:100"
-  archive["archive.rs\nGitHub Tarball Cache"]:::teal file="src/source/archive.rs:150"
-  cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:67"
+  answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:61"
+  outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:111"
+  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:96"
+  archive["archive.rs\nShared Agent Tarballs"]:::teal file="src/source/archive.rs:170"
+  cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:63"
 end
 
 run -> ladder : "resolve_single_source"
 run -> engine : "check requires-*"
-ladder -> answers : "tags / ref / tree"
-upgrades -> answers : "check newer tags"
+ladder -> answers : "Outcome::Needs (tags/ref/tree)"
+outdated -> run : "Mode::Upgrade (all deps)"
 answers -> gitcli : "git URLs & refs"
 answers -> archive : "github.com tarballs"
+archive -.-> gitcli : "401 / 403 / 404 fallback"
 gitcli -> cache : "git/ + archives/<url>@<sha>"
 archive -> cache : "archives/<url>@<sha>"
 
@@ -58,29 +59,29 @@ Checks `requires-mars` and `requires-meridian` in each candidate's `[package]` t
 - File: crates/mars-schema/src/resolve/package.rs:819
 
 ## answers
-Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs`). Answers each `tags()`, `reference()`, `tree()`, and `path()` call synchronously via `SourceProvider`, memoizes results in memory, and maps `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock).
-- File: src/resolve/answers.rs:39
+Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:61`). Instead of blocking inside individual lookups, `resolve()` loops on `Outcome::Needs(Vec<Need>)` and `CliAnswers::fulfill_needs` dispatches each frontier batch in parallel via `std::thread::scope` (up to `MAX_CONCURRENT_FETCHES = 8` workers), reporting progress through `ProgressSink` (`src/progress.rs:1`) and mapping `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock).
+- File: src/resolve/answers.rs:61
 
-## upgrades
-`src/resolve/upgrade.rs` and `src/sync/upgrades.rs` share the same version-selection and engine-exclusion rules to detect compatible newer versions across direct and transitive nodes for `mars outdated`, `mars upgrade`, and post-sync upgrade hints.
-- File: src/resolve/upgrade.rs:25
+## outdated
+`src/cli/outdated.rs:111` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.
+- File: src/cli/outdated.rs:111
 
 ## gitcli
-Clones repositories without checkout under `git/`, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE`.
-- File: src/source/git_cli.rs:100
+Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE`. Serialized by a per-entry `.lock` (`entry_lock_path` in `src/source/archive.rs:40`), so concurrent clones on the same host never contend on a single `github.lock`.
+- File: src/source/git_cli.rs:96
 
 ## archive
-Fast path for `https://github.com/<owner>/<repo>` sources: downloads `<sha>.tar.gz` (retrying HTTP 429 up to 3 times), extracts into `<key>.tmp.<pid>`, and atomically publishes if absent. HTTP 404 maps to `CommitUnreachable`.
-- File: src/source/archive.rs:150
+Fast path for `https://github.com/<owner>/<repo>` sources (`src/source/archive.rs:170`): downloads `<sha>.tar.gz` over a process-wide shared `ureq::Agent` (`shared_http_agent`, reusing TLS/HTTP connections across parallel workers and retrying HTTP 429 up to 3 times), extracts into `<key>.tmp.<pid>`, and atomically publishes if absent. In `src/source/git.rs:91`, HTTP 401/403/404 falls back to `git_cli` so private repositories authenticate via git credentials.
+- File: src/source/archive.rs:170
 
 ## cache
 Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>`, so two dependencies on the same repository at different versions never collide.
-- File: src/source/git.rs:67
+- File: src/source/git.rs:63
 :::
 
 ## Package Resolution & Restart Loop
 
-`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:413`) is a pure function over `Answers`. In the CLI, `CliAnswers` fills every lookup immediately; in Flow, unanswered lookups are collected as `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`).
+`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:413`) is a pure function over `Answers`. Both the CLI and Meridian Flow drive it in a frontier loop: each pass collects all unanswered lookups into `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`), which `CliAnswers::fulfill_needs` fetches concurrently with `std::thread::scope` before re-entering the solver.
 
 ```mermaid
 stateDiagram-v2
@@ -142,7 +143,7 @@ stateDiagram-v2
 ```
 
 ::: callout Only `Answer::Missing` Drops a Lock
-`CliAnswers` returns `Answer::Missing` **only** when git fetches succeeded and `git rev-parse --verify --quiet <commit>^{commit}` exits 1 with empty output (or GitHub archive returns HTTP 404). Network, auth, smudge-filter, or disk errors return `Answer::Failed` and abort resolution — preventing a transient outage from silently moving a locked package forward.
+`CliAnswers` returns `Answer::Missing` **only** when git fetches succeeded and `git rev-parse --verify --quiet <commit>^{commit}` exits 1 with empty output (GitHub archive 401/403/404 falls back to `git_cli` first so private repos never look missing). Network, auth, smudge-filter, or disk errors return `Answer::Failed` and abort resolution — preventing a transient outage from silently moving a locked package forward.
 :::
 
 ## Source Cache Mechanics
@@ -156,12 +157,13 @@ Clones live under `git/` as object stores (never read as working trees). Commits
 ```mermaid
 stateDiagram-v2
   [*] --> Published: content dir already present
-  [*] --> Locked: acquire cache_path.with_extension("lock")
+  [*] --> Locked: acquire entry_lock_path (per-entry .lock)
   Locked --> Published: peer published while waiting
   Locked --> Absent: git cache dir missing
   Locked --> Cached: git cache dir present
   Absent --> Cloned: git clone --no-checkout
-  Cached --> Fetched: shallow forced fetch of tags (pruned)
+  Cached --> CommitAvailable: git_has_commit hit (no network)
+  Cached --> Fetched: commit missing, fetch tags/sha
   Cloned --> Fetched: pinned sha missing from clone
   Cloned --> CommitAvailable: no sha wanted, or clone has it
   Fetched --> CommitAvailable: sha present or fetched by hash
@@ -175,11 +177,12 @@ stateDiagram-v2
   Published --> [*]
 ```
 
-- **Host-level lock serialization**: The lock file is `cache_path.with_extension("lock")`, which replaces the suffix after the last `.` in the cache entry name (`github.com_...`). Entries on the same host therefore share one lock file — serializing safely at the cost of concurrent clones on the same host.
+- **Per-entry lock serialization**: `entry_lock_path` (`src/source/archive.rs:40`) appends `.lock` to the full entry filename (`<entry>.lock`) rather than calling `with_extension("lock")`, which previously stripped everything after `github.` and collapsed all GitHub repos onto one `github.lock`. Distinct repositories now clone and fetch concurrently.
+- **Warm-cache `git_has_commit` shortcut**: When `git/` already has the requested commit locally (`src/source/git_cli.rs:148`), Mars skips `git fetch` and exports directly from the local object store.
 - **Option injection guard**: `not_an_option` guards every URL, tag, and SHA passed to `git` to block `--upload-pack` injection.
 
 ### Archive Cache Entry (`archive.rs`)
-Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:150`).
+Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:170`). Downloads reuse a process-wide `ureq::Agent` (`shared_http_agent` in `src/source/archive.rs:28`), and HTTP 401/403/404 falls back to `git_cli` (`src/source/git.rs:91`) so private repos authenticate through git.
 
 ```mermaid
 stateDiagram-v2

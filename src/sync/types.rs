@@ -22,4 +22,6 @@ pub struct SyncOptions {
     pub preview_warnings: bool,
     /// `sync --provided-root`: a host's bundle, read as the host layer.
     pub host: Option<crate::sync::layers::HostRoot>,
+    /// Optional progress sink for transient terminal status updates.
+    pub progress: Option<crate::progress::SharedProgress>,
 }

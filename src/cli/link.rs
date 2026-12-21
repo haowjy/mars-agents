@@ -10,6 +10,8 @@ use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::managed_cmd;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars link`.
 #[derive(Debug, clap::Args)]
@@ -87,6 +89,7 @@ fn link_target(
 
     // A sync that names the target installs everything into it: files, native agents, hooks and
     // MCP servers.
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::LinkTarget {
@@ -96,12 +99,14 @@ fn link_target(
         options: SyncOptions {
             force,
             host,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: Default::default(),
         lossiness_mode: crate::diagnostic::LossinessMode::Written,
     };
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
     let (synced, removed) = report
         .target_outcomes
         .iter()

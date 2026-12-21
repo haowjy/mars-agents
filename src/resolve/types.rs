@@ -229,6 +229,8 @@ pub struct ResolveOptions {
         indexmap::IndexMap<SourceName, std::sync::Arc<mars_schema::prepare::Prepared>>,
     /// The user level's part of the graph. See [`Self::with_user_layer`].
     pub(crate) user_layer: UserLayer,
+    /// Optional progress sink for transient terminal status updates.
+    pub progress: Option<crate::progress::SharedProgress>,
 }
 
 /// What `sync::layers` injected for the user level into a project's graph.
@@ -253,6 +255,7 @@ impl Default for ResolveOptions {
             source_overrides: indexmap::IndexMap::new(),
             prepared_sources: indexmap::IndexMap::new(),
             user_layer: UserLayer::default(),
+            progress: None,
         }
     }
 }

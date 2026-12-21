@@ -12,6 +12,8 @@ use mars_schema::names::{ItemName, SourceSubpath};
 use std::path::Path;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars add`.
 #[derive(Debug, clap::Args)]
@@ -123,6 +125,8 @@ pub fn run(
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
 
+    let progress = TerminalProgress::new(json);
+
     if mutations.len() == 1 {
         let (name, entry) = mutations.into_iter().next().unwrap();
 
@@ -136,6 +140,7 @@ pub fn run(
                 ignore_requires_mars: args.ignore_requires_mars,
                 ignore_requires_meridian: args.ignore_requires_meridian,
                 host: args.host.host()?,
+                progress: Some(progress.shared()),
                 ..SyncOptions::default()
             },
             recovery: Default::default(),
@@ -143,6 +148,7 @@ pub fn run(
         };
 
         let report = crate::sync::execute(ctx, &request)?;
+        progress.clear();
 
         if !json {
             print_dependency_messages(&report.dependency_changes);
@@ -159,6 +165,7 @@ pub fn run(
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: Default::default(),
@@ -166,6 +173,7 @@ pub fn run(
     };
 
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if !json {
         print_dependency_messages(&report.dependency_changes);

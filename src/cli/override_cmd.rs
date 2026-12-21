@@ -5,6 +5,8 @@ use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::SourceName;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars override`.
 #[derive(Debug, clap::Args)]
@@ -28,6 +30,7 @@ pub fn run(
     json: bool,
 ) -> Result<i32, MarsError> {
     let local_path = super::manifest_cli_path(&args.path, explicit_root, ctx.layout.root())?;
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::SetOverride {
@@ -36,12 +39,14 @@ pub fn run(
         }),
         options: SyncOptions {
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: crate::sync::RecoveryPolicy::DeferOnUnreadable,
         lossiness_mode: crate::diagnostic::LossinessMode::Hidden,
     };
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if !json && report.recovery_halt.is_none() {
         output::print_success(&format!(

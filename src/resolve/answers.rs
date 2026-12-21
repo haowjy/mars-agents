@@ -23,6 +23,7 @@ use mars_schema::tree::TreeSource;
 use super::SourceProvider;
 use crate::error::{ConfigError, MarsError, ResolutionError};
 use crate::package_prepare::DiskTreeSource;
+use crate::progress::ProgressSink;
 use crate::types::SourceUrl;
 
 const MAX_CONCURRENT_FETCHES: usize = 8;
@@ -59,6 +60,7 @@ enum FetchOutcome {
 
 pub(crate) struct CliAnswers<'a> {
     provider: &'a dyn SourceProvider,
+    progress: Option<&'a dyn ProgressSink>,
     tags: BTreeMap<String, Answer<Vec<Tag>>>,
     refs: BTreeMap<(String, String), Answer<String>>,
     content: BTreeMap<(String, String), Answer<PathBuf>>,
@@ -73,9 +75,13 @@ pub(crate) struct CliAnswers<'a> {
 }
 
 impl<'a> CliAnswers<'a> {
-    pub(crate) fn new(provider: &'a dyn SourceProvider) -> Self {
+    pub(crate) fn new(
+        provider: &'a dyn SourceProvider,
+        progress: Option<&'a dyn ProgressSink>,
+    ) -> Self {
         Self {
             provider,
+            progress,
             tags: BTreeMap::new(),
             refs: BTreeMap::new(),
             content: BTreeMap::new(),
@@ -220,26 +226,74 @@ impl<'a> CliAnswers<'a> {
     }
 
     fn run_fetch_tasks(&self, tasks: &[FetchTask]) -> Vec<FetchOutcome> {
-        let execute = |task: &FetchTask| match task {
-            FetchTask::Tags(url) => FetchOutcome::Tags(
-                url.clone(),
-                self.provider.list_tags(&SourceUrl::from(url.as_str())),
-            ),
-            FetchTask::Ref(url, name) => FetchOutcome::Ref(
-                url.clone(),
-                name.clone(),
-                self.provider
-                    .resolve_ref(&SourceUrl::from(url.as_str()), name),
-            ),
-            FetchTask::Content { url, commit, tag } => FetchOutcome::Content(
-                url.clone(),
-                commit.clone(),
-                self.provider
-                    .fetch_content(&SourceUrl::from(url.as_str()), commit, tag.as_deref()),
-            ),
+        if tasks.is_empty() {
+            return Vec::new();
+        }
+
+        let provider = self.provider;
+        let progress = self.progress;
+        let source_total = tasks
+            .iter()
+            .filter(|task| matches!(task, FetchTask::Tags(_) | FetchTask::Ref(_, _)))
+            .count();
+        let pkg_total = tasks.len() - source_total;
+        let sources_done = AtomicUsize::new(0);
+        let pkgs_done = AtomicUsize::new(0);
+
+        let report_sources = |done: usize| {
+            if let Some(progress) = progress {
+                let noun = if source_total == 1 {
+                    "source"
+                } else {
+                    "sources"
+                };
+                progress.status(&format!(
+                    "Resolving {source_total} {noun} ({done}/{source_total})..."
+                ));
+            }
+        };
+        let report_pkgs = |done: usize| {
+            if let Some(progress) = progress {
+                let noun = if pkg_total == 1 {
+                    "package"
+                } else {
+                    "packages"
+                };
+                progress.status(&format!(
+                    "Fetching {pkg_total} {noun} ({done}/{pkg_total})..."
+                ));
+            }
         };
 
-        if tasks.len() <= 1 {
+        if source_total > 0 {
+            report_sources(0);
+        } else if pkg_total > 0 {
+            report_pkgs(0);
+        }
+
+        let execute = |task: &FetchTask| match task {
+            FetchTask::Tags(url) => {
+                let result = provider.list_tags(&SourceUrl::from(url.as_str()));
+                let done = sources_done.fetch_add(1, Ordering::Relaxed) + 1;
+                report_sources(done);
+                FetchOutcome::Tags(url.clone(), result)
+            }
+            FetchTask::Ref(url, name) => {
+                let result = provider.resolve_ref(&SourceUrl::from(url.as_str()), name);
+                let done = sources_done.fetch_add(1, Ordering::Relaxed) + 1;
+                report_sources(done);
+                FetchOutcome::Ref(url.clone(), name.clone(), result)
+            }
+            FetchTask::Content { url, commit, tag } => {
+                let result =
+                    provider.fetch_content(&SourceUrl::from(url.as_str()), commit, tag.as_deref());
+                let done = pkgs_done.fetch_add(1, Ordering::Relaxed) + 1;
+                report_pkgs(done);
+                FetchOutcome::Content(url.clone(), commit.clone(), result)
+            }
+        };
+
+        if tasks.len() == 1 {
             return tasks.iter().map(execute).collect();
         }
 

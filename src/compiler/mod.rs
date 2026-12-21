@@ -133,6 +133,14 @@ fn compile_inner(
     let models_cache = if request.options.dry_run {
         crate::models::read_cache(mars_dir, &catalog_providers).unwrap_or_default()
     } else {
+        if matches!(
+            refresh.catalog_mode,
+            crate::models::RefreshMode::Synchronous | crate::models::RefreshMode::Force
+        ) && !crate::models::is_mars_offline()
+            && let Some(progress) = &request.options.progress
+        {
+            progress.status("Refreshing model catalog...");
+        }
         refreshed_models_cache(
             mars_dir,
             effective_settings.models_cache_ttl_hours(),
@@ -168,6 +176,19 @@ fn compile_inner(
     }
 
     // Install canonical content before emitting config that refers to it.
+    if !request.options.dry_run
+        && let Some(progress) = &request.options.progress
+    {
+        let target_count = crate::config::targets::managed_targets(effective_settings).len();
+        if target_count > 0 {
+            let noun = if target_count == 1 {
+                "target"
+            } else {
+                "targets"
+            };
+            progress.status(&format!("Syncing {target_count} {noun}..."));
+        }
+    }
     let mut synced = sync_targets(
         ctx,
         applied,
@@ -249,7 +270,11 @@ fn compile_inner(
     synced.compiled_native_outputs = compiled_native_outputs;
     synced.native_removals = native_removals;
 
-    finalize(ctx, synced, request, diag)
+    let report = finalize(ctx, synced, request, diag);
+    if let Some(progress) = &request.options.progress {
+        progress.clear();
+    }
+    report
 }
 
 /// What happens to agent artifacts on target surfaces.

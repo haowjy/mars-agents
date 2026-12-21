@@ -4,6 +4,8 @@ use crate::error::MarsError;
 use crate::sync::{ResolutionMode, SyncOptions, SyncRequest};
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars sync`.
 #[derive(Debug, clap::Args)]
@@ -100,6 +102,7 @@ impl HostArg {
 
 /// Run `mars sync`.
 pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: None,
@@ -113,6 +116,7 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
             preview_warnings: args.diff,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
+            progress: Some(progress.shared()),
         },
         recovery: Default::default(),
         lossiness_mode: if args.verbose {
@@ -123,6 +127,7 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
     };
 
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     output::print_sync_report(&report, json, true, args.verbose);
 

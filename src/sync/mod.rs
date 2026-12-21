@@ -983,6 +983,7 @@ fn to_resolve_options(mode: &ResolutionMode, options: &SyncOptions) -> ResolveOp
     };
     resolve_options.ignore_requires_mars = options.ignore_requires_mars;
     resolve_options.ignore_requires_meridian = options.ignore_requires_meridian;
+    resolve_options.progress = options.progress.clone();
     resolve_options
 }
 

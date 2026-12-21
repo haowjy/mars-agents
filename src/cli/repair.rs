@@ -4,6 +4,8 @@ use crate::error::MarsError;
 use crate::sync::{ResolutionMode, SyncOptions, SyncRequest};
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars repair`.
 #[derive(Debug, clap::Args)]
@@ -30,6 +32,7 @@ pub fn run(args: &RepairArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         output::print_info("repairing — re-syncing from dependencies...");
     }
 
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: None,
@@ -38,6 +41,7 @@ pub fn run(args: &RepairArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: crate::sync::RecoveryPolicy::Repair,
@@ -46,6 +50,7 @@ pub fn run(args: &RepairArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 
     // Force sync: overwrites everything, rebuilds from dependencies.
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     output::print_sync_report(&report, json, true, false);
 

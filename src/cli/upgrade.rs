@@ -5,6 +5,8 @@ use crate::sync::{DependencyUpsertChange, ResolutionMode, SyncOptions, SyncReque
 use crate::types::SourceName;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars upgrade`.
 #[derive(Debug, clap::Args)]
@@ -38,6 +40,7 @@ pub struct UpgradeArgs {
 
 /// Run `mars upgrade`.
 pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Maximize {
             targets: args
@@ -54,6 +57,7 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: crate::sync::RecoveryPolicy::DeferOnUnreadable,
@@ -65,6 +69,7 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     };
 
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if args.bump && !json {
         print_bump_messages(&report.dependency_changes);

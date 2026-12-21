@@ -16,6 +16,8 @@ use crate::resolve::{ResolveMode, ResolveOptions, SourceProvider};
 use crate::types::{SourceName, SourceUrl};
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::{ProgressSink, SharedProgress};
 
 /// Arguments for `mars outdated`.
 #[derive(Debug, clap::Args)]
@@ -93,8 +95,15 @@ pub fn run(_args: &OutdatedArgs, ctx: &super::MarsContext, json: bool) -> Result
     let cache = crate::source::GlobalCache::new()?;
     let provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
 
-    let (entries, warnings) =
-        collect_outdated_entries(&effective, &lock, source_overrides, &provider)?;
+    let progress = TerminalProgress::new(json);
+    let (entries, warnings) = collect_outdated_entries(
+        &effective,
+        &lock,
+        source_overrides,
+        &provider,
+        Some(progress.shared()),
+    )?;
+    progress.clear();
     for warning in warnings {
         output::warn("outdated-unchecked", warning);
     }
@@ -113,6 +122,7 @@ fn collect_outdated_entries(
     lock: &LockFile,
     source_overrides: IndexMap<SourceName, PathBuf>,
     provider: &dyn SourceProvider,
+    progress: Option<SharedProgress>,
 ) -> Result<(Vec<OutdatedEntry>, Vec<String>), MarsError> {
     let overridden: Vec<_> = source_overrides.keys().cloned().collect();
     let caching_provider = TagCachingProvider::new(provider);
@@ -121,6 +131,7 @@ fn collect_outdated_entries(
             targets: HashSet::new(),
             bump_direct_constraints: false,
         },
+        progress,
         ..ResolveOptions::default()
     }
     .with_source_overrides(source_overrides);
@@ -475,7 +486,7 @@ mod tests {
         );
 
         let (entries, warnings) =
-            collect_outdated_entries(&effective, &lock, IndexMap::new(), &provider).unwrap();
+            collect_outdated_entries(&effective, &lock, IndexMap::new(), &provider, None).unwrap();
         assert!(warnings.is_empty());
         assert_eq!(
             entries,

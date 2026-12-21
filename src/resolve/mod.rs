@@ -66,7 +66,7 @@ pub fn resolve(
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
     let request = request(config, locked, options);
-    let mut answers = CliAnswers::new(provider);
+    let mut answers = CliAnswers::new(provider, options.progress.as_deref());
     let resolved = loop {
         match mars_schema::resolve::resolve(&request, &answers) {
             Outcome::Needs(needs) => {

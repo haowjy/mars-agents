@@ -9,7 +9,7 @@ Interactive multi-page HTML Atlas (v2) for the `mars-agents` codebase, rendered 
 - `resolve-and-sources.html` — Pure `mars_schema::resolve`, engine fallback, version ladder, and Git/tarball caches
 - `schema-and-compile.html` — `mars-schema` & WASM, compiler, target specs (`.claude`, `.codex`, `.opencode`, `.pi`, `.agy`), and `mars build`
 - `models-and-routing.html` — Model catalog cache, probe caches, auth evidence, harness routing, launch policy, and curation
-- `state-machines.html` — The 6 recurring patterns and complete index of all 54 state machines
+- `state-machines.html` — The 6 recurring patterns and complete index of all 53 state machines
 
 ## Viewing Locally
 
@@ -23,8 +23,11 @@ Then open `http://localhost:8080/index.html`.
 
 ## Validating
 
-Run the fail-closed Atlas validator across all pages (using `/atlas`'s `atlas-check.mjs`):
+Automated drift checks run in two layers:
+
+- **`tests/atlas_check.rs`** (runs on every `cargo test` and CI across Linux/macOS/Windows): validates every `file="path:line"` / `- File: path:line` anchor against on-disk line counts, checks all `parent:` / `Opens:` / `opens=` page links, verifies the state-machine count against `.context/state-machines/index.md`, and checks the `src/lib.rs` top-level module count.
+- **`scripts/check-atlas.sh`** (wired into `scripts/preflight.sh full`): runs `/atlas`'s `atlas-check.mjs` validator when `node` and `atlas-check.mjs` are available, and runs `meridian mermaid check --strict` on extracted Mermaid blocks when `meridian` is on `PATH`.
 
 ```sh
-node /path/to/skills/atlas/scripts/atlas-check.mjs docs/atlas/*.html
+./scripts/check-atlas.sh
 ```

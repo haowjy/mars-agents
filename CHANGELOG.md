@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.5] - 2026-12-21
+
+### Fixed
+- Terminated timed-out model/auth probe and synchronous hook subprocess trees on Windows using Job Objects (`CREATE_NO_WINDOW`) and bounded pipe drains so `mars models list`, `mars link`, and synchronous hooks no longer hang when a harness shim or shell spawns lingering grandchildren (such as `opencode.cmd`).
+
 ## [0.50.4] - 2026-12-21
 
 ### Changed

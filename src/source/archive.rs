@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::error::MarsError;
@@ -24,11 +25,50 @@ pub(crate) fn github_owner_repo(url: &str) -> Option<(String, String)> {
     Some((owner.to_string(), repo.to_string()))
 }
 
+fn shared_http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_recv_body(Some(Duration::from_secs(120)))
+            .build()
+            .into()
+    })
+}
+
+pub(crate) fn publish_archive_entry<F>(cache_path: &Path, populate: F) -> Result<PathBuf, MarsError>
+where
+    F: FnOnce(&Path) -> Result<(), MarsError>,
+{
+    if cache_path.exists() {
+        return Ok(cache_path.to_path_buf());
+    }
+
+    let archives_dir = cache_path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(archives_dir)?;
+
+    let temp_dir = tempfile::Builder::new()
+        .prefix(".tmp-")
+        .tempdir_in(archives_dir)?;
+
+    populate(temp_dir.path())?;
+
+    let temp_path = temp_dir.keep();
+    if let Err(err) = publish_cache_dir_if_absent(&temp_path, cache_path) {
+        let _ = safe_remove(&temp_path);
+        return Err(err);
+    }
+
+    Ok(cache_path.to_path_buf())
+}
+
 pub(crate) fn download_archive_bytes(archive_url: &str) -> Result<Vec<u8>, MarsError> {
     const MAX_ATTEMPTS: usize = 3;
+    let agent = shared_http_agent();
 
     for attempt in 1..=MAX_ATTEMPTS {
-        match ureq::get(archive_url).call() {
+        match agent.get(archive_url).call() {
             Ok(mut response) => {
                 return response
                     .body_mut()
@@ -161,31 +201,10 @@ pub(crate) fn fetch_archive(
     let cache_key = archive_cache_component(url, sha)?;
     let cache_path = cache.archives_dir().join(cache_key);
 
-    if cache_path.exists() {
-        return Ok(cache_path);
-    }
-
-    let archive_bytes = download_archive_bytes(&archive_url)?;
-    let temp_name = format!(
-        "{}.tmp.{}",
-        cache_path.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    );
-    let temp_path = cache_path.with_file_name(temp_name);
-
-    if temp_path.exists() {
-        let _ = safe_remove(&temp_path);
-    }
-    fs::create_dir_all(&temp_path)?;
-
-    let extract_result = extract_and_strip_archive(&archive_bytes, &temp_path);
-    if let Err(err) = extract_result {
-        let _ = safe_remove(&temp_path);
-        return Err(err);
-    }
-
-    publish_cache_dir_if_absent(&temp_path, &cache_path)?;
-    Ok(cache_path)
+    publish_archive_entry(&cache_path, |staging| {
+        let archive_bytes = download_archive_bytes(&archive_url)?;
+        extract_and_strip_archive(&archive_bytes, staging)
+    })
 }
 
 #[cfg(test)]

@@ -116,28 +116,7 @@ fn compile_inner(
     }
 
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
-    let mut applied = apply_plan(ctx, planned, request, &saves, diag)?;
-    if !request.options.dry_run {
-        let pending = applied
-            .planned
-            .targeted
-            .resolved
-            .preparation
-            .path()
-            .to_path_buf();
-        let published = ctx.layout.store().join("staging");
-        crate::platform::fs::publish_staging_generation(&pending, ctx.layout.store())?;
-        applied
-            .planned
-            .targeted
-            .target
-            .rebase_source_root(&pending, &published);
-        for node in applied.planned.targeted.resolved.graph.nodes.values_mut() {
-            if let Ok(relative) = node.rooted_ref.package_root.strip_prefix(&pending) {
-                node.rooted_ref.package_root = published.join(relative);
-            }
-        }
-    }
+    let applied = apply_plan(ctx, planned, request, &saves, diag)?;
 
     // Scan native agent surfaces once; reconcile and compile after target sync.
     let effective_project = &applied.planned.targeted.resolved.loaded.effective.project;
@@ -154,6 +133,14 @@ fn compile_inner(
     let models_cache = if request.options.dry_run {
         crate::models::read_cache(mars_dir, &catalog_providers).unwrap_or_default()
     } else {
+        if matches!(
+            refresh.catalog_mode,
+            crate::models::RefreshMode::Synchronous | crate::models::RefreshMode::Force
+        ) && !crate::models::is_mars_offline()
+            && let Some(progress) = &request.options.progress
+        {
+            progress.status("Refreshing model catalog...");
+        }
         refreshed_models_cache(
             mars_dir,
             effective_settings.models_cache_ttl_hours(),
@@ -189,6 +176,19 @@ fn compile_inner(
     }
 
     // Install canonical content before emitting config that refers to it.
+    if !request.options.dry_run
+        && let Some(progress) = &request.options.progress
+    {
+        let target_count = crate::config::targets::managed_targets(effective_settings).len();
+        if target_count > 0 {
+            let noun = if target_count == 1 {
+                "target"
+            } else {
+                "targets"
+            };
+            progress.status(&format!("Syncing {target_count} {noun}..."));
+        }
+    }
     let mut synced = sync_targets(
         ctx,
         applied,
@@ -270,7 +270,11 @@ fn compile_inner(
     synced.compiled_native_outputs = compiled_native_outputs;
     synced.native_removals = native_removals;
 
-    finalize(ctx, synced, request, diag)
+    let report = finalize(ctx, synced, request, diag);
+    if let Some(progress) = &request.options.progress {
+        progress.clear();
+    }
+    report
 }
 
 /// What happens to agent artifacts on target surfaces.

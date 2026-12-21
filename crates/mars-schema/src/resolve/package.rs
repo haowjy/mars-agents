@@ -103,6 +103,8 @@ pub(super) struct Run<'a> {
     history: BTreeMap<SourceId, Vec<Ref>>,
     /// Versions of a source its engine requirement rules out.
     pub(super) exclusions: BTreeMap<(SourceId, Version), Vec<EngineFailure>>,
+    /// Normalized non-plugin preparations kept across restarts when byte bounds are unset.
+    prepared: BTreeMap<(String, Rooted), Preparation>,
     pass: Pass,
     counter: Rc<RefCell<Counter>>,
 }
@@ -158,6 +160,7 @@ impl<'a> Run<'a> {
             overrides: BTreeMap::new(),
             history: BTreeMap::new(),
             exclusions: BTreeMap::new(),
+            prepared: BTreeMap::new(),
             pass: Pass::default(),
             counter: Rc::new(RefCell::new(Counter::new(req.bounds.bytes))),
         }
@@ -800,7 +803,9 @@ impl<'a> Run<'a> {
         }
         let (rooted, plugin) = self.root_package(&pending, &selected)?;
         let resolved = selected.reference;
-        self.prepare(dep, &rooted, plugin.as_ref())?;
+        if !self.req.supplied.contains_key(&dep.name) {
+            self.rooted_tree(dep, &rooted)?;
+        }
         let notes = self.pass.notes[mark..].to_vec();
         Err(self.restart_with(
             dep.name.clone(),
@@ -851,6 +856,13 @@ impl<'a> Run<'a> {
         if let Some(supplied) = self.req.supplied.get(&dep.name) {
             return Ok((Arc::clone(supplied), BTreeMap::new()));
         }
+        let cache_key = (plugin.is_none() && self.req.bounds.bytes.is_none())
+            .then(|| (dep.name.clone(), rooted.clone()));
+        if let Some(key) = &cache_key
+            && let Some(cached) = self.prepared.get(key)
+        {
+            return Ok(cached.clone());
+        }
         let tree = self.rooted_tree(dep, rooted)?;
         if matches!(plugin, Some(PluginRoot::Kept { .. })) {
             // Installation reads the listing's component rules. For the kept graph, only Mars's
@@ -862,7 +874,11 @@ impl<'a> Run<'a> {
             .expect("mars.toml is a valid path");
             return self.normalize_tree(dep, rooted, &manifest, plugin);
         }
-        self.normalize_tree(dep, rooted, &*tree, plugin)
+        let preparation = self.normalize_tree(dep, rooted, &*tree, plugin)?;
+        if let Some(key) = cache_key {
+            self.prepared.insert(key, preparation.clone());
+        }
+        Ok(preparation)
     }
 
     fn normalize_tree(

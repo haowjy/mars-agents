@@ -43,8 +43,6 @@ pub struct SyncReport {
     pub applied: ApplyResult,
     pub diagnostics: Vec<Diagnostic>,
     pub dependency_changes: Vec<DependencyUpsertChange>,
-    /// What `mars upgrade` would move, for the sync hint.
-    pub upgrades: Vec<upgrades::VersionStep>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
@@ -149,10 +147,9 @@ pub(crate) struct LoadedConfig {
 pub(crate) struct ResolvedState {
     pub loaded: LoadedConfig,
     pub graph: ResolvedGraph,
-    pub upgrades: Vec<upgrades::VersionStep>,
-    /// Owns every normalized package tree until the compiler has passed its
-    /// complete diagnostic gate. Durable staging is published only afterward.
-    pub preparation: crate::platform::fs::PendingStagingGeneration,
+    /// Owns the ephemeral staging directory holding normalized package trees
+    /// for this sync run. Dropping it removes the directory automatically.
+    pub preparation: tempfile::TempDir,
 }
 
 pub(crate) struct TargetedState {
@@ -199,7 +196,6 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             },
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
-            upgrades: ir.resolved.upgrades,
             dependency_moves: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
@@ -240,24 +236,18 @@ pub(crate) fn load_config(
     let mars_dir = layout.store();
 
     // A dry run is a preview: it must leave the project's files as it found
-    // them. It never creates the lock file or reclaims a pending generation,
-    // and stages in scratch space outside the project (`resolve_graph`). It
-    // still takes the flock when a real sync already created it: recovery reads
+    // them. It never creates the lock file or runs cleanup sweeps. It still
+    // takes the flock when a real sync already created it: recovery reads
     // `mars.lock` and the intent journal, and a publisher running between those
     // reads would show it a torn snapshot.
     let sync_lock = if request.options.dry_run {
         crate::fs::FileLock::acquire_existing(&mars_dir.join("sync.lock"))?
     } else {
-        // The store's `.gitignore` (if missing) and sync lock are the only
-        // project-state writes allowed before preparation's diagnostic gate.
-        // All package trees live in owned scratch space.
+        // The store's `.gitignore` (if missing), sync lock, and cleanup of
+        // legacy staging or interrupted skill installs are the only project-state
+        // touches allowed before preparation's diagnostic gate.
         let lock = layout.acquire_sync_lock()?;
-        if crate::platform::fs::recover_pending_staging(mars_dir)? {
-            diag.warn(
-                "sync-recovered-staging",
-                "reclaimed an interrupted canonical staging generation",
-            );
-        }
+        crate::platform::fs::cleanup_legacy_staging(mars_dir);
         if crate::platform::fs::recover_interrupted_skill_installs(mars_dir)? {
             diag.warn(
                 "sync-recovered-skill-install",
@@ -389,11 +379,7 @@ pub(crate) fn resolve_graph(
     let cache = GlobalCache::new()?;
     let source_provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
-    let preparation = if request.options.dry_run {
-        crate::platform::fs::PendingStagingGeneration::scratch()?
-    } else {
-        crate::platform::fs::PendingStagingGeneration::create(ctx.layout.store())?
-    };
+    let preparation = tempfile::tempdir()?;
     let resolve_options = to_resolve_options(&request.resolution, &request.options)
         .with_source_overrides(source_overrides)
         .with_user_layer(std::mem::take(&mut loaded.user_layer));
@@ -423,18 +409,6 @@ pub(crate) fn resolve_graph(
             );
         }
     }
-    let upgrades = if request.options.frozen || !request.options.check_upgrades {
-        Vec::new()
-    } else {
-        upgrades::pending_upgrades(
-            &graph,
-            &loaded.effective,
-            &source_provider,
-            &resolve_options,
-            diag,
-        )
-    };
-
     let bump_entries = planned_bump_entries(&loaded.config, &graph, &request.resolution);
     if !bump_entries.is_empty() {
         let bump_changes = mutation::apply_mutation(
@@ -449,7 +423,6 @@ pub(crate) fn resolve_graph(
     Ok(ResolvedState {
         loaded,
         graph,
-        upgrades,
         preparation,
     })
 }
@@ -1003,6 +976,7 @@ fn to_resolve_options(mode: &ResolutionMode, options: &SyncOptions) -> ResolveOp
     };
     resolve_options.ignore_requires_mars = options.ignore_requires_mars;
     resolve_options.ignore_requires_meridian = options.ignore_requires_meridian;
+    resolve_options.progress = options.progress.clone();
     resolve_options
 }
 

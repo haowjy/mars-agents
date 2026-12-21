@@ -5,6 +5,8 @@ use crate::sync::{DependencyUpsertChange, ResolutionMode, SyncOptions, SyncReque
 use crate::types::SourceName;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars upgrade`.
 #[derive(Debug, clap::Args)]
@@ -15,6 +17,10 @@ pub struct UpgradeArgs {
     /// Bump direct dependency version constraints to resolved latest tags.
     #[arg(long)]
     pub bump: bool,
+
+    /// Dry run — show what would change.
+    #[arg(long)]
+    pub diff: bool,
 
     /// Show per-item detail for every lossy field: dropped restrictions, approximate mappings, quiet ones, and launch-time fields handled by meridian at spawn.
     #[arg(long)]
@@ -34,6 +40,7 @@ pub struct UpgradeArgs {
 
 /// Run `mars upgrade`.
 pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Maximize {
             targets: args
@@ -45,9 +52,12 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         },
         mutation: None,
         options: SyncOptions {
+            dry_run: args.diff,
+            preview_warnings: args.diff,
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: crate::sync::RecoveryPolicy::DeferOnUnreadable,
@@ -59,11 +69,12 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     };
 
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if args.bump && !json {
         print_bump_messages(&report.dependency_changes);
     }
-    output::print_sync_report(&report, json, true, args.verbose);
+    output::print_sync_report(&report, json, args.verbose);
 
     Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
 }
@@ -79,5 +90,21 @@ fn print_bump_messages(changes: &[DependencyUpsertChange]) {
             "bumped dependency `{}`: {from} -> {to}",
             change.name
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn parses_upgrade_diff() {
+        let cli = Cli::try_parse_from(["mars", "upgrade", "--diff", "base"]).unwrap();
+        let Command::Upgrade(args) = cli.command else {
+            panic!("expected upgrade command");
+        };
+        assert!(args.diff);
+        assert_eq!(args.names, vec!["base"]);
     }
 }

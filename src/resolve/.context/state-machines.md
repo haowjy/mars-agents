@@ -3,7 +3,8 @@
 Resolution turns a package request into a source at a version and a commit, with a documented
 order of attempts. The machines are in `mars_schema::resolve` (`package.rs` the walk, `version.rs`
 the ladder, `plugin.rs` the marketplace root), which asks an `Answers` for tags, refs and trees and
-never fetches; this crate's `CliAnswers` answers each lookup when it is asked and memoizes it. All
+never fetches; this crate's `CliAnswers` holds answers in memory and fulfills each `Outcome::Needs`
+frontier concurrently against `SourceProvider`. All
 three machines are in memory: a killed resolve leaves the locks and caches untouched, and
 `mars.lock` is written later. The index of all machines is
 [state-machines/index.md](../../../.context/state-machines/index.md). The pure choice among tags
@@ -59,8 +60,8 @@ stateDiagram-v2
   the source that restarted is checked, so two sources trading refs are not caught.
 - **Wrong edits**: removing the `Resolved` early return re-resolves every resolved source once per
   request, and `mars add` fetches the same repository N times. Removing its constraint check
-  turns a needed restart into a silently stale version. Comparing refs by commit alone in
-  `same_resolved_ref` misses a tag move at the same commit.
+  turns a needed restart into a silently stale version. Comparing refs by commit alone instead of
+  `selected.reference == existing` misses a tag move at the same commit.
 - **`recheck` compares the whole `Ref`.** The selector in `tag` is part of a lock row (`--frozen` checks it), so the same commit under a newly met ref selector restarts to carry the selector. A `--frozen` first walk replays the lock's commit when its selector is no version and no semver request has been met, because the ref request that wrote it may come later in a cycle.
 - `recheck` only judges a git source; a path source re-entered after registration returns `Ok(())`.
 
@@ -68,8 +69,7 @@ stateDiagram-v2
 
 `requires-mars` and `requires-meridian` in a candidate's `package` table: a candidate whose
 requirements the running binaries do not meet is refused and the next candidate is tried. The
-state is the exclusion map, keyed `(SourceId, version)` and kept on `Run` across passes. `mars upgrade`'s scan uses the same mechanism with a local set
-(`upgrade.rs`).
+state is the exclusion map, keyed `(SourceId, version)` and kept on `Run` across passes.
 
 ```mermaid
 stateDiagram-v2
@@ -93,13 +93,11 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 
 - **The exclusions outlive the pass**, so a version refused in one pass is not re-fetched in the
   next.
-- **`Accepted` after a refusal is sticky.** `ctx.set_version_override` stores it, so a restart
+- **`Accepted` after a refusal is sticky.** `self.overrides.insert` stores it, so a restart
   reuses that exact ref instead of re-deriving it.
-- **An `expect` asserts that an unsatisfiable-selection error always has an excluded candidate
-  left that satisfies the current constraints.** `engine_unsatisfiable_error` returns `None` when
-  every exclusion for the source fails some constraint collected so far. A diamond that adds a
-  tighter constraint after a version was excluded therefore panics instead of reporting a version
-  conflict. This is the one place where a resolution failure becomes a panic.
+- **When every excluded version fails the current constraints, `engine_unsatisfiable` falls back to
+  returning the underlying `conflict`.** A diamond that adds a tighter constraint after a version
+  was excluded therefore reports a version conflict cleanly.
 - **The scan is bounded by versions, not by count.** Each pass excludes one version, so the loop
   ends when `select` returns none. Nothing caps the number of fetches except the size of the tag
   list.
@@ -156,5 +154,4 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 - **`locked_commit_unreachable` is in memory only.** It stops the second replay attempt in the same
   call; nothing remembers it across runs.
 - Four blocks do "try the locked thing, fall back, warn" with the same shape and the same warning
-  text (the ref pin, the tag ladder and the untagged case in `version.rs`, and one in `plugin.rs`). They differ
-  in whether the warning is advisory (`warn` or `warn_advisory`).
+  text (the ref pin, the tag ladder and the untagged case in `version.rs`, and one in `plugin.rs`). All four emit `Level::Warning`.

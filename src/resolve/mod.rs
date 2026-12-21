@@ -11,7 +11,6 @@ mod publish;
 mod requires;
 mod select;
 mod types;
-mod upgrade;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,7 +33,6 @@ pub(crate) use select::portable_facts;
 pub(crate) use select::select_for_test;
 pub(crate) use select::slashed;
 pub use types::*;
-pub(crate) use upgrade::upgrade_candidate;
 
 use crate::config::{EffectiveConfig, SourceSpec};
 use crate::diagnostic::DiagnosticCollector;
@@ -68,34 +66,41 @@ pub fn resolve(
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
     let request = request(config, locked, options);
-    let answers = CliAnswers::new(provider);
-    match mars_schema::resolve::resolve(&request, &answers) {
-        Outcome::Needs(needs) => Err(MarsError::Internal(format!(
-            "resolution asked for answers the CLI does not leave open: {needs:?}"
-        ))),
-        Outcome::Failed(failed) => {
-            for note in &failed.diagnostics {
-                replay(note, diag);
-            }
-            Err(match mars_error(failed.failure, &answers) {
-                // Only `--frozen` reads a commit from the lock and stops at the first one gone;
-                // a plain sync re-resolves, so this is the one place the lock is the cause.
-                MarsError::CommitUnreachable { commit, url }
-                    if matches!(options.mode, ResolveMode::Frozen) =>
-                {
-                    MarsError::FrozenViolation {
-                        message: format!(
-                            "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
-                            crate::layout::root_cmd("sync"),
-                            crate::layout::root_cmd("upgrade"),
-                        ),
-                    }
+    let mut answers = CliAnswers::new(provider, options.progress.as_deref());
+    let resolved = loop {
+        match mars_schema::resolve::resolve(&request, &answers) {
+            Outcome::Needs(needs) => {
+                if !answers.fulfill_needs(&needs) {
+                    return Err(MarsError::Internal(format!(
+                        "resolution asked for answers that were already fulfilled: {needs:?}"
+                    )));
                 }
-                error => error,
-            })
+            }
+            Outcome::Failed(failed) => {
+                for note in &failed.diagnostics {
+                    replay(note, diag);
+                }
+                return Err(match mars_error(failed.failure, &answers) {
+                    // Only `--frozen` reads a commit from the lock and stops at the first one gone;
+                    // a plain sync re-resolves, so this is the one place the lock is the cause.
+                    MarsError::CommitUnreachable { commit, url }
+                        if matches!(options.mode, ResolveMode::Frozen) =>
+                    {
+                        MarsError::FrozenViolation {
+                            message: format!(
+                                "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
+                                crate::layout::root_cmd("sync"),
+                                crate::layout::root_cmd("upgrade"),
+                            ),
+                        }
+                    }
+                    error => error,
+                });
+            }
+            Outcome::Resolved(resolved) => break resolved,
         }
-        Outcome::Resolved(resolved) => finish(config, options, resolved, &answers, diag),
-    }
+    };
+    finish(config, options, resolved, &answers, diag)
 }
 
 fn request(

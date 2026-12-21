@@ -1257,7 +1257,7 @@ version = "v1.0.0"
         "# Shared v1.1.0\n"
     );
 
-    // Introduce a newer tag; plain sync should replay the upgraded lock instead of re-resolving.
+    // Introduce a newer tag; plain sync replays the upgraded lock offline without checking remotes.
     add_tagged_release(
         &shared.repo_path,
         "v1.2.0",
@@ -1266,14 +1266,26 @@ version = "v1.0.0"
     mars()
         .args(["sync", "--root", project.path().to_str().unwrap()])
         .assert()
+        .success();
+
+    // `mars upgrade --diff` previews the upgrade without modifying the lock or installed files.
+    mars()
+        .args([
+            "upgrade",
+            "--diff",
+            "--root",
+            project.path().to_str().unwrap(),
+        ])
+        .assert()
         .success()
-        .stderr(predicate::str::contains("1 upgrade available"))
-        .stderr(predicate::str::contains("mars upgrade"));
+        .stdout(predicate::str::contains(
+            "would move shared v1.1.0 → v1.2.0 (transitive)",
+        ));
 
     assert_eq!(
         lock_dependency_version(project.path(), "shared"),
         Some("v1.1.0".to_string()),
-        "plain sync should retain transitive version selected by upgrade"
+        "plain sync and upgrade --diff should retain transitive version selected by upgrade"
     );
     assert_eq!(
         fs::read_to_string(project.path().join(".mars/agents/shared.md"))

@@ -32,10 +32,6 @@ pub fn ls_remote_ref(url: &str, reference: &str) -> Result<String, MarsError> {
     git_cli::ls_remote_ref(url, reference)
 }
 
-pub(crate) fn ls_remote_head(url: &str) -> Result<String, MarsError> {
-    git_cli::ls_remote_head(url)
-}
-
 pub fn ls_remote_tags(url: &str) -> Result<Vec<Tag>, MarsError> {
     git_cli::ls_remote_tags(url).map_err(|error| with_alias_hint(url, error))
 }
@@ -70,14 +66,114 @@ pub fn fetch_content(
     tag: Option<&str>,
     cache: &GlobalCache,
 ) -> Result<PathBuf, MarsError> {
+    fetch_content_with(
+        url,
+        commit,
+        tag,
+        cache,
+        archive::fetch_archive,
+        git_cli::fetch_git_content,
+    )
+}
+
+fn fetch_content_with(
+    url: &str,
+    commit: &str,
+    tag: Option<&str>,
+    cache: &GlobalCache,
+    fetch_archive: impl FnOnce(&str, &str, &GlobalCache) -> Result<PathBuf, MarsError>,
+    fetch_git: impl FnOnce(&str, Option<&str>, bool, &str, &GlobalCache) -> Result<PathBuf, MarsError>,
+) -> Result<PathBuf, MarsError> {
     if should_use_github_archive(url) {
-        return match archive::fetch_archive(url, commit, cache) {
-            Err(MarsError::Http { status: 404, .. }) => Err(MarsError::CommitUnreachable {
-                commit: commit.to_string(),
-                url: url.to_string(),
-            }),
-            other => other,
-        };
+        match fetch_archive(url, commit, cache) {
+            Ok(path) => return Ok(path),
+            Err(MarsError::Http {
+                status: 401 | 403 | 404,
+                ..
+            }) => {
+                // Unauthenticated GitHub tarball GETs return 404 for private repos (and 401/403
+                // when auth is required). Fall back to `git_cli`, which uses the user's git
+                // credentials and confirms whether the commit truly doesn't exist before returning
+                // `CommitUnreachable`.
+            }
+            Err(err) => return Err(err),
+        }
     }
-    git_cli::fetch_git_content(url, tag, tag.is_none(), commit, cache)
+    fetch_git(url, tag, tag.is_none(), commit, cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use tempfile::TempDir;
+
+    #[test]
+    fn github_archive_auth_or_404_falls_back_to_git_cli() {
+        let dir = TempDir::new().unwrap();
+        let cache = GlobalCache {
+            root: dir.path().to_path_buf(),
+        };
+        let expected = dir.path().join("exported");
+
+        for status in [401_u16, 403, 404] {
+            let git_called = Cell::new(false);
+            let result = fetch_content_with(
+                "https://github.com/owner/private-repo",
+                "abcdef123456",
+                Some("v1.0.0"),
+                &cache,
+                |url, _commit, _cache| {
+                    Err(MarsError::Http {
+                        url: url.to_string(),
+                        status,
+                        message: format!("HTTP {status}"),
+                    })
+                },
+                |_url, tag, pinned, commit, _cache| {
+                    git_called.set(true);
+                    assert_eq!(tag, Some("v1.0.0"));
+                    assert!(!pinned);
+                    assert_eq!(commit, "abcdef123456");
+                    Ok(expected.clone())
+                },
+            );
+            assert!(
+                git_called.get(),
+                "status {status} should fall back to git_cli"
+            );
+            assert_eq!(result.unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn github_archive_500_does_not_fall_back_to_git_cli() {
+        let dir = TempDir::new().unwrap();
+        let cache = GlobalCache {
+            root: dir.path().to_path_buf(),
+        };
+        let git_called = Cell::new(false);
+
+        let err = fetch_content_with(
+            "https://github.com/owner/repo",
+            "abcdef123456",
+            None,
+            &cache,
+            |url, _commit, _cache| {
+                Err(MarsError::Http {
+                    url: url.to_string(),
+                    status: 500,
+                    message: "server error".to_string(),
+                })
+            },
+            |_url, _tag, _pinned, _commit, _cache| {
+                git_called.set(true);
+                Ok(PathBuf::new())
+            },
+        )
+        .unwrap_err();
+
+        assert!(!git_called.get());
+        assert!(matches!(err, MarsError::Http { status: 500, .. }));
+    }
 }

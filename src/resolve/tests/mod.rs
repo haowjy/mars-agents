@@ -8,7 +8,6 @@ use super::*;
 use crate::config::{
     EffectiveConfig, EffectiveDependency, GitSpec, Manifest, PackageInfo, SourceSpec,
 };
-use crate::source::AvailableVersion;
 use crate::types::{SourceId, SourceName, SourceUrl};
 use indexmap::IndexMap;
 use mars_schema::dependency::Entry;
@@ -16,63 +15,63 @@ use mars_schema::filter::{FilterConfig, FilterMode};
 use mars_schema::names::{RenameMap, SourceSubpath};
 use mars_schema::resolve::Tag;
 use semver::Version;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tempfile::TempDir;
 
 /// A provider over temp-dir trees, keyed by source name. A url is bound to a name when the config
 /// or a registered manifest names it (`bind`), because the core asks by url and commit.
 pub(crate) struct MockProvider {
-    /// url → sorted available versions
-    versions: HashMap<String, Vec<AvailableVersion>>,
+    /// url → sorted available version tags
+    versions: HashMap<String, Vec<Tag>>,
     /// Number of tag listings keyed by URL.
-    list_versions_counts: RefCell<HashMap<String, usize>>,
+    list_tags_counts: Mutex<HashMap<String, usize>>,
     /// URLs where listing tags should fail.
-    list_versions_failures: HashSet<String>,
+    list_tags_failures: HashSet<String>,
     /// source tree paths keyed by source name (pre-created temp dirs)
     trees: HashMap<String, PathBuf>,
     /// Optional source tree overrides keyed by (source name, version tag).
     versioned_trees: HashMap<(String, String), PathBuf>,
     /// url → source name
-    names: RefCell<HashMap<String, String>>,
+    names: Mutex<HashMap<String, String>>,
     /// Commits for which `fetch_content` fails, simulating an unreachable lock replay.
     unreachable_commits: HashSet<String>,
     /// One entry per content fetch, in order: `Some(commit)` for an exact-commit replay, `None`
     /// for a tag or ref fetch. Tests assert the replay order with it.
-    commit_fetches: RefCell<Vec<Option<String>>>,
+    commit_fetches: Mutex<Vec<Option<String>>>,
 }
 
 impl MockProvider {
     fn new() -> Self {
         MockProvider {
             versions: HashMap::new(),
-            list_versions_counts: RefCell::new(HashMap::new()),
-            list_versions_failures: HashSet::new(),
+            list_tags_counts: Mutex::new(HashMap::new()),
+            list_tags_failures: HashSet::new(),
             trees: HashMap::new(),
             versioned_trees: HashMap::new(),
-            names: RefCell::new(HashMap::new()),
+            names: Mutex::new(HashMap::new()),
             unreachable_commits: HashSet::new(),
-            commit_fetches: RefCell::new(Vec::new()),
+            commit_fetches: Mutex::new(Vec::new()),
         }
     }
 
     /// Register available versions for a URL.
     fn add_versions(&mut self, url: &str, versions: Vec<(u64, u64, u64)>) {
-        let avs: Vec<AvailableVersion> = versions
+        let tags: Vec<Tag> = versions
             .into_iter()
-            .map(|(major, minor, patch)| AvailableVersion {
+            .map(|(major, minor, patch)| Tag {
                 tag: format!("v{major}.{minor}.{patch}"),
-                version: Version::new(major, minor, patch),
-                commit_id: format!("mock-commit-v{major}.{minor}.{patch}"),
+                commit: format!("mock-commit-v{major}.{minor}.{patch}"),
             })
             .collect();
-        self.versions.insert(url.to_string(), avs);
+        self.versions.insert(url.to_string(), tags);
     }
 
     fn bind(&self, url: &str, name: &str) {
         self.names
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .entry(url.to_string())
             .or_insert_with(|| name.to_string());
     }
@@ -122,12 +121,13 @@ impl MockProvider {
     }
 
     fn commit_fetches(&self) -> Vec<Option<String>> {
-        self.commit_fetches.borrow().clone()
+        self.commit_fetches.lock().unwrap().clone()
     }
 
-    fn list_versions_count(&self, url: &str) -> usize {
-        self.list_versions_counts
-            .borrow()
+    fn list_tags_count(&self, url: &str) -> usize {
+        self.list_tags_counts
+            .lock()
+            .unwrap()
             .get(url)
             .copied()
             .unwrap_or(0)
@@ -135,7 +135,8 @@ impl MockProvider {
 
     fn name_of(&self, url: &SourceUrl) -> String {
         self.names
-            .borrow()
+            .lock()
+            .unwrap()
             .get(url.as_ref())
             .cloned()
             .unwrap_or_default()
@@ -145,26 +146,18 @@ impl MockProvider {
 impl SourceProvider for MockProvider {
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
         *self
-            .list_versions_counts
-            .borrow_mut()
+            .list_tags_counts
+            .lock()
+            .unwrap()
             .entry(url.to_string())
             .or_insert(0) += 1;
-        if self.list_versions_failures.contains(url.as_ref()) {
+        if self.list_tags_failures.contains(url.as_ref()) {
             return Err(MarsError::Source {
                 source_name: url.to_string(),
-                message: "mock list_versions failure".to_string(),
+                message: "mock list_tags failure".to_string(),
             });
         }
-        Ok(self
-            .versions
-            .get(url.as_ref())
-            .into_iter()
-            .flatten()
-            .map(|version| Tag {
-                tag: version.tag.clone(),
-                commit: version.commit_id.clone(),
-            })
-            .collect())
+        Ok(self.versions.get(url.as_ref()).cloned().unwrap_or_default())
     }
 
     fn resolve_ref(&self, _url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
@@ -179,7 +172,8 @@ impl SourceProvider for MockProvider {
     ) -> Result<PathBuf, MarsError> {
         let replay = tag.is_none() && !commit.starts_with("ref:");
         self.commit_fetches
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push(replay.then(|| commit.to_string()));
         if self.unreachable_commits.contains(commit) {
             return Err(MarsError::CommitUnreachable {

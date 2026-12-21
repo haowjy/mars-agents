@@ -5,6 +5,8 @@ use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::SourceName;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars remove`.
 #[derive(Debug, clap::Args)]
@@ -18,6 +20,7 @@ pub struct RemoveArgs {
 
 /// Run `mars remove`.
 pub fn run(args: &RemoveArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::RemoveDependency {
@@ -25,18 +28,20 @@ pub fn run(args: &RemoveArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         }),
         options: SyncOptions {
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: crate::sync::RecoveryPolicy::DeferOnUnreadable,
         lossiness_mode: crate::diagnostic::LossinessMode::Hidden,
     };
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if !json && report.recovery_halt.is_none() {
         output::print_info(&format!("removed dependency `{}`", args.source));
     }
 
-    output::print_sync_report(&report, json, true, false);
+    output::print_sync_report(&report, json, false);
 
     Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
 }

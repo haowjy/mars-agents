@@ -13,8 +13,6 @@ pub struct SyncOptions {
     pub refresh_models: bool,
     /// Skip automatic models cache refresh.
     pub no_refresh_models: bool,
-    /// Fetch version metadata so sync can report available upgrades.
-    pub check_upgrades: bool,
     /// Skip package `requires-mars` compatibility checks.
     pub ignore_requires_mars: bool,
     /// Skip package `requires-meridian` compatibility checks.
@@ -24,4 +22,6 @@ pub struct SyncOptions {
     pub preview_warnings: bool,
     /// `sync --provided-root`: a host's bundle, read as the host layer.
     pub host: Option<crate::sync::layers::HostRoot>,
+    /// Optional progress sink for transient terminal status updates.
+    pub progress: Option<crate::progress::SharedProgress>,
 }

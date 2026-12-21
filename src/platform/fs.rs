@@ -144,61 +144,18 @@ pub fn atomic_copy_dir(source: &Path, dest: &Path) -> Result<(), MarsError> {
     replace_generated_dir(&tmp_path, dest)
 }
 
-const PENDING_STAGING_GENERATION: &str = ".staging.pending";
+const LEGACY_STAGING_DIRS: &[&str] = &["staging", ".staging.pending", ".staging.old"];
 
-/// Scratch generation that holds every normalized package tree until the
-/// compiler's diagnostic gate passes. A real sync owns the reserved project path
-/// (an early return removes it; an interrupted process leaves it for the next
-/// lock holder). A dry run owns a temporary directory outside the project, so it
-/// leaves the project's files as it found them.
-pub(crate) struct PendingStagingGeneration {
-    location: GenerationLocation,
-}
-
-enum GenerationLocation {
-    Project(PathBuf),
-    Scratch(tempfile::TempDir),
-}
-
-impl PendingStagingGeneration {
-    pub(crate) fn create(mars_dir: &Path) -> Result<Self, MarsError> {
-        fs::create_dir_all(mars_dir)?;
-        let path = mars_dir.join(PENDING_STAGING_GENERATION);
-        fs::create_dir(&path)?;
-        Ok(Self {
-            location: GenerationLocation::Project(path),
-        })
-    }
-
-    pub(crate) fn scratch() -> Result<Self, MarsError> {
-        Ok(Self {
-            location: GenerationLocation::Scratch(tempfile::TempDir::new()?),
-        })
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        match &self.location {
-            GenerationLocation::Project(path) => path,
-            GenerationLocation::Scratch(dir) => dir.path(),
+/// Remove legacy durable staging directories left by older Mars versions so
+/// existing projects reclaim the disk space automatically. Best-effort: a
+/// removal failure on an unused legacy directory never blocks a sync.
+pub(crate) fn cleanup_legacy_staging(mars_dir: &Path) {
+    for name in LEGACY_STAGING_DIRS {
+        let path = mars_dir.join(name);
+        if path.symlink_metadata().is_ok() {
+            let _ = safe_remove(&path);
         }
     }
-}
-
-impl Drop for PendingStagingGeneration {
-    fn drop(&mut self) {
-        if let GenerationLocation::Project(path) = &self.location {
-            let _ = safe_remove(path);
-        }
-    }
-}
-
-pub(crate) fn recover_pending_staging(mars_dir: &Path) -> Result<bool, MarsError> {
-    let pending = mars_dir.join(PENDING_STAGING_GENERATION);
-    if pending.symlink_metadata().is_err() {
-        return Ok(false);
-    }
-    safe_remove(&pending)?;
-    Ok(true)
 }
 
 /// [`crate::fs::atomic_install_dir`] stages a whole skill there as a `tempfile` directory
@@ -237,19 +194,6 @@ fn is_tempfile_name(name: &std::ffi::OsStr) -> bool {
         .is_some_and(|rest| {
             rest.len() == 6 && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
-}
-
-pub(crate) fn publish_staging_generation(source: &Path, mars_dir: &Path) -> Result<(), MarsError> {
-    let pending = mars_dir.join(PENDING_STAGING_GENERATION);
-    if source != pending {
-        return Err(MarsError::InvalidRequest {
-            message: format!(
-                "staging publication source must be the reserved generation `{}`",
-                pending.display()
-            ),
-        });
-    }
-    replace_generated_dir(&pending, &mars_dir.join("staging"))
 }
 
 /// Returns `false` (not an error) when either path is missing, not a regular file,
@@ -642,6 +586,31 @@ mod tests {
         assert!(!old.exists());
         assert!(!dest.join("old.txt").exists());
         assert_eq!(fs::read_to_string(dest.join("new.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn cleanup_legacy_staging_removes_legacy_dirs_and_keeps_others() {
+        let tmp = TempDir::new().unwrap();
+        let mars_dir = tmp.path().join(".mars");
+        fs::create_dir_all(mars_dir.join("staging/pkg")).unwrap();
+        fs::write(mars_dir.join("staging/pkg/a.md"), "a").unwrap();
+        fs::create_dir_all(mars_dir.join(".staging.pending/pkg")).unwrap();
+        fs::create_dir_all(mars_dir.join(".staging.old/pkg")).unwrap();
+        fs::create_dir_all(mars_dir.join("agents")).unwrap();
+        fs::write(mars_dir.join("agents/keep.md"), "keep").unwrap();
+
+        cleanup_legacy_staging(&mars_dir);
+
+        assert!(!mars_dir.join("staging").exists());
+        assert!(!mars_dir.join(".staging.pending").exists());
+        assert!(!mars_dir.join(".staging.old").exists());
+        assert_eq!(
+            fs::read_to_string(mars_dir.join("agents/keep.md")).unwrap(),
+            "keep"
+        );
+
+        // Idempotent when nothing exists.
+        cleanup_legacy_staging(&mars_dir);
     }
 }
 

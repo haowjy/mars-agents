@@ -146,7 +146,7 @@ pub fn run(
             "adopted {} `{}`: {} -> {}",
             plan.kind, plan.name, plan.source_display, plan.dest_display
         ));
-        output::print_sync_report(&report, false, true, false);
+        output::print_sync_report(&report, false, false);
     }
 
     Ok(0)

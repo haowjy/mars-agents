@@ -5,6 +5,8 @@ use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::DestPath;
 
 use super::output;
+use super::progress::TerminalProgress;
+use crate::progress::ProgressSink;
 
 /// Arguments for `mars rename`.
 #[derive(Debug, clap::Args)]
@@ -76,6 +78,7 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     } else {
         locked_item.source.clone()
     };
+    let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::SetRename {
@@ -85,6 +88,7 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         }),
         options: SyncOptions {
             host: args.host.host()?,
+            progress: Some(progress.shared()),
             ..SyncOptions::default()
         },
         recovery: Default::default(),
@@ -92,12 +96,13 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     };
 
     let report = crate::sync::execute(ctx, &request)?;
+    progress.clear();
 
     if !json {
         output::print_info(&format!("renamed {} → {}", args.from, args.to));
     }
 
-    output::print_sync_report(&report, json, true, false);
+    output::print_sync_report(&report, json, false);
 
     Ok(0)
 }

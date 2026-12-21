@@ -14,7 +14,7 @@ source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
 Every stateful lifecycle in Mars — enum, typed phase, marker file, or multi-field invariant — is documented in a colocated `.context/state-machines.md` beside the code that owns its transitions, and updated in the same commit as the code.
 
 ::: stats "State Machine Coverage"
-- **54** Documented state machines
+- **53** Documented state machines
 - **6** Recurring architectural patterns
 - **5** Codebase domains
 - **1** Same-commit update rule (AGENTS.md)
@@ -26,7 +26,7 @@ Six shapes recur across the codebase. Each pattern has its own contract in `.con
 
 ::: cards patterns "Recurring State-Machine Patterns" cols=3
 ### Atomic Replace {#pat-atomic .primary} [Disk] [Durability]
-A file or directory tree swapped into place by `rename`, plus the exact rules for what a kill between renames leaves behind (e.g., staging generation, plugin output tree, atomic config/lock writes).
+A file or directory tree swapped into place by `rename`, plus the exact rules for what a kill between renames leaves behind (e.g., plugin output tree, atomic config/lock writes).
 - Doc: `.context/state-machines/atomic-replace.md`
 - File: .context/state-machines/atomic-replace.md:1
 
@@ -71,9 +71,9 @@ stateDiagram-v2
   Gone --> [*]
 ```
 
-## Complete Catalog (54 State Machines)
+## Complete Catalog (53 State Machines)
 
-Browse all 54 machines organized by domain, matching `.context/state-machines/index.md`.
+Browse all 53 machines organized by domain, matching `.context/state-machines/index.md`.
 
 ::: tabs
 ### Schema Crate (10)
@@ -92,8 +92,8 @@ All 10 machines live in `crates/mars-schema/.context/state-machines.md` (zero I/
 | Tool rule on one harness | One `tools:` rule: native name, gap, absent, or beaten | `crates/mars-schema/.context/state-machines.md` |
 | Dependency filter | Six filter fields validated into one filter mode | `crates/mars-schema/.context/state-machines.md` |
 
-### Sync, Lock & Staging (11)
-Transaction phases, crash journals, lock schema, and staging generations.
+### Sync & Lock (10)
+Transaction phases, crash journals, and lock schema.
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
@@ -102,12 +102,11 @@ Transaction phases, crash journals, lock schema, and staging generations.
 | Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
 | MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |
-| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` |
-| `mars.lock` schema lifecycle | Accepted lock versions (`v3`, `v2` fallback, `Corrupt`, `Repair`) | `src/lock/mod.rs:553` |
+| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` · `src/lock/.context/state-machines.md` |
+| `mars.lock` schema lifecycle | Accepted lock versions (`v3`, `v2` fallback, `Corrupt`, `Repair`) | `src/lock/mod.rs:553` · `src/lock/.context/state-machines.md` |
 | Hook-entry removal | Recorded hook entries: confirmed removed or retained | `src/surface_ownership/.context/state-machines.md` |
 | `.mars/sync.lock` | Exclusive project mutation flock | `src/fs/.context/state-machines.md` |
 | Latched read error | Failed read inside `TreeSource` (no error channel) | `src/package_prepare/.context/state-machines.md` |
-| Staging generation | Projected trees: scratch, `.staging.pending`, `.mars/staging` | `src/platform/fs.rs:154` |
 
 ### Compile & Build (8)
 Native agent lowering, shared config merging, plugin publication, and launch bundle policy.
@@ -121,7 +120,7 @@ Native agent lowering, shared config merging, plugin publication, and launch bun
 | Generated root files | `.claude-plugin/marketplace.json` / `package.json` beside plugin | `src/build/.context/state-machines.md` |
 | Plugin publication order | 3-step publish across tree swap, root files, and sentinel | `src/build/plugin/mod.rs:177` |
 | Skill resolution in a launch | One skill requested by an agent profile (`prompt.rs`) | `src/build/prompt.rs:47` |
-| Launch policy | Two-loop `(model, harness)` selection and effort resolution | `src/build/policy/mod.rs:892` |
+| Launch policy | Two-loop `(model, harness)` selection and effort resolution | `src/build/policy/mod.rs:892` · `src/build/policy/.context/state-machines.md` |
 
 ### CLI & Targets (13)
 Project commands, target directory projection, per-file skill writes, and keyed/hook config entries.
@@ -150,14 +149,14 @@ Graph resolution, source caches, catalog/probe caches, auth evidence, routing, c
 | Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:97` |
 | Engine-requirement fallback | Candidates excluded for `requires-mars` / `requires-meridian` | `src/resolve/.context/state-machines.md` |
 | Source version and commit | Which rung of the pin / lock / tag / HEAD ladder answered | `crates/mars-schema/src/resolve/version.rs:102` |
-| Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:100` |
-| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:150` |
-| Model catalog & refresh claim | Machine-shared catalog snapshot, 120s lease, and 300s cooldown | `src/models/catalog_cache.rs:334` |
-| Probe cache | Per-harness model listing (`pi`, `opencode`, `agy`) | `src/models/probes/cache.rs:23` |
-| Harness auth evidence | Six-state `AuthState` computed per command | `src/harness/host.rs:228` |
-| Probe loading & known providers | Lazy `CapabilitySession` probe map and `known_providers` | `src/harness/host.rs:50` |
-| Harness routing scan | Candidate evaluation, fallback, and one-shot stale rescan | `src/routing/mod.rs:366` |
-| Curation fold | Display-only tier visibility fold (`Unmatched` / `Shown` / `Hidden`) | `src/curation/mod.rs:25` |
+| Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:101` · `src/source/.context/state-machines.md` |
+| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:193` · `src/source/.context/state-machines.md` |
+| Model catalog & refresh claim | Machine-shared catalog snapshot, 120s lease, and 300s cooldown | `src/models/catalog_cache.rs:334` · `src/models/.context/state-machines.md` |
+| Probe cache | Per-harness model listing (`pi`, `opencode`, `agy`) | `src/models/probes/cache.rs:23` · `src/models/probes/.context/state-machines.md` |
+| Harness auth evidence | Six-state `AuthState` computed per command | `src/harness/host.rs:228` · `src/harness/.context/state-machines.md` |
+| Probe loading & known providers | Lazy `CapabilitySession` probe map and `known_providers` | `src/harness/host.rs:50` · `src/harness/.context/state-machines.md` |
+| Harness routing scan | Candidate evaluation, fallback, and one-shot stale rescan | `src/routing/mod.rs:366` · `src/routing/.context/state-machines.md` |
+| Curation fold | Display-only tier visibility fold (`Unmatched` / `Shown` / `Hidden`) | `src/curation/mod.rs:25` · `src/curation/.context/state-machines.md` |
 | Target provenance | Which config layer (`user`, `project`, `local`) set `targets` | `src/config/.context/state-machines.md` |
 :::
 </script>

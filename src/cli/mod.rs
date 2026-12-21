@@ -29,6 +29,7 @@ mod models_prompting;
 pub mod outdated;
 pub mod output;
 pub mod override_cmd;
+pub(crate) mod progress;
 pub mod remove;
 pub mod rename;
 pub mod repair;

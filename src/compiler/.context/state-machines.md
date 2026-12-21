@@ -8,17 +8,16 @@ all machines is [state-machines/index.md](../../../.context/state-machines/index
 
 Order of one sync inside `compile` (`mod.rs`):
 
-1. `build_target` writes every normalized package tree into `.mars/.staging.pending`.
+1. `reader::read` projects every normalized package tree into an ephemeral `TempDir`, then
+   `build_target` constructs the target state.
 2. `create_plan`, the frozen gate and the hook preflight run; nothing is mutated yet.
-3. `apply_plan` writes canonical files, then `publish_staging_generation` swaps the generation
-   into `.mars/staging` and source roots are rebased onto it (see the
-   [staging generation](../../platform/.context/state-machines.md)).
+3. `apply_plan` writes canonical files.
 4. `sync_targets` copies into `.claude/`, `.codex/` and the rest.
 5. `compile_config_entries` reconciles hook and MCP entries.
 6. `run_native_agent_post_sync_lifecycle` reconciles, then compiles, native agent files.
 7. `finalize` (`src/sync/finalize.rs`) writes the lock, then the native agent manifest.
 
-Steps 3 to 7 touch the filesystem outside `.mars/.staging.pending`, and each is a machine in this
+Steps 3 to 7 touch the filesystem outside the ephemeral staging directory, and each is a machine in this
 page or the [sync phases](../../sync/.context/state-machines.md).
 
 ## Native agent files

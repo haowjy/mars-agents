@@ -9,27 +9,30 @@ use std::sync::{Arc, Mutex};
 
 use crate::progress::ProgressSink;
 
-const CLEAR_LINE: &str = "\r\x1b[2K";
-
 struct WriterState {
     writer: Box<dyn Write + Send>,
-    active: bool,
+    /// Width of the status line on screen, 0 when none is shown. The line is erased by
+    /// overwriting it with spaces rather than an ANSI erase, which a Windows console without
+    /// virtual-terminal processing prints as text.
+    shown: usize,
 }
 
 impl WriterState {
     fn write_status(&mut self, msg: &str) {
-        let _ = write!(self.writer, "{CLEAR_LINE}{msg}");
+        let width = msg.chars().count();
+        let pad = self.shown.saturating_sub(width);
+        let _ = write!(self.writer, "\r{msg}{:pad$}", "");
         let _ = self.writer.flush();
-        self.active = true;
+        self.shown = width;
     }
 
     fn clear_if_active(&mut self) {
-        if !self.active {
+        if self.shown == 0 {
             return;
         }
-        let _ = write!(self.writer, "{CLEAR_LINE}");
+        let _ = write!(self.writer, "\r{:width$}\r", "", width = self.shown);
         let _ = self.writer.flush();
-        self.active = false;
+        self.shown = 0;
     }
 }
 
@@ -53,7 +56,7 @@ impl TerminalProgress {
         let state = enabled.then(|| {
             Mutex::new(WriterState {
                 writer: Box::new(std::io::stderr()),
-                active: false,
+                shown: 0,
             })
         });
         Arc::new(Self { state })
@@ -69,7 +72,7 @@ impl TerminalProgress {
         Self {
             state: Some(Mutex::new(WriterState {
                 writer: Box::new(writer),
-                active: false,
+                shown: 0,
             })),
         }
     }
@@ -154,7 +157,7 @@ mod tests {
 
         assert_eq!(
             buf.contents(),
-            "\r\x1b[2KResolving 2 sources (1/2)...\r\x1b[2KResolving 2 sources (2/2)...\r\x1b[2K"
+            "\rResolving 2 sources (1/2)...\rResolving 2 sources (2/2)...\r                            \r"
         );
     }
 
@@ -165,7 +168,22 @@ mod tests {
             let progress = TerminalProgress::with_writer(buf.clone());
             progress.status("Syncing 3 targets...");
         }
-        assert_eq!(buf.contents(), "\r\x1b[2KSyncing 3 targets...\r\x1b[2K");
+        assert_eq!(
+            buf.contents(),
+            "\rSyncing 3 targets...\r                    \r"
+        );
+    }
+
+    #[test]
+    fn terminal_progress_pads_over_a_longer_previous_line() {
+        let buf = SharedBuf::default();
+        let progress = TerminalProgress::with_writer(buf.clone());
+        progress.status("Fetching 10 packages...");
+        progress.status("Syncing 1 target...");
+        assert_eq!(
+            buf.contents(),
+            "\rFetching 10 packages...\rSyncing 1 target...    "
+        );
     }
 
     #[test]

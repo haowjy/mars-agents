@@ -20,7 +20,7 @@ use mars_schema::resolve::{
     Bounds, Dependency, Diagnostic as Note, Level, Mode, Outcome, Request, Resolved, Spec,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use answers::apply_subpath;
 use answers::{CliAnswers, mars_error};
 pub(crate) use provider::RealSourceProvider;

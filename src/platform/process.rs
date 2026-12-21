@@ -5,9 +5,12 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
-use std::process::Command;
 #[cfg(not(windows))]
 use std::process::Stdio;
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use wait_timeout::ChildExt;
 
 #[cfg(windows)]
 mod detached_windows;
@@ -63,6 +66,134 @@ pub fn spawn_detached(program: &OsStr, args: &[OsString]) -> io::Result<()> {
 }
 
 use crate::error::MarsError;
+
+/// A spawned child whose descendants can be terminated together when a bounded probe times out.
+///
+/// On Unix the child leads its own process group (`process_group(0)`). On Windows the child is
+/// placed in an anonymous Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so `kill_and_reap`
+/// (and `Drop`) terminates any grandchildren (such as Node/CLI wrappers spawned by `.cmd` shims).
+pub(crate) struct ProcessTree {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<WindowsJob>,
+}
+
+impl ProcessTree {
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        }
+
+        let child = cmd.spawn()?;
+        #[cfg(windows)]
+        let job = WindowsJob::new_and_assign(&child);
+
+        Ok(Self {
+            child,
+            #[cfg(windows)]
+            job,
+        })
+    }
+
+    pub(crate) fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    /// Terminate the child and its descendants, then wait briefly so a wedged process cannot hang
+    /// the caller past the probe timeout.
+    pub(crate) fn kill_and_reap(&mut self) {
+        #[cfg(unix)]
+        {
+            // SAFETY: `child` was spawned in its own process group (`process_group(0)`),
+            // so signalling `-pid` reaches any grandchild holding stdout/stderr pipes.
+            unsafe {
+                libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
+            }
+        }
+        #[cfg(windows)]
+        {
+            if let Some(job) = self.job.take() {
+                job.terminate();
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait_timeout(Duration::from_millis(500));
+    }
+}
+
+#[cfg(windows)]
+struct WindowsJob {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl WindowsJob {
+    fn new_and_assign(child: &Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+
+        // SAFETY: `CreateJobObjectW` with null security/name creates an anonymous job handle.
+        let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` matches `JobObjectExtendedLimitInformation` and `handle` is valid.
+        let configured = unsafe {
+            SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if configured == 0 {
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        // SAFETY: `child.as_raw_handle()` is a valid process handle owned by `child`.
+        let assigned = unsafe { AssignProcessToJobObject(handle, child.as_raw_handle()) };
+        if assigned == 0 {
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        Some(Self { handle })
+    }
+
+    fn terminate(self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: `self.handle` is a valid job object handle owned by `self`.
+        unsafe {
+            TerminateJobObject(self.handle, 1);
+        }
+        // Drop closes the handle.
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsJob {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        // SAFETY: `self.handle` is a valid job object handle owned by `self`.
+        unsafe {
+            CloseHandle(self.handle);
+        }
+    }
+}
 
 const GIT_LOCAL_ENV_VARS: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",

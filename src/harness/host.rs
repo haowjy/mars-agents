@@ -360,14 +360,13 @@ fn run_status_command(
 ) -> AuthState {
     let program = resolve_binary_path(command, resolver).unwrap_or_else(|| PathBuf::from(command));
 
-    let mut child = match Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
+        .stderr(Stdio::null());
+    let mut tree = match crate::platform::process::ProcessTree::spawn(&mut cmd) {
+        Ok(tree) => tree,
         Err(error) => {
             return AuthState::Unknown {
                 reason: format!("spawn failed: {error}"),
@@ -375,19 +374,21 @@ fn run_status_command(
         }
     };
 
-    match child.wait_timeout(timeout) {
+    match tree.child_mut().wait_timeout(timeout) {
         Ok(Some(status)) if status.success() => AuthState::Authenticated,
         Ok(Some(_)) => AuthState::Unauthenticated,
         Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            tree.kill_and_reap();
             AuthState::Unknown {
                 reason: "auth probe timeout".to_string(),
             }
         }
-        Err(error) => AuthState::Unknown {
-            reason: format!("auth probe wait failed: {error}"),
-        },
+        Err(error) => {
+            tree.kill_and_reap();
+            AuthState::Unknown {
+                reason: format!("auth probe wait failed: {error}"),
+            }
+        }
     }
 }
 

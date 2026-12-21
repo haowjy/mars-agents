@@ -69,7 +69,7 @@ fn claude_native_content(project: &assert_fs::fixture::ChildPath, agent: &str) -
 }
 
 fn sync_project(project: &assert_fs::fixture::ChildPath, meridian_managed: Option<&str>) {
-    let mut cmd = mars();
+    let mut cmd = offline_mars(project.path().parent().unwrap());
     cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
     match meridian_managed {
         Some(value) => {
@@ -305,7 +305,7 @@ path = "{}"
     )
     .unwrap();
 
-    mars()
+    offline_mars(dir.path())
         .args([
             "link",
             ".claude",
@@ -414,7 +414,7 @@ harnesses = ["claude", "codex"]
     );
     write_claude_collision(&project);
 
-    mars()
+    offline_mars(dir.path())
         .args(["link", ".codex", "--root", project.path().to_str().unwrap()])
         .env("MERIDIAN_MANAGED", "1")
         .assert()
@@ -458,7 +458,7 @@ path = "{}"
             .unwrap();
         write_claude_collision(&project);
 
-        mars()
+        offline_mars(dir.path())
             .args(["link", target, "--root", project.path().to_str().unwrap()])
             .assert()
             .success();
@@ -511,7 +511,7 @@ path = "{}"
     )
     .unwrap();
 
-    mars()
+    offline_mars(dir.path())
         .args(["sync", "--diff", "--root", project.path().to_str().unwrap()])
         .env("MERIDIAN_MANAGED", "1")
         .assert()
@@ -545,7 +545,7 @@ targets = [".claude"]
         .write_str("[settings]\ntargets = [\".claude\", \".codex\"]\n")
         .unwrap();
 
-    mars()
+    offline_mars(dir.path())
         .args([
             "link",
             ".opencode",
@@ -766,7 +766,7 @@ path = "{}"
         "sync without .claude linked should not emit native agent"
     );
 
-    mars()
+    offline_mars(dir.path())
         .args([
             "link",
             ".claude",
@@ -824,7 +824,7 @@ path = "{}"
         .unwrap();
     sync_project(&project, Some("1"));
 
-    mars()
+    offline_mars(dir.path())
         .args(["link", ".codex", "--root", project.path().to_str().unwrap()])
         .env("MERIDIAN_MANAGED", "1")
         .assert()
@@ -862,7 +862,7 @@ harnesses = ["claude"]
     );
     toml.write_str(&broken).unwrap();
 
-    let output = mars()
+    let output = offline_mars(dir.path())
         .args(["sync", "--root", project.path().to_str().unwrap()])
         .env("MERIDIAN_MANAGED", "1")
         .output()

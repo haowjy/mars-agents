@@ -188,13 +188,12 @@ fn is_excluded_top_level(path: &Path, excluded_top_level: &[&str]) -> bool {
     excluded_top_level.iter().any(|excluded| first == *excluded)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
 
-    #[cfg(unix)]
     #[test]
     fn dir_hash_rejects_a_fifo_without_opening_it() {
         let dir = TempDir::new().unwrap();

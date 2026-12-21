@@ -46,7 +46,6 @@ indexmap = { version = "2", features = ["serde"] }
 thiserror = "2"
 tempfile = "3"
 termcolor = "1"
-libc = "0.2.183"
 serde_json = { version = "1.0.149", features = ["raw_value"] }
 walkdir = "2"
 which = "7"
@@ -55,8 +54,11 @@ wait-timeout = "0.2"
 regex = "1"
 toml_edit = "0.22.27"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.183"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 assert_fs = "1"

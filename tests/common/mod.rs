@@ -109,8 +109,11 @@ fn fresh_cache_dir() -> PathBuf {
         }
     }
     REMOVE_AT_EXIT.call_once(|| {
+        unsafe extern "C" {
+            fn atexit(cb: extern "C" fn()) -> std::ffi::c_int;
+        }
         // SAFETY: `remove_all` is a plain function that touches only the statics above.
-        unsafe { libc::atexit(remove_all) };
+        unsafe { atexit(remove_all) };
     });
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "test-cache-{}-{}",

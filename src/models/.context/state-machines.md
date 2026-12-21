@@ -4,11 +4,11 @@ The index of all machines is [state-machines/index.md](../../../.context/state-m
 The per-harness probe caches are in [probes](../probes/.context/state-machines.md); the module's rules
 are in [CONTEXT.md](CONTEXT.md).
 
-## Model catalog snapshot and refresh claim
+## Model catalog snapshot and refresh lock
 
 The on-disk catalog, its freshness and who may refresh it. It is the most stateful thing in the
 resolve and models area. **One snapshot per user**, in the Mars cache root (`MARS_CACHE_DIR`), next
-to the git cache: every project and every Mars build on the machine shares it, so the claim, the
+to the git cache: every project and every Mars build on the machine shares it, so the lock, the
 cooldown and the revision are per machine. Each project still decides *when it asks* for a refresh
 (`models_cache_ttl_hours`) and *what it reads* (`catalog_providers`, applied when the snapshot is
 read; the snapshot itself holds every provider and the raw models.dev provider key).
@@ -16,9 +16,7 @@ read; the snapshot itself holds every provider and the raw models.dev provider k
 | File (in the Mars cache root) | Holds | Written by |
 |---|---|---|
 | `models-catalog-v{SNAPSHOT_SCHEMA}.json` | the catalog, `fetched_at`, and a monotonic `revision` | `write_snapshot`, atomic |
-| `.models-cache.lock` | nothing; the flock for read-modify-write | `refresh_with_fetcher` |
-| `.models-cache.refresh-claim` | `{token, at}`: who is fetching, since when | `claim_refresh`, atomic |
-| `.models-cache.refresh-claim.lock` | nothing; the flock for claim read, compare and delete | `refresh_claim_is_owned`, `release_refresh_claim` |
+| `.models-cache.lock` | nothing; the OS flock serializing refreshes and background dedup | `schedule_background_refresh` (`try_acquire`), `refresh_with_fetcher` (`acquire` / `try_acquire`) |
 | `.models-cache.last-fail` | `{at, reason}`: the last failure, for the cooldown | `write_fetch_fail_marker`, atomic |
 
 - **The schema version is in the file name.** A build that reads another version finds no file, as
@@ -27,40 +25,35 @@ read; the snapshot itself holds every provider and the raw models.dev provider k
 - **A machine with no snapshot is seeded** from the project's old `.mars/models-cache.json`,
   marked stale (no `fetched_at`, revision 0) and never written back: it serves an offline first run
   and is replaced by the first successful refresh. Nothing writes the per-project file.
-- **The worker is rootless** (`models __refresh-catalog` takes the TTL, revision and claim token
-  only) and fetches every provider.
+- **The worker is rootless** (`models __refresh-catalog` takes the TTL and expected revision only;
+  legacy `--claim-token` is accepted and ignored during upgrades) and fetches every provider.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> ClaimAbsent
-  ClaimAbsent --> Claimed: token written under the claim lock
-  Claimed --> Claimed: another reader sees a live lease and does not fetch
-  Claimed --> ClaimExpired: 120s pass, only the age is checked
-  ClaimExpired --> Claimed: the next reader overwrites it
-  Claimed --> ClaimReleased: the worker's guard drops
-  Claimed --> ClaimReleased: the spawn failed and the claimer released it
-  ClaimReleased --> ClaimAbsent: release deletes the file if the token still matches
-  ClaimAbsent --> Suppressed: failure marker younger than 300s
-  Suppressed --> ClaimAbsent: the marker ages out, or a successful fetch clears it
-  Claimed --> PeerRefreshed: the snapshot revision moved under us
-  Claimed --> AlreadyFresh: the cache is fresh after all
+  [*] --> Unlocked
+  Unlocked --> Locked: try_acquire (background) or acquire (foreground)
+  Locked --> Contended: another reader calls try_acquire, returns AlreadyInProgress
+  Locked --> Unlocked: holder finishes or dies, kernel releases flock
+  Unlocked --> Suppressed: failure marker younger than 300s
+  Suppressed --> Unlocked: marker ages out, or a successful fetch clears it
+  Locked --> PeerRefreshed: the snapshot revision moved under us
+  Locked --> AlreadyFresh: the cache is fresh after all
 ```
 
 An instance of [a lease or lock](../../../.context/state-machines/lease-or-lock.md).
 
-- **The lease is what makes a killed process survivable.** `REFRESH_CLAIM_LEASE_SECS` (120) is
-  greater than `CATALOG_HTTP_DEADLINE_SECS` (60), asserted at compile time. A claim left by a kill
-  blocks refreshes for at most 120 seconds and never needs recovery code. Changing either constant
-  without the other reintroduces "a dead process holds the cache forever".
-- **Ownership is checked by token, not by file existence** (`refresh_claim_is_owned`), so a worker
-  that outlived its lease cannot delete its successor's claim. The worker rechecks before fetching
-  (`run_worker`) and returns quietly when it lost.
+- **The OS flock is what makes a killed process survivable.** The kernel releases `.models-cache.lock`
+  immediately when a worker exits or is killed, with no lease TTL, claim file, or recovery code.
+- **Background and foreground callers share one lock.** `schedule_background_refresh` probes
+  `.models-cache.lock` with `FileLock::try_acquire`, rechecks cooldown/revision/freshness, drops the
+  lock, and spawns `mars models __refresh-catalog`. The detached worker takes `FileLock::try_acquire`
+  for the entire HTTP fetch and atomic write, so a racing duplicate worker exits cleanly. Foreground
+  refreshes (`Synchronous`, `Force`, or cold-cache `Background`) take `FileLock::acquire` (blocking),
+  recheck freshness on disk after acquiring, and reuse a peer's fresh snapshot without refetching.
 - **`revision` is the anti-clobber guard.** A worker is spawned with the revision it saw; if the
   snapshot moved, `refresh_with_fetcher` returns `AlreadyFresh` without writing. Removing that
   check lets a slow worker overwrite a newer catalog, and the `checked_add(1)` keeps the counter
   monotonic.
-- **An unreadable claim reads as absent.** `read_refresh_claim` returns `Ok(None)` on a parse
-  failure. That is safe only because the file is written atomically.
 - **The failure marker is best effort.** `write_fetch_fail_marker` logs and continues; a failed
   write means no cooldown and the next run fetches again.
 - A cold cache in `Background` mode does not go background: `ensure` falls through to a foreground

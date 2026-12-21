@@ -24,7 +24,7 @@ Mars resolves abstract model aliases and agent model policies into a concrete `(
 
 ::: graph routing_flow "Model Resolution & Harness Routing" layout=LR
 group data "Catalog, Probes & Aliases"
-  catalog["Model Catalog Cache\nmodels-catalog-vN.json"]:::teal file="src/models/catalog_cache.rs:334"
+  catalog["Model Catalog Cache\nmodels-catalog-vN.json"]:::teal file="src/models/catalog_cache.rs:284"
   probes["Probe Cache\npi · opencode · agy"]:::teal file="src/models/probes/cache.rs:23"
   aliases["Alias Merge\nDeps → Consumer → Builtins"]:::amber file="src/models/mod.rs:378"
 end
@@ -46,8 +46,8 @@ policy -> effort : "selected harness + model"
 catalog -.-> curation : "display rows only"
 
 ## catalog
-One snapshot per machine in `MARS_CACHE_DIR` (`models-catalog-v{SNAPSHOT_SCHEMA}.json`). Uses a 120s refresh-claim lease (compile-time asserted `> 60s` HTTP deadline), a 300s failure cooldown (`.models-cache.last-fail`), and a monotonic `revision` anti-clobber guard.
-- File: src/models/catalog_cache.rs:334
+One snapshot per machine in `MARS_CACHE_DIR` (`models-catalog-v{SNAPSHOT_SCHEMA}.json`). Uses a single OS flock (`.models-cache.lock`, `try_acquire` for background refresh and `acquire` for foreground refresh), a 300s failure cooldown (`.models-cache.last-fail`), and a monotonic `revision` anti-clobber guard.
+- File: src/models/catalog_cache.rs:284
 
 ## probes
 Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json`) with 60s default TTL (`MARS_PROBE_CACHE_TTL_SECS`). All three probe-backed harnesses (`pi`, `opencode`, `agy`) have credential-gated listings exposed uniformly via `Listing::usable` (`src/models/probes/mod.rs:51`). A failed probe never overwrites a usable last-good listing, cold failures are cached for the TTL in background mode, and a binary that failed to start (`NotStarted`, exit 126/127) writes nothing to the shared cache.
@@ -84,24 +84,21 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 2. **Consumer config**: `mars.toml` + `mars.local.toml` + `~/.mars/config.toml` always win over dependency aliases and are overlaid at read time (never baked into `mars.lock`).
 3. **Builtin aliases**: `opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini` are injected **only** when neither dependencies nor consumer config define any aliases.
 
-## Catalog Refresh Claim & Probe Cache
+## Catalog Refresh Lock & Probe Cache
 
-### Catalog Refresh Claim
-Shared across every project on the machine (`src/models/catalog_cache.rs:454`). Ownership is verified by random token, never by file existence, so a slow worker past its 120s lease cannot delete its successor's claim or overwrite a newer `revision`.
+### Catalog Refresh Lock
+Shared across every project on the machine (`src/models/catalog_cache.rs:399`). One OS flock (`.models-cache.lock`) deduplicates background refreshes (`try_acquire`) and serializes foreground refreshes (`acquire`). The kernel releases the lock immediately on exit or crash, and `revision` prevents a slower worker from overwriting a newer snapshot.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> ClaimAbsent
-  ClaimAbsent --> Claimed: token written under claim lock
-  Claimed --> Claimed: peer sees live lease, skips fetch
-  Claimed --> ClaimExpired: 120s lease elapsed
-  ClaimExpired --> Claimed: next reader overwrites claim
-  Claimed --> ClaimReleased: worker guard drops or spawn fails
-  ClaimReleased --> ClaimAbsent: delete only if token matches
-  ClaimAbsent --> Suppressed: failure marker younger than 300s
-  Suppressed --> ClaimAbsent: cooldown expires or fetch succeeds
-  Claimed --> PeerRefreshed: snapshot revision advanced
-  Claimed --> AlreadyFresh: cache fresh after all
+  [*] --> Unlocked
+  Unlocked --> Locked: try_acquire (background) or acquire (foreground)
+  Locked --> Contended: peer try_acquire returns AlreadyInProgress
+  Locked --> Unlocked: holder finishes or dies, kernel releases flock
+  Unlocked --> Suppressed: failure marker younger than 300s
+  Suppressed --> Unlocked: cooldown expires or fetch succeeds
+  Locked --> PeerRefreshed: snapshot revision advanced
+  Locked --> AlreadyFresh: cache fresh after all
 ```
 
 ### Probe Cache

@@ -6,7 +6,7 @@
 //! format finds no file instead of rewriting the other build's.
 
 use super::catalog::Catalog;
-use super::catalog_api::{CATALOG_HTTP_DEADLINE_SECS, fetch_models};
+use super::catalog_api::fetch_models;
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticLevel};
 use crate::error::MarsError;
 use crate::types::managed_cmd;
@@ -68,11 +68,11 @@ const SNAPSHOT_SCHEMA: u32 = 2;
 /// What builds before the shared snapshot wrote into each project's `.mars/`. Never written
 /// now; read only to seed a machine that has no snapshot yet.
 const LEGACY_PROJECT_CACHE_FILE: &str = "models-cache.json";
+const CACHE_LOCK_FILE: &str = ".models-cache.lock";
 const FETCH_FAIL_MARKER_FILE: &str = ".models-cache.last-fail";
-const REFRESH_CLAIM_FILE: &str = ".models-cache.refresh-claim";
-const REFRESH_CLAIM_LOCK_FILE: &str = ".models-cache.refresh-claim.lock";
-const REFRESH_CLAIM_LEASE_SECS: u64 = 120;
-const _: () = assert!(CATALOG_HTTP_DEADLINE_SECS < REFRESH_CLAIM_LEASE_SECS);
+/// Legacy claim file written by builds before `.models-cache.lock` replaced the 120s JSON lease.
+const LEGACY_REFRESH_CLAIM_FILE: &str = ".models-cache.refresh-claim";
+const ORPHAN_TEMP_MAX_AGE_SECS: u64 = 120;
 pub(crate) const FETCH_FAIL_COOLDOWN_SECS: u64 = 300;
 const FETCH_FAIL_COOLDOWN_REASON: &str = "recent fetch attempt failed; backing off (cooldown)";
 
@@ -261,38 +261,14 @@ fn clear_fetch_fail_marker(dir: &Path) {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct RefreshClaim {
-    token: String,
-    at: u64,
-}
-
-fn read_refresh_claim(dir: &Path) -> Result<Option<RefreshClaim>, MarsError> {
-    let path = dir.join(REFRESH_CLAIM_FILE);
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    // An invalid record cannot identify a live owner. Atomic replacement
-    // prevents partial new records, but also permits recovery from corruption.
-    Ok(serde_json::from_slice(&bytes).ok())
-}
-
-enum RefreshClaimDecision {
-    Claimed {
-        token: String,
-        cache: Snapshot,
-        last_failure: Option<String>,
-    },
-    Suppressed {
-        cache: Snapshot,
-        outcome: RefreshOutcome,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockMode {
+    Blocking,
+    Try,
 }
 
 struct CatalogCache {
-    /// The shared cache directory: snapshot, lock, claim and failure marker.
+    /// The shared cache directory: snapshot, lock and failure marker.
     dir: PathBuf,
     /// The project's `.mars/`, read only to seed a machine with no snapshot.
     seed_dir: Option<PathBuf>,
@@ -300,32 +276,6 @@ struct CatalogCache {
     /// Providers a load must be able to decode: the project's, and the two Claude and Codex
     /// read a model's reasoning from, which `catalog_providers` need not include.
     needed: Vec<String>,
-}
-
-fn refresh_claim_is_owned(dir: &Path, token: &str) -> Result<bool, MarsError> {
-    let _lock = crate::fs::FileLock::acquire(&dir.join(REFRESH_CLAIM_LOCK_FILE))?;
-    Ok(read_refresh_claim(dir)?.is_some_and(|claim| claim.token == token))
-}
-
-fn release_refresh_claim(dir: &Path, token: &str) -> Result<(), MarsError> {
-    let _lock = crate::fs::FileLock::acquire(&dir.join(REFRESH_CLAIM_LOCK_FILE))?;
-    if read_refresh_claim(dir)?.is_some_and(|claim| claim.token == token) {
-        std::fs::remove_file(dir.join(REFRESH_CLAIM_FILE))?;
-    }
-    Ok(())
-}
-
-struct RefreshClaimGuard<'a> {
-    dir: &'a Path,
-    token: &'a str,
-}
-
-impl Drop for RefreshClaimGuard<'_> {
-    fn drop(&mut self) {
-        if let Err(error) = release_refresh_claim(self.dir, self.token) {
-            tracing::debug!("failed to clear catalog refresh claim: {error}");
-        }
-    }
 }
 
 /// The snapshot, refreshed per `mode`, filtered to the project's `providers`.
@@ -343,12 +293,8 @@ pub fn ensure_fresh_with_catalog_providers(
 }
 
 /// Entry point for the hidden worker command. Never selects Background, so it cannot recurse.
-pub fn run_background_refresh(
-    ttl_hours: u32,
-    expected_revision: u64,
-    claim_token: &str,
-) -> Result<(), MarsError> {
-    CatalogCache::new(None, ttl_hours, &[])?.run_worker(expected_revision, claim_token)
+pub fn run_background_refresh(ttl_hours: u32, expected_revision: u64) -> Result<(), MarsError> {
+    CatalogCache::new(None, ttl_hours, &[])?.run_worker(expected_revision)
 }
 
 /// The snapshot as it is on disk, filtered to `providers`, with no refresh.
@@ -436,176 +382,120 @@ impl CatalogCache {
             std::fs::create_dir_all(dir)?;
             let snapshot = self.load_or_empty();
             let observed_revision = snapshot.revision;
-            let prior = snapshot;
-            if is_usable(&prior) {
-                if is_fresh(&prior, ttl_hours) {
-                    return Ok((prior, RefreshOutcome::AlreadyFresh));
+            if is_usable(&snapshot) {
+                if is_fresh(&snapshot, ttl_hours) {
+                    return Ok((snapshot, RefreshOutcome::AlreadyFresh));
                 }
                 return Ok(
-                    self.schedule_background_refresh(observed_revision, prior, |token| {
-                        self.spawn_background_refresh(observed_revision, token)
+                    self.schedule_background_refresh(observed_revision, snapshot, || {
+                        self.spawn_background_refresh(observed_revision)
                     }),
                 );
             }
         }
-        self.refresh_with_fetcher(mode, None, fetch_models)
-    }
-
-    fn claim_refresh(&self, observed_revision: u64) -> Result<RefreshClaimDecision, MarsError> {
-        let dir = self.dir.as_path();
-        let ttl_hours = self.ttl_hours;
-        let _lock = crate::fs::FileLock::acquire(&dir.join(REFRESH_CLAIM_LOCK_FILE))?;
-        // The worker holds its claim until snapshot and failure marker
-        // updates are complete. Rechecking here closes the read-to-claim race.
-        let snapshot = self.load_or_empty();
-        let current_revision = snapshot.revision;
-        let cache = snapshot;
-        let failure = read_fetch_fail_marker(dir);
-        let last_failure = failure.as_ref().map(|failure| failure.reason.clone());
-        let now = now_unix_secs_value();
-        if read_refresh_claim(dir)?
-            .is_some_and(|claim| claim.at <= now && now - claim.at < REFRESH_CLAIM_LEASE_SECS)
-        {
-            let outcome = if is_fresh(&cache, ttl_hours) {
-                RefreshOutcome::AlreadyFresh
-            } else {
-                RefreshOutcome::Stale {
-                    refresh: BackgroundRefresh::AlreadyInProgress,
-                    last_failure,
-                }
-            };
-            return Ok(RefreshClaimDecision::Suppressed { cache, outcome });
-        }
-        if failure
-            .as_ref()
-            .is_some_and(|failure| now.saturating_sub(failure.at) < FETCH_FAIL_COOLDOWN_SECS)
-        {
-            return Ok(RefreshClaimDecision::Suppressed {
-                cache,
-                outcome: RefreshOutcome::Stale {
-                    refresh: BackgroundRefresh::Cooldown,
-                    last_failure,
-                },
-            });
-        }
-        if current_revision != observed_revision && is_usable(&cache) {
-            return Ok(RefreshClaimDecision::Suppressed {
-                cache,
-                outcome: RefreshOutcome::PeerRefreshed,
-            });
-        }
-        if is_fresh(&cache, ttl_hours) {
-            return Ok(RefreshClaimDecision::Suppressed {
-                cache,
-                outcome: RefreshOutcome::AlreadyFresh,
-            });
-        }
-        // tempfile supplies a cross-process unique token without an extra
-        // dependency. Only the durable claim record remains after this scope.
-        let token_file = tempfile::Builder::new()
-            .prefix(".models-claim-token-")
-            .tempfile_in(dir)?;
-        let token = token_file
-            .path()
-            .file_name()
-            .expect("tempfile has a filename")
-            .to_string_lossy()
-            .into_owned();
-        let claim = RefreshClaim {
-            token: token.clone(),
-            at: now,
-        };
-        crate::fs::atomic_write(
-            &dir.join(REFRESH_CLAIM_FILE),
-            &serde_json::to_vec(&claim).expect("refresh claim is serializable"),
-        )?;
-        Ok(RefreshClaimDecision::Claimed {
-            token,
-            cache,
-            last_failure,
-        })
+        self.refresh_with_fetcher(mode, None, LockMode::Blocking, fetch_models)
     }
 
     fn schedule_background_refresh(
         &self,
         observed_revision: u64,
         prior: Snapshot,
-        spawn: impl FnOnce(&str) -> std::io::Result<()>,
+        spawn: impl FnOnce() -> std::io::Result<()>,
     ) -> (Snapshot, RefreshOutcome) {
         let dir = self.dir.as_path();
-        match self.claim_refresh(observed_revision) {
-            Ok(RefreshClaimDecision::Suppressed { cache, outcome }) => (cache, outcome),
-            Ok(RefreshClaimDecision::Claimed {
-                token,
-                cache,
-                last_failure,
-            }) => {
-                let refresh = match spawn(&token) {
-                    Ok(()) => BackgroundRefresh::Spawned,
-                    Err(error) => {
-                        let mut reason = error.to_string();
-                        if let Err(release_error) = release_refresh_claim(dir, &token) {
-                            reason.push_str(&format!(
-                                "; failed to clear refresh claim: {release_error}"
-                            ));
-                        }
-                        BackgroundRefresh::SpawnFailed { reason }
+        let ttl_hours = self.ttl_hours;
+        let lock_path = dir.join(CACHE_LOCK_FILE);
+        let lock = match crate::fs::FileLock::try_acquire(&lock_path) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                let cache = self.load_or_empty();
+                let outcome = if is_fresh(&cache, ttl_hours) {
+                    RefreshOutcome::AlreadyFresh
+                } else {
+                    RefreshOutcome::Stale {
+                        refresh: BackgroundRefresh::AlreadyInProgress,
+                        last_failure: read_fetch_fail_marker(dir).map(|failure| failure.reason),
                     }
                 };
-                (
-                    cache,
-                    RefreshOutcome::Stale {
-                        refresh,
-                        last_failure,
-                    },
-                )
+                return (cache, outcome);
             }
-            Err(error) => (
-                prior,
-                RefreshOutcome::Stale {
-                    refresh: BackgroundRefresh::SpawnFailed {
-                        reason: error.to_string(),
+            Err(error) => {
+                return (
+                    prior,
+                    RefreshOutcome::Stale {
+                        refresh: BackgroundRefresh::SpawnFailed {
+                            reason: error.to_string(),
+                        },
+                        last_failure: read_fetch_fail_marker(dir).map(|failure| failure.reason),
                     },
-                    last_failure: read_fetch_fail_marker(dir).map(|failure| failure.reason),
+                );
+            }
+        };
+
+        // Recheck under the lock to close the read-to-lock race.
+        let cache = self.load_or_empty();
+        let failure = read_fetch_fail_marker(dir);
+        let last_failure = failure.as_ref().map(|failure| failure.reason.clone());
+        let now = now_unix_secs_value();
+        if failure
+            .as_ref()
+            .is_some_and(|failure| now.saturating_sub(failure.at) < FETCH_FAIL_COOLDOWN_SECS)
+        {
+            return (
+                cache,
+                RefreshOutcome::Stale {
+                    refresh: BackgroundRefresh::Cooldown,
+                    last_failure,
                 },
-            ),
+            );
         }
+        if cache.revision != observed_revision && is_usable(&cache) {
+            return (cache, RefreshOutcome::PeerRefreshed);
+        }
+        if is_fresh(&cache, ttl_hours) {
+            return (cache, RefreshOutcome::AlreadyFresh);
+        }
+
+        // Release before spawning so the detached worker can take the same lock with
+        // try_acquire without colliding with its own parent. If two parents race here,
+        // the second worker exits immediately on try_acquire or revision mismatch.
+        drop(lock);
+        let refresh = match spawn() {
+            Ok(()) => BackgroundRefresh::Spawned,
+            Err(error) => BackgroundRefresh::SpawnFailed {
+                reason: error.to_string(),
+            },
+        };
+        (
+            cache,
+            RefreshOutcome::Stale {
+                refresh,
+                last_failure,
+            },
+        )
     }
 
-    fn spawn_background_refresh(
-        &self,
-        expected_revision: u64,
-        claim_token: &str,
-    ) -> std::io::Result<()> {
+    fn spawn_background_refresh(&self, expected_revision: u64) -> std::io::Result<()> {
         let ttl_hours = self.ttl_hours;
         let program = std::env::current_exe()?;
-        let mut args = vec![
+        let args = [
             OsString::from("models"),
             OsString::from("__refresh-catalog"),
             OsString::from("--refresh-after-hours"),
             OsString::from(ttl_hours.to_string()),
-        ];
-        args.extend([
             OsString::from("--expected-revision"),
             OsString::from(expected_revision.to_string()),
-            OsString::from("--claim-token"),
-            OsString::from(claim_token),
-        ]);
+        ];
         crate::platform::process::spawn_detached(program.as_os_str(), &args)
     }
 
-    fn run_worker(&self, expected_revision: u64, claim_token: &str) -> Result<(), MarsError> {
-        let dir = self.dir.as_path();
-        let _claim = RefreshClaimGuard {
-            dir,
-            token: claim_token,
-        };
-        if !refresh_claim_is_owned(dir, claim_token)? {
-            return Ok(());
-        }
-        self.refresh_with_fetcher(RefreshMode::Synchronous, Some(expected_revision), || {
-            fetch_models()
-        })?;
+    fn run_worker(&self, expected_revision: u64) -> Result<(), MarsError> {
+        self.refresh_with_fetcher(
+            RefreshMode::Synchronous,
+            Some(expected_revision),
+            LockMode::Try,
+            fetch_models,
+        )?;
         Ok(())
     }
 
@@ -613,6 +503,7 @@ impl CatalogCache {
         &self,
         mode: RefreshMode,
         expected_revision: Option<u64>,
+        lock_mode: LockMode,
         fetcher: F,
     ) -> Result<(Snapshot, RefreshOutcome), MarsError>
     where
@@ -645,10 +536,25 @@ impl CatalogCache {
             return Err(unavailable(&prior, offline_unavailable_reason(mode)));
         }
 
-        let lock_path = dir.join(".models-cache.lock");
-        let _guard = crate::fs::FileLock::acquire(&lock_path)?;
+        let lock_path = dir.join(CACHE_LOCK_FILE);
+        let _guard = match lock_mode {
+            LockMode::Blocking => crate::fs::FileLock::acquire(&lock_path)?,
+            LockMode::Try => match crate::fs::FileLock::try_acquire(&lock_path)? {
+                Some(guard) => guard,
+                None => {
+                    return Ok((
+                        prior,
+                        RefreshOutcome::Stale {
+                            refresh: BackgroundRefresh::AlreadyInProgress,
+                            last_failure: read_fetch_fail_marker(dir).map(|failure| failure.reason),
+                        },
+                    ));
+                }
+            },
+        };
 
         remove_orphaned_temp_files(dir);
+        remove_legacy_claim_file(dir);
 
         let snapshot = self.load_or_empty();
         let under_lock = snapshot.clone();
@@ -812,8 +718,8 @@ fn write_snapshot(dir: &Path, snapshot: &Snapshot) -> Result<(), MarsError> {
 }
 
 /// `atomic_write` leaves its temp file behind when its process is killed mid-write, and a
-/// snapshot is megabytes. A temp file older than the claim lease belongs to a writer that is
-/// gone: every live writer finishes inside the HTTP deadline.
+/// snapshot is megabytes. A temp file older than [`ORPHAN_TEMP_MAX_AGE_SECS`] belongs to a
+/// writer that is gone: a live `atomic_write` finishes in milliseconds.
 fn remove_orphaned_temp_files(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -825,9 +731,179 @@ fn remove_orphaned_temp_files(dir: &Path) {
                 .and_then(|metadata| metadata.modified())
                 .ok()
                 .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age.as_secs() >= REFRESH_CLAIM_LEASE_SECS);
+                .is_some_and(|age| age.as_secs() >= ORPHAN_TEMP_MAX_AGE_SECS);
         if orphaned && let Err(err) = std::fs::remove_file(entry.path()) {
             tracing::debug!("failed to remove orphaned cache temp file: {err}");
         }
+    }
+}
+
+/// Best-effort cleanup of the legacy JSON claim file written by older Mars builds.
+fn remove_legacy_claim_file(dir: &Path) {
+    if let Err(err) = std::fs::remove_file(dir.join(LEGACY_REFRESH_CLAIM_FILE))
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::debug!("failed to remove legacy catalog refresh claim: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn sample_model(id: &str) -> CachedModel {
+        CachedModel {
+            id: id.to_string(),
+            provider: "Anthropic".to_string(),
+            provider_key: "anthropic".to_string(),
+            ..CachedModel::default()
+        }
+    }
+
+    fn test_cache(dir: &Path) -> CatalogCache {
+        CatalogCache {
+            dir: dir.to_path_buf(),
+            seed_dir: None,
+            ttl_hours: 24,
+            needed: vec!["anthropic".to_string(), "openai".to_string()],
+        }
+    }
+
+    fn stale_snapshot(revision: u64) -> Snapshot {
+        Snapshot {
+            catalog: Catalog::from_rows(vec![sample_model("claude-old")]),
+            fetched_at: Some(now_unix_secs_value().saturating_sub(48 * 3600).to_string()),
+            revision,
+            unreadable: None,
+        }
+    }
+
+    #[test]
+    fn background_refresh_skips_when_os_lock_is_held() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = test_cache(temp.path());
+        let stale = stale_snapshot(1);
+        write_snapshot(temp.path(), &stale).unwrap();
+
+        let _held = crate::fs::FileLock::acquire(&temp.path().join(CACHE_LOCK_FILE)).unwrap();
+
+        let mut spawned = false;
+        let (_snapshot, outcome) = cache.schedule_background_refresh(1, stale, || {
+            spawned = true;
+            Ok(())
+        });
+
+        assert!(!spawned, "must not spawn when lock is held");
+        assert_eq!(
+            outcome,
+            RefreshOutcome::Stale {
+                refresh: BackgroundRefresh::AlreadyInProgress,
+                last_failure: None,
+            }
+        );
+        assert!(!temp.path().join(LEGACY_REFRESH_CLAIM_FILE).exists());
+    }
+
+    #[test]
+    fn worker_skips_when_os_lock_is_held() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = test_cache(temp.path());
+        write_snapshot(temp.path(), &stale_snapshot(1)).unwrap();
+
+        let _held = crate::fs::FileLock::acquire(&temp.path().join(CACHE_LOCK_FILE)).unwrap();
+
+        let mut fetched = false;
+        let (_snapshot, outcome) = cache
+            .refresh_with_fetcher(RefreshMode::Synchronous, Some(1), LockMode::Try, || {
+                fetched = true;
+                Ok(vec![sample_model("claude-new")])
+            })
+            .unwrap();
+
+        assert!(!fetched, "worker must not fetch when lock is held");
+        assert_eq!(
+            outcome,
+            RefreshOutcome::Stale {
+                refresh: BackgroundRefresh::AlreadyInProgress,
+                last_failure: None,
+            }
+        );
+    }
+
+    #[test]
+    fn foreground_refresh_blocks_until_lock_released_and_reuses_fresh_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().to_path_buf();
+        write_snapshot(&dir, &stale_snapshot(1)).unwrap();
+
+        let held = crate::fs::FileLock::acquire(&dir.join(CACHE_LOCK_FILE)).unwrap();
+        let fetched = Arc::new(AtomicBool::new(false));
+        let (done_tx, done_rx) = mpsc::channel();
+
+        let worker_dir = dir.clone();
+        let worker_fetched = Arc::clone(&fetched);
+        let handle = std::thread::spawn(move || {
+            let cache = test_cache(&worker_dir);
+            let result = cache.refresh_with_fetcher(
+                RefreshMode::Synchronous,
+                None,
+                LockMode::Blocking,
+                || {
+                    worker_fetched.store(true, Ordering::SeqCst);
+                    Ok(vec![sample_model("claude-refetched")])
+                },
+            );
+            done_tx.send(result).unwrap();
+        });
+
+        // Foreground refresh must remain blocked while the lock is held.
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+            "foreground refresh returned before the lock was released"
+        );
+
+        // Publish a fresh snapshot before releasing the lock.
+        let fresh = Snapshot {
+            catalog: Catalog::from_rows(vec![sample_model("claude-fresh")]),
+            fetched_at: Some(now_unix_secs()),
+            revision: 2,
+            unreadable: None,
+        };
+        write_snapshot(&dir, &fresh).unwrap();
+        drop(held);
+
+        let (snapshot, outcome) = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("foreground refresh did not resume after lock release")
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(outcome, RefreshOutcome::AlreadyFresh);
+        assert_eq!(snapshot.revision, 2);
+        assert!(
+            !fetched.load(Ordering::SeqCst),
+            "foreground refresh must reuse freshly written snapshot without refetching"
+        );
+    }
+
+    #[test]
+    fn refresh_removes_legacy_claim_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = test_cache(temp.path());
+        let legacy_claim = temp.path().join(LEGACY_REFRESH_CLAIM_FILE);
+        std::fs::write(&legacy_claim, r#"{"token":"old","at":0}"#).unwrap();
+
+        let (_snapshot, outcome) = cache
+            .refresh_with_fetcher(RefreshMode::Synchronous, None, LockMode::Blocking, || {
+                Ok(vec![sample_model("claude-new")])
+            })
+            .unwrap();
+
+        assert!(matches!(outcome, RefreshOutcome::Refreshed { .. }));
+        assert!(!legacy_claim.exists());
     }
 }

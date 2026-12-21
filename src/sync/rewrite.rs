@@ -481,6 +481,10 @@ mod tests {
                     package_root: root.to_path_buf(),
                     plugin: None,
                 },
+                edges: crate::resolve::prepared_with_deps(&deps)
+                    .selection
+                    .edges
+                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&deps),
                 resolved_ref: crate::source::ResolvedRef {
                     source_name: source_name.into(),

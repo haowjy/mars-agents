@@ -93,6 +93,10 @@ fn make_graph_config(
                     package_root: tree_path.clone(),
                     plugin: None,
                 },
+                edges: crate::package_prepare::prepare_tree_for_test(name, &tree_path)
+                    .selection
+                    .edges
+                    .clone(),
                 prepared: crate::package_prepare::prepare_tree_for_test(name, &tree_path),
                 resolved_ref: crate::source::ResolvedRef {
                     source_name: name.into(),
@@ -316,6 +320,10 @@ fn graph_with_versions(entries: &[(&str, &str, &str)]) -> ResolvedGraph {
                     package_root: PathBuf::from(format!("/tmp/{name}")),
                     plugin: None,
                 },
+                edges: crate::resolve::prepared_with_deps(&[])
+                    .selection
+                    .edges
+                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&[]),
                 resolved_ref: crate::source::ResolvedRef {
                     source_name: (*name).into(),

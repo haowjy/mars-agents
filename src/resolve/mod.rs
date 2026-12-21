@@ -383,6 +383,7 @@ fn node(
             plugin: core.plugin.clone(),
         },
         prepared: Arc::clone(&core.prepared),
+        edges: core.edges.clone(),
         resolved_ref: crate::source::ResolvedRef {
             source_name: name,
             version: core.resolved.version.clone(),

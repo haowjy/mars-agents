@@ -436,10 +436,9 @@ fn implicit_consumer_config(
             dialect: None,
         },
     )]);
-    // The resolver intentionally does not seed filtered manifest dependencies
-    // from a transitive package. An implicit consumer does request those filters
-    // directly, so mirror the building package's exported dependency entries at
-    // the consumer edge while retaining the package itself as the unfiltered root.
+    // A plugin is built as its author's own project syncs, so the package's entries are also the
+    // consumer's own: their `exclude` blocks an item an Agent's skill ref would pull in, their
+    // `rename` applies, and their packages are direct, which ships their `local` MCP servers.
     for (source_name, dependency) in &lens.effective.dependencies {
         // Keep the building package as the root if a malformed manifest reuses
         // its package name; the resolver can then report the self-dependency.

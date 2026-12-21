@@ -37,10 +37,30 @@ fn shared_http_agent() -> &'static ureq::Agent {
     })
 }
 
-pub(crate) fn entry_lock_path(entry_path: &Path) -> PathBuf {
-    let mut name = entry_path.file_name().unwrap_or_default().to_os_string();
-    name.push(".lock");
-    entry_path.with_file_name(name)
+pub(crate) fn publish_archive_entry<F>(cache_path: &Path, populate: F) -> Result<PathBuf, MarsError>
+where
+    F: FnOnce(&Path) -> Result<(), MarsError>,
+{
+    if cache_path.exists() {
+        return Ok(cache_path.to_path_buf());
+    }
+
+    let archives_dir = cache_path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(archives_dir)?;
+
+    let temp_dir = tempfile::Builder::new()
+        .prefix(".tmp-")
+        .tempdir_in(archives_dir)?;
+
+    populate(temp_dir.path())?;
+
+    let temp_path = temp_dir.keep();
+    if let Err(err) = publish_cache_dir_if_absent(&temp_path, cache_path) {
+        let _ = safe_remove(&temp_path);
+        return Err(err);
+    }
+
+    Ok(cache_path.to_path_buf())
 }
 
 pub(crate) fn download_archive_bytes(archive_url: &str) -> Result<Vec<u8>, MarsError> {
@@ -179,36 +199,12 @@ pub(crate) fn fetch_archive(
 
     let archive_url = format!("https://github.com/{owner}/{repo}/archive/{sha}.tar.gz");
     let cache_key = archive_cache_component(url, sha)?;
-    let archives_dir = cache.archives_dir();
-    let cache_path = archives_dir.join(cache_key);
+    let cache_path = cache.archives_dir().join(cache_key);
 
-    if cache_path.exists() {
-        return Ok(cache_path);
-    }
-
-    fs::create_dir_all(&archives_dir)?;
-    let lock_path = entry_lock_path(&cache_path);
-    let _lock = crate::fs::FileLock::acquire(&lock_path)?;
-    if cache_path.exists() {
-        return Ok(cache_path);
-    }
-
-    let archive_bytes = download_archive_bytes(&archive_url)?;
-    let mut temp_name = cache_path.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(".tmp");
-    let temp_path = cache_path.with_file_name(temp_name);
-
-    safe_remove(&temp_path)?;
-    fs::create_dir_all(&temp_path)?;
-
-    let extract_result = extract_and_strip_archive(&archive_bytes, &temp_path);
-    if let Err(err) = extract_result {
-        let _ = safe_remove(&temp_path);
-        return Err(err);
-    }
-
-    publish_cache_dir_if_absent(&temp_path, &cache_path)?;
-    Ok(cache_path)
+    publish_archive_entry(&cache_path, |staging| {
+        let archive_bytes = download_archive_bytes(&archive_url)?;
+        extract_and_strip_archive(&archive_bytes, staging)
+    })
 }
 
 #[cfg(test)]

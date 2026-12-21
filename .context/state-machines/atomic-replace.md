@@ -38,4 +38,4 @@ The rules that go wrong in practice:
 |---|---|
 | [Plugin output tree](../../src/build/.context/state-machines.md) | the output directory, with `.mars-new` and `.mars-old` siblings |
 | [Skill install temp dir](../../src/platform/.context/state-machines.md) | skill installs under `.mars/skills` through `.tmpXXXXXX` |
-| [Archive cache entry](../../src/source/.context/state-machines.md) | a tarball extracted to `<key>.tmp.<pid>`, renamed in only if the path is absent |
+| [Archive cache entry](../../src/source/.context/state-machines.md) | a commit tree staged in a unique `.tmp-*` `TempDir` (`publish_archive_entry`), renamed in only if the path is absent |

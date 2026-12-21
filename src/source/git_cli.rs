@@ -5,10 +5,15 @@ use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::platform::cache::{archive_cache_component, git_cache_component};
-use crate::platform::fs::{publish_cache_dir_if_absent, safe_remove};
 use crate::platform::process::{display_command, git_has_commit, run_git, run_git_with_index};
 use crate::source::GlobalCache;
 use mars_schema::resolve::Tag;
+
+fn entry_lock_path(entry_path: &Path) -> PathBuf {
+    let mut name = entry_path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    entry_path.with_file_name(name)
+}
 
 /// Dependency data (a URL, a tag or branch, a locked commit) reaches git as an argument, and one
 /// starting with `-` would be an option: `--upload-pack=<cmd>` runs `<cmd>`. Every function here
@@ -114,10 +119,10 @@ pub(crate) fn fetch_git_content(
     let cache_path = cache.git_dir().join(cache_name);
     std::fs::create_dir_all(cache.git_dir())?;
 
-    // Serialize fetches per cache entry by appending `.lock` to the full entry name (never
+    // Serialize fetches per repo cache entry by appending `.lock` to the full entry name (never
     // `with_extension`, which would truncate `github.com_owner_repo_<hash>` to `github.lock`).
     // Held through fetch + export, released when _lock drops at function return.
-    let lock_path = super::archive::entry_lock_path(&cache_path);
+    let lock_path = entry_lock_path(&cache_path);
     let _lock = crate::fs::FileLock::acquire(&lock_path)?;
     if content_path.exists() {
         return Ok(content_path);
@@ -212,46 +217,31 @@ fn fetch_commit(cache_path: &Path, sha: &str) -> Result<(), MarsError> {
     .map(|_| ())
 }
 
-/// Write the files of `commit` into `content_path`, whole or not at all. The lock held by the
-/// caller makes the scratch name safe to reuse: a killed run leaves one directory that the next
-/// run clears, not one per process id.
+/// Write the files of `commit` into `content_path`, whole or not at all, via a unique staging
+/// `TempDir` published atomically if absent.
 fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), MarsError> {
-    let scratch = content_path.with_file_name(format!(
-        "{}.tmp",
-        content_path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-    ));
-    // A directory, so that the `index.lock` git leaves when it is killed is cleared with it.
-    let index_dir = scratch.with_extension("index");
-    safe_remove(&scratch)?;
-    safe_remove(&index_dir)?;
-    std::fs::create_dir_all(&scratch)?;
-    std::fs::create_dir_all(&index_dir)?;
-    // A private index and the scratch directory as the work tree: git then takes `.gitattributes`
-    // and filters from `commit` alone. `checkout-index` in the clone would also read the clone's
-    // working tree, which a clone made by an older mars still has, at some other commit.
-    let scratch_arg = scratch.to_string_lossy().into_owned();
-    let exported = run_git_with_index(
-        &[
-            "--work-tree",
-            &scratch_arg,
-            "read-tree",
-            "-u",
-            "--reset",
-            commit,
-        ],
-        clone,
-        "export cached git commit",
-        Some(&index_dir.join("index")),
-    );
-    let _ = safe_remove(&index_dir);
-    if let Err(error) = exported {
-        let _ = safe_remove(&scratch);
-        return Err(error);
-    }
-    publish_cache_dir_if_absent(&scratch, content_path)?;
+    super::archive::publish_archive_entry(content_path, |scratch| {
+        // A private index directory so any `index.lock` git leaves is dropped with it.
+        let index_dir = tempfile::TempDir::new()?;
+        // A private index and the scratch directory as the work tree: git then takes `.gitattributes`
+        // and filters from `commit` alone. `checkout-index` in the clone would also read the clone's
+        // working tree, which a clone made by an older mars still has, at some other commit.
+        let scratch_arg = scratch.to_string_lossy().into_owned();
+        run_git_with_index(
+            &[
+                "--work-tree",
+                &scratch_arg,
+                "read-tree",
+                "-u",
+                "--reset",
+                commit,
+            ],
+            clone,
+            "export cached git commit",
+            Some(&index_dir.path().join("index")),
+        )?;
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -265,8 +255,8 @@ mod tests {
         let name_a = git_cache_component("https://github.com/owner/repo-a").unwrap();
         let name_b = git_cache_component("https://github.com/owner/repo-b").unwrap();
 
-        let lock_a = super::super::archive::entry_lock_path(&git_dir.join(&name_a));
-        let lock_b = super::super::archive::entry_lock_path(&git_dir.join(&name_b));
+        let lock_a = entry_lock_path(&git_dir.join(&name_a));
+        let lock_b = entry_lock_path(&git_dir.join(&name_b));
 
         assert_ne!(lock_a, lock_b);
         assert_eq!(

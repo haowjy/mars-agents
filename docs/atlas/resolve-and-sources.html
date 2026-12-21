@@ -30,9 +30,9 @@ group pure "crates/mars-schema/src/resolve (Pure)"
 end
 group io "src/resolve & src/source (I/O)"
   answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:61"
-  outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:111"
-  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:96"
-  archive["archive.rs\nShared Agent Tarballs"]:::teal file="src/source/archive.rs:170"
+  outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:120"
+  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:101"
+  archive["archive.rs\nShared Agent Tarballs"]:::teal file="src/source/archive.rs:193"
   cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:63"
 end
 
@@ -63,16 +63,16 @@ Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:
 - File: src/resolve/answers.rs:61
 
 ## outdated
-`src/cli/outdated.rs:111` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.
-- File: src/cli/outdated.rs:111
+`src/cli/outdated.rs:120` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.
+- File: src/cli/outdated.rs:120
 
 ## gitcli
-Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE`. Serialized by a per-entry `.lock` (`entry_lock_path` in `src/source/archive.rs:40`), so concurrent clones on the same host never contend on a single `github.lock`.
-- File: src/source/git_cli.rs:96
+Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE` into a unique `.tmp-*` `TempDir` published atomically by `publish_archive_entry` (`src/source/archive.rs:40`). Serialized per repository by `entry_lock_path` (`src/source/git_cli.rs:12`), so concurrent clones on the same host never contend on a single `github.lock`.
+- File: src/source/git_cli.rs:101
 
 ## archive
-Fast path for `https://github.com/<owner>/<repo>` sources (`src/source/archive.rs:170`): downloads `<sha>.tar.gz` over a process-wide shared `ureq::Agent` (`shared_http_agent`, reusing TLS/HTTP connections across parallel workers and retrying HTTP 429 up to 3 times), extracts into `<key>.tmp.<pid>`, and atomically publishes if absent. In `src/source/git.rs:91`, HTTP 401/403/404 falls back to `git_cli` so private repositories authenticate via git credentials.
-- File: src/source/archive.rs:170
+Fast path for `https://github.com/<owner>/<repo>` sources (`src/source/archive.rs:193`): downloads `<sha>.tar.gz` over a process-wide shared `ureq::Agent` (`shared_http_agent`, reusing TLS/HTTP connections across parallel workers and retrying HTTP 429 up to 3 times), extracts into a unique `.tmp-*` `TempDir` via `publish_archive_entry` (`src/source/archive.rs:40`), and atomically publishes if absent without needing an `archives/` lock. In `src/source/git.rs:91`, HTTP 401/403/404 falls back to `git_cli` so private repositories authenticate via git credentials.
+- File: src/source/archive.rs:193
 
 ## cache
 Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>`, so two dependencies on the same repository at different versions never collide.
@@ -152,12 +152,12 @@ Every resolved commit is materialized into an immutable directory under `~/.cach
 
 ::: tabs
 ### Git Cache Entry (`git_cli.rs`)
-Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git read-tree -u --reset` with a private `GIT_INDEX_FILE=<key>.index/index` so `.gitattributes` and filters come strictly from the exported commit.
+Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git read-tree -u --reset` with a private `TempDir` `GIT_INDEX_FILE` so `.gitattributes` and filters come strictly from the exported commit, and published via the shared `publish_archive_entry` helper.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Published: content dir already present
-  [*] --> Locked: acquire entry_lock_path (per-entry .lock)
+  [*] --> Locked: acquire entry_lock_path (per-repo .lock)
   Locked --> Published: peer published while waiting
   Locked --> Absent: git cache dir missing
   Locked --> Cached: git cache dir present
@@ -171,31 +171,31 @@ stateDiagram-v2
   Unshallowed --> CommitAvailable
   Unshallowed --> FullFetch: unshallow failed, plain fetch
   FullFetch --> CommitAvailable
-  CommitAvailable --> Exporting: read-tree -u into <key>.tmp
-  Exporting --> Published: atomic rename if absent
-  Exporting --> CommitAvailable: export failed, scratch removed
+  CommitAvailable --> Exporting: read-tree -u into unique .tmp-* TempDir
+  Exporting --> Published: atomic rename if absent (publish_archive_entry)
+  Exporting --> CommitAvailable: export failed, TempDir dropped
   Published --> [*]
 ```
 
-- **Per-entry lock serialization**: `entry_lock_path` (`src/source/archive.rs:40`) appends `.lock` to the full entry filename (`<entry>.lock`) rather than calling `with_extension("lock")`, which previously stripped everything after `github.` and collapsed all GitHub repos onto one `github.lock`. Distinct repositories now clone and fetch concurrently.
-- **Warm-cache `git_has_commit` shortcut**: When `git/` already has the requested commit locally (`src/source/git_cli.rs:148`), Mars skips `git fetch` and exports directly from the local object store.
+- **Per-repo lock serialization**: `entry_lock_path` (`src/source/git_cli.rs:12`) appends `.lock` to the full repository cache filename (`git/<repo>.lock`) rather than calling `with_extension("lock")`, which previously stripped everything after `github.` and collapsed all GitHub repos onto one `github.lock`. Distinct repositories now clone and fetch concurrently.
+- **Warm-cache `git_has_commit` shortcut**: When `git/` already has the requested commit locally (`src/source/git_cli.rs:153`), Mars skips `git fetch` and exports directly from the local object store.
 - **Option injection guard**: `not_an_option` guards every URL, tag, and SHA passed to `git` to block `--upload-pack` injection.
 
 ### Archive Cache Entry (`archive.rs`)
-Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:170`). Downloads reuse a process-wide `ureq::Agent` (`shared_http_agent` in `src/source/archive.rs:28`), and HTTP 401/403/404 falls back to `git_cli` (`src/source/git.rs:91`) so private repos authenticate through git.
+Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:193`). Downloads reuse a process-wide `ureq::Agent` (`shared_http_agent` in `src/source/archive.rs:28`), and HTTP 401/403/404 falls back to `git_cli` (`src/source/git.rs:91`) so private repos authenticate through git.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Published: cache path already present
   [*] --> Missing: cache path absent
   Missing --> Downloaded: GET tarball (429 retried up to 3x)
-  Downloaded --> Extracting: extract & strip root into <key>.tmp.<pid>
-  Extracting --> Published: atomic rename if absent
-  Extracting --> Missing: extraction error, temp removed
+  Downloaded --> Extracting: extract & strip root into unique .tmp-* TempDir
+  Extracting --> Published: atomic rename if absent (publish_archive_entry)
+  Extracting --> Missing: extraction error, TempDir dropped
   Published --> [*]
 ```
 
-- **Publish if absent**: A process that loses a concurrent race drops its extracted temp directory and uses the winner's (`CachePublishResult` in `src/platform/fs.rs`).
-- **Crash note**: Because the temp directory is keyed by PID (`<key>.tmp.<pid>`), a hard kill between extraction and publish leaves it behind; nothing sweeps `archives/`.
+- **Lock-free unique `.tmp-*` staging & publish if absent**: Both `archive.rs` and `git_cli.rs` stage into a unique `.tmp-*` `TempDir` via `publish_archive_entry` (`src/source/archive.rs:40`), so concurrent processes or fallbacks never collide and need no `archives/` lock. A process that loses a concurrent race drops its temp directory and uses the winner's (`CachePublishResult` in `src/platform/fs.rs`).
+- **Crash note**: On normal error `TempDir::drop` removes the staging directory automatically; a hard kill between extraction and publish leaves a `.tmp-*` directory behind because nothing sweeps `archives/`.
 :::
 </script>

@@ -210,7 +210,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             sync_lock: Some(sync_lock),
         },
         graph,
-        preparation: crate::platform::fs::PendingStagingGeneration::scratch().unwrap(),
+        preparation: tempfile::tempdir().unwrap(),
     };
     let ctx = MarsContext::for_test(fixture.project_root().to_path_buf());
     let request = SyncRequest {
@@ -271,7 +271,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             sync_lock: Some(sync_lock),
         },
         graph,
-        preparation: crate::platform::fs::PendingStagingGeneration::scratch().unwrap(),
+        preparation: tempfile::tempdir().unwrap(),
     };
     let ctx = MarsContext::for_test(fixture.project_root().to_path_buf());
     let request = SyncRequest {

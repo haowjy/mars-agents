@@ -146,24 +146,6 @@ pub fn atomic_copy_dir(source: &Path, dest: &Path) -> Result<(), MarsError> {
 
 const LEGACY_STAGING_DIRS: &[&str] = &["staging", ".staging.pending", ".staging.old"];
 
-/// Ephemeral staging directory holding normalized package trees for one sync
-/// run. Dropping it removes the temporary directory automatically.
-pub(crate) struct PendingStagingGeneration {
-    dir: tempfile::TempDir,
-}
-
-impl PendingStagingGeneration {
-    pub(crate) fn scratch() -> Result<Self, MarsError> {
-        Ok(Self {
-            dir: tempfile::TempDir::new()?,
-        })
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        self.dir.path()
-    }
-}
-
 /// Remove legacy durable staging directories left by older Mars versions so
 /// existing projects reclaim the disk space automatically. Best-effort: a
 /// removal failure on an unused legacy directory never blocks a sync.

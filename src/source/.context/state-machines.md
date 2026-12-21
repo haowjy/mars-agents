@@ -31,9 +31,9 @@ stateDiagram-v2
   FullFetch --> CommitAvailable
   Cloned --> Fetched: a sha is wanted and the clone lacks it: same fetch-by-hash path as a warm cache
   Cloned --> CommitAvailable: no sha wanted, or the clone has it
-  CommitAvailable --> Exporting: a pinned commit the clone lacks is CommitUnreachable (rev-parse --verify exits 1); else read-tree -u with a private index into <key>.tmp
-  Exporting --> Published: rename into place if absent
-  Exporting --> CommitAvailable: export failed, scratch removed; the error is returned as it is, never read as a missing commit
+  CommitAvailable --> Exporting: a pinned commit the clone lacks is CommitUnreachable (rev-parse --verify exits 1); else read-tree -u with a private index into a unique .tmp-* TempDir
+  Exporting --> Published: rename into place if absent (publish_archive_entry)
+  Exporting --> CommitAvailable: export failed, TempDir dropped; the error is returned as it is, never read as a missing commit
   Published --> [*]: the content directory is returned
 ```
 
@@ -47,16 +47,18 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
   it; nothing detects the case where it does not, and nothing but a human deleting
   `~/.cache/mars/cache/git/<entry>` recovers it. There is no marker for a completed clone. The
   content directory has no such problem: it appears by one rename.
-- **The scratch directory is named by the entry, not the process.** `<key>.tmp` is safe to reuse
-  because the lock is held for the whole export; a run killed mid-export leaves one directory that
-  the next run for that commit clears.
+- **The scratch directory is a unique `.tmp-*` `TempDir` in `archives/`.** Both `git_cli::export_commit`
+  and `archive::fetch_archive` publish through `archive::publish_archive_entry`, so concurrent
+  processes or a fallback from `archive.rs` to `git_cli.rs` never collide on a shared `.tmp` path
+  and need no `archives/<key>.lock`. On error, `TempDir`'s `Drop` cleans it up automatically; a
+  hard kill between export and rename leaves a `.tmp-*` directory behind.
 - **The export reads the commit and nothing else in the clone.** It runs `read-tree -u --reset`
-  with `GIT_INDEX_FILE=<key>.index/index` and the scratch directory as the work tree, so `.gitattributes`
-  and filters come from the exported commit. A clone made by an older mars still has a working
-  tree at some other commit; `checkout-index` in the clone read its attributes and wrote CRLF or
-  LFS pointers into a commit that has neither, and the directory is permanent. Reading files out
-  of `git/<entry>` instead of the content directory brings back the bug where two dependencies on
-  one repository at different versions installed one version's files.
+  with a private `TempDir` holding `GIT_INDEX_FILE` and the scratch directory as the work tree, so
+  `.gitattributes` and filters come from the exported commit. A clone made by an older mars still
+  has a working tree at some other commit; `checkout-index` in the clone read its attributes and
+  wrote CRLF or LFS pointers into a commit that has neither, and the directory is permanent. Reading
+  files out of `git/<entry>` instead of the content directory brings back the bug where two
+  dependencies on one repository at different versions installed one version's files.
 - **The content directory's name shows in paths and errors.** Its readable part comes from the
   credential-free canonical URL; the hash covers the URL as written, so a token never appears in it.
 - **`not_an_option` guards every URL, tag and sha.** Removing a call lets a dependency run a
@@ -64,7 +66,7 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
 
 ## Archive cache entry
 
-A GitHub tarball in the global cache: absent, locked, half-extracted or published (`archive.rs`). Used as a fast path for
+A GitHub tarball in the global cache: absent, extracting or published (`archive.rs`). Used as a fast path for
 `https://github.com/...` sources. The bytes come from `https://github.com/<owner>/<repo>/archive/<sha>.tar.gz` via a shared
 `ureq::Agent` (connection pooling and timeouts). On HTTP `401`, `403`, or `404` (which GitHub returns for unauthenticated
 requests to private repositories), `git.rs::fetch_content` falls back to `git_cli::fetch_git_content` so the user's git
@@ -74,22 +76,21 @@ credentials are tried and `git_cli` confirms whether the commit truly doesn't ex
 ```mermaid
 stateDiagram-v2
   [*] --> Published: cache path already present
-  [*] --> Locked: per-entry <key>.lock acquired
-  Locked --> Published: another run published it while this one waited
-  Locked --> Downloaded: GET the tarball via shared Agent, 429 retried up to 3 times
-  Locked --> [*]: HTTP 401/403/404, caller falls back to git_cli
-  Downloaded --> Extracting: clear and extract into <key>.tmp
+  [*] --> Missing: cache path absent
+  Missing --> Downloaded: GET the tarball via shared Agent, 429 retried up to 3 times
+  Missing --> [*]: HTTP 401/403/404, caller falls back to git_cli
+  Downloaded --> Extracting: extract into unique .tmp-* TempDir (publish_archive_entry)
   Extracting --> Published: rename into place if absent
-  Extracting --> [*]: extraction error, <key>.tmp removed
+  Extracting --> [*]: extraction error, TempDir dropped
   Published --> [*]
 ```
 
-An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-entry.md),
-[a lease or lock](../../../.context/state-machines/lease-or-lock.md), and
+An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-entry.md) and
 [an atomic replace](../../../.context/state-machines/atomic-replace.md).
 
-- **Per-entry lock and deterministic `<key>.tmp` scratch.** `<key>.lock` (appended to the full
-  archive key, never `with_extension`) serializes concurrent downloads of the same archive; a run
-  killed between extraction and publish leaves one `<key>.tmp` directory that the next run clears.
+- **Lock-free unique `.tmp-*` staging.** `publish_archive_entry` creates a unique `TempDir` under
+  `archives/`, so concurrent processes or `archive.rs` + `git_cli.rs` fallback never collide and
+  require no `archives/<key>.lock`. On error `TempDir::drop` cleans up the directory; a hard kill
+  between extraction and publish leaves a `.tmp-*` directory behind.
 - **Publish is "if absent", not "replace".** A second process that lost the race drops its copy
   and uses the winner's (`CachePublishResult` in `platform/fs.rs`).

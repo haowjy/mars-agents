@@ -506,7 +506,7 @@ fn frozen_mode_replays_unversioned_locked_commit_even_when_tags_now_exist() {
         vec![Some(locked_commit.to_string())]
     );
     assert_eq!(
-        provider.list_versions_count(url),
+        provider.list_tags_count(url),
         0,
         "frozen replay should not list tags when lock already gives exact commit"
     );
@@ -580,7 +580,7 @@ fn frozen_semver_malformed_lock_fails_before_listing_versions() {
     let options = ResolveOptions::frozen();
     let result = resolve(&config, &provider, Some(&lock), &options);
     assert!(matches!(result, Err(MarsError::FrozenViolation { .. })));
-    assert_eq!(provider.list_versions_count(url), 0);
+    assert_eq!(provider.list_tags_count(url), 0);
 }
 
 #[test]
@@ -626,7 +626,7 @@ fn frozen_semver_replays_locked_commit_even_when_tag_missing_from_remote() {
         provider.commit_fetches(),
         vec![Some(locked_commit.to_string())]
     );
-    assert_eq!(provider.list_versions_count(url), 0);
+    assert_eq!(provider.list_tags_count(url), 0);
 }
 
 #[test]

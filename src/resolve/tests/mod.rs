@@ -8,7 +8,6 @@ use super::*;
 use crate::config::{
     EffectiveConfig, EffectiveDependency, GitSpec, Manifest, PackageInfo, SourceSpec,
 };
-use crate::source::AvailableVersion;
 use crate::types::{SourceId, SourceName, SourceUrl};
 use indexmap::IndexMap;
 use mars_schema::dependency::Entry;
@@ -24,12 +23,12 @@ use tempfile::TempDir;
 /// A provider over temp-dir trees, keyed by source name. A url is bound to a name when the config
 /// or a registered manifest names it (`bind`), because the core asks by url and commit.
 pub(crate) struct MockProvider {
-    /// url → sorted available versions
-    versions: HashMap<String, Vec<AvailableVersion>>,
+    /// url → sorted available version tags
+    versions: HashMap<String, Vec<Tag>>,
     /// Number of tag listings keyed by URL.
-    list_versions_counts: Mutex<HashMap<String, usize>>,
+    list_tags_counts: Mutex<HashMap<String, usize>>,
     /// URLs where listing tags should fail.
-    list_versions_failures: HashSet<String>,
+    list_tags_failures: HashSet<String>,
     /// source tree paths keyed by source name (pre-created temp dirs)
     trees: HashMap<String, PathBuf>,
     /// Optional source tree overrides keyed by (source name, version tag).
@@ -47,8 +46,8 @@ impl MockProvider {
     fn new() -> Self {
         MockProvider {
             versions: HashMap::new(),
-            list_versions_counts: Mutex::new(HashMap::new()),
-            list_versions_failures: HashSet::new(),
+            list_tags_counts: Mutex::new(HashMap::new()),
+            list_tags_failures: HashSet::new(),
             trees: HashMap::new(),
             versioned_trees: HashMap::new(),
             names: Mutex::new(HashMap::new()),
@@ -59,15 +58,14 @@ impl MockProvider {
 
     /// Register available versions for a URL.
     fn add_versions(&mut self, url: &str, versions: Vec<(u64, u64, u64)>) {
-        let avs: Vec<AvailableVersion> = versions
+        let tags: Vec<Tag> = versions
             .into_iter()
-            .map(|(major, minor, patch)| AvailableVersion {
+            .map(|(major, minor, patch)| Tag {
                 tag: format!("v{major}.{minor}.{patch}"),
-                version: Version::new(major, minor, patch),
-                commit_id: format!("mock-commit-v{major}.{minor}.{patch}"),
+                commit: format!("mock-commit-v{major}.{minor}.{patch}"),
             })
             .collect();
-        self.versions.insert(url.to_string(), avs);
+        self.versions.insert(url.to_string(), tags);
     }
 
     fn bind(&self, url: &str, name: &str) {
@@ -126,8 +124,8 @@ impl MockProvider {
         self.commit_fetches.lock().unwrap().clone()
     }
 
-    fn list_versions_count(&self, url: &str) -> usize {
-        self.list_versions_counts
+    fn list_tags_count(&self, url: &str) -> usize {
+        self.list_tags_counts
             .lock()
             .unwrap()
             .get(url)
@@ -148,27 +146,18 @@ impl MockProvider {
 impl SourceProvider for MockProvider {
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
         *self
-            .list_versions_counts
+            .list_tags_counts
             .lock()
             .unwrap()
             .entry(url.to_string())
             .or_insert(0) += 1;
-        if self.list_versions_failures.contains(url.as_ref()) {
+        if self.list_tags_failures.contains(url.as_ref()) {
             return Err(MarsError::Source {
                 source_name: url.to_string(),
-                message: "mock list_versions failure".to_string(),
+                message: "mock list_tags failure".to_string(),
             });
         }
-        Ok(self
-            .versions
-            .get(url.as_ref())
-            .into_iter()
-            .flatten()
-            .map(|version| Tag {
-                tag: version.tag.clone(),
-                commit: version.commit_id.clone(),
-            })
-            .collect())
+        Ok(self.versions.get(url.as_ref()).cloned().unwrap_or_default())
     }
 
     fn resolve_ref(&self, _url: &SourceUrl, reference: &str) -> Result<String, MarsError> {

@@ -149,7 +149,7 @@ pub(crate) struct ResolvedState {
     pub graph: ResolvedGraph,
     /// Owns the ephemeral staging directory holding normalized package trees
     /// for this sync run. Dropping it removes the directory automatically.
-    pub preparation: crate::platform::fs::PendingStagingGeneration,
+    pub preparation: tempfile::TempDir,
 }
 
 pub(crate) struct TargetedState {
@@ -379,7 +379,7 @@ pub(crate) fn resolve_graph(
     let cache = GlobalCache::new()?;
     let source_provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
-    let preparation = crate::platform::fs::PendingStagingGeneration::scratch()?;
+    let preparation = tempfile::tempdir()?;
     let resolve_options = to_resolve_options(&request.resolution, &request.options)
         .with_source_overrides(source_overrides)
         .with_user_layer(std::mem::take(&mut loaded.user_layer));

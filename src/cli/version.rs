@@ -193,6 +193,9 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         let plugin_report = staged_plugin.map(|staged| staged.publish()).transpose()?;
 
         snapshot.git_add(ctx.layout.root())?;
+        // Clear any progress line before git commit/tag/push so interactive GPG signing or
+        // credential prompts never collide with the status line.
+        progress.clear();
         crate::platform::process::run_git(
             &["commit", "-m", &tag],
             ctx.layout.root(),

@@ -232,65 +232,59 @@ impl<'a> CliAnswers<'a> {
 
         let provider = self.provider;
         let progress = self.progress;
-        let source_total = tasks
+        let total = tasks.len();
+        let has_sources = tasks
             .iter()
-            .filter(|task| matches!(task, FetchTask::Tags(_) | FetchTask::Ref(_, _)))
-            .count();
-        let pkg_total = tasks.len() - source_total;
-        let sources_done = AtomicUsize::new(0);
-        let pkgs_done = AtomicUsize::new(0);
+            .any(|task| matches!(task, FetchTask::Tags(_) | FetchTask::Ref(_, _)));
+        let has_content = tasks
+            .iter()
+            .any(|task| matches!(task, FetchTask::Content { .. }));
+        let done = AtomicUsize::new(0);
 
-        let report_sources = |done: usize| {
-            if let Some(progress) = progress {
-                let noun = if source_total == 1 {
-                    "source"
-                } else {
-                    "sources"
-                };
-                progress.status(&format!(
-                    "Resolving {source_total} {noun} ({done}/{source_total})..."
-                ));
-            }
-        };
-        let report_pkgs = |done: usize| {
-            if let Some(progress) = progress {
-                let noun = if pkg_total == 1 {
-                    "package"
-                } else {
-                    "packages"
-                };
-                progress.status(&format!(
-                    "Fetching {pkg_total} {noun} ({done}/{pkg_total})..."
-                ));
-            }
+        let report = |completed: usize| {
+            let Some(progress) = progress else {
+                return;
+            };
+            let msg = match (has_sources, has_content) {
+                (true, false) => {
+                    let noun = if total == 1 { "source" } else { "sources" };
+                    format!("Resolving {total} {noun} ({completed}/{total})...")
+                }
+                (false, true) => {
+                    let noun = if total == 1 { "package" } else { "packages" };
+                    format!("Fetching {total} {noun} ({completed}/{total})...")
+                }
+                (true, true) => {
+                    format!("Resolving and fetching ({completed}/{total})...")
+                }
+                (false, false) => return,
+            };
+            progress.status(&msg);
         };
 
-        if source_total > 0 {
-            report_sources(0);
-        } else if pkg_total > 0 {
-            report_pkgs(0);
-        }
+        report(0);
 
-        let execute = |task: &FetchTask| match task {
-            FetchTask::Tags(url) => {
-                let result = provider.list_tags(&SourceUrl::from(url.as_str()));
-                let done = sources_done.fetch_add(1, Ordering::Relaxed) + 1;
-                report_sources(done);
-                FetchOutcome::Tags(url.clone(), result)
-            }
-            FetchTask::Ref(url, name) => {
-                let result = provider.resolve_ref(&SourceUrl::from(url.as_str()), name);
-                let done = sources_done.fetch_add(1, Ordering::Relaxed) + 1;
-                report_sources(done);
-                FetchOutcome::Ref(url.clone(), name.clone(), result)
-            }
-            FetchTask::Content { url, commit, tag } => {
-                let result =
-                    provider.fetch_content(&SourceUrl::from(url.as_str()), commit, tag.as_deref());
-                let done = pkgs_done.fetch_add(1, Ordering::Relaxed) + 1;
-                report_pkgs(done);
-                FetchOutcome::Content(url.clone(), commit.clone(), result)
-            }
+        let execute = |task: &FetchTask| {
+            let outcome = match task {
+                FetchTask::Tags(url) => {
+                    let result = provider.list_tags(&SourceUrl::from(url.as_str()));
+                    FetchOutcome::Tags(url.clone(), result)
+                }
+                FetchTask::Ref(url, name) => {
+                    let result = provider.resolve_ref(&SourceUrl::from(url.as_str()), name);
+                    FetchOutcome::Ref(url.clone(), name.clone(), result)
+                }
+                FetchTask::Content { url, commit, tag } => {
+                    let result = provider.fetch_content(
+                        &SourceUrl::from(url.as_str()),
+                        commit,
+                        tag.as_deref(),
+                    );
+                    FetchOutcome::Content(url.clone(), commit.clone(), result)
+                }
+            };
+            report(done.fetch_add(1, Ordering::Relaxed) + 1);
+            outcome
         };
 
         if tasks.len() == 1 {

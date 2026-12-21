@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use mars_schema::resolve::{Tag, sort_tags};
+use mars_schema::resolve::Tag;
 
 use crate::error::MarsError;
-use crate::source::{self, AvailableVersion, GlobalCache};
+use crate::source::{self, GlobalCache};
 use crate::types::SourceUrl;
 
 pub trait SourceProvider: Sync {
@@ -27,18 +27,6 @@ pub trait SourceProvider: Sync {
 
     /// The canonical directory a path dependency names.
     fn fetch_path(&self, path: &Path, source_name: &str) -> Result<PathBuf, MarsError>;
-
-    /// The tags that are versions, oldest first.
-    fn list_versions(&self, url: &SourceUrl) -> Result<Vec<AvailableVersion>, MarsError> {
-        Ok(sort_tags(self.list_tags(url)?)
-            .into_iter()
-            .map(|listed| AvailableVersion {
-                tag: listed.tag,
-                version: listed.version,
-                commit_id: listed.commit,
-            })
-            .collect())
-    }
 }
 
 pub(crate) struct RealSourceProvider<'a> {

@@ -45,11 +45,3 @@ pub struct ResolvedRef {
     /// exactly this commit (see `git_cli::fetch_git_content`).
     pub tree_path: PathBuf,
 }
-
-/// A tag that is a version, as the upgrade scan reads a listing.
-#[derive(Debug, Clone)]
-pub struct AvailableVersion {
-    pub tag: String,
-    pub version: semver::Version,
-    pub commit_id: String,
-}

@@ -107,7 +107,6 @@ impl Drop for TerminalProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::progress::NoopProgress;
 
     #[derive(Clone, Default)]
     struct SharedBuf(Arc<Mutex<Vec<u8>>>);
@@ -128,16 +127,6 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
-    }
-
-    #[test]
-    fn noop_progress_is_silent_and_safe() {
-        let sink = NoopProgress;
-        sink.status("Resolving 3 sources (1/3)...");
-        sink.clear();
-        let shared = crate::progress::noop();
-        shared.status("Fetching 2 packages (2/2)...");
-        shared.clear();
     }
 
     #[test]

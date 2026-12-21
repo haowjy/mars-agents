@@ -179,15 +179,28 @@ fn collect_outdated_entries(
             }
         };
 
-        let locked = lock
-            .dependencies
-            .get(name)
-            .and_then(|s| {
-                s.version
-                    .clone()
-                    .or_else(|| s.commit.as_deref().map(crate::sync::upgrades::short_commit))
-            })
-            .unwrap_or_else(|| "-".to_string());
+        let old_lock_dep = lock.dependencies.get(name);
+        let old_version = old_lock_dep.and_then(|s| s.version.as_deref());
+        let old_commit = old_lock_dep.and_then(|s| s.commit.as_deref());
+        let new_version = node.resolved_ref.version_tag.as_deref();
+        let new_commit = node.resolved_ref.commit.as_deref();
+        let same_label_commit_moved = !is_overridden
+            && old_version.is_some()
+            && old_version == new_version
+            && old_commit != new_commit;
+
+        let format_version = |version: Option<&str>, commit: Option<&str>| match version {
+            Some(v) if same_label_commit_moved => {
+                let c = commit.map_or_else(|| "-".to_string(), crate::sync::upgrades::short_commit);
+                format!("{v}@{c}")
+            }
+            Some(v) => v.to_string(),
+            None => commit
+                .map(crate::sync::upgrades::short_commit)
+                .unwrap_or_else(|| "-".to_string()),
+        };
+
+        let locked = format_version(old_version, old_commit);
 
         if is_overridden {
             warnings.push(format!(
@@ -204,17 +217,7 @@ fn collect_outdated_entries(
             continue;
         }
 
-        let updateable = node
-            .resolved_ref
-            .version_tag
-            .clone()
-            .or_else(|| {
-                node.resolved_ref
-                    .commit
-                    .as_deref()
-                    .map(crate::sync::upgrades::short_commit)
-            })
-            .unwrap_or_else(|| "-".to_string());
+        let updateable = format_version(new_version, new_commit);
 
         let latest = match node
             .fetch_url
@@ -224,7 +227,11 @@ fn collect_outdated_entries(
             Some(tags) => {
                 let sorted = sort_tags(tags);
                 if let Some(newest) = sorted.last() {
-                    newest.tag.clone()
+                    if same_label_commit_moved && new_version == Some(newest.tag.as_str()) {
+                        updateable.clone()
+                    } else {
+                        newest.tag.clone()
+                    }
                 } else {
                     if constraint == "latest" {
                         constraint = "HEAD".to_string();
@@ -330,6 +337,7 @@ mod tests {
 
     struct FakeProvider {
         tags: HashMap<String, Vec<Tag>>,
+        refs: HashMap<(String, String), String>,
         trees: HashMap<(String, String), PathBuf>,
     }
 
@@ -338,8 +346,12 @@ mod tests {
             Ok(self.tags.get(url.as_ref()).cloned().unwrap_or_default())
         }
 
-        fn resolve_ref(&self, _url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
-            Ok(format!("ref:{reference}"))
+        fn resolve_ref(&self, url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
+            Ok(self
+                .refs
+                .get(&(url.as_ref().to_string(), reference.to_string()))
+                .cloned()
+                .unwrap_or_else(|| format!("ref:{reference}")))
         }
 
         fn fetch_content(
@@ -387,6 +399,7 @@ mod tests {
         let lib_url = "https://example.com/lib";
         let mut provider = FakeProvider {
             tags: HashMap::new(),
+            refs: HashMap::new(),
             trees: HashMap::new(),
         };
         provider.tags.insert(
@@ -506,6 +519,132 @@ mod tests {
                     constraint: "^1.0".to_string(),
                     updateable: "v1.1.0".to_string(),
                     latest: "v2.0.0".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn outdated_detects_commit_advance_for_ref_pinned_dependency() {
+        let dir = TempDir::new().unwrap();
+        let moved_dir = dir.path().join("moved");
+        let steady_dir = dir.path().join("steady");
+        std::fs::create_dir_all(moved_dir.join("agents")).unwrap();
+        std::fs::create_dir_all(steady_dir.join("agents")).unwrap();
+        std::fs::write(
+            moved_dir.join("agents/moved.md"),
+            "---\nname: moved\n---\n# Moved\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steady_dir.join("agents/steady.md"),
+            "---\nname: steady\n---\n# Steady\n",
+        )
+        .unwrap();
+
+        let moved_url = "https://example.com/moved";
+        let steady_url = "https://example.com/steady";
+        let old_sha = "111111111111aaaa111111111111aaaa11111111";
+        let new_sha = "222222222222bbbb222222222222bbbb22222222";
+        let steady_sha = "333333333333cccc333333333333cccc33333333";
+
+        let mut provider = FakeProvider {
+            tags: HashMap::new(),
+            refs: HashMap::new(),
+            trees: HashMap::new(),
+        };
+        provider.refs.insert(
+            (moved_url.to_string(), "main".to_string()),
+            new_sha.to_string(),
+        );
+        provider.refs.insert(
+            (steady_url.to_string(), "main".to_string()),
+            steady_sha.to_string(),
+        );
+        provider
+            .trees
+            .insert((moved_url.to_string(), new_sha.to_string()), moved_dir);
+        provider
+            .trees
+            .insert((steady_url.to_string(), steady_sha.to_string()), steady_dir);
+
+        let mut dependencies = IndexMap::new();
+        for (name, url) in [("moved", moved_url), ("steady", steady_url)] {
+            let id = SourceId::Git {
+                url: SourceUrl::from(url),
+                subpath: None,
+                plugin: None,
+            };
+            dependencies.insert(
+                SourceName::from(name),
+                EffectiveDependency {
+                    declared_source_id: id.clone(),
+                    source_id: id,
+                    spec: SourceSpec::Git(GitSpec {
+                        url: SourceUrl::from(url),
+                        version: Some("main".to_string()),
+                    }),
+                    subpath: None,
+                    filter: FilterMode::All,
+                    rename: RenameMap::new(),
+                    dialect: None,
+                },
+            );
+        }
+        let effective = EffectiveConfig {
+            dependencies,
+            project: Default::default(),
+        };
+
+        let mut lock = LockFile::empty();
+        lock.dependencies.insert(
+            SourceName::from("moved"),
+            LockedDependency {
+                url: Some(moved_url.to_string()),
+                path: None,
+                subpath: None,
+                plugin: None,
+                version: Some("main".to_string()),
+                commit: Some(old_sha.to_string()),
+                content: None,
+                exclude: Vec::new(),
+            },
+        );
+        lock.dependencies.insert(
+            SourceName::from("steady"),
+            LockedDependency {
+                url: Some(steady_url.to_string()),
+                path: None,
+                subpath: None,
+                plugin: None,
+                version: Some("main".to_string()),
+                commit: Some(steady_sha.to_string()),
+                content: None,
+                exclude: Vec::new(),
+            },
+        );
+
+        let (entries, warnings) =
+            collect_outdated_entries(&effective, &lock, IndexMap::new(), &provider, None).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(
+            entries,
+            vec![
+                OutdatedEntry {
+                    source: "moved".to_string(),
+                    transitive: false,
+                    locked: "main@111111111111".to_string(),
+                    constraint: "main".to_string(),
+                    updateable: "main@222222222222".to_string(),
+                    latest: "main@222222222222".to_string(),
+                },
+                OutdatedEntry {
+                    source: "steady".to_string(),
+                    transitive: false,
+                    locked: "main".to_string(),
+                    constraint: "main".to_string(),
+                    updateable: "main".to_string(),
+                    latest: "main".to_string(),
                 },
             ]
         );

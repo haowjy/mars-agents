@@ -30,8 +30,9 @@ The rules that go wrong in practice:
   file as contention skips the work forever.
 - **A preview takes an existing lock and never creates one**, so a dry run in a project never
   synced sees no writer and leaves no file.
-- **A lock is named by what it protects.** The git cache lock name swaps the text after the last `.`,
-  so entries on one host can share a lock; correct, but it serializes more than it needs to.
+- **A lock is named by what it protects.** The git cache lock appends `.lock` to the full
+  repository cache name (`git/<repo>.lock`, never `with_extension`), so distinct repositories on
+  the same host clone and fetch concurrently.
 
 ## Instances
 
@@ -41,4 +42,5 @@ The rules that go wrong in practice:
 | [Plugin output tree](../../src/build/.context/state-machines.md) | OS lock per output identity, in the global cache |
 | [Model catalog refresh claim](../../src/models/.context/state-machines.md) | claim file with a token and a 120s lease |
 | [Probe cache](../../src/models/probes/.context/state-machines.md) | one OS lock per harness, taken with `try_acquire` by the background trigger |
-| [Git cache entry](../../src/source/.context/state-machines.md) | OS lock beside the cache entry |
+| [Git cache entry](../../src/source/.context/state-machines.md) | per-repo OS lock (`git/<repo>.lock`) beside the clone |
+| `.git/mars-exclude.lock` (`src/sync/exclude.rs`) | OS lock in the git common dir serializing `info/exclude` updates |

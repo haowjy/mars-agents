@@ -4,9 +4,10 @@ The index of all machines is [state-machines/index.md](../../../.context/state-m
 
 ## Ephemeral staging and skill install recovery
 
-Package staging has no durable state machine: `PendingStagingGeneration::scratch` in `fs.rs`
-allocates an ephemeral `tempfile::TempDir` outside the project for every sync (real and dry-run),
-and dropping it when `sync::execute` returns removes it automatically. On a non-dry-run sync,
+Package staging has no durable state machine: `resolve_graph` (`src/sync/mod.rs`) allocates an
+ephemeral `tempfile::TempDir` outside the project for every sync (real and dry-run), stored on
+`ResolvedState.preparation`, and dropping it when `sync::execute` returns removes it automatically.
+On a non-dry-run sync,
 `cleanup_legacy_staging` (called in `load_config` under `.mars/sync.lock`) removes any legacy
 `.mars/staging`, `.mars/.staging.pending`, or `.mars/.staging.old` directories left by older Mars
 versions on a best-effort basis.

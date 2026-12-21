@@ -1,0 +1,209 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="https://cdn.jsdelivr.net/gh/haowjy/meridian-base@v0.29.1/runtime/atlas/atlas.js"></script>
+<script type="text/markdown">
+---
+title: Schema Crate, Compiler & Targets
+subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+parent: index.html | Mars Architecture Atlas
+theme: auto
+source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+---
+
+# Schema Crate, Compiler & Targets
+
+Mars separates pure package interpretation (`crates/mars-schema`, compiled to WebAssembly by `crates/mars-schema-wasm`) from filesystem projection, target synchronization, keyed config reconciliation, and build outputs (`src/compiler/`, `src/target/`, `src/target_sync/`, `src/build/`).
+
+::: stats "Schema & Compilation Surface"
+- **2** Pure schema crates (mars-schema, mars-schema-wasm)
+- **5** Managed harness targets (.claude, .codex, .opencode, .pi, .agy)
+- **1** Shared keyed-entries engine (MCP, plugin pointer, manifest, agy hooks)
+- **2** Build outputs (launch-bundle, plugin)
+:::
+
+## Preparation, Compilation & Target Architecture
+
+::: graph schema_pipeline "Schema Crate to Target Outputs" layout=LR
+group pure "crates/mars-schema & WASM"
+  classify["Root Classification\ndispatch.rs"]:::violet file="crates/mars-schema/src/dispatch.rs:120"
+  prepare["Prepared Definition\nprepare.rs & dialect lift"]:::violet file="crates/mars-schema/src/prepare.rs:270"
+  selection["Item Selection &\nSkill Link Check"]:::violet file="crates/mars-schema/src/selection.rs:270"
+  wasm["mars-schema-wasm\nJS / Flow Bindings"]:::slate file="crates/mars-schema-wasm/src/lib.rs:1"
+end
+group binary "Binary Compiler, Targets & Build"
+  compiler["src/compiler\nCompile, Config & Native Agents"]:::primary file="src/compiler/mod.rs:61"
+  tsync["src/target_sync\nFile & Skill Projection"]:::teal file="src/target_sync/mod.rs:62"
+  targets["src/target\nTargetSpec & keyed_entries"]:::accent file="src/target/table.rs:28"
+  own["surface_ownership &\nmachine.lock"]:::amber file="src/surface_ownership/mod.rs:75"
+  build["src/build\nlaunch-bundle & plugin"]:::rose file="src/build/mod.rs:55"
+end
+
+classify -> prepare : "Classification & Layout"
+prepare -> selection : "Prepared packages"
+prepare -.-> wasm : "same pure crate"
+selection -> compiler : "Selected items"
+compiler -> tsync : "copy skills, agents, dirs"
+compiler -> targets : "reconcile MCP & hooks"
+tsync -> own : "ownership & tombstones"
+targets -> own : "emitted_json claims"
+prepare -> build : "launch-bundle & plugin"
+
+## classify
+`dispatch` (`crates/mars-schema/src/dispatch.rs:120`) classifies any package root in strict order: `.mars-plugin.json` sentinel → `mars.toml` → declared dialect → filesystem evidence → Claude trial → item prediction. Returns `Classification` (`Schema1`, `SchemaNewer`, `Foreign`, `Marketplace`, `Invalid`, `Empty`) + `Layout`.
+- File: crates/mars-schema/src/dispatch.rs:120
+
+## prepare
+`prepare_root` (`crates/mars-schema/src/prepare.rs:278`) translates foreign dialects (`lift_frontmatter`, `set_aside_rejected_keys`) into schema v1, then runs a strict second read (`read_authored` / `read_definition`). `set_aside` moves harness-specific keys under `harness-overrides` and emits `field.restriction-lost` if any restriction is dropped.
+- File: crates/mars-schema/src/prepare.rs:270
+
+## selection
+`mars_schema::selection::select` (`crates/mars-schema/src/selection.rs:270`) walks unfiltered `All` seeds, closes over agent `skills:` refs (own package → BFS direct deps → registry order → `Deferred` provider → `Missing`), pulls package `bootstrap/` docs, and validates skill body links (`crates/mars-schema/src/links.rs:66`).
+- File: crates/mars-schema/src/selection.rs:270
+
+## wasm
+`crates/mars-schema-wasm` (`crates/mars-schema-wasm/src/lib.rs:1`) exposes `mars-schema` to JavaScript with strict input key checking (`check_keys`), `Serializer::json_compatible()`, and structured `Error.code` values for Meridian Flow. Built with `[profile.wasm]` (`opt-level = "z"`, `strip = true`).
+- File: crates/mars-schema-wasm/src/lib.rs:1
+
+## compiler
+`compile` (`src/compiler/mod.rs:61`) orchestrates `cleanup_legacy_provided`, `build_target`, `preflight_config_entries`, `create_plan`, `check_frozen_gate`, `apply_plan`, `publish_staging_generation`, `sync_targets`, `compile_config_entries` (`src/compiler/config_entries/mod.rs:54`), `run_native_agent_post_sync_lifecycle` (`src/compiler/native_agents.rs:1136`), and `finalize`.
+- File: src/compiler/mod.rs:61
+
+## tsync
+`sync_managed_targets` (`src/target_sync/mod.rs:62`) projects skills (filtering `variants/`, rendering `SKILL.md` per harness, generating Codex `openai.yaml` when `model-invocable: false`), copies agents and hook/MCP dirs, preserves user files inside skill dirs, and journals in-flight skill writes in `.mars/pending-targets.json`.
+- File: src/target_sync/mod.rs:62
+
+## targets
+Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:173`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`).
+- File: src/target/table.rs:28
+
+## own
+`src/surface_ownership/mod.rs:75` checks lock-only claims for target copies and hook-entry removal permits. Host-provided bundles (`--provided-root`) participate in the unified layer precedence (`crate::layer`) and are recorded in `.mars/machine.lock`; `src/provided/mod.rs:64` (`cleanup_legacy_provided`) performs one-time cleanup of pre-0.50 `.mars/provided.lock` state.
+- File: src/surface_ownership/mod.rs:75
+
+## build
+`build_launch_bundle` (`src/build/mod.rs:55`) compiles the prompt surface (`src/build/prompt.rs:47`), skill variants, tool rules, and launch policy into JSON for Meridian. `build_plugin` (`src/build/plugin/mod.rs:177`) builds distributable plugin trees with `.mars-plugin.json` sentinels and atomic rename-swap publication.
+- File: src/build/mod.rs:55
+:::
+
+## Managed Targets (`src/target/table.rs`)
+
+Every managed target is declared as one `TargetSpec` row. `.cursor` is retired (`mars_schema::retired::RETIRED_TARGETS`): sync writes nothing to it and warns while configured, and `mars unlink .cursor` removes prior recorded entries.
+
+::: cards targets "Target Specifications" cols=3
+### Claude (`.claude`) {#tgt-claude .primary} [First-Class]
+Native agents as `.claude/agents/<name>.md`; skills projected into `.claude/skills/`; hooks merged into `.claude/settings.local.json`; MCP servers written to project-root `.mcp.json` (`JsonSection`).
+- MCP File: `.mcp.json`
+- Hooks: `.claude/settings.local.json` (array merge)
+- File: src/target/table.rs:154
+
+### Codex (`.codex`) {#tgt-codex .teal} [First-Class]
+Native agents as `.codex/agents/<name>.toml`; skills projected with `openai.yaml` when `model-invocable: false`; hooks merged into `.codex/hooks.json` with positional trust diff (`codex-hooks-need-trust`); MCP under `[mcp_servers]` in `.codex/config.toml`.
+- MCP File: `.codex/config.toml` (`TomlTable`)
+- Hooks: `.codex/hooks.json` (array merge + trust check)
+- File: src/target/table.rs:164
+
+### OpenCode (`.opencode`) {#tgt-opencode .violet} [First-Class]
+Native agents as Markdown with `provider/model` slugs (never bare model IDs); skills projected into `.opencode/skills/`; hooks generated as `.opencode/plugins/mars-<name>.hooks.ts`; MCP under `mcp` in `.opencode/opencode.json`.
+- MCP File: `.opencode/opencode.json` (`JsonSection`)
+- Hooks: `.opencode/plugins/mars-<name>.hooks.ts`
+- File: src/target/table.rs:180
+
+### Pi (`.pi`) {#tgt-pi .amber} [In Design]
+Skills projected into `.pi/skills/`; hooks generated as `.pi/extensions/mars-<name>.hooks.ts`; MCP servers written to `.pi/mcp.json` (trusted projects only); models emitted with `provider/model` slugs.
+- MCP File: `.pi/mcp.json` (`JsonSection`)
+- Hooks: `.pi/extensions/mars-<name>.hooks.ts`
+- File: src/target/table.rs:195
+
+### Agy (`.agy`) {#tgt-agy .rose} [Plugin Target]
+Plugin directory referenced by `.agents/plugins.json` (`JsonArrayByField` on `entries[].path`), with `.agy/plugin.json` manifest (`JsonTopLevel`), `.agy/hooks.json` (keyed), and `.agy/mcp_config.json` (`McpArgsDir::PluginRoot`). Sets `reads_agents_skills: true`.
+- MCP File: `.agy/mcp_config.json`
+- Pointer: `.agents/plugins.json` + `.agy/plugin.json`
+- File: src/target/table.rs:205
+
+### Legacy `.agents` & Retired `.cursor` {#tgt-other .slate} [Special]
+`.agents` (`table.rs:146`) is a plain copy target with no harness, retaining full agent frontmatter. `.cursor` has no adapter: sync skips its records (`LockFile::split_targets`), while `mars unlink .cursor` cleans recorded entries.
+- `.agents`: Plain copy, no MCP/hooks
+- `.cursor`: Retired (unlink-only teardown)
+- File: src/target/table.rs:146
+:::
+
+## Core Schema & Config State Machines
+
+::: tabs
+### Root Classification
+Order is the contract: `.mars-plugin.json` sentinel is checked **first** so Mars never reads its own generated plugin output as package input (`crates/mars-schema/src/dispatch.rs:120`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Sentinel: .mars-plugin.json valid?
+  Sentinel --> Empty: yes (Mars generated output)
+  Sentinel --> Manifest: no
+  Manifest --> Schema1: schema = 1 (or consumer context)
+  Manifest --> SchemaNewer: schema > 1
+  Manifest --> Invalid: unparsable or missing schema
+  Manifest --> NoManifest: no mars.toml
+  NoManifest --> Declared: dialect declared
+  NoManifest --> Evidence: no declaration
+  Declared --> Schema1: mars-native
+  Declared --> Foreign: cursor / codex / opencode
+  Declared --> Empty: no items found
+  Evidence --> Foreign: foreign container or manifest
+  Evidence --> ClaudeTrial: Claude signal or default
+  ClaudeTrial --> Invalid: bad plugin/marketplace JSON
+  ClaudeTrial --> Marketplace: marketplace.json
+  ClaudeTrial --> Items: plugin.json or bare walk
+  Items --> Foreign: items found
+  Items --> Empty: bare tree, no items
+  Schema1 --> [*]
+  SchemaNewer --> [*]
+  Invalid --> [*]
+  Marketplace --> [*]
+  Foreign --> [*]
+  Empty --> [*]
+```
+
+### Prepared Definition
+Every foreign file passes through `translate_foreign` (`lift_frontmatter` + `set_aside_rejected_keys`) and is then **re-read strictly** to prove no unroutable error remains (`crates/mars-schema/src/prepare.rs:516`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Selected: discovery listed file
+  Selected --> Missing: source.read returns None
+  Selected --> Bytes: bytes read
+  Bytes --> Untouched: non-UTF-8 or non-foreign dialect
+  Bytes --> Translating: foreign dialect UTF-8
+  Translating --> Untouched: unparsable or lift changed nothing
+  Translating --> Rewritten: lift changed key or repaired colon
+  Rewritten --> StrictRead: rendered frontmatter bytes
+  Untouched --> StrictRead: original bytes
+  StrictRead --> Reading: read_authored (schema 1) or read_definition
+  Missing --> UnreadableReading: field.read-missing
+  Reading --> [*]
+  UnreadableReading --> [*]
+```
+
+### Keyed Entry Reconciliation
+Shared by MCP servers, `.agy` plugin pointer, manifest keys, and keyed hooks (`src/target/keyed_entries.rs:173`). Ownership is exact equality against `ConfigEntryRecord.emitted_json` in `mars.lock`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Missing
+  Missing --> Owned: write rendered entry, record emitted_json
+  [*] --> Unowned: entry Mars never wrote
+  Unowned --> Owned: desired + --force (warn adopted)
+  Unowned --> Unowned: desired without --force (warn collision)
+  Owned --> Owned: identical or still matches emitted_json
+  Owned --> Edited: user modified entry on disk
+  Edited --> Owned: --force (warn divergent)
+  Edited --> Edited: preserved (warn divergent)
+  Owned --> Removed: undesired and still matches emitted_json
+```
+:::
+
+## Build Outputs: Launch Bundle & Plugin
+
+- **`mars build launch-bundle`** (`src/build/mod.rs:55`): Assembles the JSON contract Meridian consumes to start an agent session — compiled prompt surface (`compile_prompt_surface` in `src/build/prompt.rs:47`, where a harness skill variant replaces the body while preserving base frontmatter), projected tool rules (`tool_project`), resolved routing & effort (`build::policy`), and provenance.
+- **`mars build plugin`** (`src/build/plugin/mod.rs:177`): Packages a Mars project into a distributable harness plugin directory with a `.mars-plugin.json` sentinel. Publishes in strict 3-step order under a per-output OS lock in the global cache (`plugin-output-locks`):
+  1. **Tree swap**: atomic rename of `.<name>.mars-new` over the output directory (keeping `.<name>.mars-old` for rollback).
+  2. **Root files**: write/delete `.claude-plugin/marketplace.json` or npm `package.json`, guarded by `root_files` and `root_files_previous` hashes.
+  3. **Settle**: clear `root_files_previous` and retired directories in `.mars-plugin.json`.
+</script>

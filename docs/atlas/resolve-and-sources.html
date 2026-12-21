@@ -1,0 +1,198 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="https://cdn.jsdelivr.net/gh/haowjy/meridian-base@v0.29.1/runtime/atlas/atlas.js"></script>
+<script type="text/markdown">
+---
+title: Resolution & Source Caching
+subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+parent: index.html | Mars Architecture Atlas
+theme: auto
+source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+---
+
+# Resolution & Source Caching
+
+Dependency resolution is split cleanly across a pure graph solver in `crates/mars-schema/src/resolve/` and an I/O-backed answerer and cache layer in `src/resolve/` and `src/source/`. Because the core solver never touches the network or disk, both the `mars` CLI and Meridian Flow (via `mars-schema-wasm`) run the exact same resolution rules.
+
+::: stats "Resolution Architecture"
+- **Pure Core** mars_schema::resolve (zero I/O, Answers trait)
+- **3** Persistent restart maps (overrides, history, exclusions)
+- **2** Source cache backends (Git read-tree & GitHub tarballs)
+- **0** Disk mutations on resolution failure
+:::
+
+## Pure Solver & I/O Boundary
+
+::: graph resolve_arch "Resolver & Source Cache Architecture" layout=LR
+group pure "crates/mars-schema/src/resolve (Pure)"
+  run["Run & Pass\nRestart & Oscillation"]:::violet file="crates/mars-schema/src/resolve/package.rs:97"
+  ladder["Version & Plugin Ladder\nversion.rs · plugin.rs"]:::violet file="crates/mars-schema/src/resolve/version.rs:102"
+  engine["Engine Fallback\nrequires-mars / meridian"]:::amber file="crates/mars-schema/src/resolve/package.rs:819"
+end
+group io "src/resolve & src/source (I/O)"
+  answers["CliAnswers\nLazy Memoized Answers"]:::primary file="src/resolve/answers.rs:39"
+  upgrades["upgrade.rs &\npending_upgrades"]:::primary file="src/resolve/upgrade.rs:25"
+  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:100"
+  archive["archive.rs\nGitHub Tarball Cache"]:::teal file="src/source/archive.rs:150"
+  cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:67"
+end
+
+run -> ladder : "resolve_single_source"
+run -> engine : "check requires-*"
+ladder -> answers : "tags / ref / tree"
+upgrades -> answers : "check newer tags"
+answers -> gitcli : "git URLs & refs"
+answers -> archive : "github.com tarballs"
+gitcli -> cache : "git/ + archives/<url>@<sha>"
+archive -> cache : "archives/<url>@<sha>"
+
+## run
+`Run` (`package.rs`) drives one or more `Pass` walks over the dependency graph. A restart discards the current `Pass` (registry, constraints, diagnostics) and rebuilds it with `overrides`, `history`, and `exclusions` (all keyed by `SourceId`).
+- File: crates/mars-schema/src/resolve/package.rs:97
+
+## ladder
+`resolve_single_source` (`version.rs`) and `plugin.rs` walk a fixed fallback ladder: ref pin → frozen/locked replay → tag scan (`mars_schema::version::select`) → untagged HEAD.
+- File: crates/mars-schema/src/resolve/version.rs:102
+
+## engine
+Checks `requires-mars` and `requires-meridian` in each candidate's `[package]` table. A candidate whose engine requirement isn't met is added to `Run.exclusions` (keyed by `(SourceId, version)`) and the pass retries with the next candidate; if none survives, `engine_unsatisfiable` reports the excluded versions or safely returns the underlying `conflict`.
+- File: crates/mars-schema/src/resolve/package.rs:819
+
+## answers
+Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs`). Answers each `tags()`, `reference()`, `tree()`, and `path()` call synchronously via `SourceProvider`, memoizes results in memory, and maps `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock).
+- File: src/resolve/answers.rs:39
+
+## upgrades
+`src/resolve/upgrade.rs` and `src/sync/upgrades.rs` share the same version-selection and engine-exclusion rules to detect compatible newer versions across direct and transitive nodes for `mars outdated`, `mars upgrade`, and post-sync upgrade hints.
+- File: src/resolve/upgrade.rs:25
+
+## gitcli
+Clones repositories without checkout under `git/`, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE`.
+- File: src/source/git_cli.rs:100
+
+## archive
+Fast path for `https://github.com/<owner>/<repo>` sources: downloads `<sha>.tar.gz` (retrying HTTP 429 up to 3 times), extracts into `<key>.tmp.<pid>`, and atomically publishes if absent. HTTP 404 maps to `CommitUnreachable`.
+- File: src/source/archive.rs:150
+
+## cache
+Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>`, so two dependencies on the same repository at different versions never collide.
+- File: src/source/git.rs:67
+:::
+
+## Package Resolution & Restart Loop
+
+`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:413`) is a pure function over `Answers`. In the CLI, `CliAnswers` fills every lookup immediately; in Flow, unanswered lookups are collected as `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Unstarted: Dependency names source
+  Unstarted --> Resolving: mark started before engine loop
+  Resolving --> Resolving: re-entered while waiting on answer
+  Resolving --> Resolved: registered, then walk manifest deps
+  Resolved --> Resolved: re-reached, ref satisfies constraint
+  Resolved --> Restart: re-reached, different ref wins
+  Resolved --> Failed: re-reached, no version meets all constraints
+  Restart --> Unstarted: discard Pass, rebuild with override
+  Restart --> Oscillation: same ref returned for this SourceId
+  Unstarted --> Failed: fetch or manifest error
+  Resolving --> Failed: fetch or manifest error
+  Resolved --> [*]
+  Failed --> [*]
+  Oscillation --> [*]
+```
+
+| Control Signal | Meaning | Rule |
+| --- | --- | --- |
+| `Stop::Restart` | Mid-pass constraint forced a different ref | Stores `Chosen` in `pass.restart`; outer `Run` fixes it in `overrides` and starts a fresh `Pass`. |
+| `Stop::EndPass` | Restart requested after an open `Need` | Ends the current pass without discarding open needs, since pending answers may reshape the graph. |
+| `Stop::Skip` | Error encountered after an open `Need` | Ends only its own branch so a failure on a branch a later restart would drop is never reported. |
+| **Oscillation check** | Per-`SourceId` exact `Ref` equality | Compares `(version, tag, commit, origin)` — comparing commit alone misses a tag move at the same commit. |
+| **`recheck` on cycles** | Registered node re-entered during subtree walk | Holds git sources to the new constraint (restarts or fails on conflict); path sources return `Ok(())`. |
+
+### Engine-Requirement Fallback (`requires-mars` / `requires-meridian`)
+
+When a candidate's `[package]` declares `requires-mars` or `requires-meridian` that the running binary does not satisfy, `Run` records `(SourceId, version)` in `exclusions` (which outlives restarts) and re-selects.
+
+- **Sticky acceptance**: Once a fallback version is accepted, `Run.overrides` pins it so later restarts do not re-derive it.
+- **`--frozen` refuses fallback**: A locked version that fails `requires-*` errors instead of falling back.
+- **Diagnostics**: `EngineFallback` records (`requires-mars-fallback`, `requires-mars-lock-fallback`) are emitted after the final pass only for packages that survived in the final graph, newest skipped version first.
+
+## Version Selection Ladder
+
+`resolve_single_source` (`crates/mars-schema/src/resolve/version.rs:102`) and `plugin.rs` follow a deterministic ladder backed by `mars_schema::version::{settle, keeps_lock, select, choose}` (`crates/mars-schema/src/version.rs:222`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PinSettled: settle() names a ref pin
+  [*] --> LockConsulted: no ref pin
+  PinSettled --> Resolved: locked commit replayed
+  PinSettled --> RefFetched: no lock or unreachable (not frozen)
+  LockConsulted --> FrozenReplay: --frozen
+  LockConsulted --> LockedReplay: keeps_lock() holds
+  LockConsulted --> TagScan: otherwise
+  LockedReplay --> Resolved: locked tree exists
+  LockedReplay --> TagScan: Missing (warned, not frozen)
+  TagScan --> TagSelected: select() picks newest allowed tag
+  TagScan --> Untagged: no version tags exist
+  TagSelected --> Resolved: tag commit tree fetched
+  Untagged --> Resolved: HEAD or kept bare-commit lock
+  FrozenReplay --> Resolved
+  FrozenReplay --> Failed: FrozenViolation
+  Failed --> [*]
+  Resolved --> [*]
+```
+
+::: callout Only `Answer::Missing` Drops a Lock
+`CliAnswers` returns `Answer::Missing` **only** when git fetches succeeded and `git rev-parse --verify --quiet <commit>^{commit}` exits 1 with empty output (or GitHub archive returns HTTP 404). Network, auth, smudge-filter, or disk errors return `Answer::Failed` and abort resolution — preventing a transient outage from silently moving a locked package forward.
+:::
+
+## Source Cache Mechanics
+
+Every resolved commit is materialized into an immutable directory under `~/.cache/mars/cache/archives/<sanitized-url>@<commit>`.
+
+::: tabs
+### Git Cache Entry (`git_cli.rs`)
+Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git read-tree -u --reset` with a private `GIT_INDEX_FILE=<key>.index/index` so `.gitattributes` and filters come strictly from the exported commit.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Published: content dir already present
+  [*] --> Locked: acquire cache_path.with_extension("lock")
+  Locked --> Published: peer published while waiting
+  Locked --> Absent: git cache dir missing
+  Locked --> Cached: git cache dir present
+  Absent --> Cloned: git clone --no-checkout
+  Cached --> Fetched: shallow forced fetch of tags (pruned)
+  Cloned --> Fetched: pinned sha missing from clone
+  Cloned --> CommitAvailable: no sha wanted, or clone has it
+  Fetched --> CommitAvailable: sha present or fetched by hash
+  Fetched --> Unshallowed: hash fetch failed, unshallow
+  Unshallowed --> CommitAvailable
+  Unshallowed --> FullFetch: unshallow failed, plain fetch
+  FullFetch --> CommitAvailable
+  CommitAvailable --> Exporting: read-tree -u into <key>.tmp
+  Exporting --> Published: atomic rename if absent
+  Exporting --> CommitAvailable: export failed, scratch removed
+  Published --> [*]
+```
+
+- **Host-level lock serialization**: The lock file is `cache_path.with_extension("lock")`, which replaces the suffix after the last `.` in the cache entry name (`github.com_...`). Entries on the same host therefore share one lock file — serializing safely at the cost of concurrent clones on the same host.
+- **Option injection guard**: `not_an_option` guards every URL, tag, and SHA passed to `git` to block `--upload-pack` injection.
+
+### Archive Cache Entry (`archive.rs`)
+Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:150`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Published: cache path already present
+  [*] --> Missing: cache path absent
+  Missing --> Downloaded: GET tarball (429 retried up to 3x)
+  Downloaded --> Extracting: extract & strip root into <key>.tmp.<pid>
+  Extracting --> Published: atomic rename if absent
+  Extracting --> Missing: extraction error, temp removed
+  Published --> [*]
+```
+
+- **Publish if absent**: A process that loses a concurrent race drops its extracted temp directory and uses the winner's (`CachePublishResult` in `src/platform/fs.rs`).
+- **Crash note**: Because the temp directory is keyed by PID (`<key>.tmp.<pid>`), a hard kill between extraction and publish leaves it behind; nothing sweeps `archives/`.
+:::
+</script>

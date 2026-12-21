@@ -1,0 +1,143 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="https://cdn.jsdelivr.net/gh/haowjy/meridian-base@v0.29.1/runtime/atlas/atlas.js"></script>
+<script type="text/markdown">
+---
+title: Mars Architecture Atlas
+subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+theme: auto
+source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+---
+
+# Mars Architecture Atlas
+
+Mars installs agent profiles, skills, hooks, bootstrap documents, and MCP servers from git and local sources into each harness's native directories (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`) through a canonical store in `.mars/`.
+
+::: stats "Codebase Snapshot (main @ f7f3d641)"
+- **3** Workspace crates (mars-agents, mars-schema, mars-schema-wasm)
+- **37** Top-level modules (src/lib.rs)
+- **5** Managed harness targets (.claude, .codex, .opencode, .pi, .agy)
+- **54** Documented state machines (across 5 domains)
+- **v0.50.1** Release version (edition 2024)
+:::
+
+## System Overview
+
+Every mutating command enters the same read-first, atomic-write pipeline. Pure schema parsing, dialect translation, version selection, and graph resolution live in `crates/mars-schema` (also compiled to WebAssembly for Meridian Flow); I/O, caching, canonical installation, target projection, and runtime routing live in the `mars` binary.
+
+::: graph system "Mars System Overview" layout=LR
+group inputs "Inputs & Sources"
+  caller["User & Meridian\nCLI / launch-bundle"]:::slate
+  cfg["Config Layers\nuser · mars.toml · local"]:::amber file="src/config/layering.rs:1"
+  sources["Git & Local Sources\nCache & Tarballs"]:::teal file="src/source/git.rs:67"
+end
+group core "Mars Core"
+  schema["mars-schema\nPure Read & Resolve"]:::violet file="crates/mars-schema/src/lib.rs:1"
+  pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:188"
+  store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:18"
+end
+group outputs "Targets & Runtime"
+  targets["Harness Targets\n.claude .codex .opencode .pi .agy"]:::accent file="src/target/table.rs:28"
+  routing["Models, Probes &\nLaunch Routing"]:::rose file="src/build/policy/mod.rs:892"
+end
+
+caller -> cfg : "configures"
+caller -> pipeline : "sync / upgrade / add"
+caller -> routing : "launch-bundle / models"
+cfg -> pipeline : "EffectiveConfig"
+sources -> schema : "Answers (tags, refs, trees)"
+schema -> pipeline : "Prepared graph & selection"
+pipeline -> store : "atomic writes + lock"
+store -> targets : "target sync & keyed config"
+store -.-> routing : "aliases & installed agents"
+
+## caller
+Humans run `mars sync`, `mars upgrade`, `mars add`, `mars link`, and `mars build plugin`. Meridian invokes `mars build launch-bundle` and `mars models` to resolve agent prompts, skills, models, and harness routing.
+- File: src/cli/mod.rs:1
+
+## cfg
+Three layered TOML files folded lowest-first: user `~/.mars/config.toml`, project `mars.toml`, and gitignored `mars.local.toml`. Local overrides can swap a git URL for a local path without altering `mars.toml`.
+- File: src/config/mod.rs:1
+- Opens: sync-pipeline.html
+
+## sources
+Global cache at `~/.cache/mars/cache` (`MARS_CACHE_DIR`). Git repositories are cloned once under `git/` and exported per commit into `archives/<url>@<commit>`; GitHub HTTPS URLs fetch tarballs directly.
+- File: src/source/git.rs:67
+- Opens: resolve-and-sources.html
+
+## schema
+Pure, zero-I/O crate (`crates/mars-schema`) shared with `mars-schema-wasm`. Owns root classification, foreign dialect lifting, strict schema v1 validation, version selection, graph resolution, item selection, skill link checking, and hook/tool projection.
+- File: crates/mars-schema/src/lib.rs:1
+- Opens: schema-and-compile.html
+
+## pipeline
+Seven typed phases (`LoadedConfig` → `ResolvedState` → `TargetedState` → `PlannedState` → `AppliedState` → `SyncedState` → `finalize`) under `.mars/sync.lock`. Nothing on disk changes until all preparation and diagnostic gates pass.
+- File: src/sync/mod.rs:188
+- Opens: sync-pipeline.html
+
+## store
+`.mars/` holds canonical installed agents, skills, hooks, MCP directories, staging generations, and an auto-created `.mars/.gitignore`. `mars.lock` (schema v3) and `.mars/machine.lock` (machine-local & host-provided entries) form the ownership registry recording dual checksums and exact emitted config entries.
+- File: src/lock/mod.rs:18
+- Opens: sync-pipeline.html
+
+## targets
+Managed targets declared in `src/target/table.rs`: `.claude`, `.codex`, `.opencode`, `.pi`, and `.agy` (plus legacy `.agents` copy target; `.cursor` is retired). Target sync copies skills/agents around user files; config-entry compilation reconciles MCP, hook, and plugin entries.
+- File: src/target/table.rs:28
+- Opens: schema-and-compile.html
+
+## routing
+Combines the machine-shared model catalog, per-harness probe caches, live native auth checks, and two-loop launch policy to select a concrete `(harness, model, effort)` for every launch or native agent copy.
+- File: src/build/policy/mod.rs:892
+- Opens: models-and-routing.html
+:::
+
+## Architecture Subsystems
+
+Drill into each subsystem page for typed pipelines, state machines verified against source, and exact `file:line` anchors.
+
+::: cards subsystems "Subsystem Pages" cols=3
+### Sync & Upgrade Pipeline {#sub-sync .primary} [Pipeline] [Core]
+Seven typed phases from `load_config` through `finalize`, dual-checksum diffing, crash journals (`.mars/pending-canonical.json`, `.mars/pending-targets.json`), staging publication, and `mars upgrade` mechanics.
+- Scope: `src/sync/`, `src/staging/`, `src/lock/`
+- File: src/sync/mod.rs:188
+- Opens: sync-pipeline.html
+
+### Resolution & Source Caching {#sub-resolve .teal} [Core] [I/O]
+Pure `mars_schema::resolve` (`Run`/`Pass`/`Answers`/`Stop`), engine-requirement fallback, version selection ladder, Git `read-tree -u` export cache, host-level lock serialization, and GitHub tarball cache.
+- Scope: `crates/mars-schema/src/resolve/`, `src/resolve/`, `src/source/`
+- File: src/resolve/mod.rs:63
+- Opens: resolve-and-sources.html
+
+### Schema Crate, Compiler & Targets {#sub-schema .violet} [Compiler] [Targets]
+`mars-schema` & `mars-schema-wasm` root classification, dialect lifting, strict reading, item selection, target specs (`.claude`, `.codex`, `.opencode`, `.pi`, `.agy`), keyed config reconciliation, and `mars build`.
+- Scope: `crates/mars-schema/`, `src/compiler/`, `src/target/`, `src/build/`
+- File: src/compiler/mod.rs:61
+- Opens: schema-and-compile.html
+
+### Models, Probes & Harness Routing {#sub-models .rose} [Runtime] [Routing]
+Shared model catalog snapshot & lease claims, per-harness probe caches, six-state auth evidence, routing candidate scan, two-loop launch policy, effort/slug-tier resolution, curation fold, and alias precedence.
+- Scope: `src/models/`, `src/harness/`, `src/routing/`, `src/curation/`, `src/build/policy/`
+- File: src/routing/mod.rs:366
+- Opens: models-and-routing.html
+
+### State Machines Index {#sub-sm .amber} [Reference] [Invariants]
+The six recurring state-machine patterns (`atomic-replace`, `crash-marker`, `lease-or-lock`, `lazy-cache-entry`, `fallback-walk`, `ownership-record`) and the complete catalog of all 54 Mars state machines.
+- Scope: `.context/state-machines/` and colocated `state-machines.md`
+- File: .context/state-machines/index.md:1
+- Opens: state-machines.html
+:::
+
+## Core Design Invariants
+
+::: callout Ownership & Safety Contract
+Mars overwrites or deletes **only** what it installed and recorded in `mars.lock` (and `.mars/machine.lock` for machine-local and host-provided items). Every other file — including user files inside an installed skill directory or user entries in a shared MCP/hook config file — is left untouched.
+:::
+
+| Invariant | Enforcement Mechanism | Source Anchor |
+| --- | --- | --- |
+| **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:188` |
+| **Atomic writes & crash recovery** | Temp+rename for config, lock, canonical files, and staging; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:287` |
+| **Structured diagnostics once per change** | All problems are `Diagnostic` values settled in `finalize` against the old vs new `mars.lock` (`DiagnosticCollector::settle`). | `src/diagnostic.rs:1` |
+| **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:270` |
+| **First-class Windows & no VCS lock-in** | No POSIX-only assumptions; project root found by walking `Path::parent()`, never `.git`. | `src/layout.rs:1` |
+| **State machines stay in sync with code** | Every stateful lifecycle has a colocated `.context/state-machines.md` updated in the same commit as its transitions. | `.context/state-machines/index.md:1` |
+</script>

@@ -144,10 +144,13 @@ agent is using. Whoever spawns agents here checks for their leftovers when each 
 
 ## Docs
 
-**User docs teach the task.** Each page under `docs/` (outside `docs/dev/` and
-`docs/internals/`) shows how to do what a reader came to do, with a working example, and says
+**User docs teach the task.** Each page under `docs/` (outside `docs/dev/`, `docs/internals/`,
+and `docs/atlas/`) shows how to do what a reader came to do, with a working example, and says
 why they would do it that way. A reference row listing a key is not enough on its own. A change
 in behavior updates the doc that teaches it, in the same change.
+
+[docs/atlas/index.html](docs/atlas/index.html) is the interactive HTML architecture atlas of the
+codebase; update it when modules, pipelines, or state machines change.
 
 ## Merging and Releasing
 

@@ -1,0 +1,212 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="https://cdn.jsdelivr.net/gh/haowjy/meridian-base@v0.29.1/runtime/atlas/atlas.js"></script>
+<script type="text/markdown">
+---
+title: Models, Probes & Harness Routing
+subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+parent: index.html | Mars Architecture Atlas
+theme: auto
+source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+---
+
+# Models, Probes & Harness Routing
+
+Mars resolves abstract model aliases and agent model policies into a concrete `(harness, harness_model, effort)` triple using a machine-shared model catalog, per-harness probe caches, live native auth checks, and a deterministic two-loop launch policy.
+
+::: stats "Routing & Catalog Surface"
+- **1** Shared machine catalog (models-catalog-vN.json)
+- **3** Probe-backed harnesses (pi, opencode, agy)
+- **6** Auth evidence states (AuthState)
+- **2** Nested policy loops (model candidates × harness candidates)
+:::
+
+## Catalog, Probes, Auth & Policy Flow
+
+::: graph routing_flow "Model Resolution & Harness Routing" layout=LR
+group data "Catalog, Probes & Aliases"
+  catalog["Model Catalog Cache\nmodels-catalog-vN.json"]:::teal file="src/models/catalog_cache.rs:334"
+  probes["Probe Cache\npi · opencode · agy"]:::teal file="src/models/probes/cache.rs:23"
+  aliases["Alias Merge\nDeps → Consumer → Builtins"]:::amber file="src/models/mod.rs:378"
+end
+group eval "Session, Routing & Policy"
+  session["CapabilitySession &\nAuthState"]:::violet file="src/harness/host.rs:50"
+  router["Harness Router\nevaluate_candidates"]:::primary file="src/routing/mod.rs:366"
+  policy["Launch Policy\nresolve_policy"]:::primary file="src/build/policy/mod.rs:892"
+  effort["Effort & Slug Tiers\nresolve_routing"]:::accent file="src/build/policy/runnable.rs:55"
+  curation["Curation Fold\nDisplay-Only"]:::slate file="src/curation/mod.rs:25"
+end
+
+catalog -> aliases : "catalog model IDs"
+catalog -> router : "provider & model metadata"
+probes -> session : "lazy CachedProbeOutcome"
+session -> router : "AuthState + Listing"
+aliases -> policy : "resolved model tokens"
+router -> policy : "CandidateAssessment"
+policy -> effort : "selected harness + model"
+catalog -.-> curation : "display rows only"
+
+## catalog
+One snapshot per machine in `MARS_CACHE_DIR` (`models-catalog-v{SNAPSHOT_SCHEMA}.json`). Uses a 120s refresh-claim lease (compile-time asserted `> 60s` HTTP deadline), a 300s failure cooldown (`.models-cache.last-fail`), and a monotonic `revision` anti-clobber guard.
+- File: src/models/catalog_cache.rs:334
+
+## probes
+Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json`) with 60s default TTL (`MARS_PROBE_CACHE_TTL_SECS`). All three probe-backed harnesses (`pi`, `opencode`, `agy`) have credential-gated listings exposed uniformly via `Listing::usable` (`src/models/probes/mod.rs:51`). A failed probe never overwrites a usable last-good listing, cold failures are cached for the TTL in background mode, and a binary that failed to start (`NotStarted`, exit 126/127) writes nothing to the shared cache.
+- File: src/models/probes/cache.rs:23
+
+## aliases
+`merge_model_config` (`src/models/mod.rs:378`) merges dependency `[models]` in consumer `mars.toml` declaration order (first-wins on sibling conflicts; diamond deps inherit the earliest reaching direct dep), then overlays consumer config on top. Builtin aliases (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`) appear **only** when neither packages nor consumer config provide any.
+- File: src/models/mod.rs:378
+
+## session
+`CapabilitySession` (`src/harness/host.rs:50`) checks executables eagerly in `collect`, loads probe-backed listings lazily on first access, and runs native auth status commands (`claude auth status`, `codex login status`, 2s timeout) with per-command memoization in `NativeAuthCache`.
+- File: src/harness/host.rs:50
+
+## router
+`evaluate_candidates` (`src/routing/mod.rs:366`) walks harnesses in order: preferred harness → `harness_order` (or default `Claude, Codex, Pi, OpenCode, agy`) → `default_harness` → all known. If unconfirmed, asks the session to `refresh_stale` once and rescans.
+- File: src/routing/mod.rs:366
+
+## policy
+`resolve_policy` (`src/build/policy/mod.rs:892`) drives the outer candidate loop (`walk::walk` in `src/build/policy/walk.rs:20`) over `-m` asked model, `Inherited`, profile default, and backups. Prefers the first verified route; falls back to the best unverified rank if none is verified; errors on exhaustion.
+- File: src/build/policy/mod.rs:892
+
+## effort
+`runnable::resolve_routing` (`src/build/policy/runnable.rs:55`) joins the selected harness model to its catalog row and resolves effort levels (`mars_schema::effort::resolve_effort`). For `SlugShape::Bare` harnesses (`agy`), `pick_tier` maps effort onto listed family tier slugs.
+- File: src/build/policy/runnable.rs:55
+
+## curation
+`src/curation/mod.rs:25` folds visibility rules across config tiers (`Decision::Unmatched` → `Shown` / `Hidden`) purely for display (`mars models list`). No routing consumer imports curation.
+- File: src/curation/mod.rs:25
+:::
+
+## Alias Merging Precedence
+
+1. **Dependencies (declaration order)**: Collected in the order dependencies appear in the consumer's `mars.toml` (not alphabetical). On sibling conflict, the earlier declaration wins; diamond dependencies inherit the earliest direct dependency's position. Persisted to `mars.lock` as `dependency_model_aliases`.
+2. **Consumer config**: `mars.toml` + `mars.local.toml` + `~/.mars/config.toml` always win over dependency aliases and are overlaid at read time (never baked into `mars.lock`).
+3. **Builtin aliases**: `opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini` are injected **only** when neither dependencies nor consumer config define any aliases.
+
+## Catalog Refresh Claim & Probe Cache
+
+::: tabs
+### Catalog Refresh Claim
+Shared across every project on the machine (`src/models/catalog_cache.rs:454`). Ownership is verified by random token, never by file existence, so a slow worker past its 120s lease cannot delete its successor's claim or overwrite a newer `revision`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> ClaimAbsent
+  ClaimAbsent --> Claimed: token written under claim lock
+  Claimed --> Claimed: peer sees live lease, skips fetch
+  Claimed --> ClaimExpired: 120s lease elapsed
+  ClaimExpired --> Claimed: next reader overwrites claim
+  Claimed --> ClaimReleased: worker guard drops or spawn fails
+  ClaimReleased --> ClaimAbsent: delete only if token matches
+  ClaimAbsent --> Suppressed: failure marker younger than 300s
+  Suppressed --> ClaimAbsent: cooldown expires or fetch succeeds
+  Claimed --> PeerRefreshed: snapshot revision advanced
+  Claimed --> AlreadyFresh: cache fresh after all
+```
+
+### Probe Cache
+One generic machine (`src/models/probes/cache.rs:190`) drives `pi.rs`, `opencode.rs`, and `agy.rs`. `latest_attempt_ok` is derived from `last_attempt_at <= fetched_at`; on a failed refresh over a usable listing, `persist_probe_attempt` preserves `result` and sets `last_attempt_at = max(now, fetched_at + 1)`. A cold failure (`FailedOnly`) within the TTL is served from disk (`RecentFailure`) in `Background` mode rather than re-probing synchronously on every command.
+
+```mermaid
+stateDiagram-v2
+  [*] --> NoCache
+  [*] --> Fresh: usable and within TTL (60s)
+  [*] --> Stale: usable, past TTL
+  [*] --> FailedOnly: never succeeded
+  NoCache --> Probing: Sync or Background, online
+  NoCache --> Unavailable: Skip mode or MARS_OFFLINE
+  FailedOnly --> Probing: Sync, or Background past TTL
+  FailedOnly --> RecentFailure: Background within TTL
+  FailedOnly --> Unavailable: Skip mode or MARS_OFFLINE
+  Stale --> Probing: Synchronous
+  Stale --> StaleSpawning: Background detached worker
+  Stale --> StaleNoLock: try-lock held, no spawn
+  Probing --> Fresh: probe succeeded, written
+  Probing --> FailedOnly: failed, no last-good
+  Probing --> Stale: failed, last-good retained
+  Fresh --> [*]: Hit
+  Stale --> [*]: Stale or StaleFailed
+  RecentFailure --> [*]: Failed (served from disk)
+  FailedOnly --> [*]: Failed or Miss
+  Unavailable --> [*]
+```
+:::
+
+## Auth Evidence, Routing Scan & Launch Policy
+
+| `AuthState` (`src/harness/host.rs:228`) | Source | Counts as Runtime Evidence? |
+| --- | --- | --- |
+| `Authenticated` | `claude auth status` / `codex login status` exited 0 | Yes |
+| `Assumed` | View that runs no commands (`agents list`, `sync`) | Yes |
+| `ImpliedByListing` | Gated probe listing (`pi`, `opencode`, `agy`) succeeded on latest attempt | Yes |
+| `ListingFailed` | Gated probe failed, last-good listing retained | No (unverified) |
+| `Unknown` | Spawn failure, wait error, or 2s timeout (child killed & reaped) | No (unverified, memoized) |
+| `Unauthenticated` / `Unchecked` | Missing binary, non-zero auth exit, or no listing | No |
+
+::: tabs
+### Harness Routing Scan
+`evaluate_candidates` (`src/routing/mod.rs:366`) separates **order** (preference) from **permission** (target scope and caller exclusions). First `Eligible` candidate wins; first `Unverified` is held as fallback; unconfirmed results trigger one `refresh_stale` rescan.
+
+```mermaid
+stateDiagram-v2
+  [*] --> CandidateQueued: preferred, harness_order, default, all
+  CandidateQueued --> Blocked: permission, missing, constraint, no match
+  CandidateQueued --> Unverified: passthrough or inconclusive auth
+  CandidateQueued --> Eligible: matched with runtime evidence
+  Blocked --> CandidateQueued: next candidate
+  Unverified --> Selected: kept as first unverified fallback
+  Unverified --> CandidateQueued: next candidate
+  Eligible --> Selected: first eligible wins, stop
+  CandidateQueued --> Exhausted: none left, none unverified
+  Selected --> [*]: confirmed route
+  Selected --> Rescanned: unconfirmed + stale listing refreshed
+  Exhausted --> Rescanned: stale listing refreshed
+  Exhausted --> [*]: nothing stale
+  Rescanned --> [*]: second scan stands
+```
+
+### Launch Policy Walk
+Outer loop (`src/build/policy/walk.rs:20`) over model candidates. A CLI `-m` pin disables backups; a CLI `--harness` pin restricts every attempt to that harness; an `on-request` entry is never chosen unless explicitly asked.
+
+```mermaid
+stateDiagram-v2
+  [*] --> candidate: asked -m, or Inherited/default + backups
+  candidate --> skipped_on_request: on-request entry not asked
+  candidate --> not_reached: earlier candidate verified
+  candidate --> evaluate: next candidate
+  evaluate --> unroutable: no_model, no_route, or denial
+  evaluate --> eligible: verified route
+  evaluate --> unverified: weaker evidence
+  evaluate --> error_asked: asked -m or CLI harness pin failed
+  unroutable --> candidate
+  unverified --> candidate: keep best rank seen
+  skipped_on_request --> candidate
+  eligible --> selected: stop walk
+  candidate --> selected_unverified: list ended, unverified stands
+  candidate --> error_exhausted: list ended, nothing runs
+  selected --> [*]
+  selected_unverified --> [*]
+  error_asked --> [*]
+  error_exhausted --> [*]
+```
+
+### Curation Fold (Display-Only)
+`src/curation/mod.rs:25` evaluates visibility rules across reachable config tiers (stopping at `inherit = false`) with inline precedence: literal hide (4) > literal show (3) > glob hide (2) > glob show (1, cannot undo `Hidden`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Unmatched
+  Unmatched --> Shown: literal show (rank 3)
+  Unmatched --> Hidden: literal or glob hide (rank 4, 2)
+  Shown --> Hidden: later tier hides
+  Shown --> Shown: later tier shows
+  Hidden --> Hidden: glob show cannot undo hide
+  Unmatched --> Defaulted: no tier matched
+  Defaulted --> Shown
+  Defaulted --> Hidden
+  Shown --> [*]
+  Hidden --> [*]
+```
+:::
+</script>

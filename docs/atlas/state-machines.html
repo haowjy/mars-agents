@@ -1,0 +1,163 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="https://cdn.jsdelivr.net/gh/haowjy/meridian-base@v0.29.1/runtime/atlas/atlas.js"></script>
+<script type="text/markdown">
+---
+title: State Machines Index
+subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+parent: index.html | Mars Architecture Atlas
+theme: auto
+source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+---
+
+# State Machines Index
+
+Every stateful lifecycle in Mars — enum, typed phase, marker file, or multi-field invariant — is documented in a colocated `.context/state-machines.md` beside the code that owns its transitions, and updated in the same commit as the code.
+
+::: stats "State Machine Coverage"
+- **54** Documented state machines
+- **6** Recurring architectural patterns
+- **5** Codebase domains
+- **1** Same-commit update rule (AGENTS.md)
+:::
+
+## Six Recurring Patterns
+
+Six shapes recur across the codebase. Each pattern has its own contract in `.context/state-machines/`.
+
+::: cards patterns "Recurring State-Machine Patterns" cols=3
+### Atomic Replace {#pat-atomic .primary} [Disk] [Durability]
+A file or directory tree swapped into place by `rename`, plus the exact rules for what a kill between renames leaves behind (e.g., staging generation, plugin output tree, atomic config/lock writes).
+- Doc: `.context/state-machines/atomic-replace.md`
+- File: .context/state-machines/atomic-replace.md:1
+
+### Crash Marker {#pat-crash .rose} [Recovery] [Durability]
+A journal or marker written **before** mutating bytes so the next run can finish, undo, or refuse fail-closed (`.mars/pending-canonical.json`, `.mars/pending-targets.json`, `.mars-plugin.json` `root_files_previous`).
+- Doc: `.context/state-machines/crash-marker.md`
+- File: .context/state-machines/crash-marker.md:1
+
+### Lease or Lock {#pat-lock .amber} [Concurrency]
+Work one process may do at a time: OS advisory flocks released by the kernel on exit (`.mars/sync.lock`, cache locks, `plugin-output-locks`) or time-bounded claim files with token ownership (`.models-cache.refresh-claim`).
+- Doc: `.context/state-machines/lease-or-lock.md`
+- File: .context/state-machines/lease-or-lock.md:1
+
+### Lazy Cache Entry {#pat-cache .teal} [Caching]
+Fetched on first need, kept across runs, and never overwritten by a failed refresh (Git cache, GitHub archive cache, model catalog snapshot, probe caches, `CapabilitySession` lazy probe loading).
+- Doc: `.context/state-machines/lazy-cache-entry.md`
+- File: .context/state-machines/lazy-cache-entry.md:1
+
+### Ordered Fallback Walk {#pat-fallback .violet} [Selection]
+Candidates tried in a documented precedence order with explicit rules for rejection, advisory warnings, and exhaustion (version selection ladder, engine-requirement fallback, native model decision, harness routing scan, launch policy).
+- Doc: `.context/state-machines/fallback-walk.md`
+- File: .context/state-machines/fallback-walk.md:1
+
+### Ownership Record {#pat-ownership .accent} [Safety]
+The durable record in `mars.lock` (checksum or `emitted_json`), `.mars/machine.lock`, or a plugin marker that proves Mars wrote a file or config entry before Mars will overwrite or delete it.
+- Doc: `.context/state-machines/ownership-record.md`
+- File: .context/state-machines/ownership-record.md:1
+:::
+
+## Cross-Cutting Anchor: Lock Output Record
+
+`OutputState` (`src/lock/mod.rs:348`) is the foundation of Mars's ownership model across target sync, native agent compilation, and orphan cleanup. A `PendingDeletion` tombstone authorizes **deletion only** — never an overwrite — until the path is confirmed gone or re-installed.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Installed: write outcome records checksum + ownership
+  Installed --> PendingDeletion: target sync could not confirm removal
+  PendingDeletion --> PendingDeletion: retry deletion fails again
+  PendingDeletion --> Gone: removal confirmed, record dropped
+  PendingDeletion --> Installed: re-installed or --force adopts path
+  Installed --> Gone: canonical removal confirmed, no target claims
+  Gone --> [*]
+```
+
+## Complete Catalog (54 State Machines)
+
+Browse all 54 machines organized by domain, matching `.context/state-machines/index.md`.
+
+::: tabs
+### Schema Crate (10)
+All 10 machines live in `crates/mars-schema/.context/state-machines.md` (zero I/O; read-only state derived from `TreeSource`).
+
+| Machine | State Of | Source / Doc |
+| --- | --- | --- |
+| Root classification | One package root: `Schema1`, `Foreign`, `Marketplace`, `Invalid`, `Empty` | `crates/mars-schema/src/dispatch.rs:120` |
+| Prepared definition | One file from selection through dialect lift to strict read | `crates/mars-schema/src/prepare.rs:516` |
+| Where a rejected key goes | One frontmatter key refused by strict reader (`set_aside`) | `crates/mars-schema/.context/state-machines.md` |
+| Item selection | One Agent, skill, document, or hook across dependency graph | `crates/mars-schema/src/selection.rs:270` |
+| Skill ref resolution | One `skills:` ref of one Agent (`InOwn`, `InPackage`, `Deferred`, `Missing`) | `crates/mars-schema/src/selection.rs:270` |
+| Version choice | One package's ref: pin, lock, newest tag, or untagged | `crates/mars-schema/src/version.rs:222` |
+| Generated-tree marker | One directory: input vs Mars's own `.mars-plugin.json` output | `crates/mars-schema/.context/state-machines.md` |
+| Hook on one target | One event of one hook: rendered, skipped, overridden, off | `crates/mars-schema/.context/state-machines.md` |
+| Tool rule on one harness | One `tools:` rule: native name, gap, absent, or beaten | `crates/mars-schema/.context/state-machines.md` |
+| Dependency filter | Six filter fields validated into one filter mode | `crates/mars-schema/.context/state-machines.md` |
+
+### Sync, Lock & Staging (11)
+Transaction phases, crash journals, lock schema, and staging generations.
+
+| Machine | State Of | Source / Doc |
+| --- | --- | --- |
+| Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:188` |
+| Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:287` |
+| Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
+| Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
+| MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |
+| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` |
+| `mars.lock` schema lifecycle | Accepted lock versions (`v3`, `v2` fallback, `Corrupt`, `Repair`) | `src/lock/mod.rs:553` |
+| Hook-entry removal | Recorded hook entries: confirmed removed or retained | `src/surface_ownership/.context/state-machines.md` |
+| `.mars/sync.lock` | Exclusive project mutation flock | `src/fs/.context/state-machines.md` |
+| Latched read error | Failed read inside `TreeSource` (no error channel) | `src/package_prepare/.context/state-machines.md` |
+| Staging generation | Projected trees: scratch, `.staging.pending`, `.mars/staging` | `src/platform/fs.rs:154` |
+
+### Compile & Build (8)
+Native agent lowering, shared config merging, plugin publication, and launch bundle policy.
+
+| Machine | State Of | Source / Doc |
+| --- | --- | --- |
+| Native agent files | Harness-native agent file claimed by `mars.lock` | `src/compiler/native_agents.rs:1136` |
+| Native model decision | Model string in a native agent file (`Set`, `Unchecked`, `Clear`) | `src/compiler/.context/state-machines.md` |
+| Hook and MCP config entries | Shared harness config file with Mars entries merged in | `src/compiler/config_entries/mod.rs:54` |
+| Plugin output tree | Directory written by `mars build plugin` (`.mars-new`/`.mars-old`) | `src/build/.context/state-machines.md` |
+| Generated root files | `.claude-plugin/marketplace.json` / `package.json` beside plugin | `src/build/.context/state-machines.md` |
+| Plugin publication order | 3-step publish across tree swap, root files, and sentinel | `src/build/plugin/mod.rs:177` |
+| Skill resolution in a launch | One skill requested by an agent profile (`prompt.rs`) | `src/build/prompt.rs:47` |
+| Launch policy | Two-loop `(model, harness)` selection and effort resolution | `src/build/policy/mod.rs:892` |
+
+### CLI & Targets (13)
+Project commands, target directory projection, per-file skill writes, and keyed/hook config entries.
+
+| Machine | State Of | Source / Doc |
+| --- | --- | --- |
+| Project resolution | Which project root a CLI command runs against | `src/cli/.context/state-machines.md` |
+| Target claim | One target directory becoming managed (`mars link`) | `src/cli/.context/state-machines.md` |
+| Target teardown | One target directory ceasing to be managed (`mars unlink`) | `src/cli/.context/state-machines.md` |
+| Item adoption | Unmanaged file moving into `.mars-src` (`mars adopt`) | `src/cli/.context/state-machines.md` |
+| Item conflict | Canonical item status: ok, modified, conflicted, or missing | `src/cli/.context/state-machines.md` |
+| Release | One `mars version` run from bump to tag and push | `src/cli/.context/state-machines.md` |
+| Project scaffold | Directory becoming a Mars project (`mars init`) | `src/cli/.context/state-machines.md` |
+| Target destination | Managed target path classification (`TargetDest` / `TargetAction`) | `src/target_sync/mod.rs:62` |
+| Target skill | Shipped skill files written/removed around user files | `src/target_sync/skill.rs:26` |
+| Target-write record | `.mars/pending-targets.json` (`BeforeApply` / `InFlight`) | `src/target_sync/.context/state-machines.md` |
+| MCP / keyed server entry | Keyed entry in `.mcp.json`, `config.toml`, `.agy` plugin files | `src/target/keyed_entries.rs:173` |
+| Hook entry | Unkeyed array element in `settings.local.json` / `hooks.json` | `src/target/.context/state-machines.md` |
+| Codex hook trust | Positional diff inferring handlers needing `/hooks` trust | `src/target/.context/state-machines.md` |
+
+### Resolution, Models & Harnesses (12)
+Graph resolution, source caches, catalog/probe caches, auth evidence, routing, curation, and config provenance.
+
+| Machine | State Of | Source / Doc |
+| --- | --- | --- |
+| Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:97` |
+| Engine-requirement fallback | Candidates excluded for `requires-mars` / `requires-meridian` | `src/resolve/.context/state-machines.md` |
+| Source version and commit | Which rung of the pin / lock / tag / HEAD ladder answered | `crates/mars-schema/src/resolve/version.rs:102` |
+| Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:100` |
+| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:150` |
+| Model catalog & refresh claim | Machine-shared catalog snapshot, 120s lease, and 300s cooldown | `src/models/catalog_cache.rs:334` |
+| Probe cache | Per-harness model listing (`pi`, `opencode`, `agy`) | `src/models/probes/cache.rs:23` |
+| Harness auth evidence | Six-state `AuthState` computed per command | `src/harness/host.rs:228` |
+| Probe loading & known providers | Lazy `CapabilitySession` probe map and `known_providers` | `src/harness/host.rs:50` |
+| Harness routing scan | Candidate evaluation, fallback, and one-shot stale rescan | `src/routing/mod.rs:366` |
+| Curation fold | Display-only tier visibility fold (`Unmatched` / `Shown` / `Hidden`) | `src/curation/mod.rs:25` |
+| Target provenance | Which config layer (`user`, `project`, `local`) set `targets` | `src/config/.context/state-machines.md` |
+:::
+</script>

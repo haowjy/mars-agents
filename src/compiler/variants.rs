@@ -555,12 +555,8 @@ fn copy_entry_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsE
     } else if metadata.is_file() {
         let content = fs::read(source)?;
         fs::write(dest, content)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = crate::platform::fs::installed_mode(&metadata);
-            fs::set_permissions(dest, fs::Permissions::from_mode(mode))?;
-        }
+        let mode = crate::platform::fs::installed_mode(&metadata);
+        crate::platform::fs::set_mode(dest, mode)?;
         Ok(())
     } else {
         Err(std::io::Error::new(

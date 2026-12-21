@@ -94,12 +94,13 @@ pub(super) fn run_command(
         .map_err(|error| CommandError::failed(format!("wait failed: {error}")))?
     {
         Some(status) if status.success() => {
+            // Terminate any stray descendants holding stdout/stderr before draining so
+            // pipe readers hit EOF while the kernel buffer retains what `child` wrote.
+            tree.kill_and_reap();
             let Some(stdout) = recv_before_deadline(&stdout_rx, deadline) else {
-                tree.kill_and_reap();
                 return Err(CommandError::failed("timeout"));
             };
             let Some(stderr) = recv_before_deadline(&stderr_rx, deadline) else {
-                tree.kill_and_reap();
                 return Err(CommandError::failed("timeout"));
             };
             let stdout = String::from_utf8(stdout?)
@@ -129,10 +130,8 @@ pub(super) fn run_command(
 }
 
 fn recv_before_deadline<T>(rx: &mpsc::Receiver<T>, deadline: Instant) -> Option<T> {
-    let remaining = deadline
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(250));
-    rx.recv_timeout(remaining).ok()
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
 }
 
 fn read_stream_to_end(mut stream: impl Read, label: &str) -> Result<Vec<u8>, CommandError> {
@@ -186,6 +185,20 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn exit_zero_returns_output_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let output = run_command(
+            Path::new("/bin/sh"),
+            &["-c", "sleep 30 & echo ok"],
+            Duration::from_secs(5),
+        )
+        .expect("exit 0 should kill stray grandchildren and return buffered output");
+        assert_eq!(output.trim(), "ok");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
     #[cfg(windows)]
     #[test]
     fn timeout_returns_while_a_grandchild_holds_the_output_pipes() {
@@ -200,5 +213,22 @@ mod tests {
         );
         assert!(matches!(result, Err(CommandError::Failed(ref message)) if message == "timeout"));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exit_zero_returns_output_while_a_grandchild_holds_the_output_pipes() {
+        let started = Instant::now();
+        let output = run_command(
+            Path::new("cmd.exe"),
+            &[
+                "/C",
+                "start /B cmd.exe /C \"ping -n 30 127.0.0.1 >nul\" & echo ok",
+            ],
+            Duration::from_secs(5),
+        )
+        .expect("exit 0 should kill stray grandchildren and return buffered output");
+        assert_eq!(output.trim(), "ok");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

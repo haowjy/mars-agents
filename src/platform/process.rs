@@ -67,15 +67,21 @@ pub fn spawn_detached(program: &OsStr, args: &[OsString]) -> io::Result<()> {
 
 use crate::error::MarsError;
 
-/// A spawned child whose descendants can be terminated together when a bounded probe times out.
+/// Suppress creating a visible console window when spawning a subprocess on Windows.
+#[cfg(windows)]
+pub(crate) fn hide_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+}
+
+/// A spawned child whose descendants can be terminated together on timeout or drop.
 ///
 /// On Unix the child leads its own process group (`process_group(0)`). On Windows the child is
 /// placed in an anonymous Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so `kill_and_reap`
 /// (and `Drop`) terminates any grandchildren (such as Node/CLI wrappers spawned by `.cmd` shims).
 pub(crate) struct ProcessTree {
-    child: Child,
-    #[cfg(windows)]
-    job: Option<WindowsJob>,
+    child: Option<Child>,
+    guard: ProcessTreeGuard,
 }
 
 impl ProcessTree {
@@ -86,35 +92,99 @@ impl ProcessTree {
             cmd.process_group(0);
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        }
+        hide_window(cmd);
 
         let child = cmd.spawn()?;
-        #[cfg(windows)]
-        let job = WindowsJob::new_and_assign(&child);
+        let guard = ProcessTreeGuard::for_child(&child);
 
         Ok(Self {
-            child,
-            #[cfg(windows)]
-            job,
+            child: Some(child),
+            guard,
         })
     }
 
     pub(crate) fn child_mut(&mut self) -> &mut Child {
-        &mut self.child
+        self.child
+            .as_mut()
+            .expect("ProcessTree child present until into_parts")
+    }
+
+    /// Split into the child handle (e.g. for a dedicated waiter thread) and the tree guard
+    /// (kept on the coordinating thread to kill descendants on timeout or drop).
+    pub(crate) fn into_parts(mut self) -> (Child, ProcessTreeGuard) {
+        let child = self
+            .child
+            .take()
+            .expect("ProcessTree child present until into_parts");
+        let guard = std::mem::replace(&mut self.guard, ProcessTreeGuard::disarmed());
+        (child, guard)
     }
 
     /// Terminate the child and its descendants, then wait briefly so a wedged process cannot hang
-    /// the caller past the probe timeout.
+    /// the caller past the timeout.
     pub(crate) fn kill_and_reap(&mut self) {
+        if self.guard.killed {
+            return;
+        }
+        self.guard.kill();
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait_timeout(Duration::from_millis(500));
+        }
+    }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        if self.child.is_some() {
+            self.kill_and_reap();
+        }
+    }
+}
+
+/// Owns the process-group / Job Object lifetime for a [`ProcessTree`], terminating any remaining
+/// descendants on [`Self::kill`] or [`Drop`].
+pub(crate) struct ProcessTreeGuard {
+    #[cfg(unix)]
+    pgid: libc::pid_t,
+    #[cfg(windows)]
+    job: Option<WindowsJob>,
+    killed: bool,
+}
+
+impl ProcessTreeGuard {
+    fn for_child(child: &Child) -> Self {
+        Self {
+            #[cfg(unix)]
+            pgid: child.id() as libc::pid_t,
+            #[cfg(windows)]
+            job: WindowsJob::new_and_assign(child),
+            killed: false,
+        }
+    }
+
+    fn disarmed() -> Self {
+        Self {
+            #[cfg(unix)]
+            pgid: 0,
+            #[cfg(windows)]
+            job: None,
+            killed: true,
+        }
+    }
+
+    /// Terminate the process tree once. Subsequent calls are no-ops.
+    pub(crate) fn kill(&mut self) {
+        if self.killed {
+            return;
+        }
+        self.killed = true;
         #[cfg(unix)]
         {
             // SAFETY: `child` was spawned in its own process group (`process_group(0)`),
-            // so signalling `-pid` reaches any grandchild holding stdout/stderr pipes.
+            // so signalling `-pgid` reaches any grandchild holding stdout/stderr pipes.
             unsafe {
-                libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
+                libc::kill(-self.pgid, libc::SIGKILL);
             }
         }
         #[cfg(windows)]
@@ -123,8 +193,12 @@ impl ProcessTree {
                 job.terminate();
             }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait_timeout(Duration::from_millis(500));
+    }
+}
+
+impl Drop for ProcessTreeGuard {
+    fn drop(&mut self) {
+        self.kill();
     }
 }
 

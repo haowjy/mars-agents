@@ -12,7 +12,7 @@ fn selected(graph: &ResolvedGraph) -> Vec<(String, ItemKind, String)> {
 }
 
 #[test]
-fn filtered_transitive_entry_selects_nothing() {
+fn filtered_transitive_entry_selects_what_it_names() {
     let dir = TempDir::new().unwrap();
     let tree_a = dir.path().join("a");
     let tree_dep = dir.path().join("dep");
@@ -20,6 +20,7 @@ fn filtered_transitive_entry_selects_nothing() {
     std::fs::create_dir_all(&tree_dep).unwrap();
     write_minimal_package_marker(&tree_dep);
     write_skill(&tree_dep, "frontend-design");
+    write_skill(&tree_dep, "unlisted");
 
     let manifest_a = make_manifest_with_filters(
         "a",
@@ -47,8 +48,14 @@ fn filtered_transitive_entry_selects_nothing() {
     )]);
 
     let graph = resolve(&config, &provider, None, &default_options()).unwrap();
-    assert!(graph.nodes.contains_key("dep"));
-    assert!(selected(&graph).is_empty());
+    assert_eq!(
+        selected(&graph),
+        vec![(
+            "dep".to_string(),
+            ItemKind::Skill,
+            "frontend-design".to_string()
+        )]
+    );
 }
 
 #[test]

@@ -24,6 +24,18 @@
           "slug": "top"
         }
       ]
+    },
+    {
+      "package": "q",
+      "kind": "skill",
+      "slug": "qy",
+      "path": "skills/qy",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "p3"
+        }
+      ]
     }
   ],
   "missing_skills": [],

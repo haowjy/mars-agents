@@ -24,6 +24,18 @@
       ]
     },
     {
+      "package": "b",
+      "kind": "agent",
+      "slug": "b1",
+      "path": "agents/b1.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "d1"
+        }
+      ]
+    },
+    {
       "package": "x",
       "kind": "agent",
       "slug": "x1",

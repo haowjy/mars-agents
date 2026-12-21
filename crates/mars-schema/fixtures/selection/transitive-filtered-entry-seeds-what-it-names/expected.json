@@ -10,6 +10,18 @@
           "by": "consumer"
         }
       ]
+    },
+    {
+      "package": "q",
+      "kind": "agent",
+      "slug": "qa",
+      "path": "agents/qa.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "p2"
+        }
+      ]
     }
   ],
   "missing_skills": [],

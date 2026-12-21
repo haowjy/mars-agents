@@ -150,8 +150,8 @@ pub(crate) struct ResolvedState {
     pub loaded: LoadedConfig,
     pub graph: ResolvedGraph,
     pub upgrades: Vec<upgrades::VersionStep>,
-    /// Owns every normalized package tree until the compiler has passed its
-    /// complete diagnostic gate. Durable staging is published only afterward.
+    /// Owns the ephemeral staging directory holding normalized package trees
+    /// for this sync run. Dropping it removes the directory automatically.
     pub preparation: crate::platform::fs::PendingStagingGeneration,
 }
 
@@ -240,24 +240,18 @@ pub(crate) fn load_config(
     let mars_dir = layout.store();
 
     // A dry run is a preview: it must leave the project's files as it found
-    // them. It never creates the lock file or reclaims a pending generation,
-    // and stages in scratch space outside the project (`resolve_graph`). It
-    // still takes the flock when a real sync already created it: recovery reads
+    // them. It never creates the lock file or runs cleanup sweeps. It still
+    // takes the flock when a real sync already created it: recovery reads
     // `mars.lock` and the intent journal, and a publisher running between those
     // reads would show it a torn snapshot.
     let sync_lock = if request.options.dry_run {
         crate::fs::FileLock::acquire_existing(&mars_dir.join("sync.lock"))?
     } else {
-        // The store's `.gitignore` (if missing) and sync lock are the only
-        // project-state writes allowed before preparation's diagnostic gate.
-        // All package trees live in owned scratch space.
+        // The store's `.gitignore` (if missing), sync lock, and cleanup of
+        // legacy staging or interrupted skill installs are the only project-state
+        // touches allowed before preparation's diagnostic gate.
         let lock = layout.acquire_sync_lock()?;
-        if crate::platform::fs::recover_pending_staging(mars_dir)? {
-            diag.warn(
-                "sync-recovered-staging",
-                "reclaimed an interrupted canonical staging generation",
-            );
-        }
+        crate::platform::fs::cleanup_legacy_staging(mars_dir);
         if crate::platform::fs::recover_interrupted_skill_installs(mars_dir)? {
             diag.warn(
                 "sync-recovered-skill-install",
@@ -389,11 +383,7 @@ pub(crate) fn resolve_graph(
     let cache = GlobalCache::new()?;
     let source_provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
-    let preparation = if request.options.dry_run {
-        crate::platform::fs::PendingStagingGeneration::scratch()?
-    } else {
-        crate::platform::fs::PendingStagingGeneration::create(ctx.layout.store())?
-    };
+    let preparation = crate::platform::fs::PendingStagingGeneration::scratch()?;
     let resolve_options = to_resolve_options(&request.resolution, &request.options)
         .with_source_overrides(source_overrides)
         .with_user_layer(std::mem::take(&mut loaded.user_layer));

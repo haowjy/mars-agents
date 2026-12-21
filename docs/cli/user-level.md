@@ -134,7 +134,7 @@ every side, as in a project, except your own `.mars-src` item, which keeps its n
 project sync removes it from the project.
 
 **Commits stay clean.** Mars writes `.mars/.gitignore` (`*`) so git ignores `.mars/` (including
-`machine.lock` and staging) automatically without touching the repository's `.gitignore`. In a git
+`machine.lock`) automatically without touching the repository's `.gitignore`. In a git
 work tree, the paths Mars writes outside `.mars/` for user-level items (and for a host's content
 and for targets only `mars.local.toml` names) are listed in a block Mars owns in the repository's
 `info/exclude`, so `git add -A` leaves them out, unless git already tracks them ([Committing target

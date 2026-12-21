@@ -39,7 +39,7 @@ it:
 | Tool rule on one harness | One `tools:` rule: a native name, a gap, absent or beaten | [mars-schema](../../crates/mars-schema/.context/state-machines.md) |
 | Dependency filter | One dependency entry's six filter fields before they become a mode | [mars-schema](../../crates/mars-schema/.context/state-machines.md) |
 
-## Sync, lock and staging
+## Sync and lock
 
 | Machine | State of | Page |
 |---|---|---|
@@ -53,7 +53,6 @@ it:
 | Hook-entry removal | A target's recorded hook entries: confirmed removed or retained | [surface_ownership](../../src/surface_ownership/.context/state-machines.md) |
 | `.mars/sync.lock` | Whether a Mars process is changing this project | [fs](../../src/fs/.context/state-machines.md) |
 | Latched read error | A failed read inside a call with no error channel | [package_prepare](../../src/package_prepare/.context/state-machines.md) |
-| Staging generation | The projected package trees: scratch, pending, published | [platform](../../src/platform/.context/state-machines.md) |
 
 ## Compile and build
 

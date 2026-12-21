@@ -23,7 +23,7 @@ The rules that go wrong in practice:
 - **A marker cannot look like a finished state.** `pending` is never a digest Mars computes, and a
   `.mars-plugin.json` counts only if it validates, so a half-written one claims nothing.
 - **Recovery runs at startup, under the lock**, and either finishes, deletes or refuses. It does not
-  resume work from a half-built tree: a leftover `.staging.pending` is deleted, not reused.
+  resume work from a half-built tree: a leftover staging tree is deleted, not reused.
 - **Recovery fails closed.** Changed bytes or an unsafe path stop the run with the marker left in
   place. Matching bytes are enough evidence on their own: the canonical write journal no longer
   refuses because `mars.lock` changed since the crash.
@@ -50,7 +50,6 @@ Machines with a crash window and no marker, so recovery is a later run that noti
 |---|---|
 | [Canonical write journal](../../src/sync/.context/state-machines.md) | `.mars/pending-canonical.json` |
 | [Target-write record](../../src/target_sync/.context/state-machines.md) | `.mars/pending-targets.json` |
-| [Staging generation](../../src/platform/.context/state-machines.md) | `.mars/.staging.pending` |
 | [Generated-tree marker](../../crates/mars-schema/.context/state-machines.md) and [generated root files](../../src/build/.context/state-machines.md) | `.mars-plugin.json`, with `root_files_previous` |
 | [Plugin output tree](../../src/build/.context/state-machines.md) | `.mars-new` and `.mars-old` siblings |
 | [Release](../../src/cli/.context/state-machines.md) | the plugin staging tree only |

@@ -328,3 +328,56 @@ fn atlas_top_level_module_count_matches_lib_rs() {
         "docs/atlas/index.html states {actual} top-level modules, but src/lib.rs declares {expected}"
     );
 }
+
+#[test]
+fn atlas_mermaid_blocks_are_not_inside_tabs() {
+    let root = repo_root();
+    let mut violations = Vec::new();
+
+    for html_path in atlas_html_files(&root) {
+        let content = fs::read_to_string(&html_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", html_path.display()));
+        let rel_html = html_path.strip_prefix(&root).unwrap_or(&html_path);
+
+        let mut container_stack: Vec<bool> = Vec::new(); // true when container is `::: tabs`
+        let mut in_fence = false;
+
+        for (idx, line) in content.lines().enumerate() {
+            let line_no = idx + 1;
+            let trimmed = line.trim();
+
+            if in_fence {
+                if trimmed == "```" {
+                    in_fence = false;
+                }
+                continue;
+            }
+
+            if trimmed.starts_with("```") {
+                in_fence = true;
+                let lang = trimmed.trim_start_matches('`').trim();
+                if lang == "mermaid" && container_stack.iter().any(|&is_tabs| is_tabs) {
+                    violations.push(format!(
+                        "{}:{}: ```mermaid block inside ::: tabs (Atlas v2 tabs do not render Mermaid SVGs)",
+                        rel_html.display(),
+                        line_no
+                    ));
+                }
+                continue;
+            }
+
+            if trimmed == ":::" {
+                container_stack.pop();
+            } else if let Some(rest) = trimmed.strip_prefix(":::") {
+                let kind = rest.split_whitespace().next().unwrap_or("");
+                container_stack.push(kind == "tabs");
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Mermaid blocks inside ::: tabs detected:\n{}",
+        violations.join("\n")
+    );
+}

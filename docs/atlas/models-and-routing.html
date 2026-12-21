@@ -3,10 +3,10 @@
 <script type="text/markdown">
 ---
 title: Models, Probes & Harness Routing
-subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+subtitle: mars-agents v0.50.2 · main @ bd739c45 · 2026-12-20
 parent: index.html | Mars Architecture Atlas
 theme: auto
-source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+source: https://github.com/haowjy/mars-agents/blob/bd739c45/
 ---
 
 # Models, Probes & Harness Routing
@@ -86,7 +86,6 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 
 ## Catalog Refresh Claim & Probe Cache
 
-::: tabs
 ### Catalog Refresh Claim
 Shared across every project on the machine (`src/models/catalog_cache.rs:454`). Ownership is verified by random token, never by file existence, so a slow worker past its 120s lease cannot delete its successor's claim or overwrite a newer `revision`.
 
@@ -131,7 +130,6 @@ stateDiagram-v2
   FailedOnly --> [*]: Failed or Miss
   Unavailable --> [*]
 ```
-:::
 
 ## Auth Evidence, Routing Scan & Launch Policy
 
@@ -144,7 +142,6 @@ stateDiagram-v2
 | `Unknown` | Spawn failure, wait error, or 2s timeout (child killed & reaped) | No (unverified, memoized) |
 | `Unauthenticated` / `Unchecked` | Missing binary, non-zero auth exit, or no listing | No |
 
-::: tabs
 ### Harness Routing Scan
 `evaluate_candidates` (`src/routing/mod.rs:366`) separates **order** (preference) from **permission** (target scope and caller exclusions). First `Eligible` candidate wins; first `Unverified` is held as fallback; unconfirmed results trigger one `refresh_stale` rescan.
 
@@ -208,5 +205,4 @@ stateDiagram-v2
   Shown --> [*]
   Hidden --> [*]
 ```
-:::
 </script>

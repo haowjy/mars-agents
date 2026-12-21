@@ -3,10 +3,10 @@
 <script type="text/markdown">
 ---
 title: Sync & Upgrade Pipeline
-subtitle: mars-agents v0.50.1 · main @ f7f3d641 · 2026-12-20
+subtitle: mars-agents v0.50.2 · main @ bd739c45 · 2026-12-20
 parent: index.html | Mars Architecture Atlas
 theme: auto
-source: https://github.com/haowjy/mars-agents/blob/f7f3d641/
+source: https://github.com/haowjy/mars-agents/blob/bd739c45/
 ---
 
 # Sync & Upgrade Pipeline
@@ -149,7 +149,6 @@ stateDiagram-v2
 
 Mars can be killed at any instant during apply or target sync. Two on-disk crash journals keep partial writes recoverable without ever claiming user files, while projected package trees live strictly in an ephemeral `TempDir`.
 
-::: tabs
 ### Canonical Write Journal
 `.mars/pending-canonical.json` (`src/sync/recovery.rs:287`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes `mars.lock` **before** deleting the journal.
 
@@ -176,7 +175,6 @@ stateDiagram-v2
 `resolve_graph` (`src/sync/mod.rs:373`) allocates an OS `tempfile::TempDir` stored directly on `ResolvedState.preparation` to hold projected package trees during preparation, target building, planning, and apply.
 - **No durable `.mars/staging`**: Neither `mars sync` nor `mars sync --diff` publishes `.mars/staging` or rebases package roots; dropping `ResolvedState.preparation` deletes the temp directory automatically.
 - **One-time legacy cleanup**: `cleanup_legacy_staging` (`src/platform/fs.rs:152`) removes leftover pre-0.51 `.mars/staging`, `.mars/.staging.pending`, and `.mars/.staging.old` directories on the first non-dry-run `load_config`.
-:::
 
 ## How `mars upgrade` Enters & Differs from `mars sync`
 

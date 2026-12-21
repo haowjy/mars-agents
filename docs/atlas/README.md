@@ -25,7 +25,7 @@ Then open `http://localhost:8080/index.html`.
 
 Automated drift checks run in two layers:
 
-- **`tests/atlas_check.rs`** (runs on every `cargo test` and CI across Linux/macOS/Windows): validates every `file="path:line"` / `- File: path:line` anchor against on-disk line counts, checks all `parent:` / `Opens:` / `opens=` page links, verifies the state-machine count against `.context/state-machines/index.md`, and checks the `src/lib.rs` top-level module count.
+- **`tests/atlas_check.rs`** (runs on every `cargo test` and CI across Linux/macOS/Windows): validates every `file="path:line"` / `- File: path:line` anchor against on-disk line counts, checks all `parent:` / `Opens:` / `opens=` page links, verifies the state-machine count against `.context/state-machines/index.md`, checks the `src/lib.rs` top-level module count, and ensures no `` ```mermaid `` block sits inside `::: tabs`.
 - **`scripts/check-atlas.sh`** (wired into `scripts/preflight.sh full`): runs `/atlas`'s `atlas-check.mjs` validator when `node` and `atlas-check.mjs` are available, and runs `meridian mermaid check --strict` on extracted Mermaid blocks when `meridian` is on `PATH`.
 
 ```sh

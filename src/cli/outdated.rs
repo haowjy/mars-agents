@@ -174,7 +174,12 @@ fn collect_outdated_entries(
                     git.version.clone().unwrap_or_else(|| "latest".to_string())
                 }
                 (Some(crate::config::SourceSpec::Path(_)), _) => continue,
-                (None, crate::types::SourceId::Git { .. }) => transitive_constraint(&graph, name),
+                (None, crate::types::SourceId::Git { .. }) => transitive_constraint(
+                    graph
+                        .version_constraints
+                        .get(name)
+                        .map_or(&[], Vec::as_slice),
+                ),
                 (None, _) => continue,
             }
         };
@@ -256,17 +261,13 @@ fn collect_outdated_entries(
 }
 
 /// What the packages that require `name` ask of its version: the ranges and pins, or `latest`.
-fn transitive_constraint(
-    graph: &crate::resolve::ResolvedGraph,
-    name: &crate::types::SourceName,
-) -> String {
-    let asked: Vec<String> = graph
-        .version_constraints
-        .get(name)
-        .into_iter()
-        .flatten()
+fn transitive_constraint(constraints: &[(String, mars_schema::version::Constraint)]) -> String {
+    let mut seen = HashSet::new();
+    let asked: Vec<String> = constraints
+        .iter()
         .filter(|(_, constraint)| !matches!(constraint, mars_schema::version::Constraint::Latest))
         .map(|(_, constraint)| constraint.to_string())
+        .filter(|clause| seen.insert(clause.clone()))
         .collect();
     if asked.is_empty() {
         "latest".to_string()
@@ -648,5 +649,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn transitive_constraint_deduplicates_preserving_first_seen_order() {
+        use mars_schema::version::parse_constraint;
+
+        let shared = parse_constraint(Some(">=0.32.0, <0.33.0"));
+        let newer = parse_constraint(Some(">=0.32.1"));
+        let latest = parse_constraint(None);
+
+        let repeated = vec![
+            ("pkg-a".to_string(), shared.clone()),
+            ("pkg-b".to_string(), shared.clone()),
+            ("pkg-c".to_string(), shared.clone()),
+        ];
+        assert_eq!(transitive_constraint(&repeated), ">=0.32.0, <0.33.0");
+
+        let mixed = vec![
+            ("pkg-a".to_string(), latest.clone()),
+            ("pkg-b".to_string(), shared.clone()),
+            ("pkg-c".to_string(), newer.clone()),
+            ("pkg-d".to_string(), shared),
+            ("pkg-e".to_string(), newer),
+        ];
+        assert_eq!(transitive_constraint(&mixed), ">=0.32.0, <0.33.0, >=0.32.1");
+
+        assert_eq!(
+            transitive_constraint(&[("pkg-a".to_string(), latest)]),
+            "latest"
+        );
+        assert_eq!(transitive_constraint(&[]), "latest");
     }
 }

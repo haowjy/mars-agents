@@ -7,6 +7,13 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.3] - 2026-12-21
+
+### Fixed
+- `mars version --force` now clears the `Checking package...` TTY progress line before printing forced-check warnings.
+- `mars outdated` deduplicates identical transitive version constraints while preserving first-seen order.
+- Moved all Architecture Atlas Mermaid diagrams out of `::: tabs` blocks so they render as interactive SVGs, updated shifted source anchors (`package.rs:824`, `archive.rs:190`) and `v0.50.2` stamp, and added a regression check in `tests/atlas_check.rs`.
+
 ## [0.50.2] - 2026-12-21
 
 ### Added

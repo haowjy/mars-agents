@@ -52,7 +52,7 @@ pub fn run(args: &RepairArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    output::print_sync_report(&report, json, true, false);
+    output::print_sync_report(&report, json, false);
 
     Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
 }

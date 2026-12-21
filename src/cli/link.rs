@@ -139,7 +139,7 @@ fn link_target(
                 "mars.toml already links `{target_name}`: it stays a project target, shared with everyone"
             ));
         }
-        output::print_sync_report(&report, false, true, false);
+        output::print_sync_report(&report, false, false);
     }
 
     Ok(0)

@@ -43,8 +43,6 @@ pub struct SyncReport {
     pub applied: ApplyResult,
     pub diagnostics: Vec<Diagnostic>,
     pub dependency_changes: Vec<DependencyUpsertChange>,
-    /// What `mars upgrade` would move, for the sync hint.
-    pub upgrades: Vec<upgrades::VersionStep>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
@@ -149,7 +147,6 @@ pub(crate) struct LoadedConfig {
 pub(crate) struct ResolvedState {
     pub loaded: LoadedConfig,
     pub graph: ResolvedGraph,
-    pub upgrades: Vec<upgrades::VersionStep>,
     /// Owns the ephemeral staging directory holding normalized package trees
     /// for this sync run. Dropping it removes the directory automatically.
     pub preparation: crate::platform::fs::PendingStagingGeneration,
@@ -199,7 +196,6 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             },
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
-            upgrades: ir.resolved.upgrades,
             dependency_moves: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
@@ -413,8 +409,6 @@ pub(crate) fn resolve_graph(
             );
         }
     }
-    let upgrades = Vec::new();
-
     let bump_entries = planned_bump_entries(&loaded.config, &graph, &request.resolution);
     if !bump_entries.is_empty() {
         let bump_changes = mutation::apply_mutation(
@@ -429,7 +423,6 @@ pub(crate) fn resolve_graph(
     Ok(ResolvedState {
         loaded,
         graph,
-        upgrades,
         preparation,
     })
 }

@@ -129,7 +129,7 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    output::print_sync_report(&report, json, true, args.verbose);
+    output::print_sync_report(&report, json, args.verbose);
 
     Ok(0)
 }

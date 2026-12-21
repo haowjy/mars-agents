@@ -154,7 +154,7 @@ pub fn run(
             print_dependency_messages(&report.dependency_changes);
         }
 
-        output::print_sync_report(&report, json, true, false);
+        output::print_sync_report(&report, json, false);
         return Ok(0);
     }
 
@@ -179,7 +179,7 @@ pub fn run(
         print_dependency_messages(&report.dependency_changes);
     }
 
-    output::print_sync_report(&report, json, true, false);
+    output::print_sync_report(&report, json, false);
     Ok(0)
 }
 

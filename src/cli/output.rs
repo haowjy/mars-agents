@@ -12,7 +12,6 @@ use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
 use crate::diagnostic::Diagnostic;
 use crate::sync::SyncReport;
 use crate::sync::apply::{ActionOutcome, ActionTaken};
-use crate::types::managed_cmd;
 
 /// One row of the `mars agents` / `mars skills` list table.
 pub struct CatalogRow<'a> {
@@ -185,11 +184,11 @@ pub fn print_catalog(
     }
 }
 
-pub fn print_sync_report(report: &SyncReport, json: bool, no_upgrade_hint: bool, detail: bool) {
+pub fn print_sync_report(report: &SyncReport, json: bool, detail: bool) {
     if json {
         print_sync_report_json(report);
     } else {
-        print_sync_report_human(report, no_upgrade_hint, detail);
+        print_sync_report_human(report, detail);
     }
 }
 
@@ -226,8 +225,10 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
         native_removed: usize,
         hook_files_rewritten: usize,
         mcp_files_changed: usize,
+        /// Always 0 and `[]`: `mars sync` no longer checks remotes (`mars outdated` does). Kept
+        /// so scripts reading them keep working.
         upgrades_available: usize,
-        upgrades: &'a [crate::sync::upgrades::VersionStep],
+        upgrades: [(); 0],
         dependencies_moved: &'a [crate::sync::upgrades::VersionStep],
         targets: Vec<JsonTargetOutcome>,
         diagnostics: Vec<Diagnostic>,
@@ -286,8 +287,8 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
             .iter()
             .filter(|(_, _, kind)| *kind == crate::target::mcp_file::MCP_KIND)
             .count(),
-        upgrades_available: report.upgrades.len(),
-        upgrades: &report.upgrades,
+        upgrades_available: 0,
+        upgrades: [],
         dependencies_moved: &report.dependency_moves,
         targets,
         diagnostics: report.diagnostics.clone(),
@@ -298,7 +299,7 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
 }
 
 /// `Info` diagnostics print only when `detail` is set; JSON output keeps them all.
-fn print_sync_report_human(report: &SyncReport, no_upgrade_hint: bool, detail: bool) {
+fn print_sync_report_human(report: &SyncReport, detail: bool) {
     if let Some(halt) = &report.recovery_halt {
         let mut stderr = stderr_stream();
         let _ = stderr.set_color(ColorSpec::new().set_fg(Some(Color::Yellow)));
@@ -507,27 +508,6 @@ fn print_sync_report_human(report: &SyncReport, no_upgrade_hint: bool, detail: b
             "  projects install the change on their next `{}`",
             crate::types::managed_cmd("mars sync")
         );
-    }
-
-    let mut stderr = stderr_stream();
-
-    if !report.upgrades.is_empty() && !report.dry_run && !no_upgrade_hint {
-        let noun = if report.upgrades.len() == 1 {
-            "upgrade"
-        } else {
-            "upgrades"
-        };
-        let _ = stderr.set_color(ColorSpec::new().set_fg(Some(Color::Cyan)));
-        let _ = writeln!(
-            stderr,
-            "  ℹ {} {noun} available — run `{cmd}` to update",
-            report.upgrades.len(),
-            cmd = managed_cmd("mars upgrade"),
-        );
-        for step in &report.upgrades {
-            let _ = writeln!(stderr, "      {}", step.describe());
-        }
-        let _ = stderr.reset();
     }
 }
 
@@ -832,7 +812,6 @@ mod tests {
             },
             diagnostics: Vec::new(),
             dependency_changes: Vec::new(),
-            upgrades: Vec::new(),
             dependency_moves: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: false,

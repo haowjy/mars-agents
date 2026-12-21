@@ -74,7 +74,7 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     if args.bump && !json {
         print_bump_messages(&report.dependency_changes);
     }
-    output::print_sync_report(&report, json, true, args.verbose);
+    output::print_sync_report(&report, json, args.verbose);
 
     Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
 }

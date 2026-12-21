@@ -55,7 +55,7 @@ pub fn run(
             local_path.display()
         ));
     }
-    output::print_sync_report(&report, json, true, false);
+    output::print_sync_report(&report, json, false);
 
     Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
 }

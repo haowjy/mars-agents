@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use wait_timeout::ChildExt;
 
 use crate::platform::process::ProcessTree;
 
 const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 5;
+const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) fn probe_timeout() -> Duration {
     std::env::var("MARS_PROBE_TIMEOUT_SECS")
@@ -68,7 +69,6 @@ pub(super) fn run_command(
     let mut tree = ProcessTree::spawn(&mut cmd)
         .map_err(|error| CommandError::NotStarted(format!("spawn failed: {error}")))?;
 
-    let deadline = Instant::now() + timeout;
     let stdout = tree
         .child_mut()
         .stdout
@@ -97,10 +97,10 @@ pub(super) fn run_command(
             // Terminate any stray descendants holding stdout/stderr before draining so
             // pipe readers hit EOF while the kernel buffer retains what `child` wrote.
             tree.kill_and_reap();
-            let Some(stdout) = recv_before_deadline(&stdout_rx, deadline) else {
+            let Ok(stdout) = stdout_rx.recv_timeout(PIPE_DRAIN_TIMEOUT) else {
                 return Err(CommandError::failed("timeout"));
             };
-            let Some(stderr) = recv_before_deadline(&stderr_rx, deadline) else {
+            let Ok(stderr) = stderr_rx.recv_timeout(PIPE_DRAIN_TIMEOUT) else {
                 return Err(CommandError::failed("timeout"));
             };
             let stdout = String::from_utf8(stdout?)
@@ -127,11 +127,6 @@ pub(super) fn run_command(
             Err(CommandError::failed("timeout"))
         }
     }
-}
-
-fn recv_before_deadline<T>(rx: &mpsc::Receiver<T>, deadline: Instant) -> Option<T> {
-    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .ok()
 }
 
 fn read_stream_to_end(mut stream: impl Read, label: &str) -> Result<Vec<u8>, CommandError> {

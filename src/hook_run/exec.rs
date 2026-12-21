@@ -193,6 +193,7 @@ pub(super) fn run(handler: &Handler, stdin: &str, cwd: &Path) -> Option<Run> {
             });
         }
     }
+    guard.release();
     let (code, why) = match status.recv() {
         Ok(Ok(status)) => match status.code() {
             Some(code) => (Some(code), format!("exit {code}")),
@@ -250,6 +251,26 @@ mod tests {
         assert!(!run.ok, "{run:?}");
         assert!(run.why.starts_with("timed out"), "{run:?}");
         assert_eq!(run.stdout, "started\n");
+    }
+
+    #[test]
+    fn a_background_job_with_redirected_stdio_survives_normal_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let command = format!(
+            "(sleep 1; touch '{}') >/dev/null 2>&1 </dev/null & echo started",
+            marker.display()
+        );
+        let started = Instant::now();
+        let run = run(&handler(&command, Some(5.0), false), "{}", dir.path()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(3), "{run:?}");
+        assert!(run.ok, "{run:?}");
+        assert_eq!(run.status, Some(0), "{run:?}");
+        assert_eq!(run.stdout, "started\n", "{run:?}");
+        assert!(
+            wait_for(&marker, None),
+            "background job should survive normal hook exit and create marker"
+        );
     }
 
     #[test]

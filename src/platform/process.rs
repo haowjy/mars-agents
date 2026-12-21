@@ -143,7 +143,7 @@ impl Drop for ProcessTree {
 }
 
 /// Owns the process-group / Job Object lifetime for a [`ProcessTree`], terminating any remaining
-/// descendants on [`Self::kill`] or [`Drop`].
+/// descendants on [`Self::kill`] or [`Drop`] unless disarmed via [`Self::release`].
 pub(crate) struct ProcessTreeGuard {
     #[cfg(unix)]
     pgid: libc::pid_t,
@@ -191,6 +191,19 @@ impl ProcessTreeGuard {
         {
             if let Some(job) = self.job.take() {
                 job.terminate();
+            }
+        }
+    }
+
+    /// Disarm the guard without terminating descendants, so legitimate background jobs survive
+    /// normal exit. On Windows, clears `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` before closing the
+    /// job handle.
+    pub(crate) fn release(mut self) {
+        self.killed = true;
+        #[cfg(windows)]
+        {
+            if let Some(job) = self.job.take() {
+                job.release();
             }
         }
     }
@@ -253,6 +266,26 @@ impl WindowsJob {
         // SAFETY: `self.handle` is a valid job object handle owned by `self`.
         unsafe {
             TerminateJobObject(self.handle, 1);
+        }
+        // Drop closes the handle.
+    }
+
+    fn release(self) {
+        use windows_sys::Win32::System::JobObjects::{
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: zeroed `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` sets `LimitFlags = 0`, clearing
+        // `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so closing the handle leaves surviving descendants
+        // running.
+        let info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        unsafe {
+            SetInformationJobObject(
+                self.handle,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
         }
         // Drop closes the handle.
     }

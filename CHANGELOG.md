@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.6] - 2026-12-21
+
+### Upgrade notes
+- The next `mars sync` may add agents and skills that a package you install whole lists from its own dependencies. A package entry that uses `exclude`, and any entry of a user-level package with no filter, also brings that dependency's exported hooks, which run commands; an `agents` or `skills` list never brings hooks. If an added name matches one another package already installs, Mars renames both and warns, as it does for any collision; if two packages ship a bootstrap document of the same name, the sync stops and names both. To leave items out, filter your entry for the package that lists them. See [filter mode rules](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#filter-mode-rules).
+
+### Fixed
+- Installing a package whole now also installs the agents and skills it lists from its own dependencies. Before, a dependency entry with a filter installed nothing, so a project that installed `creative-writing-skills` never got the `cold-reader` and `kb-lead` agents it lists. Picking items from a package still brings in none of its dependency entries.
+- A user-level package's own dependencies now reach your projects, and no longer mix with a project dependency of the same name or enter the project's `mars.lock`.
+- Mars warns when a package you install lists an agent or skill that its dependency no longer ships.
+
 ## [0.50.5] - 2026-12-21
 
 ### Fixed

@@ -6,8 +6,8 @@ use mars_schema::models::{
 };
 use std::time::Duration;
 
-// DNS, redirects and body reads fit inside the 120-second refresh claim lease.
-pub(super) const CATALOG_HTTP_DEADLINE_SECS: u64 = 60;
+// Global HTTP deadline across DNS, redirects and body reads.
+const CATALOG_HTTP_DEADLINE_SECS: u64 = 60;
 
 pub fn default_catalog_providers() -> Vec<String> {
     DEFAULT_CATALOG_PROVIDERS

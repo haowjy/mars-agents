@@ -112,17 +112,14 @@ pub struct RefreshCatalogArgs {
     refresh_after_hours: u32,
     #[arg(long)]
     expected_revision: u64,
-    #[arg(long)]
-    claim_token: String,
+    /// Ignored legacy flag kept so an older parent binary can invoke a newer worker during upgrade.
+    #[arg(long = "claim-token", hide = true)]
+    _claim_token: Option<String>,
 }
 
 /// The detached catalog worker: it needs no project, since the snapshot is per user.
 pub fn run_refresh_catalog(args: &RefreshCatalogArgs) -> Result<i32, MarsError> {
-    models::run_background_refresh(
-        args.refresh_after_hours,
-        args.expected_revision,
-        &args.claim_token,
-    )?;
+    models::run_background_refresh(args.refresh_after_hours, args.expected_revision)?;
     Ok(0)
 }
 

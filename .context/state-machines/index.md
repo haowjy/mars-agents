@@ -15,8 +15,8 @@ it:
   kill between the renames leaves.
 - [A marker a crash leaves](crash-marker.md): a journal or marker written first so the next run can
   finish, undo or refuse, and the machines that have none.
-- [A lease or lock](lease-or-lock.md): work one process may do at a time, as an OS lock the kernel
-  releases or a claim file the clock expires.
+- [A lease or lock](lease-or-lock.md): work one process may do at a time, guarded by an OS lock
+  that the kernel releases on exit or crash.
 - [A lazy cache entry](lazy-cache-entry.md): fetched the first time it is needed, kept, and never
   replaced by a failed refresh.
 - [An ordered fallback walk](fallback-walk.md): candidates tried in a documented order, with a rule
@@ -94,7 +94,7 @@ it:
 | Source version and commit | Which rung of the lock-or-tag ladder answered | [resolve](../../src/resolve/.context/state-machines.md) |
 | Git cache entry | A repository in the global cache, and one commit exported from it | [source](../../src/source/.context/state-machines.md) |
 | Archive cache entry | A GitHub tarball in the global cache | [source](../../src/source/.context/state-machines.md) |
-| Model catalog snapshot and refresh claim | The catalog in `.mars/`, its freshness and who may refresh it | [models](../../src/models/.context/state-machines.md) |
+| Model catalog snapshot and refresh lock | The shared catalog snapshot, its freshness and who may refresh it | [models](../../src/models/.context/state-machines.md) |
 | Probe cache | One harness's cached model listing | [models/probes](../../src/models/probes/.context/state-machines.md) |
 | Harness auth evidence | Whether one harness route is usable right now | [harness](../../src/harness/.context/state-machines.md) |
 | Probe loading and known providers | Which probes one command has loaded | [harness](../../src/harness/.context/state-machines.md) |

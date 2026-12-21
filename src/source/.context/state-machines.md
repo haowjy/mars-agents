@@ -11,10 +11,8 @@ exported from it for one commit. The clone under `git/` holds objects and is nev
 working tree; each commit's files go to their own directory under `archives/` (`<url>@<commit>`,
 the same place a GitHub tarball goes), so a later fetch of another commit cannot change what an
 earlier one returned. A per-entry lock is taken first, after a check that the content directory is
-already there. The lock file is `cache_path.with_extension("lock")`, which swaps the text after the
-last `.` in the entry name, so entries on one host (`github.com_...`) can share one lock. It still
-serializes correctly; it costs concurrency, not correctness, and a slow clone of one GitHub
-package blocks every other GitHub fetch in the same process tree.
+already there. The lock file is `<cache_name>.lock` (appending `.lock` to the full entry filename,
+never `with_extension`), so repositories on the same host do not share a lock.
 
 ```mermaid
 stateDiagram-v2
@@ -24,7 +22,8 @@ stateDiagram-v2
   Locked --> Absent: cache dir missing
   Locked --> Cached: cache dir present
   Absent --> Cloned: git clone, no checkout, depth 1 unless a commit is wanted, no single branch for a tag
-  Cached --> Fetched: shallow forced fetch of tags, pruned to upstream
+  Cached --> CommitAvailable: clone already has commit (git rev-parse --verify)
+  Cached --> Fetched: commit absent; shallow forced fetch of tags, pruned to upstream
   Fetched --> CommitAvailable: no sha wanted, or the clone has it, or fetch of the wanted sha succeeds
   Fetched --> Unshallowed: that fetch failed, then a full unshallow
   Unshallowed --> CommitAvailable
@@ -65,28 +64,32 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
 
 ## Archive cache entry
 
-A GitHub tarball in the global cache: absent, half-extracted or published (`archive.rs`). Used for
-`https://github.com/...` sources, so one source can reach either this machine or the git one,
-depending on the URL form. The bytes come from `https://github.com/<owner>/<repo>/archive/<sha>.tar.gz`;
-a 404 becomes `CommitUnreachable` in `git.rs::fetch_content` (a commit the repository does not have), which `CliAnswers` answers `Missing` and feeds the
-[source version ladder](../../resolve/.context/state-machines.md).
+A GitHub tarball in the global cache: absent, locked, half-extracted or published (`archive.rs`). Used as a fast path for
+`https://github.com/...` sources. The bytes come from `https://github.com/<owner>/<repo>/archive/<sha>.tar.gz` via a shared
+`ureq::Agent` (connection pooling and timeouts). On HTTP `401`, `403`, or `404` (which GitHub returns for unauthenticated
+requests to private repositories), `git.rs::fetch_content` falls back to `git_cli::fetch_git_content` so the user's git
+credentials are tried and `git_cli` confirms whether the commit truly doesn't exist before returning `CommitUnreachable`
+(which `CliAnswers` answers `Missing` and feeds the [source version ladder](../../resolve/.context/state-machines.md)).
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Missing: cache path absent
-  Missing --> Downloaded: GET the tarball, 429 retried up to 3 times with a short sleep
-  Downloaded --> Extracting: into <key>.tmp.<pid>
+  [*] --> Published: cache path already present
+  [*] --> Locked: per-entry <key>.lock acquired
+  Locked --> Published: another run published it while this one waited
+  Locked --> Downloaded: GET the tarball via shared Agent, 429 retried up to 3 times
+  Locked --> [*]: HTTP 401/403/404, caller falls back to git_cli
+  Downloaded --> Extracting: clear and extract into <key>.tmp
   Extracting --> Published: rename into place if absent
-  Extracting --> Missing: extraction error, temp removed
-  [*] --> Published: cache path already present, temp removed
+  Extracting --> [*]: extraction error, <key>.tmp removed
   Published --> [*]
 ```
 
-An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-entry.md) and of
+An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-entry.md),
+[a lease or lock](../../../.context/state-machines/lease-or-lock.md), and
 [an atomic replace](../../../.context/state-machines/atomic-replace.md).
 
-- **The temp directory is keyed by process id and never swept.** `<key>.tmp.<pid>` is removed on
-  error and on a publish collision, but a kill between extraction and publish leaves it for good:
-  a later run has a different pid and never looks. Nothing walks `archives/`.
+- **Per-entry lock and deterministic `<key>.tmp` scratch.** `<key>.lock` (appended to the full
+  archive key, never `with_extension`) serializes concurrent downloads of the same archive; a run
+  killed between extraction and publish leaves one `<key>.tmp` directory that the next run clears.
 - **Publish is "if absent", not "replace".** A second process that lost the race drops its copy
   and uses the winner's (`CachePublishResult` in `platform/fs.rs`).

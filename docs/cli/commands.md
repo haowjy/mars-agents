@@ -180,7 +180,7 @@ mars sync [--force] [--diff] [--frozen]
 | `--frozen` | Error if lock file would change (CI mode). Installing what `mars.lock` already records, as on a fresh clone with no `.mars/` or target directories, is allowed |
 | `--refresh-models` | Refresh the models.dev catalog and harness probes now and wait, before the sync |
 | `--no-refresh-models` | Read the catalog and probes from disk only; start no background refresh |
-| `--no-upgrade-hint` | Leave out the upgrade hint line printed after a sync |
+| `--no-upgrade-hint` | Deprecated no-op (kept for compatibility; `mars sync` no longer checks remote upgrades) |
 | `--ignore-requires-mars` | Ignore packages' `requires-mars` version constraints |
 | `--ignore-requires-meridian` | Ignore packages' `requires-meridian` version constraints |
 | `--verbose` | Also print `info` notes, such as a key in a dependency that Mars does not read, and every lossy field per item and target |
@@ -217,13 +217,14 @@ The summary also lists each MCP config file a run wrote or deleted (`.mcp.json`,
 Upgrade dependencies to newest versions within their constraints.
 
 ```bash
-mars upgrade [names...] [--bump]
+mars upgrade [names...] [--bump] [--diff]
 ```
 
 | Argument | Description |
 |---|---|
 | `names` | Specific dependency names to upgrade (default: all). Any dependency in the resolved graph, one a package requires as well as one `mars.toml` names |
 | `--bump` | Also rewrite each direct dependency's `version` constraint in `mars.toml` to the latest tag it resolved to |
+| `--diff` | Dry run: show what would change without applying |
 
 Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`). It moves dependency versions and never edits definitions.
 
@@ -244,7 +245,7 @@ Show available updates without applying them.
 mars outdated
 ```
 
-Displays a table with columns: SOURCE, LOCKED, CONSTRAINT, UPDATEABLE, LATEST. It lists every dependency in the resolved graph, the ones `mars.toml` names first, then the ones a package requires, marked `(transitive)` (`"transitive": true` in `--json`); their CONSTRAINT is what the requiring packages ask. `mars upgrade <name>` takes any name listed here, and the hint `mars sync` prints (`ℹ 2 upgrades available`, one `name v1.0.0 → v1.1.0` line each, and `upgrades` in `--json`) names the same dependencies.
+Displays a table with columns: SOURCE, LOCKED, CONSTRAINT, UPDATEABLE, LATEST. It resolves the graph in upgrade mode so `UPDATEABLE` matches what `mars upgrade` would pick (including transitive dependencies and marketplace plugins), listing every dependency in the resolved graph, the ones `mars.toml` names first, then the ones a package requires, marked `(transitive)` (`"transitive": true` in `--json`); their CONSTRAINT is what the requiring packages ask. `mars upgrade <name>` takes any name listed here, and `mars upgrade --diff` previews the full file and lock changes.
 
 - For tagged repos: compares locked version against available tags
 - For untagged repos: compares locked commit against current HEAD

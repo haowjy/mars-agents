@@ -28,7 +28,7 @@ pub struct SyncArgs {
     #[arg(long, conflicts_with = "refresh_models")]
     pub no_refresh_models: bool,
 
-    /// Suppress the post-sync upgrade hint line.
+    /// Deprecated no-op (kept for compatibility; `mars sync` no longer checks remote upgrades).
     #[arg(long)]
     pub no_upgrade_hint: bool,
 
@@ -100,7 +100,6 @@ impl HostArg {
 
 /// Run `mars sync`.
 pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let no_upgrade_hint = args.no_upgrade_hint || no_upgrade_hint_from_env();
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: None,
@@ -110,7 +109,6 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
             frozen: args.frozen,
             refresh_models: args.refresh_models,
             no_refresh_models: args.no_refresh_models,
-            check_upgrades: !no_upgrade_hint,
             ignore_requires_mars: args.ignore_requires_mars,
             preview_warnings: args.diff,
             ignore_requires_meridian: args.ignore_requires_meridian,
@@ -126,16 +124,9 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
 
     let report = crate::sync::execute(ctx, &request)?;
 
-    output::print_sync_report(&report, json, no_upgrade_hint, args.verbose);
+    output::print_sync_report(&report, json, true, args.verbose);
 
     Ok(0)
-}
-
-fn no_upgrade_hint_from_env() -> bool {
-    match std::env::var("MARS_NO_UPGRADE_HINT") {
-        Ok(value) => value.trim() == "1",
-        Err(_) => false,
-    }
 }
 
 #[cfg(test)]

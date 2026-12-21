@@ -258,7 +258,9 @@ pub(crate) fn discover_bootstrap_surfaces(
     if !package_root.is_dir() || generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    let tree = DiskTreeSource::new(package_root)?;
+    // Bootstrap discovery only finds `bootstrap/` containers and generated-tree markers, never skill
+    // payload files; `new_clean_export` avoids spawning `git ls-files` inside `skills/` folders.
+    let tree = DiskTreeSource::new_clean_export(package_root)?;
     let mut containers = Vec::new();
     let generated = walk_dirs(&tree, |dir| {
         if dir.rsplit('/').next() == Some(BOOTSTRAP_DIR_NAME) {

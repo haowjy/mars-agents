@@ -423,17 +423,7 @@ pub(crate) fn resolve_graph(
             );
         }
     }
-    let upgrades = if request.options.frozen || !request.options.check_upgrades {
-        Vec::new()
-    } else {
-        upgrades::pending_upgrades(
-            &graph,
-            &loaded.effective,
-            &source_provider,
-            &resolve_options,
-            diag,
-        )
-    };
+    let upgrades = Vec::new();
 
     let bump_entries = planned_bump_entries(&loaded.config, &graph, &request.resolution);
     if !bump_entries.is_empty() {

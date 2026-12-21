@@ -85,10 +85,6 @@ pub fn ls_remote_tags(url: &str) -> Result<Vec<Tag>, MarsError> {
         .collect())
 }
 
-pub fn ls_remote_head(url: &str) -> Result<String, MarsError> {
-    ls_remote_ref(url, "HEAD")
-}
-
 /// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>`:
 /// the commit's files and nothing else, shared by every dependency on that commit and never
 /// rewritten once published.
@@ -118,10 +114,10 @@ pub(crate) fn fetch_git_content(
     let cache_path = cache.git_dir().join(cache_name);
     std::fs::create_dir_all(cache.git_dir())?;
 
-    // Serialize fetches into a cache entry. `with_extension` swaps the text after the last `.` in
-    // the entry name, so entries on one host (`github.com_...`) can share one lock file.
+    // Serialize fetches per cache entry by appending `.lock` to the full entry name (never
+    // `with_extension`, which would truncate `github.com_owner_repo_<hash>` to `github.lock`).
     // Held through fetch + export, released when _lock drops at function return.
-    let lock_path = cache_path.with_extension("lock");
+    let lock_path = super::archive::entry_lock_path(&cache_path);
     let _lock = crate::fs::FileLock::acquire(&lock_path)?;
     if content_path.exists() {
         return Ok(content_path);
@@ -149,7 +145,7 @@ pub(crate) fn fetch_git_content(
         args.push(&cache_path_display);
 
         run_git(&args, &cache.git_dir(), "clone git source into cache")?;
-    } else {
+    } else if !git_has_commit(&cache_path, commit)? {
         // `--force`: the cache is a mirror of what the remote says now, so a tag the remote moved
         // is taken, not rejected. A lock that wants the old commit is kept by the resolver.
         run_git(
@@ -257,4 +253,30 @@ fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), 
     }
     publish_cache_dir_if_absent(&scratch, content_path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_cache_lock_paths_do_not_collide_for_github_repos() {
+        let git_dir = Path::new("/tmp/mars-cache/git");
+        let name_a = git_cache_component("https://github.com/owner/repo-a").unwrap();
+        let name_b = git_cache_component("https://github.com/owner/repo-b").unwrap();
+
+        let lock_a = super::super::archive::entry_lock_path(&git_dir.join(&name_a));
+        let lock_b = super::super::archive::entry_lock_path(&git_dir.join(&name_b));
+
+        assert_ne!(lock_a, lock_b);
+        assert_eq!(
+            lock_a.file_name().unwrap(),
+            format!("{name_a}.lock").as_str()
+        );
+        assert_eq!(
+            lock_b.file_name().unwrap(),
+            format!("{name_b}.lock").as_str()
+        );
+        assert_ne!(lock_a.file_name().unwrap(), "github.lock");
+    }
 }

@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::error::MarsError;
@@ -24,11 +25,30 @@ pub(crate) fn github_owner_repo(url: &str) -> Option<(String, String)> {
     Some((owner.to_string(), repo.to_string()))
 }
 
+fn shared_http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_recv_body(Some(Duration::from_secs(120)))
+            .build()
+            .into()
+    })
+}
+
+pub(crate) fn entry_lock_path(entry_path: &Path) -> PathBuf {
+    let mut name = entry_path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    entry_path.with_file_name(name)
+}
+
 pub(crate) fn download_archive_bytes(archive_url: &str) -> Result<Vec<u8>, MarsError> {
     const MAX_ATTEMPTS: usize = 3;
+    let agent = shared_http_agent();
 
     for attempt in 1..=MAX_ATTEMPTS {
-        match ureq::get(archive_url).call() {
+        match agent.get(archive_url).call() {
             Ok(mut response) => {
                 return response
                     .body_mut()
@@ -159,23 +179,26 @@ pub(crate) fn fetch_archive(
 
     let archive_url = format!("https://github.com/{owner}/{repo}/archive/{sha}.tar.gz");
     let cache_key = archive_cache_component(url, sha)?;
-    let cache_path = cache.archives_dir().join(cache_key);
+    let archives_dir = cache.archives_dir();
+    let cache_path = archives_dir.join(cache_key);
 
     if cache_path.exists() {
         return Ok(cache_path);
     }
 
+    fs::create_dir_all(&archives_dir)?;
+    let lock_path = entry_lock_path(&cache_path);
+    let _lock = crate::fs::FileLock::acquire(&lock_path)?;
+    if cache_path.exists() {
+        return Ok(cache_path);
+    }
+
     let archive_bytes = download_archive_bytes(&archive_url)?;
-    let temp_name = format!(
-        "{}.tmp.{}",
-        cache_path.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    );
+    let mut temp_name = cache_path.file_name().unwrap_or_default().to_os_string();
+    temp_name.push(".tmp");
     let temp_path = cache_path.with_file_name(temp_name);
 
-    if temp_path.exists() {
-        let _ = safe_remove(&temp_path);
-    }
+    safe_remove(&temp_path)?;
     fs::create_dir_all(&temp_path)?;
 
     let extract_result = extract_and_strip_archive(&archive_bytes, &temp_path);

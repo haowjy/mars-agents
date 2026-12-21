@@ -767,3 +767,90 @@ fn transitive_dep_propagates_subpath_into_source_identity() {
         tree_dep.join("plugins/foo")
     );
 }
+
+#[test]
+fn frontier_driver_fetches_independent_needs_in_parallel() {
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
+    struct BarrierProvider {
+        trees: HashMap<String, PathBuf>,
+        tags_arrived: (Mutex<usize>, Condvar),
+        content_arrived: (Mutex<usize>, Condvar),
+        expected: usize,
+    }
+
+    impl BarrierProvider {
+        fn wait_all(gate: &(Mutex<usize>, Condvar), expected: usize, label: &str) {
+            let (lock, cv) = gate;
+            let mut arrived = lock.lock().unwrap();
+            *arrived += 1;
+            if *arrived >= expected {
+                cv.notify_all();
+                return;
+            }
+            let (guard, timeout) = cv
+                .wait_timeout_while(arrived, Duration::from_secs(5), |count| *count < expected)
+                .unwrap();
+            assert!(
+                !timeout.timed_out(),
+                "expected {expected} concurrent {label} calls in one frontier, only {} arrived",
+                *guard
+            );
+        }
+    }
+
+    impl SourceProvider for BarrierProvider {
+        fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
+            Self::wait_all(&self.tags_arrived, self.expected, "list_tags");
+            Ok(vec![Tag {
+                tag: "v1.0.0".to_string(),
+                commit: format!("commit-{}", url.as_ref()),
+            }])
+        }
+
+        fn resolve_ref(&self, _url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
+            Ok(format!("ref:{reference}"))
+        }
+
+        fn fetch_content(
+            &self,
+            url: &SourceUrl,
+            _commit: &str,
+            _tag: Option<&str>,
+        ) -> Result<PathBuf, MarsError> {
+            Self::wait_all(&self.content_arrived, self.expected, "fetch_content");
+            Ok(self.trees[url.as_ref()].clone())
+        }
+
+        fn fetch_path(&self, path: &Path, _source_name: &str) -> Result<PathBuf, MarsError> {
+            Ok(path.to_path_buf())
+        }
+    }
+
+    let dir = TempDir::new().unwrap();
+    let mut trees = HashMap::new();
+    let mut specs = Vec::new();
+    for name in ["dep-a", "dep-b", "dep-c"] {
+        let tree = dir.path().join(name);
+        std::fs::create_dir_all(&tree).unwrap();
+        let url = format!("https://example.com/{name}.git");
+        trees.insert(url.clone(), tree);
+        specs.push((name, git_spec(&url, Some("^1.0"))));
+    }
+
+    let provider = BarrierProvider {
+        trees,
+        tags_arrived: (Mutex::new(0), Condvar::new()),
+        content_arrived: (Mutex::new(0), Condvar::new()),
+        expected: 3,
+    };
+    let config = make_config(specs);
+    let mut diag = crate::diagnostic::DiagnosticCollector::new();
+    let graph = super::super::resolve(&config, &provider, None, &default_options(), &mut diag)
+        .expect("parallel frontier resolution should succeed");
+
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(*provider.tags_arrived.0.lock().unwrap(), 3);
+    assert_eq!(*provider.content_arrived.0.lock().unwrap(), 3);
+}

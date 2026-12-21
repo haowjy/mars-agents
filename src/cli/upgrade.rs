@@ -16,6 +16,10 @@ pub struct UpgradeArgs {
     #[arg(long)]
     pub bump: bool,
 
+    /// Dry run — show what would change.
+    #[arg(long)]
+    pub diff: bool,
+
     /// Show per-item detail for every lossy field: dropped restrictions, approximate mappings, quiet ones, and launch-time fields handled by meridian at spawn.
     #[arg(long)]
     pub verbose: bool,
@@ -45,6 +49,8 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         },
         mutation: None,
         options: SyncOptions {
+            dry_run: args.diff,
+            preview_warnings: args.diff,
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
             host: args.host.host()?,
@@ -79,5 +85,21 @@ fn print_bump_messages(changes: &[DependencyUpsertChange]) {
             "bumped dependency `{}`: {from} -> {to}",
             change.name
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn parses_upgrade_diff() {
+        let cli = Cli::try_parse_from(["mars", "upgrade", "--diff", "base"]).unwrap();
+        let Command::Upgrade(args) = cli.command else {
+            panic!("expected upgrade command");
+        };
+        assert!(args.diff);
+        assert_eq!(args.names, vec!["base"]);
     }
 }

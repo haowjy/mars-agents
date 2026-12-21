@@ -35,7 +35,7 @@ dependency and every field a target can't carry, item by item.
 | `MARS_HOME` | Moves the user level (`~/.mars`) |
 | `MARS_CACHE_DIR` | Where fetched sources and the models catalog are cached |
 | `MARS_OFFLINE` (`1`, `true`, `yes`) | Read the models catalog from disk only; start no refresh. Beats `--refresh-models` |
-| `MARS_NO_UPGRADE_HINT` (`1`) | Leave out the upgrade hint that `mars sync` prints |
+| `MARS_NO_UPGRADE_HINT` (`1`) | Deprecated no-op (`mars sync` no longer checks remote upgrades) |
 | `MARS_MODELS_API_URL` | Fetch the catalog from this URL instead of models.dev |
 | `MARS_PROBE_TIMEOUT_SECS` | How long to wait for a harness to list its models (default 5) |
 | `MARS_PROBE_CACHE_TTL_SECS` | How long a harness's model listing stands before it is read again (default 60) |

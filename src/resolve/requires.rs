@@ -63,17 +63,6 @@ pub(super) fn engine_error(failure: Failure) -> ResolutionError {
     }
 }
 
-/// Whether the engines meet `package`'s `requires-*`.
-pub(super) fn engines_accept(
-    package: &PackageInfo,
-    options: &ResolveOptions,
-) -> Result<bool, ResolutionError> {
-    Ok(engine(options)
-        .check(package)
-        .map_err(engine_error)?
-        .is_empty())
-}
-
 pub(crate) fn check_consumer_package_requirements(
     package: &PackageInfo,
     options: &ResolveOptions,

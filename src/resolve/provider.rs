@@ -8,7 +8,7 @@ use crate::error::MarsError;
 use crate::source::{self, AvailableVersion, GlobalCache};
 use crate::types::SourceUrl;
 
-pub trait SourceProvider {
+pub trait SourceProvider: Sync {
     /// Every tag of the repository, with the commit it points at (peeled for an annotated tag).
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError>;
 

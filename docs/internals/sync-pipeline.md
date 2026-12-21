@@ -125,7 +125,7 @@ Fetches sources, resolves concrete versions, and prepares each package.
 
 Mars never picks the oldest version that satisfies the constraints. A sync keeps what the lock recorded, so versions move only when a constraint stops allowing the locked one or `mars upgrade` asks.
 
-**Lock replay:** When a lock file exists, the resolver tries to reuse locked commits for sources whose version constraints haven't changed. This makes `mars sync` deterministic after the first install. Normal sync runs a post-resolution compatible-upgrade check over every node of the resolved graph, direct or transitive (`sync::upgrades::pending_upgrades`); `mars outdated` and `mars upgrade <name>` work from the same graph, and the finished sync reports each dependency whose version or commit moved (`moved_dependencies`). `--no-upgrade-hint` skips that lookup. In `--frozen` mode, lock replay failures become hard errors (the lock must fully reproduce the previous state).
+**Lock replay:** When a lock file exists, the resolver tries to reuse locked commits for sources whose version constraints haven't changed. This makes locked `mars sync` deterministic and offline after the first install (no remote upgrade-hint scan runs during `mars sync`; `--no-upgrade-hint` is kept as a deprecated no-op). `mars outdated` and `mars upgrade [--diff] [name...]` resolve with `Mode::Upgrade`, and a finished sync or upgrade reports each dependency whose version or commit moved (`moved_dependencies`). In `--frozen` mode, lock replay failures become hard errors (the lock must fully reproduce the previous state).
 
 **Source types:**
 

@@ -7,6 +7,23 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.2] - 2026-12-21
+
+### Added
+- `mars upgrade --diff` dry-run preview showing what an upgrade would change without modifying disk.
+- Single-line TTY-only `stderr` progress updates during dependency resolution, package fetching, foreground model-catalog refreshes, target syncing, and `mars version` releases (silent in `--json` and non-TTY pipes, Windows-safe space-padded clear).
+
+### Changed
+- Dependency resolution now drives `mars_schema::resolve`'s `Outcome::Needs` frontier in parallel (up to 8 concurrent workers) and reuses a shared `ureq::Agent` connection pool for GitHub tarball downloads.
+- `mars outdated` now resolves through the same `Mode::Upgrade` frontier engine as `mars upgrade` (covering transitive dependencies, marketplace plugins, and commit advances on `ref:`-pinned dependencies).
+- `mars sync` no longer runs synchronous network upgrade-hint checks on every run, keeping locked syncs offline and fast (`--no-upgrade-hint` remains accepted as a deprecated no-op flag; `upgrades_available` and `upgrades` stay in JSON output as `0` and `[]`).
+- `mars sync` now stages normalized package trees in an ephemeral `TempDir` instead of publishing `.mars/staging`, and automatically cleans up any legacy `.mars/staging`, `.mars/.staging.pending`, or `.mars/.staging.old` directories.
+
+### Fixed
+- Fixed host-wide git cache lock collision where `cache_path.with_extension("lock")` collapsed all `github.com_*` entries to `github.lock`, and skipped warm-cache `git fetch --tags` when the requested commit is already present locally.
+- Fixed private HTTPS GitHub repositories failing with `CommitUnreachable` on unauthenticated tarball HTTP 401/403/404 by falling back to `git_cli` (which uses git credentials), and replaced `archives/<key>.lock` with lock-free unique `.tmp-*` staging directories shared by archive downloads and git commit exports.
+- Eliminated ~30+ redundant `git ls-files` spawns during bootstrap discovery and wasted `prepare()` normalization in `recheck()`.
+
 ## [0.50.1] - 2026-12-18
 
 ### Fixed

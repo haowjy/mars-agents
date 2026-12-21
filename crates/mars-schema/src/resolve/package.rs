@@ -706,6 +706,15 @@ impl<'a> Run<'a> {
         }
 
         let requests = self.manifest_requests(dep, &rooted, &prepared);
+        let edges = prepared
+            .selection
+            .edges
+            .iter()
+            .map(|edge| crate::selection::Request {
+                name: dep.graph_name(&edge.name),
+                filter: edge.filter.clone(),
+            })
+            .collect();
         self.pass.notes.push(Diagnostic::Registered {
             package: dep.name.clone(),
         });
@@ -723,6 +732,7 @@ impl<'a> Run<'a> {
                 rooted,
                 plugin,
                 prepared,
+                edges,
                 normalized,
             },
         );
@@ -995,10 +1005,7 @@ impl<'a> Run<'a> {
             .dependencies
             .iter()
             .map(|(name, entry)| {
-                let name = match &dep.namespace {
-                    Some(prefix) => format!("{prefix}{name}"),
-                    None => name.clone(),
-                };
+                let name = dep.graph_name(name);
                 let declared = Spec::of(entry);
                 let spec = self
                     .req

@@ -2,8 +2,8 @@
 //! a consumer installs.
 //!
 //! A pure pass over the graph the resolver settled. It seeds items from the consumer's own
-//! requests and from unfiltered manifest edges, then closes over the skills the selected Agents
-//! name. Nothing here reads the filesystem, so the answer does not depend on the order the
+//! requests and from the manifest entries of the packages taken whole, then closes over the skills
+//! the selected Agents name. Nothing here reads the filesystem, so the answer does not depend on the order the
 //! resolver met the packages in. Items are identified by package, kind and slug; the names they
 //! install under (renames, collision suffixes) are the caller's.
 //!
@@ -11,9 +11,11 @@
 //!
 //! 1. **Seeds.** Each of the consumer's requests seeds its package, and so does each entry of
 //!    the root package's manifest, as the consumer's own request. The root package itself is
-//!    selected whole. A request that takes everything also opens its package: every unfiltered
-//!    entry of an open package's manifest seeds its target in turn and opens it. A filtered entry
-//!    of a dependency's manifest seeds nothing, and its `exclude` blocks nothing; only the consumer's own `exclude` (or the root's) does.
+//!    selected whole. A request that takes everything also opens its package: every entry of an
+//!    open package's manifest seeds its target in turn, through the entry's filter, and an
+//!    unfiltered one opens it. A filtered request opens nothing, so picking items from a package
+//!    brings in none of its manifest's entries. A dependency's `exclude` narrows its own entry and
+//!    blocks nothing another request or a skill ref selects; only the consumer's (or the root's) does.
 //! 2. **Items per request.** `All` takes every item; `Include` takes Agents and skills by kind and
 //!    slug, and the package's bootstrap documents; `Exclude` takes all but the items it names by
 //!    slug or path; `only_skills` and `only_agents` take one kind. Hooks are taken by `All` and
@@ -26,8 +28,8 @@
 //!
 //! Each name in one of the consumer's own requests that no item of its package has is a
 //! [`ITEM_MISSING`] warning: an `agents` or `skills` entry the package does not ship, or an
-//! `exclude` entry that excludes nothing. A dependency's filtered entry seeds nothing, so its
-//! names are not checked.
+//! `exclude` entry that excludes nothing. [`unmatched_names`] also has the names in a dependency's
+//! own lists, which are not in the result: their path is in a manifest the caller does not own.
 //!
 //! **Registry order** is computed here, not supplied: a depth-first walk from the root package
 //! (if any), then each request in order, descending each package's manifest entries in
@@ -160,7 +162,8 @@ pub enum Requester {
     /// An entry of the consumer, or of the root package: the root's manifest entries, its items
     /// and its Agents' skill refs are the consumer's own.
     Consumer,
-    /// An unfiltered entry of this dependency's manifest, reached through unfiltered entries only.
+    /// An entry of this dependency's manifest. The dependency is reached through unfiltered
+    /// entries only.
     Package { package: String },
     /// A skill ref of this Agent.
     Item {
@@ -279,7 +282,9 @@ pub fn select(view: &GraphView) -> SelectionResult {
     let excluded: HashMap<&str, Vec<&FilterMode>> = {
         let mut excluded: HashMap<&str, Vec<&FilterMode>> = HashMap::new();
         for seed in &seeds {
-            if matches!(seed.filter, FilterMode::Exclude(_)) {
+            if seed.requester == Requester::Consumer
+                && matches!(seed.filter, FilterMode::Exclude(_))
+            {
                 excluded.entry(seed.package).or_default().push(seed.filter);
             }
         }
@@ -486,47 +491,53 @@ impl RequestField {
     }
 }
 
-/// A name in the consumer's own request that no item of its package has.
+/// A name in a request that no item of its package has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmatchedName {
     pub package: String,
+    /// The dependency whose manifest makes the request; `None` for the consumer's own.
+    pub listed_by: Option<String>,
     pub field: RequestField,
     /// The name's position in its list.
     pub index: usize,
     pub name: ItemName,
 }
 
-/// Each name of the consumer's own requests (the root's entries and `requests`) that no item of
-/// its package has: an `agents` or `skills` name the package does not ship, or an `exclude` name
-/// that matches none of its items by slug or path. A dependency's filtered entry seeds nothing,
-/// so its names are not judged; nor are a package's that could not be read, which has no items.
+/// Each name of a request that seeds items (the module's rule, step 1) that no item of its package
+/// has: an `agents` or `skills` name the package does not ship, or, in the consumer's own
+/// requests, an `exclude` name that matches none of its items by slug or path. A dependency's
+/// `exclude` that matches nothing costs the consumer nothing. A package that could not be read has
+/// no items, so its names are not judged.
 pub fn unmatched_names(view: &GraphView) -> Vec<UnmatchedName> {
-    let root_edges = view.root.iter().flat_map(|root| &root.facts.edges);
+    let graph = Graph::new(view);
     let mut unmatched = Vec::new();
-    for request in root_edges.chain(&view.requests) {
-        let Some(package) = view.packages.get(&request.name) else {
-            continue;
-        };
+    for request in seeds(view, &graph) {
+        let package = graph.packages[request.package];
         if package.facts.unreadable {
             continue;
         }
+        let listed_by = match request.requester {
+            Requester::Package { package } => Some(package),
+            Requester::Consumer | Requester::Item { .. } => None,
+        };
         let items: Vec<Item> = package_entries(package)
             .into_iter()
             .map(|entry| entry.item)
             .collect();
-        let lists: &[(RequestField, &Vec<ItemName>)] = match &request.filter {
+        let lists: &[(RequestField, &Vec<ItemName>)] = match request.filter {
             FilterMode::Include { agents, skills } => &[
                 (RequestField::Agents, agents),
                 (RequestField::Skills, skills),
             ],
-            FilterMode::Exclude(names) => &[(RequestField::Exclude, names)],
-            FilterMode::All | FilterMode::OnlySkills | FilterMode::OnlyAgents => &[],
+            FilterMode::Exclude(names) if listed_by.is_none() => &[(RequestField::Exclude, names)],
+            _ => &[],
         };
         for &(field, names) in lists {
             for (index, name) in names.iter().enumerate() {
                 if !items.iter().any(|item| field.names(name, item)) {
                     unmatched.push(UnmatchedName {
-                        package: request.name.clone(),
+                        package: request.package.to_string(),
+                        listed_by: listed_by.clone(),
                         field,
                         index,
                         name: name.clone(),
@@ -547,6 +558,15 @@ pub fn unmatched_name_message(unmatched: &UnmatchedName) -> String {
         name,
         ..
     } = unmatched;
+    if let Some(listed_by) = &unmatched.listed_by {
+        let kind = match field {
+            RequestField::Agents => "agent",
+            RequestField::Skills | RequestField::Exclude => "skill",
+        };
+        return format!(
+            "{kind} `{name}` is not installed: `{listed_by}` takes it from `{package}`, which does not ship it"
+        );
+    }
     match field {
         RequestField::Agents => {
             format!("agent `{name}` is not in `{package}`; check the name in `agents`")
@@ -563,6 +583,7 @@ pub fn unmatched_name_message(unmatched: &UnmatchedName) -> String {
 fn unmatched_name_diagnostics(view: &GraphView) -> Vec<SchemaDiagnostic> {
     unmatched_names(view)
         .iter()
+        .filter(|unmatched| unmatched.listed_by.is_none())
         .map(|unmatched| {
             SchemaDiagnostic::new(
                 ITEM_MISSING,
@@ -586,9 +607,8 @@ struct Seed<'a> {
 }
 
 /// The requests that seed items: the root and its manifest entries, the consumer's own, and each
-/// unfiltered manifest entry of a package reached through unfiltered requests only. A filtered
-/// entry of a dependency's manifest seeds nothing, and its `exclude` blocks nothing. The root's
-/// entries are the consumer's own requests, filters and `exclude` included.
+/// manifest entry of a package reached through unfiltered requests only. The root's entries are
+/// the consumer's own requests.
 fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
     static ALL: FilterMode = FilterMode::All;
     let mut seeds = Vec::new();
@@ -620,9 +640,6 @@ fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
             let Some((&package, _)) = graph.packages.get_key_value(edge.name.as_str()) else {
                 continue;
             };
-            if edge.filter != FilterMode::All {
-                continue;
-            }
             seeds.push(Seed {
                 package,
                 filter: &edge.filter,
@@ -630,7 +647,7 @@ fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
                     package: from.to_string(),
                 },
             });
-            if open.insert(package) {
+            if edge.filter == FilterMode::All && open.insert(package) {
                 queue.push_back(package);
             }
         }

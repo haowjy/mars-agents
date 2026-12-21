@@ -26,7 +26,7 @@ Mars separates pure package interpretation (`crates/mars-schema`, compiled to We
 group pure "crates/mars-schema & WASM"
   classify["Root Classification\ndispatch.rs"]:::violet file="crates/mars-schema/src/dispatch.rs:120"
   prepare["Prepared Definition\nprepare.rs & dialect lift"]:::violet file="crates/mars-schema/src/prepare.rs:270"
-  selection["Item Selection &\nSkill Link Check"]:::violet file="crates/mars-schema/src/selection.rs:270"
+  selection["Item Selection &\nSkill Link Check"]:::violet file="crates/mars-schema/src/selection.rs:273"
   wasm["mars-schema-wasm\nJS / Flow Bindings"]:::slate file="crates/mars-schema-wasm/src/lib.rs:1"
 end
 group binary "Binary Compiler, Targets & Build"
@@ -56,8 +56,8 @@ prepare -> build : "launch-bundle & plugin"
 - File: crates/mars-schema/src/prepare.rs:270
 
 ## selection
-`mars_schema::selection::select` (`crates/mars-schema/src/selection.rs:270`) walks unfiltered `All` seeds, closes over agent `skills:` refs (own package → BFS direct deps → registry order → `Deferred` provider → `Missing`), pulls package `bootstrap/` docs, and validates skill body links (`crates/mars-schema/src/links.rs:66`).
-- File: crates/mars-schema/src/selection.rs:270
+`mars_schema::selection::select` (`crates/mars-schema/src/selection.rs:273`) seeds the consumer's requests and, through their filters, the manifest entries of packages taken whole, closes over agent `skills:` refs (own package → BFS direct deps → registry order → `Deferred` provider → `Missing`), pulls package `bootstrap/` docs, and validates skill body links (`crates/mars-schema/src/links.rs:66`).
+- File: crates/mars-schema/src/selection.rs:273
 
 ## wasm
 `crates/mars-schema-wasm` (`crates/mars-schema-wasm/src/lib.rs:1`) exposes `mars-schema` to JavaScript with strict input key checking (`check_keys`), `Serializer::json_compatible()`, and structured `Error.code` values for Meridian Flow. Built with `[profile.wasm]` (`opt-level = "z"`, `strip = true`).

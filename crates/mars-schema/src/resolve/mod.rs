@@ -269,6 +269,16 @@ pub struct Dependency {
     pub namespace: Option<String>,
 }
 
+impl Dependency {
+    /// The name in the graph of the package this one's manifest calls `declared`.
+    pub(crate) fn graph_name(&self, declared: &str) -> String {
+        match &self.namespace {
+            Some(prefix) => format!("{prefix}{declared}"),
+            None => declared.to_string(),
+        }
+    }
+}
+
 /// How a run treats the lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -321,6 +331,10 @@ pub struct Node {
     pub rooted: Rooted,
     pub plugin: Option<PluginRoot>,
     pub prepared: Arc<Prepared>,
+    /// The manifest entries of `prepared`, under the names their packages have in this graph: a
+    /// namespaced package's are prefixed ([`Dependency::namespace`]), where
+    /// `prepared.selection.edges` has them as its author wrote them.
+    pub edges: Vec<crate::selection::Request>,
     /// What normalizing the tree reported before the package was split out, by file.
     pub normalized: BTreeMap<String, Vec<SchemaDiagnostic>>,
 }

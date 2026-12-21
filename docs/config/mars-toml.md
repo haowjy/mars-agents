@@ -327,7 +327,41 @@ These combinations are **rejected** at config load and CLI parse time:
 
 When no filter fields are set, all agents and skills from the source are installed (**All** mode).
 
-A filter applies to the entry that declares it. Your own entries select items; an entry in a dependency's `mars.toml` selects nothing when it has a filter, and its `exclude` blocks nothing for you. Only an unfiltered entry of a dependency pulls that package's items in. Bootstrap documents travel with any requested part of a package. Your `exclude` also keeps an item out when an Agent's skill ref would pull it in.
+A filter applies to the entry that declares it. When you install a package whole, with no filter on your entry, you also get what its own `mars.toml` takes from its dependencies: the listed items where its entry has a filter, everything where it has none. When you filter your entry, you get only the items you picked and the skills those Agents declare; the package's own dependency entries add nothing.
+
+For example, `writing` takes one agent from `base`:
+
+```toml
+# mars.toml of the package `writing`
+[dependencies.base]
+url = "https://github.com/acme/base"
+agents = ["proofreader"]
+```
+
+Installing `writing` whole installs `proofreader` with it, and nothing else from `base`:
+
+```toml
+# your mars.toml
+[dependencies.writing]
+url = "https://github.com/acme/writing"
+```
+
+To leave `proofreader` out, filter your entry for `writing` and list the items you want from it. If you then want other items from `base`, list them in an entry of your own:
+
+```toml
+# your mars.toml
+[dependencies.writing]
+url = "https://github.com/acme/writing"
+agents = ["editor"]
+
+[dependencies.base]
+url = "https://github.com/acme/base"
+skills = ["style"]
+```
+
+An entry for `base` with `exclude = ["proofreader"]` also keeps `proofreader` out, but it installs everything else in `base`, its hooks included. Use it only when you want the rest of `base`. An `agents` or `skills` list on your own `base` entry does not shorten what `writing` takes: you get both lists.
+
+A package's `exclude` narrows only its own entry. It never blocks an item that you or another package asks for, or a skill that an installed Agent declares. Bootstrap documents travel with any requested part of a package. Your `exclude` also keeps an item out when an Agent's skill ref would pull it in.
 
 An `exclude` entry matches an item by name or by its path in the package (`skills/planning`).
 
@@ -349,6 +383,12 @@ warning: `exclude` names `planing`, which excludes nothing from `base`; check th
 ```
 
 For `exclude` this matters most: the item you meant to keep out is still installed.
+
+A package you install can also list an item that its dependency no longer ships. Mars names both packages, and only a new release of one of them fixes it:
+
+```
+warning: agent `proofreader` is not installed: `writing` takes it from `base`, which does not ship it
+```
 
 Mars warns on the sync that adds the dependency or changes what it installs, and on every `mars sync --verbose`. `mars.lock` records no filter, so a sync where you only add or change a name that installs nothing stays quiet. After you edit a filter, run `mars sync --verbose` to list every name that matches nothing.
 

@@ -19,6 +19,10 @@
       "required_by": [
         {
           "by": "consumer"
+        },
+        {
+          "by": "package",
+          "package": "a"
         }
       ]
     },

@@ -2339,3 +2339,77 @@ fn a_listed_agent_file_without_a_record_is_not_adopted_and_its_edit_is_saved() {
         "{saved:?}"
     );
 }
+
+#[test]
+fn a_user_level_package_brings_its_list_without_touching_the_project_lock() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let path = |package: &str| {
+        dir.child(package)
+            .path()
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+    let agent = |package: &str, name: &str| {
+        dir.child(package)
+            .child(format!("agents/{name}.md"))
+            .write_str(&format!("---\nname: {name}\ndescription: d\n---\nBody\n"))
+            .unwrap();
+    };
+    agent("base", "listed");
+    agent("base", "projects");
+    agent("base", "unlisted");
+    agent("writing", "writer");
+    let header =
+        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nschema = 1\n");
+    dir.child("base/mars.toml")
+        .write_str(&header("base"))
+        .unwrap();
+    dir.child("writing/mars.toml")
+        .write_str(&format!(
+            "{}[dependencies.base]\npath = \"{}\"\nagents = [\"listed\"]\n",
+            header("writing"),
+            path("base")
+        ))
+        .unwrap();
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.writing]\npath = \"{}\"\n",
+            path("writing")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.base]\npath = \"{}\"\nagents = [\"projects\"]\n",
+            path("base")
+        ))
+        .unwrap();
+    sync_project(&dir, &project);
+
+    for (name, installed) in [
+        ("listed", true),
+        ("projects", true),
+        ("writer", true),
+        ("unlisted", false),
+    ] {
+        assert_eq!(
+            project
+                .child(format!(".mars/agents/{name}.md"))
+                .path()
+                .exists(),
+            installed,
+            "{name}"
+        );
+    }
+    let lock = fs::read_to_string(project.child("mars.lock").path()).unwrap();
+    assert!(lock.contains("agent/projects"), "{lock}");
+    assert!(!lock.contains("agent/listed"), "{lock}");
+}

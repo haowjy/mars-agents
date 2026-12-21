@@ -891,7 +891,7 @@ export interface SelectionPackage {
 export type Requester =
   /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
   | { by: "consumer" }
-  /** An unfiltered entry of this dependency's manifest, reached through unfiltered entries only. */
+  /** An entry of this dependency's manifest; the dependency is reached through unfiltered entries only. */
   | { by: "package"; package: string }
   /** A skill ref of this Agent. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };
@@ -929,7 +929,7 @@ export interface SelectionResult {
    * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
    * the package does not ship, or an `exclude` name that matches no item by slug or path. Its
    * `path` is `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`. A
-   * dependency's own filtered entry is not checked, nor is a package `prepare` could not read.
+   * dependency's own entry is not checked, nor is a package `prepare` could not read.
    */
   diagnostics: Diagnostic[];
 }

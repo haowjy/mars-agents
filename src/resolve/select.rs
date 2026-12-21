@@ -54,7 +54,11 @@ fn graph_view(
 ) -> GraphView {
     let packages: HashMap<_, _> = packages
         .into_iter()
-        .map(|(name, node, extras)| (name.to_string(), package_view(&node.prepared, extras)))
+        .map(|(name, node, extras)| {
+            let mut facts = node.prepared.selection.clone();
+            facts.edges = node.edges.clone();
+            (name.to_string(), package_view(facts, extras))
+        })
         .collect();
     GraphView {
         requests,
@@ -76,18 +80,14 @@ fn consumer_requests(config: &crate::config::EffectiveConfig) -> Vec<Request> {
 
 /// What selection reads of `prepared`, with its filters spelled as selection compares them.
 pub(crate) fn portable_facts(prepared: &Prepared) -> SelectionFacts {
-    package_view(prepared, Vec::new()).facts
+    package_view(prepared.selection.clone(), Vec::new()).facts
 }
 
-fn package_view(prepared: &Prepared, extra_items: Vec<Item>) -> PackageView {
-    let mut view = PackageView {
-        facts: prepared.selection.clone(),
-        extra_items,
-    };
-    for edge in &mut view.facts.edges {
+fn package_view(mut facts: SelectionFacts, extra_items: Vec<Item>) -> PackageView {
+    for edge in &mut facts.edges {
         edge.filter = portable_filter(&edge.filter);
     }
-    view
+    PackageView { facts, extra_items }
 }
 
 /// The items preparation does not read: everything but Agents and skills.

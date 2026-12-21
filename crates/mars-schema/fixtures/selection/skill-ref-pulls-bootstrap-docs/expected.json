@@ -14,6 +14,18 @@
     {
       "package": "b",
       "kind": "skill",
+      "slug": "other",
+      "path": "skills/other",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "a"
+        }
+      ]
+    },
+    {
+      "package": "b",
+      "kind": "skill",
       "slug": "planning",
       "path": "skills/planning",
       "required_by": [
@@ -31,6 +43,10 @@
       "slug": "intro",
       "path": "bootstrap/intro",
       "required_by": [
+        {
+          "by": "package",
+          "package": "a"
+        },
         {
           "by": "item",
           "package": "a",

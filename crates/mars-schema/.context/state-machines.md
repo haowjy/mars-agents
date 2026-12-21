@@ -179,10 +179,12 @@ stateDiagram-v2
   Pulled --> [*]
 ```
 
-- **A dependency's manifest must not widen what the consumer asked for.** `seeds` walks only
-  unfiltered `All` entries, and only from packages reached through unfiltered entries. Accepting
-  a filtered dependency edge adds items the consumer never requested, through a package it does
-  not own.
+- **A dependency's manifest must not widen what the consumer asked for.** `seeds` reads
+  the manifest entries only of packages reached through unfiltered `All` entries. A consumer that
+  took a package whole asked for what it lists; one that picked items from it did not, so opening
+  a package from a filtered request adds items nobody requested.
+- **Only the consumer's `exclude` blocks.** A dependency's `exclude` narrows its own seed. Adding it
+  to `excluded` would let one package remove what the consumer or another package asked for.
 - **Exclusion is checked in three places with three inputs**: at seeding, at a skill ref's landing
   package, and at the bootstrap pull. Dropping any one reinstates an excluded item by a different
   route. `is_excluded` ignores every filter that is not `Exclude`.

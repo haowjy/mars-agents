@@ -129,6 +129,9 @@ pub struct ResolvedNode {
     pub fetch_url: Option<SourceUrl>,
     pub rooted_ref: RootedSourceRef,
     pub prepared: std::sync::Arc<mars_schema::prepare::Prepared>,
+    /// Its manifest entries, by the names their packages have in the graph. `prepared` has the
+    /// names its author wrote, which differ for a user-level package (`_user-<name>`).
+    pub edges: Vec<mars_schema::selection::Request>,
     pub resolved_ref: ResolvedRef,
     pub manifest: Option<Manifest>,
 }
@@ -167,14 +170,11 @@ impl ResolvedNode {
         crate::diagnostic::Owner::of(self.source_name.as_str(), dir)
     }
 
-    /// Source names this depends on: the `[dependencies]` its prepared manifest reads, in
-    /// declaration order.
+    /// The graph names of the packages this depends on, in declaration order.
     pub fn deps(&self) -> impl Iterator<Item = SourceName> + '_ {
-        self.prepared
-            .manifest
+        self.edges
             .iter()
-            .flat_map(|manifest| manifest.reading.dependencies.dependencies.keys())
-            .map(|name| SourceName::from(name.as_str()))
+            .map(|edge| SourceName::from(edge.name.as_str()))
     }
 
     /// Whether the package gives a consumer something other than items: other packages to

@@ -278,11 +278,15 @@ fn finish(
         if crate::layer::Layer::of(&unmatched.package) != crate::layer::Layer::Project {
             continue;
         }
+        // A new release of either package can cause the loss: the one that lists the item or the
+        // one that no longer ships it.
+        let mut records = vec![
+            RecordRef::Dependency(unmatched.package.clone()),
+            RecordRef::Source(unmatched.package.clone()),
+        ];
+        records.extend(unmatched.listed_by.clone().map(RecordRef::Dependency));
         diag.hold_any(
-            vec![
-                RecordRef::Dependency(unmatched.package.clone()),
-                RecordRef::Source(unmatched.package.clone()),
-            ],
+            records,
             crate::diagnostic::Diagnostic {
                 category: Some(crate::diagnostic::DiagnosticCategory::Advisory),
                 ..crate::diagnostic::Diagnostic::warning(
@@ -383,6 +387,7 @@ fn node(
             plugin: core.plugin.clone(),
         },
         prepared: Arc::clone(&core.prepared),
+        edges: core.edges.clone(),
         resolved_ref: crate::source::ResolvedRef {
             source_name: name,
             version: core.resolved.version.clone(),

@@ -211,62 +211,93 @@ impl TargetState {
         for item in collected.iter() {
             record_claim(item_key(item), &item.source_name);
         }
+        let hook_key = |claim: &HookClaim| -> ClaimKey {
+            (
+                ItemKind::Hook,
+                claim.target_name.clone(),
+                claim.parsed.def.name.clone(),
+            )
+        };
+        let mcp_key = |selected: &SelectedMcp| -> ClaimKey {
+            (
+                ItemKind::McpServer,
+                selected.dir.target().to_string(),
+                selected.item.name.clone(),
+            )
+        };
         for hook in &claims {
-            record_claim(
-                (
-                    ItemKind::Hook,
-                    hook.target_name.clone(),
-                    hook.parsed.def.name.clone(),
-                ),
-                &hook.parsed.source_name,
-            );
+            record_claim(hook_key(hook), &hook.parsed.source_name);
         }
         for selected in &self.selected_mcp {
-            record_claim(
-                (
-                    ItemKind::McpServer,
-                    selected.dir.target().to_string(),
-                    selected.item.name.clone(),
-                ),
-                &selected.item.source_name,
-            );
+            record_claim(mcp_key(selected), &selected.item.source_name);
+        }
+
+        // What the project's packages install, by content: a user-level copy that yields to the
+        // same content loses nothing.
+        let mcp_hash = |selected: &SelectedMcp| {
+            hash::compute_hash(selected.item.server_dir(), ItemKind::McpServer)
+                .map(ContentHash::from)
+        };
+        let mut project_copies: HashSet<(ClaimKey, ContentHash)> = HashSet::new();
+        for item in collected.iter() {
+            if Layer::of(&item.source_name) == Layer::Project {
+                project_copies.insert((item_key(item), item.source_hash.clone()));
+            }
+        }
+        for hook in &claims {
+            if Layer::of(&hook.parsed.source_name) == Layer::Project {
+                project_copies.insert((hook_key(hook), hook.item.source_hash.clone()));
+            }
+        }
+        for selected in &self.selected_mcp {
+            if Layer::of(&selected.item.source_name) == Layer::Project {
+                project_copies.insert((mcp_key(selected), mcp_hash(selected)?));
+            }
         }
 
         let dropped = yielded(keyed);
         let gives_way =
             |key: &ClaimKey, source: &str| dropped.contains(&(key.clone(), Layer::of(source)));
         let mut yielded_items = Vec::new();
-        let mut report =
-            |diag: &mut DiagnosticCollector, key: &ClaimKey, source: &str, what: String| {
-                let layer = Layer::of(source);
-                let (level, why) = match layer {
-                    Layer::Host if own_keys.contains(key) => {
-                        (Info, "the project also provides it".into())
-                    }
-                    Layer::Host => (Info, "user level also provides it".into()),
-                    _ if !own_keys.contains(key) && user_own_keys.contains(key) => {
-                        (Info, "user level provides it".into())
-                    }
-                    _ if !own_keys.contains(key)
-                        && let Some(host_source) = host_claims.get(key) =>
-                    {
-                        (
-                            Info,
-                            format!("{} provides it", crate::layer::source_label(host_source)),
-                        )
-                    }
-                    _ => (Warning, "the project also provides it".into()),
-                };
-                yielded_items.push(crate::sync::machine_local::leave_out(
-                    diag,
-                    level,
-                    "provided-shadowed",
-                    key.clone(),
-                    source,
-                    what,
-                    why,
-                ));
+        let mut report = |diag: &mut DiagnosticCollector,
+                          key: &ClaimKey,
+                          source: &str,
+                          content: &ContentHash,
+                          what: String| {
+            let layer = Layer::of(source);
+            let (level, why) = match layer {
+                Layer::Host if own_keys.contains(key) => {
+                    (Info, "the project also provides it".into())
+                }
+                Layer::Host => (Info, "user level also provides it".into()),
+                _ if !own_keys.contains(key) && user_own_keys.contains(key) => {
+                    (Info, "user level provides it".into())
+                }
+                _ if !own_keys.contains(key)
+                    && let Some(host_source) = host_claims.get(key) =>
+                {
+                    (
+                        Info,
+                        format!("{} provides it", crate::layer::source_label(host_source)),
+                    )
+                }
+                _ if !own_keys.contains(key)
+                    && project_copies.contains(&(key.clone(), content.clone())) =>
+                {
+                    (Info, "the project provides the same copy".into())
+                }
+                _ => (Warning, "the project also provides it".into()),
             };
+            yielded_items.push(crate::sync::machine_local::leave_out(
+                diag,
+                level,
+                "provided-shadowed",
+                key.clone(),
+                source,
+                what,
+                why,
+            ));
+        };
 
         let mut kept_items = Vec::with_capacity(collected.len());
         for item in std::mem::take(collected) {
@@ -279,6 +310,7 @@ impl TargetState {
                 diag,
                 &key,
                 &item.source_name,
+                &item.source_hash,
                 format!("{} `{}`", item.id.kind, key.2),
             );
             if Layer::of(&item.source_name) == Layer::Project && !own_keys.contains(&key) {
@@ -291,14 +323,20 @@ impl TargetState {
             let name = &claim.parsed.def.name;
             let target = claim.target_name.trim_start_matches('.');
             let source = &claim.parsed.source_name;
-            let key = (ItemKind::Hook, claim.target_name.clone(), name.clone());
+            let key = hook_key(&claim);
             if gives_way(&key, source) {
                 self.yielded_hooks.insert((
                     claim.target_name.clone(),
                     source.to_string(),
                     name.to_string(),
                 ));
-                report(diag, &key, source, format!("hook `{name}` on `.{target}`"));
+                report(
+                    diag,
+                    &key,
+                    source,
+                    &claim.item.source_hash,
+                    format!("hook `{name}` on `.{target}`"),
+                );
                 if Layer::of(source) == Layer::Project && !own_keys.contains(&key) {
                     self.displaced_items.push(claim.item);
                 }
@@ -310,38 +348,23 @@ impl TargetState {
 
         let (yielded_mcp, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.selected_mcp)
             .into_iter()
-            .partition(|selected| {
-                gives_way(
-                    &(
-                        ItemKind::McpServer,
-                        selected.dir.target().to_string(),
-                        selected.item.name.clone(),
-                    ),
-                    &selected.item.source_name,
-                )
-            });
+            .partition(|selected| gives_way(&mcp_key(selected), &selected.item.source_name));
         self.selected_mcp = kept;
         for selected in yielded_mcp {
             let target = selected.dir.target();
-            let key = (
-                ItemKind::McpServer,
-                target.to_string(),
-                selected.item.name.clone(),
-            );
+            let key = mcp_key(&selected);
+            let source_hash = mcp_hash(&selected)?;
             report(
                 diag,
                 &key,
                 &selected.item.source_name,
+                &source_hash,
                 format!("MCP server `{}` on `{target}`", selected.item.name),
             );
             if Layer::of(&selected.item.source_name) == Layer::Project
                 && !own_keys.contains(&key)
                 && selected.item.uses_dir_token()
             {
-                let source_hash = ContentHash::from(hash::compute_hash(
-                    selected.item.server_dir(),
-                    ItemKind::McpServer,
-                )?);
                 let source_name = SourceName::from(selected.item.source_name.clone());
                 self.displaced_items.push(package_dir_target_item(
                     &selected.dir,

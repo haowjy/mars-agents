@@ -2413,3 +2413,172 @@ fn a_user_level_package_brings_its_list_without_touching_the_project_lock() {
     assert!(lock.contains("agent/projects"), "{lock}");
     assert!(!lock.contains("agent/listed"), "{lock}");
 }
+
+#[test]
+fn project_version_conflict_does_not_change_user_level_package_version() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let commit = |repo: &Path, message: &str, tag: &str| {
+        run_git(repo, &["add", "-A"]);
+        run_git(
+            repo,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+        run_git(repo, &["tag", tag]);
+    };
+
+    let base = dir.child("repos/base");
+    fs::create_dir_all(base.path()).unwrap();
+    run_git(base.path(), &["init", "-q", "-b", "main"]);
+    base.child("mars.toml")
+        .write_str("[package]\nname = \"base\"\nversion = \"1.0.0\"\nschema = 1\n")
+        .unwrap();
+    base.child("skills/sbase/SKILL.md")
+        .write_str("---\nname: sbase\ndescription: v1.0.0\n---\nv1.0.0\n")
+        .unwrap();
+    commit(base.path(), "v1.0.0", "v1.0.0");
+
+    base.child("mars.toml")
+        .write_str("[package]\nname = \"base\"\nversion = \"1.1.0\"\nschema = 1\n")
+        .unwrap();
+    base.child("skills/sbase/SKILL.md")
+        .write_str("---\nname: sbase\ndescription: v1.1.0\n---\nv1.1.0\n")
+        .unwrap();
+    commit(base.path(), "v1.1.0", "v1.1.0");
+
+    let base_url = file_git_url(base.path());
+    let make_dep_repo = |name: &str, constraint: &str| {
+        let repo = dir.child(format!("repos/{name}"));
+        fs::create_dir_all(repo.path()).unwrap();
+        run_git(repo.path(), &["init", "-q", "-b", "main"]);
+        repo.child("mars.toml")
+            .write_str(&format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nschema = 1\n\n[dependencies.base]\nurl = \"{base_url}\"\nversion = \"{constraint}\"\n"
+            ))
+            .unwrap();
+        commit(repo.path(), "v1.0.0", "v1.0.0");
+        file_git_url(repo.path())
+    };
+    let uw_url = make_dep_repo("uw", ">=1.0.0");
+    let pa_url = make_dep_repo("pa", ">=1.0.0");
+    let pb_url = make_dep_repo("pb", "=1.0.0");
+
+    let user = dir.child(".mars/test-env/mars-home");
+    user.child("mars.toml")
+        .write_str(&format!(
+            "[dependencies.uw]\nurl = \"{uw_url}\"\nversion = \">=1.0.0\"\n"
+        ))
+        .unwrap();
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    assert_eq!(
+        lock_dependency_version(user.path(), "base").as_deref(),
+        Some("v1.1.0")
+    );
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.pa]\nurl = \"{pa_url}\"\nversion = \">=1.0.0\"\n\n[dependencies.pb]\nurl = \"{pb_url}\"\nversion = \">=1.0.0\"\n"
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["sync", "--root"])
+        .arg(project.path())
+        .assert()
+        .success();
+
+    assert_eq!(
+        lock_dependency_version(project.path(), "base").as_deref(),
+        Some("v1.0.0")
+    );
+    let machine_raw = fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
+    let machine: toml::Value = toml::from_str(&machine_raw).unwrap();
+    let user_base_version = machine
+        .get("dependencies")
+        .and_then(|deps| deps.get("_user-base"))
+        .and_then(|dep| dep.get("version"))
+        .and_then(toml::Value::as_str);
+    assert_eq!(
+        user_base_version,
+        Some("v1.1.0"),
+        "project version conflict leaked into _user-base:\n{machine_raw}"
+    );
+}
+
+#[test]
+fn project_agent_does_not_pull_filtered_out_skill_from_user_level_package() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let path = |package: &str| {
+        dir.child(package)
+            .path()
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+
+    dir.child("upkg/mars.toml")
+        .write_str("[package]\nname = \"upkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("upkg/agents/u.md")
+        .write_str("---\nname: u\ndescription: user agent\n---\nBody\n")
+        .unwrap();
+    dir.child("upkg/skills/secret/SKILL.md")
+        .write_str("---\nname: secret\ndescription: secret skill\n---\nSecret\n")
+        .unwrap();
+
+    dir.child("ppkg/mars.toml")
+        .write_str("[package]\nname = \"ppkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("ppkg/agents/n.md")
+        .write_str("---\nname: n\ndescription: project agent\nskills: [secret]\n---\nBody\n")
+        .unwrap();
+
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.upkg]\npath = \"{}\"\nagents = [\"u\"]\n",
+            path("upkg")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.ppkg]\npath = \"{}\"\n",
+            path("ppkg")
+        ))
+        .unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains(
+        "agent `n` (from `ppkg`) references missing skill `secret`",
+    ));
+
+    assert!(
+        !project.child(".mars/skills/secret").path().exists(),
+        "filtered-out user skill was installed in .mars/skills"
+    );
+    assert!(
+        !project.child(".claude/skills/secret").path().exists(),
+        "filtered-out user skill was installed in .claude/skills"
+    );
+}

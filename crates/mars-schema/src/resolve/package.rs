@@ -56,10 +56,8 @@ struct Pass {
     registry: IndexMap<String, Node>,
     /// Names whose resolution began: one in here and not in the registry is waiting on an answer.
     started: BTreeSet<String>,
-    /// The name each source resolved under, per namespace (`Dependency::namespace`; `None` for the
-    /// root's own): one source has one name within a graph, and a namespaced subgraph is a graph
-    /// of its own.
-    ids: BTreeMap<(Option<String>, SourceId), String>,
+    /// The name each source resolved under: one source has one name within a graph.
+    ids: BTreeMap<SourceId, String>,
     constraints: BTreeMap<String, Vec<(String, Constraint)>>,
     notes: Vec<Diagnostic>,
     open: Vec<Need>,
@@ -560,8 +558,7 @@ impl<'a> Run<'a> {
     fn resolve_package(&mut self, dep: &Dependency) -> Flow<()> {
         self.counter.borrow_mut().reading.clone_from(&dep.name);
         let (declared, id) = self.identities(dep)?;
-        let namespace = dep.namespace.clone();
-        if let Some(existing) = self.pass.ids.get(&(namespace.clone(), id.clone()))
+        if let Some(existing) = self.pass.ids.get(&id)
             && existing != &dep.name
         {
             let failure = Failure::Identity(Identity::OneSourceTwoNames {
@@ -706,15 +703,6 @@ impl<'a> Run<'a> {
         }
 
         let requests = self.manifest_requests(dep, &rooted, &prepared);
-        let edges = prepared
-            .selection
-            .edges
-            .iter()
-            .map(|edge| crate::selection::Request {
-                name: dep.graph_name(&edge.name),
-                filter: edge.filter.clone(),
-            })
-            .collect();
         self.pass.notes.push(Diagnostic::Registered {
             package: dep.name.clone(),
         });
@@ -732,11 +720,10 @@ impl<'a> Run<'a> {
                 rooted,
                 plugin,
                 prepared,
-                edges,
                 normalized,
             },
         );
-        self.pass.ids.insert((namespace, id), dep.name.clone());
+        self.pass.ids.insert(id, dep.name.clone());
 
         for request in &requests {
             self.branch(request)?;
@@ -1005,7 +992,7 @@ impl<'a> Run<'a> {
             .dependencies
             .iter()
             .map(|(name, entry)| {
-                let name = dep.graph_name(name);
+                let name = name.clone();
                 let declared = Spec::of(entry);
                 let spec = self
                     .req
@@ -1022,7 +1009,6 @@ impl<'a> Run<'a> {
                     required_by: dep.name.clone(),
                     declared_in: Some(rooted.clone()),
                     dialect: None,
-                    namespace: dep.namespace.clone(),
                 }
             })
             .collect()

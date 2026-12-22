@@ -261,22 +261,6 @@ pub struct Dependency {
     pub declared_in: Option<Rooted>,
     /// The inbound dialect the root's entry sets; read for the root's entries only.
     pub dialect: Option<Dialect>,
-    /// Set on a root entry that brings in another root's graph whole (the user level's
-    /// `_user-<name>`), never read from a manifest: every dependency its packages declare is
-    /// named with this prefix and inherits it, so the subgraph never merges with this root's own
-    /// packages, and each of its names replays its `locked` row exactly, as `--frozen` does,
-    /// whatever `mode` says.
-    pub namespace: Option<String>,
-}
-
-impl Dependency {
-    /// The name in the graph of the package this one's manifest calls `declared`.
-    pub(crate) fn graph_name(&self, declared: &str) -> String {
-        match &self.namespace {
-            Some(prefix) => format!("{prefix}{declared}"),
-            None => declared.to_string(),
-        }
-    }
 }
 
 /// How a run treats the lock.
@@ -331,10 +315,6 @@ pub struct Node {
     pub rooted: Rooted,
     pub plugin: Option<PluginRoot>,
     pub prepared: Arc<Prepared>,
-    /// The manifest entries of `prepared`, under the names their packages have in this graph: a
-    /// namespaced package's are prefixed ([`Dependency::namespace`]), where
-    /// `prepared.selection.edges` has them as its author wrote them.
-    pub edges: Vec<crate::selection::Request>,
     /// What normalizing the tree reported before the package was split out, by file.
     pub normalized: BTreeMap<String, Vec<SchemaDiagnostic>>,
 }

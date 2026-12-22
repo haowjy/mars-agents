@@ -136,8 +136,8 @@ pub(crate) struct LoadedConfig {
     pub hosts: BTreeMap<String, crate::provided::HostRecord>,
     /// The skills a host makes available here, which the skill-ref judge counts.
     pub host_skills: layers::HostSkills,
-    /// The user level's roots and lock rows, the only pins its `_user-*` sources replay.
-    pub user_layer: crate::resolve::UserLayer,
+    /// Layers (`_user-`, `_provided-`) to resolve and select separately, then join after selection.
+    pub extra_layers: Vec<layers::LayerGraph>,
     pub dependency_changes: Vec<DependencyUpsertChange>,
     /// Intentional keepalive — holds the sync file lock for the duration of the pipeline. Dropping this field releases the lock. A dry run holds it only when `.mars/sync.lock` already exists, and never creates it: it mutates nothing the lock guards.
     #[allow(dead_code)]
@@ -284,7 +284,7 @@ pub(crate) fn load_config(
     }
     let local_changed = local != local_before;
 
-    let (mut effective, config_diagnostics) =
+    let (effective, config_diagnostics) =
         crate::config::merge_with_root(config.clone(), local.clone(), &user, layout.root())?;
     diag.extend(config_diagnostics);
     diag.extend(
@@ -343,11 +343,10 @@ pub(crate) fn load_config(
     }
 
     let managed = crate::config::targets::managed_targets(&effective.project.settings);
-    // Injected here, not in `merge_with_root`, which publish and the plugin build also call: the
+    // Loaded here, not in `merge_with_root`, which publish and the plugin build also call: the
     // user level's and a host's content belong to this machine's sync and to nothing it builds
     // or publishes.
     let layers = layers::load(layout, &old_lock, request.options.host.as_ref(), diag)?;
-    effective.dependencies.extend(layers.dependencies);
     let (old_lock, unmanaged) =
         old_lock.split_targets(|target| managed.iter().any(|m| m == target));
     let named = crate::config::targets::named_targets(&config, &local);
@@ -364,7 +363,7 @@ pub(crate) fn load_config(
         dropped,
         hosts: layers.hosts,
         host_skills,
-        user_layer: layers.user_layer,
+        extra_layers: layers.graphs,
         dependency_changes,
         sync_lock,
     })
@@ -381,11 +380,11 @@ pub(crate) fn resolve_graph(
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
     let preparation = tempfile::tempdir()?;
     let resolve_options = to_resolve_options(&request.resolution, &request.options)
-        .with_source_overrides(source_overrides)
-        .with_user_layer(std::mem::take(&mut loaded.user_layer));
-    let graph = crate::resolve::resolve(
+        .with_source_overrides(source_overrides);
+    let mut resolver =
+        crate::resolve::Resolver::new(&source_provider, resolve_options.progress.as_deref());
+    let mut graph = resolver.resolve(
         &loaded.effective,
-        &source_provider,
         Some(&loaded.old_lock),
         &resolve_options,
         diag,
@@ -416,6 +415,30 @@ pub(crate) fn resolve_graph(
             &ConfigMutation::BatchUpsert(bump_entries),
         )?;
         loaded.dependency_changes.extend(bump_changes);
+    }
+
+    for layer in std::mem::take(&mut loaded.extra_layers) {
+        let layer_options = ResolveOptions {
+            mode: layer.mode,
+            source_overrides: layer.source_overrides,
+            prepared_sources: Default::default(),
+            ..resolve_options.clone()
+        };
+        let layer_graph = resolver.resolve_layer(
+            &layer.effective,
+            layer.lock.as_ref(),
+            &layer_options,
+            layer.prefix,
+            diag,
+        )?;
+        graph.join(layer_graph);
+        for (name, dependency) in layer.effective.dependencies {
+            let name = SourceName::from(crate::resolve::layer_name(
+                Some(layer.prefix),
+                name.as_str(),
+            ));
+            loaded.effective.dependencies.insert(name, dependency);
+        }
     }
 
     let _ = crate::models::merged_model_aliases(&graph, &loaded.effective, diag);

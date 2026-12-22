@@ -62,10 +62,6 @@ fn make_graph_and_config(
                     package_root: tree.path().to_path_buf(),
                     plugin: None,
                 },
-                edges: crate::package_prepare::prepare_tree_for_test(name, tree.path())
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::package_prepare::prepare_tree_for_test(name, tree.path()),
                 resolved_ref: ResolvedRef {
                     source_name: name.into(),

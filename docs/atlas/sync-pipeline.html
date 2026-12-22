@@ -51,12 +51,12 @@ sync_tgt -> native : "targets & MCP/hooks synced"
 native -> fin : "SyncedState"
 
 ## load
-Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (advisory flock held for the entire pipeline), runs one-time `cleanup_legacy_staging` (`src/platform/fs.rs:152`) and sweeps `.mars/skills/.tmpXXXXXX`, loads `mars.lock` + `.mars/machine.lock` with `recovery::recover`, applies any CLI config mutation in memory, folds user `config.toml` → `mars.toml` → `mars.local.toml` into `EffectiveConfig`, injects host/user layers (`layers::load`), and splits unmanaged target records into `carried` (retired) and `dropped`.
-- Output: `LoadedConfig` (`Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `user_layer`, `sync_lock`)
+Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (advisory flock held for the entire pipeline), runs one-time `cleanup_legacy_staging` (`src/platform/fs.rs:152`) and sweeps `.mars/skills/.tmpXXXXXX`, loads `mars.lock` + `.mars/machine.lock` with `recovery::recover`, applies any CLI config mutation in memory, folds user `config.toml` → `mars.toml` → `mars.local.toml` into `EffectiveConfig`, prepares extra host/user layers (`layers::load`) as separate unprefixed `LayerGraph`s, and splits unmanaged target records into `carried` (retired) and `dropped`.
+- Output: `LoadedConfig` (`Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `sync_lock`)
 - File: src/sync/mod.rs:230
 
 ## resolve
-Runs `resolve::resolve` via `mars_schema::resolve` + `CliAnswers` (offline when locked in `Normal` mode — `pending_upgrades` was removed so plain `mars sync` makes zero remote upgrade checks), allocates an ephemeral `tempfile::TempDir` on `ResolvedState.preparation`, and merges dependency model aliases in declaration order. Back in `reader::read` (`src/reader/mod.rs:8`), Mars also discovers project-local `.mars-src` items and adopted target agent files before the preparation gate.
+Runs `resolve::Resolver` via `mars_schema::resolve` + `CliAnswers` (offline when locked in `Normal` mode — `pending_upgrades` was removed so plain `mars sync` makes zero remote upgrade checks) once for the project graph and once per extra layer (user level in frozen mode against its own lock, and each host bundle separately), sharing fetched checkouts/trees across calls and joining them after `mars_schema::selection::select` under their layer prefixes (`_user-`, `_provided-`). Allocates an ephemeral `tempfile::TempDir` on `ResolvedState.preparation`, and merges dependency model aliases in declaration order. Back in `reader::read` (`src/reader/mod.rs:8`), Mars also discovers project-local `.mars-src` items and adopted target agent files before the preparation gate.
 - Output: `ResolvedState` (`LoadedConfig` + `ResolvedGraph` + `tempfile::TempDir`)
 - File: src/sync/mod.rs:373
 - Opens: resolve-and-sources.html
@@ -103,7 +103,7 @@ Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync e
 
 | Phase | Struct | Defined At | Key Fields Carried Forward |
 | --- | --- | --- | --- |
-| 1 | `LoadedConfig` | `src/sync/mod.rs:123` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `user_layer`, `sync_lock` |
+| 1 | `LoadedConfig` | `src/sync/mod.rs:123` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `sync_lock` |
 | 2 | `ResolvedState` | `src/sync/mod.rs:147` | `LoadedConfig` + `ResolvedGraph` + `tempfile::TempDir` |
 | 3 | `TargetedState` | `src/sync/mod.rs:155` | `ResolvedState` + `TargetState` + `machine_local::Facts` |
 | 4 | `PlannedState` | `src/sync/mod.rs:162` | `TargetedState` + `SyncPlan` |

@@ -11,10 +11,12 @@ Order of one sync inside `compile` (`mod.rs`):
 1. `reader::read` projects every normalized package tree into an ephemeral `TempDir`, then
    `build_target` constructs the target state.
 2. `create_plan`, the frozen gate and the hook preflight run; nothing is mutated yet.
-3. `apply_plan` writes canonical files.
+3. `apply_plan` writes canonical files; `NativeAgentPlan::plan` resolves overlays and routes
+   each managed `.mars/agents/` file once, feeding both `KeptLoadable` and step 6.
 4. `sync_targets` copies into `.claude/`, `.codex/` and the rest.
 5. `compile_config_entries` reconciles hook and MCP entries.
-6. `run_native_agent_post_sync_lifecycle` reconciles, then compiles, native agent files.
+6. `run_native_agent_post_sync_lifecycle` reconciles, then compiles, native agent files from the
+   pre-planned `NativeAgentPlan`.
 7. `finalize` (`src/sync/finalize.rs`) writes the lock, then the native agent manifest.
 
 Steps 3 to 7 touch the filesystem outside the ephemeral staging directory, and each is a machine in this
@@ -25,8 +27,9 @@ page or the [sync phases](../../sync/.context/state-machines.md).
 An agent file Mars writes into a harness's own directory (`agents/<name>.md`, or `.toml` for
 Codex). It lives outside target sync, so only the lock owns it. Defined in `native_agents.rs`:
 `scan_mars_agents` finds the canonical agents and records `failed_canonical_paths` for files it
-cannot read; `desired_native_agent_outputs` computes the desired set;
-`run_native_agent_post_sync_lifecycle` resolves overlays once, then runs
+cannot read; `NativeAgentPlan::plan` resolves overlays and routes each managed canonical agent
+once; `desired_native_agent_outputs` computes the desired set;
+`run_native_agent_post_sync_lifecycle` runs
 `reconcile_native_agent_surfaces` (removals), then `compile_native_agents` and
 `emit_lowered_native_agent` (writes). On disk, `surface_ownership::resolve_copy` gives the pair
 (file exists, lock has an installed claim). `recorded` is a `CompiledNativeOutput`.

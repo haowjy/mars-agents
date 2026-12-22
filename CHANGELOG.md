@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.7] - 2026-12-22
+
+### Fixed
+- `mars sync` no longer warns that a user-level package's item is not installed when the project's packages install an identical copy. `mars sync --verbose` still lists it, and copies that differ still warn.
+
 ## [0.50.6] - 2026-12-21
 
 ### Upgrade notes

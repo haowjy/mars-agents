@@ -299,13 +299,17 @@ pub(crate) fn classify_skill_ref(
         user_only,
     } = *reference;
     if let Some(source) = user_only {
+        let edit_agent = match owner {
+            Owner::Own { .. } | Owner::Path { .. } => ", or remove it from the agent's `skills`",
+            // An installer can't edit a package's agent.
+            Owner::Dependency(_) => "",
+        };
         return Some(Diagnostic::new(
             DiagnosticLevel::Warning,
             "user-only-skill",
             format!(
                 "agent `{agent}`{} uses skill `{skill_name}`, which only your {} supplies; anyone \
-                 else runs the agent without it. Add the skill to this project, or remove it from \
-                 the agent's `skills`",
+                 else runs the agent without it. Add the skill to this project{edit_agent}",
                 owner.whose(),
                 crate::layer::source_label(source),
             ),

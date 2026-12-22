@@ -588,14 +588,18 @@ impl DiagnosticCollector {
 
     /// [`Self::hold_until_written`] for an agent's ref to `skill_name`. A ref to a provider's
     /// skill also breaks when only the host's record changes, as a sync that excludes the skill
-    /// or takes a host release without it does.
+    /// or takes a host release without it does. A skill can also change under an unchanged agent:
+    /// dropping the project's package that ships it leaves the user level's copy.
     pub(crate) fn hold_skill_ref(
         &mut self,
         owner: Owner<'_>,
         skill_name: &str,
         diagnostic: Diagnostic,
     ) {
-        let mut records = vec![owner.record()];
+        let mut records = vec![
+            owner.record(),
+            RecordRef::Item(format!("skill/{skill_name}")),
+        ];
         if let Some(provider) = mars_schema::provider::provider_of(skill_name) {
             records.push(RecordRef::Dependency(crate::provided::source_name(
                 provider,

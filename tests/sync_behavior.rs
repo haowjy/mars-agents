@@ -2761,6 +2761,29 @@ fn project_agent_using_a_skill_only_the_user_level_supplies_warns() {
         .assert()
         .stderr(predicate::str::contains("which only your").not())
         .stdout(predicate::str::contains("which only your").not());
+
+    // The user level's packages give way to the project's, until the project drops its own.
+    fs::remove_dir_all(user.child("skills/outlining").path()).unwrap();
+    dir.child("upkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser package\n")
+        .unwrap();
+    let upkg = dir.child("upkg").path().display().to_string();
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.upkg]\npath = \"{}\"\n",
+            upkg.replace('\\', "/")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
+    manifest.write_str(&own).unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains(
+        "agent `editor` uses skill `outlining`, which only your upkg (user level) supplies",
+    ));
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
 }
 
 #[test]

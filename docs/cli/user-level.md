@@ -211,7 +211,7 @@ agent `editor` uses skill `outlining`, which only your my-skills (user level) su
 ```
 
 Add the package that ships it to the project's `mars.toml`, or put the skill in its `.mars-src/`.
-The warning shows when the agent is installed or changes; `mars validate` always lists it. In a
+The warning shows when the agent or the skill is installed or changes; `mars validate` always lists it. In a
 package you publish, `mars check` and `mars version` fail on the same reference, because they never
 look at your user level.
 

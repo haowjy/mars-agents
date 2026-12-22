@@ -179,6 +179,8 @@ fn compile_inner(
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
+        mars_dir,
+        &applied.applied.outcomes,
         &adopted_target_paths,
         &configured_emit_harnesses,
         &native_agents_policy,

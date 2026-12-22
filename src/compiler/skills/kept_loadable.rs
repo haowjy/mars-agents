@@ -23,6 +23,7 @@ use crate::compiler::native_agents::{
 };
 use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::DiagnosticCollector;
+use crate::sync::apply::{ActionOutcome, ActionTaken};
 use crate::sync::target::{TargetItem, TargetState};
 
 /// Skill name to harness to the Agents that keep the skill loadable there.
@@ -107,21 +108,37 @@ impl KeptLoadable {
     /// For a sync: the Agents and skills it installs, after renames and overlays, whether or not
     /// `.mars` holds them yet (a dry run). `adopted` are the user's own Agent files Mars leaves
     /// where they are, which their harness runs as it runs the files Mars writes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_sync(
         target: &TargetState,
+        store: &std::path::Path,
+        outcomes: &[ActionOutcome],
         adopted: &HashSet<(String, String)>,
         harnesses: &[HarnessId],
         policy: &NativeAgentsPolicy,
         config: &EffectiveProjectConfig,
         router: &mut NativeModelRoutingRuntime<'_>,
     ) -> Self {
+        let kept_canonical: HashSet<_> = outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome.action, ActionTaken::Kept))
+            .map(|outcome| &outcome.dest_path)
+            .collect();
+        let installed_content = |item: &TargetItem| {
+            if kept_canonical.contains(&item.dest_path) {
+                let path = item.dest_path.resolve(store);
+                read_content(&path, item.id.kind)
+            } else {
+                item_content(item)
+            }
+        };
         let machine_local =
             |item: &TargetItem| crate::layer::is_machine_local(item.source_name.as_str());
         let hidden: Vec<HiddenSkill> = target
             .items
             .values()
             .filter(|item| item.id.kind == ItemKind::Skill)
-            .filter(|item| is_hidden(&item_content(item)))
+            .filter(|item| is_hidden(&installed_content(item)))
             .map(|item| HiddenSkill {
                 name: item.id.name.to_string(),
                 machine_local: machine_local(item),
@@ -146,7 +163,12 @@ impl KeptLoadable {
             .chain(displaced)
             .filter(|(item, _)| item.id.kind == ItemKind::Agent)
             .filter_map(|(item, counts_for)| {
-                let profile = mars_schema::agent::read(&item_content(item)).fields?;
+                let content = if counts_for == CountsFor::ProjectSkills {
+                    item_content(item)
+                } else {
+                    installed_content(item)
+                };
+                let profile = mars_schema::agent::read(&content).fields?;
                 let agent = ListingAgent {
                     name: item.id.name.to_string(),
                     skills: profile.skills.clone(),
@@ -264,12 +286,16 @@ fn is_hidden(skill: &str) -> bool {
 /// The text of an Agent, or of a skill's `SKILL.md`, as the sync installs it. An unreadable file
 /// fails or warns where the item is installed.
 fn item_content(item: &TargetItem) -> String {
-    match &item.rewritten_content {
-        Some(content) => content.clone(),
-        None if item.id.kind == ItemKind::Skill => {
-            std::fs::read_to_string(item.source_path.join("SKILL.md")).unwrap_or_default()
-        }
-        None => std::fs::read_to_string(&item.source_path).unwrap_or_default(),
+    item.rewritten_content
+        .clone()
+        .unwrap_or_else(|| read_content(&item.source_path, item.id.kind))
+}
+
+fn read_content(path: &std::path::Path, kind: ItemKind) -> String {
+    if kind == ItemKind::Skill {
+        std::fs::read_to_string(path.join("SKILL.md")).unwrap_or_default()
+    } else {
+        std::fs::read_to_string(path).unwrap_or_default()
     }
 }
 

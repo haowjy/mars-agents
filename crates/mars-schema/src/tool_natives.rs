@@ -586,16 +586,7 @@ pub(crate) const FLOW: Table = &[
     ("ls", Tools(&["ls"])),
     ("skill", Tools(&["skill"])),
     ("ask_user", Tools(&["ask_user"])),
-    (
-        "agent",
-        Tools(&[
-            "spawn",
-            "thread_message",
-            "thread_report",
-            "thread_ls",
-            "thread_history",
-        ]),
-    ),
+    ("agent", Tools(&["spawn", "thread_message"])),
     ("work", Tools(&["work"])),
     ("bash", Tools(&["bash"])),
     ("task", Absent),

@@ -51,7 +51,7 @@ One-line summary. Shown in `mars list` and passed through to native artifacts.
 | Type | boolean |
 | Default | `true` |
 
-Controls whether a model can find and load the skill by itself.
+Controls whether a model can find and load the skill by itself, where the harness supports it.
 
 Set `false` on a skill that only some Agents should have, and name it in those Agents' `skills`:
 
@@ -75,8 +75,8 @@ skills:
 ```
 
 `release-manager` gets the skill. Without the `false`, every Agent in the project could pick it up
-too. A `false` skill that no Agent lists is for the user alone, who runs it with
-`/release-checklist`.
+too. Where the harness can hide it, an unlisted `false` skill is for the user alone, who runs it
+with `/release-checklist`. OpenCode and Antigravity cannot hide it from the model.
 
 **Meridian** gives an Agent the skills under its `skills.load` and `skills.available` whatever this
 field says. It puts a loaded skill's text in the prompt itself; an available one is loaded by the
@@ -222,7 +222,8 @@ Mars compiles universal frontmatter fields to each target's native field names d
 
 ¹ Codex reads the policy from `agents/openai.yaml` in the skill's folder, never from `SKILL.md`. Mars creates that file only to turn implicit invocation off, because Codex allows it by default. When the skill ships its own `agents/openai.yaml` (for `interface` or `dependencies`), Mars keeps its other keys and sets only `policy.allow_implicit_invocation`, to match a `model-invocable` the skill states; a skill that leaves `model-invocable` out keeps its file as shipped. Mars 0.50 and older wrote `openai.yaml` beside `SKILL.md`, which Codex does not read; the next sync removes it.
 
-² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync prints it by default (an `invocation` loss). While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
+² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync reports it (an `invocation` loss) when the output record first appears or changes.
+Use `mars sync --verbose` to see the loss even when the output record is unchanged. While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
 
 ³ An Agent needs the skill in that harness's folder as [`model-invocable`](#model-invocable) describes.
 

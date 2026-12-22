@@ -757,7 +757,7 @@ fn codex_policy_does_not_claim_a_file_the_user_added_inside_an_installed_skill()
         sync()
             .assert()
             .success()
-            .stdout(predicate::str::contains("skills/hidden/agents/openai.yaml"));
+            .stderr(predicate::str::contains("skills/hidden/agents/openai.yaml"));
         assert_eq!(fs::read_to_string(policy.path()).unwrap(), personal);
     }
     fs::remove_file(policy.path()).unwrap();

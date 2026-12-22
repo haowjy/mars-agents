@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, Owner};
+use crate::layer::Layer;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
@@ -57,6 +58,26 @@ pub(crate) fn validate_skill_refs(
         .map(|item| item.id.name.to_string())
         .chain(held_back_skills.iter().cloned())
         .collect();
+    // A project copy that gave way to the user level's is still what everyone else gets.
+    let displaced: HashSet<&str> = target
+        .displaced_items()
+        .iter()
+        .filter(|item| item.id.kind == ItemKind::Skill)
+        .map(|item| item.id.name.as_str())
+        .collect();
+    let user_only: HashMap<&str, &str> = target
+        .items
+        .values()
+        .filter(|item| {
+            item.id.kind == ItemKind::Skill
+                && matches!(
+                    Layer::of(item.source_name.as_str()),
+                    Layer::User | Layer::UserOwn
+                )
+                && !displaced.contains(item.id.name.as_str())
+        })
+        .map(|item| (item.id.name.as_str(), item.source_name.as_str()))
+        .collect();
 
     for item in target
         .items
@@ -75,6 +96,7 @@ pub(crate) fn validate_skill_refs(
             .fields
             .map(|profile| profile.skills.all())
             .unwrap_or_default();
+        let project_agent = !crate::layer::is_machine_local(item.source_name.as_str());
         for skill_name in &skills {
             let reference = SkillRef {
                 agent: item.id.name.as_str(),
@@ -82,6 +104,10 @@ pub(crate) fn validate_skill_refs(
                 owner,
                 declared,
                 provided_here: provided.is_some_and(|names| names.contains(skill_name)),
+                user_only: user_only
+                    .get(skill_name.as_str())
+                    .copied()
+                    .filter(|_| project_agent),
             };
             if let Some(found) = classify_skill_ref(&reference, &available_skills) {
                 diag.hold_skill_ref(owner, skill_name, found);
@@ -252,9 +278,13 @@ pub(crate) struct SkillRef<'a> {
     pub owner: Owner<'a>,
     pub declared: Option<&'a [String]>,
     pub provided_here: bool,
+    /// For a project's Agent, the user-level source of a skill nothing in the project supplies:
+    /// it is installed here and missing for everyone else.
+    pub user_only: Option<&'a str>,
 }
 
-/// The report for one skill ref the installed skills do not satisfy, or `None` when they do.
+/// The report for one skill ref that the installed skills do not satisfy, or satisfy only for this
+/// user; `None` when they do for everyone.
 /// The one place a ref is judged, so sync, validate and plugin builds word it alike.
 pub(crate) fn classify_skill_ref(
     reference: &SkillRef<'_>,
@@ -266,7 +296,21 @@ pub(crate) fn classify_skill_ref(
         owner,
         declared,
         provided_here,
+        user_only,
     } = *reference;
+    if let Some(source) = user_only {
+        return Some(Diagnostic::new(
+            DiagnosticLevel::Warning,
+            "user-only-skill",
+            format!(
+                "agent `{agent}`{} uses skill `{skill_name}`, which only your {} supplies; anyone \
+                 else runs the agent without it. Add the skill to this project, or remove it from \
+                 the agent's `skills`",
+                owner.whose(),
+                crate::layer::source_label(source),
+            ),
+        ));
+    }
     if available_skills.contains(skill_name) {
         return None;
     }

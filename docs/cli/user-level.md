@@ -201,6 +201,20 @@ A lookup outside a project then has no user level to read: it runs in the workin
 nothing installed there, and reports `{"kind": "project", "path": "<working directory>"}` as its
 root.
 
+## Skills only you have
+
+A project's agent can use a skill from your user level, and it works for you. Anyone else who
+opens the project doesn't have the skill, so `mars sync` warns:
+
+```
+agent `editor` uses skill `outlining`, which only your my-skills (user level) supplies; anyone else runs the agent without it. Add the skill to this project, or remove it from the agent's `skills`
+```
+
+Add the package that ships it to the project's `mars.toml`, or put the skill in its `.mars-src/`.
+The warning shows when the agent is installed or changes; `mars validate` always lists it. In a
+package you publish, `mars check` and `mars version` fail on the same reference, because they never
+look at your user level.
+
 ## Committing target folders
 
 Before Mars 0.50, a sync did not install a user-level or host item whose target path git tracks,

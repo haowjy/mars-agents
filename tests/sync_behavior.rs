@@ -2583,6 +2583,61 @@ fn project_agent_does_not_pull_filtered_out_skill_from_user_level_package() {
     );
 }
 
+/// A skill only the user level supplies works on this machine and nowhere else, so the project's
+/// agent is reported; a project copy that gives way to the user level's own is still the project's.
+#[test]
+fn project_agent_using_a_skill_only_the_user_level_supplies_warns() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let user = dir.child(".mars/test-env/mars-home/.mars-src");
+    user.child("skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser\n")
+        .unwrap();
+    user.child("agents/mine.md")
+        .write_str("---\nname: mine\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    project
+        .child(".mars-src/agents/editor.md")
+        .write_str("---\nname: editor\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    sync_project(&dir, &project).stderr(
+        predicate::str::contains(
+            "agent `editor` uses skill `outlining`, which only your user level supplies",
+        )
+        .and(predicate::str::contains("agent `mine`").not()),
+    );
+
+    dir.child("ppkg/mars.toml")
+        .write_str("[package]\nname = \"ppkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("ppkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nProject\n")
+        .unwrap();
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.ppkg]\npath = \"{}\"\n",
+            dir.child("ppkg")
+                .path()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&dir, &project);
+    offline_mars(dir.path())
+        .args(["validate", "--root"])
+        .arg(project.path())
+        .assert()
+        .stderr(predicate::str::contains("which only your").not())
+        .stdout(predicate::str::contains("which only your").not());
+}
+
 #[test]
 fn user_mars_src_manifest_dependencies_are_ignored_in_project_sync() {
     let dir = TempDir::new().unwrap();

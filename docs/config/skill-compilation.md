@@ -78,14 +78,14 @@ skills:
 too. Where the harness can hide it, an unlisted `false` skill is for the user alone, who runs it
 with `/release-checklist`. OpenCode and Antigravity cannot hide it from the model.
 
-**Meridian** gives an Agent the skills under its `skills.load` and `skills.available` whatever this
+**Meridian**, which launches Agents in these harnesses, gives an Agent the skills under its `skills.load` and `skills.available` whatever this
 field says. It puts a loaded skill's text in the prompt itself; an available one is loaded by the
 harness.
 
 **A harness** has one skill list for every Agent it runs, so a skill hidden there can be loaded by
 none of them, not even the Agent that lists it: Claude Code leaves a hidden skill out of an Agent's
-`skills:` preload and says nothing. So Mars writes a `false` skill as model-invocable in a harness's
-folder (`.claude/skills/` and the others) while an Agent needs it there. The cost is that other
+`skills:` preload and says nothing. So Mars leaves the restriction out of the copy it writes to a
+harness's folder (`.claude/skills/`, `.codex/skills/`, …) while an Agent needs the skill there. The cost is that other
 Agents in that harness can then load it too. An Agent needs it there when it lists the skill under:
 
 - `available`, in every harness: the harness is what loads the skill, even when Meridian launched
@@ -99,8 +99,8 @@ The Agents that count are the project's own and its packages'. One you installed
 never changes a project's skill files or its `mars.lock`. In a [built plugin](../publishing.md), the
 Agents shipped in it count, with both `load` and `available`.
 
-Before Mars 0.51 a harness hid the skill from the Agents that list it too, so a package that relies on
-this sets `requires-mars = ">=0.51.0"`.
+Before Mars 0.51 a harness hid the skill from the Agents that list it too, so a package whose
+Agents list a `false` skill sets `requires-mars = ">=0.51.0"` under `[package]` in its `mars.toml`.
 
 Each sync decides again, so adding or removing the Agent or its `skills` entry changes the skill's
 copies on the next `mars sync`. `.mars/skills/` always keeps the value you wrote.
@@ -222,8 +222,7 @@ Mars compiles universal frontmatter fields to each target's native field names d
 
 ¹ Codex reads the policy from `agents/openai.yaml` in the skill's folder, never from `SKILL.md`. Mars creates that file only to turn implicit invocation off, because Codex allows it by default. When the skill ships its own `agents/openai.yaml` (for `interface` or `dependencies`), Mars keeps its other keys and sets only `policy.allow_implicit_invocation`, to match a `model-invocable` the skill states; a skill that leaves `model-invocable` out keeps its file as shipped. Mars 0.50 and older wrote `openai.yaml` beside `SKILL.md`, which Codex does not read; the next sync removes it.
 
-² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync reports it (an `invocation` loss) when the output record first appears or changes.
-Use `mars sync --verbose` to see the loss even when the output record is unchanged. While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
+² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync warns about it (an `invocation` loss) when it installs the skill or its copy changes; `mars sync --verbose` lists it every time. While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
 
 ³ An Agent needs the skill in that harness's folder as [`model-invocable`](#model-invocable) describes.
 

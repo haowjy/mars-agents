@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-22
+
+### Fixed
+- `meridian-flow` tool projection: `agent` now maps only to `spawn` and `thread_message`, instead of also denying read-only conversation inspection tools (`thread_ls`, `thread_history`, `thread_report`). Read-only leaf subagents such as `session-miner` can now deny `agent` without losing access to chat history in Meridian Flow.
+
 ## [0.51.0] - 2026-12-22
 
 ### Added

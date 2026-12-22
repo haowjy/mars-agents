@@ -74,12 +74,8 @@ pub(crate) fn installed_basis(source: &Path, target_name: &str) -> Option<SkillP
     prepare_quiet(source, target_name, true)
 }
 
-/// The files at `dest` Mars shipped or ships: what `copy` ships now, and what `entry` recorded
-/// the copy holding before. With no in-flight entry and a lock claim the files do not reproduce,
-/// Mars may have shipped a file it no longer renders, so wider exact sets are tried, the first that
-/// reproduces `recorded` wins: plus each file the target's lowering may have generated, then plus
-/// every file of the `.mars` copy at `store_copy` (a projection rule that changed). A user's file
-/// of the same name never reproduces the claim, so it stays theirs.
+/// The previous copy's files, not the incoming copy's (which may add new files).
+/// A generated file absent from the package counts only if the lock proves it.
 pub(crate) fn shipped(
     dest: &Path,
     target_name: &str,
@@ -88,21 +84,24 @@ pub(crate) fn shipped(
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
 ) -> BTreeSet<String> {
-    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
     if let Some(entry) = entry {
-        paths.extend(entry.paths().cloned());
+        return entry.paths().cloned().collect();
     }
+    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
     let Some(recorded) = recorded else {
         return paths;
     };
-    if entry.is_some_and(|entry| entry.in_flight().is_some())
-        || shipped_hash(dest, &paths).as_ref() == Some(recorded)
-    {
-        return paths;
-    }
     let siblings = crate::harness::registry::harness_for_target(target_name)
         .map(crate::compiler::skills::lower::generated_siblings)
         .unwrap_or_default();
+    for path in &siblings {
+        if !store_copy.is_some_and(|source| matches!(found(source, path), Found::File(_))) {
+            paths.remove(*path);
+        }
+    }
+    if shipped_hash(dest, &paths).as_ref() == Some(recorded) {
+        return paths;
+    }
     let canonical: Vec<String> = store_copy
         .and_then(|store_copy| SkillProjection::plain(store_copy).ok())
         .map(|plain| plain.files().into_iter().map(|(path, _)| path).collect())
@@ -119,6 +118,39 @@ pub(crate) fn shipped(
         }
     }
     paths
+}
+
+/// A claim for a skill is not a claim for an occupied path it never shipped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn claim_write_paths(
+    dest: &Path,
+    target: &str,
+    dest_rel: &str,
+    copy: &SkillProjection,
+    shipped: &mut BTreeSet<String>,
+    force: bool,
+    saves: &crate::conflict_saves::ConflictSaves,
+    diag: &mut crate::diagnostic::DiagnosticCollector,
+) -> bool {
+    let desired: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
+    if is_real_dir(dest) {
+        for path in desired.difference(shipped) {
+            if matches!(found(dest, path), Found::Absent) {
+                continue;
+            }
+            let rel = format!("{dest_rel}/{path}");
+            if !force {
+                crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
+                return false;
+            }
+            if !saves.save_or_keep(target, dest_rel, dest, diag) {
+                return false;
+            }
+            break;
+        }
+    }
+    shipped.extend(desired);
+    true
 }
 
 /// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's

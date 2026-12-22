@@ -713,6 +713,51 @@ fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
 }
 
 #[test]
+fn codex_policy_does_not_claim_a_file_the_user_added_inside_an_installed_skill() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str("[settings]\ntargets = [\".codex\"]\n")
+        .unwrap();
+    let skill = project.child(".mars-src/skills/hidden/SKILL.md");
+    let text = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    skill.write_str(text).unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    agent
+        .write_str("---\nname: worker\ndescription: d\nskills: {available: [hidden]}\n---\nBody\n")
+        .unwrap();
+    let sync = || {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        cmd
+    };
+    sync().assert().success();
+
+    let policy = project.child(".codex/skills/hidden/agents/openai.yaml");
+    let personal = "interface:\n  display_name: Mine\n";
+    policy.write_str(personal).unwrap();
+    fs::remove_file(agent.path()).unwrap();
+    for update in [false, true] {
+        if update {
+            skill.write_str(&format!("{text}Updated body\n")).unwrap();
+        }
+        sync()
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("skills/hidden/agents/openai.yaml"));
+        assert_eq!(fs::read_to_string(policy.path()).unwrap(), personal);
+    }
+    fs::remove_file(policy.path()).unwrap();
+    sync().assert().success();
+    assert!(
+        fs::read_to_string(policy.path())
+            .unwrap()
+            .contains("allow_implicit_invocation: false")
+    );
+}
+
+#[test]
 fn sync_codex_projection_omits_allow_implicit_invocation_when_model_invocable_is_absent() {
     let dir = TempDir::new().unwrap();
     let source_skill = "---

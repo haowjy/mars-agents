@@ -62,13 +62,13 @@ target with skill variants (`.claude`, `.codex` and others) a projection: the tr
 on Codex for `model-invocable: false`). Whether a hidden skill is written loadable depends on the
 Agents installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
 unchanged. The record covers the shipped files only
-(`skill::shipped_hash`). `skill::shipped` names them: what the copy ships now, what an active
-`.mars/pending-targets.json` entry names, and, when that does not reproduce the record (a Mars that
-renders differently), the first exact wider set that does: plus each file the target's lowering may
-have generated (now or in an older Mars), then plus every file of the `.mars` copy. `before_apply`,
-removal and `doctor` have no sync plan and never ask which Agents were installed: they start from the
-copy without a generated file (`skill::installed_basis`) and the record says whether there was one. A user's file of the same name never
-reproduces the record, so it stays theirs.
+(`skill::shipped_hash`). `skill::shipped` starts with the files named by an active
+`.mars/pending-targets.json` entry or the projection without generated files. It adds a generated
+file only if that reproduces the record. An occupied incoming path the previous copy did not
+ship blocks the write unless the user runs `--force`, which saves the copy before replacing
+it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
+from the copy without a generated file (`skill::installed_basis`) and the record says whether
+there was one.
 
 `skill::classify` gives the states above, read per shipped file (`found`: absent, a regular file
 and its hash, or anything else, which is never Mars's): `Unclaimed { matches }` when every file

@@ -361,9 +361,9 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         }
     }
 
-    /// The harnesses Mars writes `agent`'s own file for, as the emission pass decides it. A route
-    /// that does not resolve is that pass's to report.
-    pub(crate) fn harnesses_written(
+    /// Harnesses where native emission policy calls for an Agent file, before checking the
+    /// destination. A route that does not resolve is the emission pass's to report.
+    pub(crate) fn planned_harnesses(
         &mut self,
         agent: AgentRef<'_>,
         policy: &NativeAgentsPolicy,

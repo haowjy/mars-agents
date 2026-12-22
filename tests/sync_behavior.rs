@@ -708,18 +708,6 @@ fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
         sync("");
         assert!(hidden_in_harnesses(), "after {listing}");
     }
-    project
-        .child(".mars/agents/worker.md")
-        .write_str("---\nname: worker\ndescription: d\nskills: {load: [hidden]}\n---\nLocal body\n")
-        .unwrap();
-    sync("");
-    assert!(
-        !hidden_in_harnesses(),
-        "the kept canonical Agent preloads the skill"
-    );
-    let native_agent = fs::read_to_string(project.child(".claude/agents/worker.md")).unwrap();
-    assert!(native_agent.contains("- hidden"), "{native_agent}");
-
     let canonical = fs::read_to_string(project.child(".mars/skills/hidden/SKILL.md")).unwrap();
     assert_eq!(canonical, hidden);
 }

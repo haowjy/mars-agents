@@ -92,7 +92,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
                 profile,
                 overlay: None,
             };
-            model_router.harnesses_written(agent, &policy, &configured_harnesses)
+            model_router.planned_harnesses(agent, &policy, &configured_harnesses)
         },
     );
     kept_loadable.report(&mut diag);

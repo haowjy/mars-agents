@@ -154,45 +154,59 @@ fn record_claude_only_losses(
     }
 }
 
-/// The files a skill lowered for `harness` may hold beside `SKILL.md`, whether or not this skill
-/// generates them: a target copy that held one before it stopped (`model-invocable` turned back
-/// on, a Mars that renders differently) counts it as shipped only when that reproduces the lock's
-/// checksum (`target_sync::skill::shipped`).
-pub(crate) fn generated_siblings(harness: HarnessId) -> &'static [&'static str] {
+/// The files Mars may have generated in a skill's folder for `harness`, whether or not this skill
+/// has them now: a target copy that held one before it stopped (the skill became model-invocable,
+/// a Mars that renders differently) counts it as shipped only when that reproduces the lock's
+/// checksum (`target_sync::skill::shipped`). One Mars writes at most one of them.
+pub(crate) fn generated_siblings(harness: HarnessId) -> Vec<&'static str> {
     match lowering(harness).skill.model_off {
-        ModelOff::SiblingFile => &[CODEX_OPENAI_YAML],
-        ModelOff::Key | ModelOff::Lost => &[],
+        // Mars 0.50 and older wrote the policy beside `SKILL.md`, where Codex does not read it.
+        ModelOff::PolicyFile(path) => vec![path, "openai.yaml"],
+        ModelOff::Key | ModelOff::Lost => Vec::new(),
     }
 }
 
-const CODEX_OPENAI_YAML: &str = "openai.yaml";
-
-fn codex_openai_yaml_sibling() -> LoweredSibling {
-    #[derive(serde::Serialize)]
-    struct Policy {
-        allow_implicit_invocation: bool,
+/// Codex's policy file for a skill that states `model-invocable`, in place of the package's own
+/// (`shipped`): its other keys stay and only the policy is set. `None` when what the package
+/// ships, or the default without a file, already says it.
+fn codex_policy_file(
+    path: &str,
+    profile: &SkillProfile,
+    shipped: Option<&str>,
+) -> Option<LoweredSibling> {
+    const KEY: &str = "allow_implicit_invocation";
+    if !profile.had_model_invocable_field {
+        return None;
     }
-    #[derive(serde::Serialize)]
-    struct OpenaiYaml {
-        policy: Policy,
+    // Codex ignores a file it cannot parse, so one is replaced: the restriction has to hold.
+    let mut doc: Mapping = shipped
+        .and_then(|text| serde_yaml::from_str(text).ok())
+        .unwrap_or_default();
+    let mut policy = doc
+        .get("policy")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    let allows = policy.get(KEY).and_then(Value::as_bool).unwrap_or(true);
+    if allows == profile.model_invocable {
+        return None;
     }
-    let doc = OpenaiYaml {
-        policy: Policy {
-            allow_implicit_invocation: false,
-        },
-    };
-    LoweredSibling {
-        rel_path: CODEX_OPENAI_YAML.into(),
+    policy.insert(yk(KEY), Value::Bool(profile.model_invocable));
+    doc.insert(yk("policy"), Value::Mapping(policy));
+    Some(LoweredSibling {
+        rel_path: path.into(),
         bytes: serde_yaml::to_string(&doc)
-            .expect("Codex openai.yaml policy should serialize")
+            .expect("Codex policy file should serialize")
             .into_bytes(),
-    }
+    })
 }
 
+/// `shipped` reads a file of the skill's own folder, for a target that keeps the policy in one.
 pub fn lower_skill_for_harness(
     harness: HarnessId,
     profile: &SkillProfile,
     body: &str,
+    shipped: impl Fn(&str) -> Option<String>,
 ) -> LoweredOutput {
     let keys = lowering(harness).skill;
     let mut yaml = Mapping::new();
@@ -204,10 +218,8 @@ pub fn lower_skill_for_harness(
     insert_license_metadata(&mut yaml, profile);
     match keys.model_off {
         ModelOff::Key => insert_disable_model_invocation(&mut yaml, profile),
-        ModelOff::SiblingFile => {
-            if model_invocation_explicitly_off(profile) {
-                siblings.push(codex_openai_yaml_sibling());
-            }
+        ModelOff::PolicyFile(path) => {
+            siblings.extend(codex_policy_file(path, profile, shipped(path).as_deref()));
         }
         ModelOff::Lost => record_model_invocation_loss(&mut lossy_fields, profile, target_name),
     }
@@ -284,8 +296,12 @@ mod tests {
 
     #[test]
     fn claude_emits_user_invocable_false() {
-        let lowered =
-            lower_skill_for_harness(HarnessId::Claude, &user_invocable_false_profile(), "Body\n");
+        let lowered = lower_skill_for_harness(
+            HarnessId::Claude,
+            &user_invocable_false_profile(),
+            "Body\n",
+            |_| None,
+        );
         let out = String::from_utf8(lowered.bytes).unwrap();
         assert!(out.contains("user-invocable: false"));
         assert!(lowered.lossy_fields.is_empty());
@@ -293,7 +309,8 @@ mod tests {
 
     #[test]
     fn claude_both_false() {
-        let lowered = lower_skill_for_harness(HarnessId::Claude, &both_false_profile(), "Body\n");
+        let lowered =
+            lower_skill_for_harness(HarnessId::Claude, &both_false_profile(), "Body\n", |_| None);
         let out = String::from_utf8(lowered.bytes).unwrap();
         assert!(out.contains("disable-model-invocation: true"));
         assert!(out.contains("user-invocable: false"));
@@ -301,11 +318,40 @@ mod tests {
     }
 
     #[test]
+    fn codex_policy_keeps_the_other_keys_of_the_packages_own_file() {
+        let shipped = |policy: &str| {
+            let text = format!("interface:\n  display_name: Mine\n{policy}");
+            move |path: &str| (path == "agents/openai.yaml").then(|| text.clone())
+        };
+        let mut profile = profile();
+        let siblings = |profile: &SkillProfile, policy: &str| {
+            lower_skill_for_harness(HarnessId::Codex, profile, "Body\n", shipped(policy)).siblings
+        };
+
+        let hidden = siblings(&profile, "");
+        assert_eq!(
+            String::from_utf8(hidden[0].bytes.clone()).unwrap(),
+            "interface:\n  display_name: Mine\npolicy:\n  allow_implicit_invocation: false\n"
+        );
+        let already = "policy:\n  allow_implicit_invocation: false\n";
+        assert!(siblings(&profile, already).is_empty());
+
+        profile.model_invocable = true;
+        let kept_loadable = siblings(&profile, already);
+        assert!(
+            String::from_utf8(kept_loadable[0].bytes.clone())
+                .unwrap()
+                .contains("allow_implicit_invocation: true")
+        );
+        assert!(siblings(&profile, "").is_empty());
+    }
+
+    #[test]
     fn codex_explicit_false_emits_openai_yaml_no_lossiness() {
         let profile = parse_profile(
             "---\nname: skill\ndescription: desc\nmodel-invocable: false\n---\nBody\n",
         );
-        let lowered = lower_skill_for_harness(HarnessId::Codex, &profile, "Body\n");
+        let lowered = lower_skill_for_harness(HarnessId::Codex, &profile, "Body\n", |_| None);
         assert!(!is_quiet(&lowered.lossy_fields, "model-invocable", "Codex"));
         assert_eq!(lowered.siblings.len(), 1);
         let sibling = String::from_utf8(lowered.siblings[0].bytes.clone()).unwrap();
@@ -315,8 +361,12 @@ mod tests {
 
     #[test]
     fn codex_drops_user_invocable_false() {
-        let lowered =
-            lower_skill_for_harness(HarnessId::Codex, &user_invocable_false_profile(), "Body\n");
+        let lowered = lower_skill_for_harness(
+            HarnessId::Codex,
+            &user_invocable_false_profile(),
+            "Body\n",
+            |_| None,
+        );
         assert!(is_quiet(&lowered.lossy_fields, "user-invocable", "Codex"));
     }
 
@@ -326,6 +376,7 @@ mod tests {
             HarnessId::OpenCode,
             &user_invocable_false_profile(),
             "Body\n",
+            |_| None,
         );
         assert!(is_quiet(
             &lowered.lossy_fields,
@@ -336,15 +387,19 @@ mod tests {
 
     #[test]
     fn pi_model_false_emits_disable_model_invocation() {
-        let lowered = lower_skill_for_harness(HarnessId::Pi, &profile(), "Body\n");
+        let lowered = lower_skill_for_harness(HarnessId::Pi, &profile(), "Body\n", |_| None);
         let out = String::from_utf8(lowered.bytes).unwrap();
         assert!(out.contains("disable-model-invocation: true"));
     }
 
     #[test]
     fn pi_drops_user_invocable_false() {
-        let lowered =
-            lower_skill_for_harness(HarnessId::Pi, &user_invocable_false_profile(), "Body\n");
+        let lowered = lower_skill_for_harness(
+            HarnessId::Pi,
+            &user_invocable_false_profile(),
+            "Body\n",
+            |_| None,
+        );
         let out = String::from_utf8(lowered.bytes).unwrap();
         assert!(!out.contains("user-invocable"));
         assert!(is_quiet(&lowered.lossy_fields, "user-invocable", "Pi"));
@@ -352,8 +407,12 @@ mod tests {
 
     #[test]
     fn agy_hides_the_slash_command_for_user_invocable_false() {
-        let lowered =
-            lower_skill_for_harness(HarnessId::Agy, &user_invocable_false_profile(), "Body\n");
+        let lowered = lower_skill_for_harness(
+            HarnessId::Agy,
+            &user_invocable_false_profile(),
+            "Body\n",
+            |_| None,
+        );
         let out = String::from_utf8(lowered.bytes).unwrap();
         assert!(out.contains("disable-slash-command: true"), "{out}");
         assert!(!out.contains("user-invocable"), "{out}");
@@ -366,7 +425,7 @@ mod tests {
             (HarnessId::Agy, "Antigravity"),
             (HarnessId::OpenCode, "OpenCode"),
         ] {
-            let lowered = lower_skill_for_harness(harness, &profile(), "Body\n");
+            let lowered = lower_skill_for_harness(harness, &profile(), "Body\n", |_| None);
             let out = String::from_utf8(lowered.bytes).unwrap();
             assert!(
                 out.contains("description: desc"),

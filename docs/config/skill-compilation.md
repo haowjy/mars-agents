@@ -51,13 +51,65 @@ One-line summary. Shown in `mars list` and passed through to native artifacts.
 | Type | boolean |
 | Default | `true` |
 
-Controls whether the skill appears in the harness's skill list, where a model can find and load it by itself.
+Controls whether a model can find and load the skill by itself.
+
+Set `false` on a skill that only some Agents should have, and name it in those Agents' `skills`:
 
 ```yaml
-model-invocable: false   # not in the harness skill list; no model self-loads it
+# skills/release-checklist/SKILL.md
+---
+name: release-checklist
+description: Steps to cut a release
+model-invocable: false
+---
 ```
 
-It gates discovery only. A skill an agent profile lists under `skills` (or `skills.load`), or that a launch adds with `--skill`, is loaded into that agent's launch bundle in full whatever this field says, so `model-invocable: false` plus a profile `load` gives one agent a skill no model finds on its own. A skill under `skills.available` is also listed whatever this field says, but the harness won't let the model load a non-invocable one, so avoid that pairing.
+```yaml
+# agents/release-manager.md
+---
+name: release-manager
+description: Cuts releases
+skills:
+  available: [release-checklist]   # or `load`, to have the text from the start
+---
+```
+
+`release-manager` gets the skill, and no other Agent is offered it. Without the `false`, every
+Agent in the project could pick the skill up. A `false` skill that no Agent lists is for the user
+alone, who runs it with `/release-checklist`.
+
+**Through Meridian** this holds exactly: a launch gives an Agent the skills under its
+`skills.load` and `skills.available`, whatever this field says.
+
+**In a harness's own folder** (`.claude/skills/` and the others) it can hold only in part. A harness
+has one skill list for every Agent, so a skill hidden there can be loaded by none of them, not even
+the Agent that lists it: Claude Code leaves a hidden skill out of an Agent's `skills:` preload and
+says nothing. So Mars writes a `false` skill as model-invocable in a harness's folder while an Agent
+needs it there, and other Agents in that harness can then load it too. An Agent needs it there when
+it lists the skill under:
+
+- `available`, in every harness: the harness is what loads the skill, even when Meridian launched
+  the Agent.
+- `load`, in each harness that has a file for the Agent (`.claude/agents/release-manager.md`),
+  because the harness can run that Agent without Meridian. Which harnesses get one is set by
+  [`[settings.native_agents]`](mars-toml.md#settingsnative_agents).
+
+The Agents that count are the project's own and its packages'. One you installed at the
+[user level](../cli/user-level.md) (`~/.mars`) counts only for your user-level skills, so your setup
+never changes a project's skill files or its `mars.lock`. In a [built plugin](../publishing.md), the
+Agents shipped in it count, with both `load` and `available`.
+
+Before Mars 0.51 a harness hid the skill from the Agents that list it too, so a package that relies on
+this sets `requires-mars = ">=0.51.0"`.
+
+Each sync decides again, so adding or removing the Agent or its `skills` entry changes the skill's
+copies on the next `mars sync`. `.mars/skills/` always keeps the value you wrote.
+`mars sync --verbose` and `mars validate` say which skills stay loadable, where, and for which Agents,
+as does `mars check` for the targets the package's own `mars.toml` names:
+
+```
+info: skill `release-checklist` is `model-invocable: false` and stays loadable by the model in `.claude`, `.codex`, because `release-manager` lists it and a harness has one skill list for every Agent
+```
 
 ---
 
@@ -158,8 +210,9 @@ Mars compiles universal frontmatter fields to each target's native field names d
 |---|---|---|---|---|---|---|
 | `name` | preserved | `name` | `name` | `name` | `name` | `name` |
 | `description` | preserved | `description` | `description` | `description` | `description` | `description` |
-| `model-invocable: false` | preserved | `disable-model-invocation: true` | sibling `openai.yaml`: `policy.allow_implicit_invocation: false`¹ | dropped, and reported² | `disable-model-invocation: true` | dropped, and reported² |
-| `model-invocable: true` | preserved | (omit) | (omit) | (omit) | (omit) | (omit) |
+| `model-invocable: false`, no Agent needs it there³ | preserved | `disable-model-invocation: true` | `agents/openai.yaml`: `policy.allow_implicit_invocation: false`¹ | dropped, and reported² | `disable-model-invocation: true` | dropped, and reported² |
+| `model-invocable: false`, an Agent needs it there³ | preserved | (omit) | (omit)¹ | (omit) | (omit) | (omit) |
+| `model-invocable: true` | preserved | (omit) | (omit)¹ | (omit) | (omit) | (omit) |
 | `user-invocable: false` | preserved | `user-invocable: false` | dropped | dropped | dropped | `disable-slash-command: true` |
 | `user-invocable: true` | preserved | (omit) | (omit) | (omit) | (omit) | (omit) |
 | `license` | preserved | `license` | `license` | `license` | `license` | `license` |
@@ -167,9 +220,11 @@ Mars compiles universal frontmatter fields to each target's native field names d
 | unknown fields | preserved | dropped | dropped | dropped | dropped | dropped |
 | `harness-overrides.<target>` | preserved | extra keys | extra keys | extra keys | extra keys | extra keys |
 
-¹ Codex gets `openai.yaml` beside the skill's `SKILL.md` (`policy:` with `allow_implicit_invocation: false`) only when the source skill explicitly sets `model-invocable: false`. An absent or `true` value writes nothing, because Codex allows implicit invocation by default. The field never appears in the Codex `SKILL.md`.
+¹ Codex reads the policy from `agents/openai.yaml` in the skill's folder, never from `SKILL.md`. Mars creates that file only to turn implicit invocation off, because Codex allows it by default. When the skill ships its own `agents/openai.yaml` (for `interface` or `dependencies`), Mars keeps its other keys and sets only `policy.allow_implicit_invocation`, to match a `model-invocable` the skill states; a skill that leaves `model-invocable` out keeps its file as shipped. Mars 0.50 and older wrote `openai.yaml` beside `SKILL.md`, which Codex does not read; the next sync removes it.
 
-² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync prints it by default (an `invocation` loss). `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
+² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync prints it by default (an `invocation` loss). While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
+
+³ An Agent needs the skill in that harness's folder as [`model-invocable`](#model-invocable) describes.
 
 `skill-field-dropped` entries follow the same lossiness metadata model as agent compilation. Apart from that one restriction, a skill loses none, so nothing else prints by default. `--verbose` on `mars sync`, `mars upgrade` or `mars check` lists each dropped field per skill, and `Approximate` entries too.
 
@@ -263,6 +318,7 @@ against the project's configured managed targets.
 | `skill.claude-keys-unmoved` | warning | Claude-only keys stayed in place because `harness-overrides` or `harness-overrides.claude` is not a mapping |
 | `skill.no-frontmatter` | warning | A body-only skill |
 | `skill-field-dropped` | warning | A field with no native equivalent was dropped from the native skill |
+| `skill-kept-loadable` | info | A `model-invocable: false` skill is written model-invocable in the named targets, because the named Agents list it (see [`model-invocable`](#model-invocable)) |
 | `skill-variant-unknown-harness` | warning | Unknown harness key under `variants/` |
 | `skill-variant-missing-skill` | warning | Model variant directory has no `SKILL.md` |
 | `skill-schema-error` | error | A selected variant's frontmatter is malformed |

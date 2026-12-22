@@ -645,7 +645,7 @@ targets and kinds lost as separate sets, so it stays true for any mix: each list
 least one of the listed kinds on at least one of the listed targets. `--verbose` pairs them.
 
 A skill's loss (`model-invocable: false` on a target with no switch for it, so the model can
-pick the skill by itself) is in the same line, whether the skill is yours or a dependency's: the
+pick the skill by itself) is in the same line, unless an Agent [keeps the skill loadable there](skill-compilation.md#model-invocable), whether the skill is yours or a dependency's: the
 installed file does less than the package says.
 
 ```

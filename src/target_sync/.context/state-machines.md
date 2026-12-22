@@ -58,12 +58,16 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 A skill in a target is the files its package ships (`skill.rs`); anything else in its directory is
 the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a
 target with skill variants (`.claude`, `.codex` and others) a projection: the tree without
-`variants/`, with `SKILL.md` rendered for the harness and any generated sibling (`openai.yaml` on
-Codex for `model-invocable: false`). The record covers the shipped files only
+`variants/`, with `SKILL.md` rendered for the harness and any generated file (`agents/openai.yaml`
+on Codex for `model-invocable: false`). Whether a hidden skill is written loadable depends on the
+Agents installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
+unchanged. The record covers the shipped files only
 (`skill::shipped_hash`). `skill::shipped` names them: what the copy ships now, what an active
 `.mars/pending-targets.json` entry names, and, when that does not reproduce the record (a Mars that
-renders differently), the first of two exact wider sets that does: plus the target lowering's
-generated siblings, then plus every file of the `.mars` copy. A user's file of the same name never
+renders differently), the first exact wider set that does: plus each file the target's lowering may
+have generated (now or in an older Mars), then plus every file of the `.mars` copy. `before_apply`,
+removal and `doctor` have no sync plan and never ask which Agents were installed: they start from the
+copy without a generated file (`skill::installed_basis`) and the record says whether there was one. A user's file of the same name never
 reproduces the record, so it stays theirs.
 
 `skill::classify` gives the states above, read per shipped file (`found`: absent, a regular file

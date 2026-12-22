@@ -175,6 +175,18 @@ fn compile_inner(
         );
     }
 
+    // Settled before any target is written: skills are installed before the native Agent files
+    // that decide some of them.
+    let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
+        &applied.planned.targeted.target,
+        &adopted_target_paths,
+        &configured_emit_harnesses,
+        &native_agents_policy,
+        effective_project,
+        &mut native_model_router,
+    );
+    kept_loadable.report(diag);
+
     // Install canonical content before emitting config that refers to it.
     if !request.options.dry_run
         && let Some(progress) = &request.options.progress
@@ -194,6 +206,7 @@ fn compile_inner(
         applied,
         request,
         native_agents_policy.clone(),
+        &kept_loadable,
         &saves,
         diag,
     );
@@ -691,6 +704,7 @@ pub(crate) fn sync_targets_under_policy(
     old_lock: &crate::lock::LockFile,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
+    kept_loadable: &skills::kept_loadable::KeptLoadable,
     diag: &mut DiagnosticCollector,
 ) -> Vec<crate::target_sync::TargetSyncOutcome> {
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
@@ -701,6 +715,7 @@ pub(crate) fn sync_targets_under_policy(
         old_lock,
         force,
         saves,
+        kept_loadable,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
     };
     // Known harness targets ignore canonical agent outcomes (`default_dest_path` is `None`);

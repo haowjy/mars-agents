@@ -361,6 +361,23 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         }
     }
 
+    /// The harnesses Mars writes `agent`'s own file for, as the emission pass decides it. A route
+    /// that does not resolve is that pass's to report.
+    pub(crate) fn harnesses_written(
+        &mut self,
+        agent: AgentRef<'_>,
+        policy: &NativeAgentsPolicy,
+        configured: &[HarnessId],
+    ) -> Vec<HarnessId> {
+        let reported = self.route_errors.len();
+        let written = qualifying_agent_emissions(agent, policy, configured, self)
+            .into_iter()
+            .map(|emission| emission.harness)
+            .collect();
+        self.route_errors.truncate(reported);
+        written
+    }
+
     /// The profile as it launches on the model `token` routes to for `harness`, or with no model
     /// at all (`None`); see [`crate::build::policy::profile_for_model`].
     pub(crate) fn profile_for_token(

@@ -613,8 +613,8 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
         .assert()
         .success();
 
-    let openai_yaml = project.child(".codex/skills/planning/openai.yaml");
-    assert!(openai_yaml.exists(), "expected Codex openai.yaml sibling");
+    let openai_yaml = project.child(".codex/skills/planning/agents/openai.yaml");
+    assert!(openai_yaml.exists(), "expected Codex agents/openai.yaml");
     let yaml_bytes = fs::read_to_string(openai_yaml.path()).unwrap();
     assert!(yaml_bytes.contains("allow_implicit_invocation: false"));
 
@@ -637,6 +637,79 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
         !openai_yaml.exists(),
         "openai.yaml should be removed when model-invocable becomes true"
     );
+}
+
+/// The Agents installed decide it on every sync, both ways, with the skill's package unchanged.
+#[test]
+fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
+    let dir = TempDir::new().unwrap();
+    let hidden = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    let skills = create_source(&dir, "skills", &[], &[("hidden", hidden)]);
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\", \".codex\", \".opencode\"]\n\
+             [dependencies.skills]\npath = \"{}\"\n",
+            portable_path(&skills)
+        ))
+        .unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    let lists = |skills: &str| {
+        agent
+            .write_str(&format!(
+                "---\nname: worker\ndescription: d\nskills: {skills}\n---\nBody\n"
+            ))
+            .unwrap();
+    };
+    let sync = |flag: &str| {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        if !flag.is_empty() {
+            cmd.arg(flag);
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let hidden_in_harnesses = || {
+        let claude = fs::read_to_string(project.child(".claude/skills/hidden/SKILL.md")).unwrap();
+        let codex = project.child(".codex/skills/hidden/agents/openai.yaml");
+        let hidden = claude.contains("disable-model-invocation: true");
+        assert_eq!(codex.exists(), hidden);
+        hidden
+    };
+
+    lists("{}");
+    let first = sync("");
+    assert!(hidden_in_harnesses());
+    assert!(first.contains("(invocation)"), "{first}");
+
+    for listing in ["{available: [hidden]}", "{load: [hidden]}"] {
+        lists(listing);
+        let flipped = sync("");
+        assert!(!hidden_in_harnesses(), "{listing}");
+        assert!(!flipped.contains("loadable"), "{flipped}");
+        assert!(sync("").contains("already up to date"));
+        let verbose = sync("--verbose");
+        assert!(verbose.contains("because `worker` lists it"), "{verbose}");
+        assert!(!verbose.contains("dropped for .opencode"), "{verbose}");
+        offline_mars(dir.path())
+            .args(["doctor", "--root", project.path().to_str().unwrap()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("all checks passed"));
+
+        lists("{}");
+        sync("");
+        assert!(hidden_in_harnesses(), "after {listing}");
+    }
+    let canonical = fs::read_to_string(project.child(".mars/skills/hidden/SKILL.md")).unwrap();
+    assert_eq!(canonical, hidden);
 }
 
 #[test]

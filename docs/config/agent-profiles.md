@@ -371,7 +371,7 @@ Skills this agent gets. A flat list means every skill is loaded. The mapping for
   Meridian includes the name and description in its composed available-skill inventory;
   the harness's own skill mechanism performs the eventual load.
 
-A name in both lists counts as loaded. `--skill` on `mars build launch-bundle` adds to `load`. Neither list is filtered by the skill's `model-invocable`: a non-invocable skill under `load` still arrives in full, which is how one agent gets a skill no model finds by itself. See [`model-invocable`](skill-compilation.md#model-invocable).
+A name in both lists counts as loaded. `--skill` on `mars build launch-bundle` adds to `load`. Neither list is filtered by the skill's `model-invocable`. To give a skill to some agents only, set `model-invocable: false` on it and list it here, under `load` or `available`; Mars keeps it loadable in the harness folders where a listing agent needs it. See [`model-invocable`](skill-compilation.md#model-invocable) for a worked example.
 
 Skill files are read from the `skills/` directory in the agent's resolved package tree. Mars installs transitive skill dependencies automatically during sync.
 

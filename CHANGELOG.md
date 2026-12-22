@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.9] - 2026-12-22
+
+### Fixed
+- A project no longer changes the version of your user-level packages (`~/.mars`). When both used the same package and the project needed an older version, the project's sync moved your copy to it too.
+- A project's agent no longer pulls a skill out of a user-level package you filtered to leave it out. The sync reports the skill as missing instead. In the same way, a user-level agent no longer pulls in a skill the project left out.
+- `mars --user override` on a package that another of your packages depends on no longer makes project syncs fail.
+- A dependency list in a `mars.toml` inside `~/.mars/.mars-src` or a host's bundle is ignored in project syncs, as `mars --user sync` already did. Declare user-level packages in `~/.mars/mars.toml`.
+- An error about a user-level package says so and names the command to run, `mars --user sync`.
+
 ## [0.50.8] - 2026-12-22
 
 ### Upgrade notes

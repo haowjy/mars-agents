@@ -177,22 +177,20 @@ fn compile_inner(
 
     // Plan native agent emissions once before target sync: both `KeptLoadable` and the
     // post-sync lifecycle read this plan, so each Agent is routed once per sync.
-    let canonical_lock = if request.options.dry_run {
-        None
-    } else {
-        let mut lock = applied.planned.targeted.resolved.loaded.old_lock.clone();
-        crate::lock::apply_apply_outcomes_to_lock(
-            &mut lock,
-            &applied.planned.targeted.resolved.loaded.old_lock,
-            &applied.applied.outcomes,
-        );
-        Some(lock)
-    };
+    let loaded = &applied.planned.targeted.resolved.loaded;
+    let mut ownership_lock = loaded.old_lock.clone();
+    crate::lock::apply_apply_outcomes_to_lock(
+        &mut ownership_lock,
+        &loaded.old_lock,
+        &applied.applied.outcomes,
+    );
     let native_agent_plan = native_agents::NativeAgentPlan::plan(
         &mars_agent_scan,
-        canonical_lock
-            .as_ref()
-            .unwrap_or(&applied.planned.targeted.resolved.loaded.old_lock),
+        if request.options.dry_run {
+            &loaded.old_lock
+        } else {
+            &ownership_lock
+        },
         &native_agents_policy,
         &configured_emit_harnesses,
         effective_project,
@@ -242,17 +240,7 @@ fn compile_inner(
     );
     let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
     let outcomes = &synced.applied.applied.outcomes;
-    let mut ownership_lock = match canonical_lock {
-        Some(mut lock) => {
-            crate::lock::apply_target_sync_outputs(&mut lock, &synced.target_outcomes);
-            lock
-        }
-        None => crate::lock::ownership_lock_for_native_emission(
-            old_lock,
-            outcomes,
-            &synced.target_outcomes,
-        ),
-    };
+    crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
     // Post-target-sync MCP and hook config-entry compilation. Merge-mode hook
     // bindings are emitted only after their directories are installed.

@@ -78,7 +78,8 @@ pub(crate) fn installed_basis(source: &Path, target_name: &str) -> Option<SkillP
 /// the copy holding before. With no in-flight entry and a lock claim the files do not reproduce,
 /// Mars may have shipped a file it no longer renders, so wider exact sets are tried, the first that
 /// reproduces `recorded` wins: plus each file the target's lowering may have generated, then plus
-/// every file of the `.mars` copy at `store_copy` (a projection rule that changed). A user's file of the same name never reproduces the claim, so it stays theirs.
+/// every file of the `.mars` copy at `store_copy` (a projection rule that changed). A user's file
+/// of the same name never reproduces the claim, so it stays theirs.
 pub(crate) fn shipped(
     dest: &Path,
     target_name: &str,

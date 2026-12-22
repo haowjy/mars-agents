@@ -74,19 +74,19 @@ skills:
 ---
 ```
 
-`release-manager` gets the skill, and no other Agent is offered it. Without the `false`, every
-Agent in the project could pick the skill up. A `false` skill that no Agent lists is for the user
-alone, who runs it with `/release-checklist`.
+`release-manager` gets the skill. Without the `false`, every Agent in the project could pick it up
+too. A `false` skill that no Agent lists is for the user alone, who runs it with
+`/release-checklist`.
 
-**Through Meridian** this holds exactly: a launch gives an Agent the skills under its
-`skills.load` and `skills.available`, whatever this field says.
+**Meridian** gives an Agent the skills under its `skills.load` and `skills.available` whatever this
+field says. It puts a loaded skill's text in the prompt itself; an available one is loaded by the
+harness.
 
-**In a harness's own folder** (`.claude/skills/` and the others) it can hold only in part. A harness
-has one skill list for every Agent, so a skill hidden there can be loaded by none of them, not even
-the Agent that lists it: Claude Code leaves a hidden skill out of an Agent's `skills:` preload and
-says nothing. So Mars writes a `false` skill as model-invocable in a harness's folder while an Agent
-needs it there, and other Agents in that harness can then load it too. An Agent needs it there when
-it lists the skill under:
+**A harness** has one skill list for every Agent it runs, so a skill hidden there can be loaded by
+none of them, not even the Agent that lists it: Claude Code leaves a hidden skill out of an Agent's
+`skills:` preload and says nothing. So Mars writes a `false` skill as model-invocable in a harness's
+folder (`.claude/skills/` and the others) while an Agent needs it there. The cost is that other
+Agents in that harness can then load it too. An Agent needs it there when it lists the skill under:
 
 - `available`, in every harness: the harness is what loads the skill, even when Meridian launched
   the Agent.

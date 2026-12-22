@@ -22,16 +22,22 @@ pub(crate) fn skill_variant_key(target_name: &str) -> Option<&'static str> {
     crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
 }
 
-/// The copy of the `.mars` skill at `source` that `target_name` gets.
+/// The copy of the `.mars` skill at `source` that `target_name` gets; `kept_loadable` is
+/// [`KeptLoadable`](crate::compiler::skills::kept_loadable::KeptLoadable)'s answer for it there.
 pub(crate) fn prepare(
     source: &Path,
     target_name: &str,
+    kept_loadable: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
 ) -> Result<SkillProjection, MarsError> {
     match skill_variant_key(target_name) {
         Some(key) => crate::compiler::variants::prepare_native_skill_projection(
-            source, key, diag, skill_name,
+            source,
+            key,
+            kept_loadable,
+            diag,
+            skill_name,
         ),
         None => SkillProjection::plain(source),
     }
@@ -39,12 +45,17 @@ pub(crate) fn prepare(
 
 /// [`prepare`] without diagnostics, for a copy Mars reads but does not install; `None` when
 /// `source` is not a directory or cannot be read.
-pub(crate) fn prepare_quiet(source: &Path, target_name: &str) -> Option<SkillProjection> {
+pub(crate) fn prepare_quiet(
+    source: &Path,
+    target_name: &str,
+    kept_loadable: bool,
+) -> Option<SkillProjection> {
     is_real_dir(source)
         .then(|| {
             prepare(
                 source,
                 target_name,
+                kept_loadable,
                 &mut crate::diagnostic::DiagnosticCollector::new(),
                 "",
             )
@@ -53,12 +64,18 @@ pub(crate) fn prepare_quiet(source: &Path, target_name: &str) -> Option<SkillPro
         .flatten()
 }
 
-/// The files at `dest` Mars shipped or ships: what `copy` ships now, and what `entry` recorded
-/// the copy holding before. With no in-flight entry and a lock claim the files do not reproduce,
-/// Mars may have shipped a file it no longer renders, so two exact sets are tried, the first that
-/// reproduces `recorded` wins: plus the files the target's lowering may generate beside
-/// `SKILL.md`, then plus every file of the `.mars` copy at `store_copy` (a projection rule that
-/// changed). A user's file of the same name never reproduces the claim, so it stays theirs.
+/// The copy `target_name` gets of the skill at `source`, with no file Mars generates beside
+/// `SKILL.md`: what a caller with no sync plan starts from to find the files an installed copy
+/// was shipped with. Whether the copy was hidden from the model depends on the Agents installed
+/// at the time, so nothing here guesses it: [`shipped`] adds a generated file only when the
+/// lock's checksum proves it, and one the user put at that path stays theirs. `SKILL.md` may be
+/// rendered as the other answer would, so a copy that differs only there reads as `Stale`.
+pub(crate) fn installed_basis(source: &Path, target_name: &str) -> Option<SkillProjection> {
+    prepare_quiet(source, target_name, true)
+}
+
+/// The previous copy's files, not the incoming copy's (which may add new files).
+/// A generated file absent from the package counts only if the lock proves it.
 pub(crate) fn shipped(
     dest: &Path,
     target_name: &str,
@@ -67,29 +84,32 @@ pub(crate) fn shipped(
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
 ) -> BTreeSet<String> {
-    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
     if let Some(entry) = entry {
-        paths.extend(entry.paths().cloned());
+        return entry.paths().cloned().collect();
     }
+    let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
     let Some(recorded) = recorded else {
         return paths;
     };
-    if entry.is_some_and(|entry| entry.in_flight().is_some())
-        || shipped_hash(dest, &paths).as_ref() == Some(recorded)
-    {
-        return paths;
-    }
     let siblings = crate::harness::registry::harness_for_target(target_name)
         .map(crate::compiler::skills::lower::generated_siblings)
         .unwrap_or_default();
+    for path in &siblings {
+        if !store_copy.is_some_and(|source| matches!(found(source, path), Found::File(_))) {
+            paths.remove(*path);
+        }
+    }
+    if shipped_hash(dest, &paths).as_ref() == Some(recorded) {
+        return paths;
+    }
     let canonical: Vec<String> = store_copy
         .and_then(|store_copy| SkillProjection::plain(store_copy).ok())
         .map(|plain| plain.files().into_iter().map(|(path, _)| path).collect())
         .unwrap_or_default();
-    let candidates = [
-        siblings.iter().map(|path| (*path).to_owned()).collect(),
-        canonical,
-    ];
+    let candidates = siblings
+        .into_iter()
+        .map(|path| vec![path.to_owned()])
+        .chain([canonical]);
     for extra in candidates {
         let mut candidate = paths.clone();
         candidate.extend(extra);
@@ -98,6 +118,56 @@ pub(crate) fn shipped(
         }
     }
     paths
+}
+
+/// Check incoming paths against the previous claim before including them in the write.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn classify_write(
+    dest: &Path,
+    target: &str,
+    dest_rel: &str,
+    copy: &SkillProjection,
+    shipped: &mut BTreeSet<String>,
+    recorded: Option<&ContentHash>,
+    entry: Option<&PendingTargetOp>,
+    force: bool,
+    diag: &mut crate::diagnostic::DiagnosticCollector,
+) -> Option<TargetDest> {
+    let desired: BTreeMap<String, ContentHash> = copy
+        .files()
+        .into_iter()
+        .map(|(path, hash)| (path, ContentHash::from(hash)))
+        .collect();
+    // A file that already holds what Mars would write is no loss to claim.
+    let collision = is_real_dir(dest)
+        .then(|| {
+            desired.iter().find_map(|(path, hash)| {
+                let free = shipped.contains(path)
+                    || match found(dest, path) {
+                        Found::Absent => true,
+                        Found::File(actual) => actual == *hash,
+                        Found::Other => false,
+                    };
+                (!free).then_some(path)
+            })
+        })
+        .flatten();
+    if let Some(path) = collision
+        && !force
+    {
+        let rel = format!("{dest_rel}/{path}");
+        crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
+        return None;
+    }
+    let state = if collision.is_some() {
+        // Like an edit, an unclaimed file replaced under --force must be saved first.
+        TargetDest::Edited
+    } else {
+        // Against the previous files alone: the lock's checksum covers no incoming one.
+        classify(dest, copy, shipped, recorded, entry)
+    };
+    shipped.extend(desired.into_keys());
+    Some(state)
 }
 
 /// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's
@@ -132,10 +202,13 @@ pub(crate) fn classify(
         };
     };
     let current = real_dir
-        && shipped.iter().all(|path| match desired.get(path) {
-            Some(hash) => matches!(found(dest, path), Found::File(actual) if &actual == hash),
-            None => matches!(found(dest, path), Found::Absent),
-        });
+        && desired.iter().all(
+            |(path, hash)| matches!(found(dest, path), Found::File(actual) if &actual == hash),
+        )
+        && shipped
+            .iter()
+            .filter(|path| !desired.contains_key(*path))
+            .all(|path| matches!(found(dest, path), Found::Absent));
     if current {
         return TargetDest::Current;
     }
@@ -246,7 +319,7 @@ pub(crate) fn shipped_for_removal(
         return None;
     }
     let store_copy = store.join(dest_rel);
-    let copy = prepare_quiet(&store_copy, target_name);
+    let copy = installed_basis(&store_copy, target_name);
     if copy.is_none() && entry.is_none() {
         return None;
     }
@@ -297,7 +370,7 @@ pub(crate) fn classify_installed(
     if !is_real_dir(&dest) {
         return None;
     }
-    let copy = prepare_quiet(&store_copy, target_name)?;
+    let copy = installed_basis(&store_copy, target_name)?;
     let recorded = lock.installed_checksum_for_output(target_name, dest_rel);
     let entry = pending.active(lock, target_name, dest_rel);
     let shipped = shipped(

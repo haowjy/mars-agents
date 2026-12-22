@@ -9,6 +9,7 @@
 //! (`resolve::PublishLens`), which strips local dev overrides
 //! so validation reflects what downstream consumers see.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::compiler::agents::lower::lower_for_harness_with_model;
@@ -16,8 +17,9 @@ use crate::compiler::lossiness;
 use crate::compiler::native_agents::{
     AgentRef, NativeEmission, NativeModelRoutingRuntime, qualifying_agent_emissions,
 };
+use crate::compiler::native_agents_policy;
+use crate::compiler::skills::kept_loadable::KeptLoadable;
 use crate::compiler::variants;
-use crate::compiler::{NativeAgentsPolicy, native_agents_policy};
 use crate::config::Settings;
 use crate::config::targets::configured_emit_harnesses;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, LossinessMode};
@@ -71,28 +73,82 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         },
     );
 
+    let mut preview_agents: HashMap<String, (String, Vec<NativeEmission>)> = HashMap::new();
     for definition in &prepared.definitions {
+        if definition.kind != mars_schema::item::DefinitionKind::Agent {
+            continue;
+        }
         let content = String::from_utf8_lossy(&definition.normalized_bytes);
+        let Ok(mars_schema::read::Valid {
+            fields: profile,
+            body,
+            ..
+        }) = mars_schema::agent::read(&content).into_valid()
+        else {
+            continue;
+        };
+        let emissions = qualifying_agent_emissions(
+            AgentRef {
+                name: &definition.slug,
+                profile: &profile,
+                overlay: None,
+            },
+            &policy,
+            &configured_harnesses,
+            &mut model_router,
+        )
+        .emissions;
+        preview_agents.insert(definition.slug.clone(), (body, emissions));
+    }
+
+    let contents = |kind: mars_schema::item::DefinitionKind| {
+        prepared
+            .definitions
+            .iter()
+            .filter(move |definition| definition.kind == kind)
+            .map(|definition| {
+                let content = String::from_utf8_lossy(&definition.normalized_bytes).into_owned();
+                (definition.slug.clone(), content)
+            })
+    };
+    let kept_loadable = KeptLoadable::for_package(
+        contents(mars_schema::item::DefinitionKind::Skill),
+        contents(mars_schema::item::DefinitionKind::Agent),
+        &configured_harnesses,
+        |name, _| {
+            preview_agents
+                .get(name)
+                .map(|(_, emissions)| emissions.iter().map(|emission| emission.harness).collect())
+                .unwrap_or_default()
+        },
+    );
+    kept_loadable.report(&mut diag);
+
+    for definition in &prepared.definitions {
         match definition.kind {
             mars_schema::item::DefinitionKind::Agent => {
-                codex_emitted |= collect_agent_content_lossiness(
-                    &content,
-                    &definition.slug,
-                    &policy,
-                    &configured_harnesses,
-                    &mut model_router,
-                    &mut diag,
-                )
+                if let Some((body, emissions)) = preview_agents.get(&definition.slug) {
+                    codex_emitted |= collect_agent_emissions_lossiness(
+                        &definition.slug,
+                        body,
+                        emissions,
+                        &mut diag,
+                    );
+                }
             }
             mars_schema::item::DefinitionKind::Skill => {
+                let content = String::from_utf8_lossy(&definition.normalized_bytes);
                 let source_path = authored_root.join(&definition.source_path);
                 let skill_dir = source_path.parent().unwrap_or(authored_root);
                 variants::validate_skill_variants(skill_dir, &definition.slug, &mut diag);
                 for harness_key in &native_skill_keys {
+                    let kept_loadable = mars_schema::harness::parse(harness_key)
+                        .is_some_and(|harness| kept_loadable.keeps(&definition.slug, harness));
                     variants::emit_prepared_skill_lossiness_for_harness(
                         skill_dir,
                         &content,
                         harness_key,
+                        kept_loadable,
                         &definition.slug,
                         &mut diag,
                     )?;
@@ -108,43 +164,25 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     Ok(diag.drain())
 }
 
-fn collect_agent_content_lossiness(
-    content: &str,
+fn collect_agent_emissions_lossiness(
     agent_name: &str,
-    policy: &NativeAgentsPolicy,
-    configured_harnesses: &[HarnessId],
-    model_router: &mut NativeModelRoutingRuntime<'_>,
+    body: &str,
+    emissions: &[NativeEmission],
     diag: &mut DiagnosticCollector,
 ) -> bool {
-    let Ok(mars_schema::read::Valid {
-        fields: profile,
-        body,
-        ..
-    }) = mars_schema::agent::read(content).into_valid()
-    else {
-        return false;
-    };
     let mut codex_emitted = false;
     for NativeEmission {
         harness,
         model,
         profile,
         effort_moved,
-    } in qualifying_agent_emissions(
-        AgentRef {
-            name: agent_name,
-            profile: &profile,
-            overlay: None,
-        },
-        policy,
-        configured_harnesses,
-        model_router,
-    ) {
-        codex_emitted |= harness == HarnessId::Codex;
-        let lowered = lower_for_harness_with_model(harness, &profile, &body, &model);
+    } in emissions
+    {
+        codex_emitted |= *harness == HarnessId::Codex;
+        let lowered = lower_for_harness_with_model(*harness, profile, body, model);
         diag.record_lossy_fields("agent", agent_name, &lowered.lossy_fields, &[]);
         if let Some(moved) = effort_moved {
-            diag.record_effort_move(agent_name, harness.as_str(), &moved, &[]);
+            diag.record_effort_move(agent_name, harness.as_str(), moved, &[]);
         }
     }
     codex_emitted

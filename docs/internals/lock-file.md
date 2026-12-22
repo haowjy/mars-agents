@@ -180,7 +180,7 @@ This dual-checksum design enables the [conflict diff](conflicts.md#diff-matrix):
 
 ## Checksums
 
-Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For skills (directories), this is a deterministic hash of the directory tree.
+Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For skills (directories), `source_checksum` and the canonical `.mars` `installed_checksum` are a deterministic hash of the directory tree; a linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
 
 ## The `_self` Source
 

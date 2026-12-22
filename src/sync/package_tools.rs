@@ -28,7 +28,7 @@ pub(crate) fn fold(
     local_tools: &ToolRuleMap,
     diag: &mut DiagnosticCollector,
 ) {
-    for item in target.items.values_mut() {
+    for item in target.with_displaced_mut() {
         if item.id.kind != ItemKind::Agent {
             continue;
         }

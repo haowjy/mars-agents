@@ -1067,23 +1067,6 @@ fn outputs_with_carried_non_canonical(
     outputs
 }
 
-/// Lock view for native emission immediately after apply + target sync.
-///
-/// Seeds canonical `.mars` items from the current apply pass, then layers
-/// per-target sync outputs so `copy_decision` treats freshly synced paths as
-/// managed. Full lock rebuild happens in `finalize()`; this path avoids a
-/// graph walk while still covering first-sync agents absent from `old_lock`.
-pub fn ownership_lock_for_native_emission(
-    old_lock: &LockFile,
-    apply_outcomes: &[crate::sync::apply::ActionOutcome],
-    target_outcomes: &[crate::target_sync::TargetSyncOutcome],
-) -> LockFile {
-    let mut lock = old_lock.clone();
-    apply_apply_outcomes_to_lock(&mut lock, old_lock, apply_outcomes);
-    apply_target_sync_outputs(&mut lock, target_outcomes);
-    lock
-}
-
 /// Lock view for native emission after `mars link` target sync.
 ///
 /// The persisted lock already reflects canonical items; only target-sync outputs
@@ -2375,7 +2358,7 @@ installed_checksum = "sha256:bbb"
     }
 
     #[test]
-    fn ownership_lock_for_native_emission_seeds_new_apply_outcomes() {
+    fn ownership_view_covers_new_items_and_their_target_copies() {
         let old_lock = LockFile::empty();
         let apply_outcomes = vec![ActionOutcome {
             item_id: ItemId {
@@ -2388,9 +2371,10 @@ installed_checksum = "sha256:bbb"
             source_checksum: Some("sha256:src".into()),
             installed_checksum: Some("sha256:mars".into()),
         }];
-        let view = ownership_lock_for_native_emission(
-            &old_lock,
-            &apply_outcomes,
+        let mut view = old_lock.clone();
+        apply_apply_outcomes_to_lock(&mut view, &old_lock, &apply_outcomes);
+        apply_target_sync_outputs(
+            &mut view,
             &[crate::target_sync::TargetSyncOutcome {
                 target: ".opencode".to_string(),
                 items_synced: 1,

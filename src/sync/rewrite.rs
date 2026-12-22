@@ -14,7 +14,7 @@ use indexmap::IndexMap;
 use crate::error::MarsError;
 use crate::resolve::ResolvedGraph;
 use crate::sync::target::{CollisionRename, ExplicitRename, TargetState};
-use crate::types::{DestPath, SourceName};
+use crate::types::SourceName;
 use mars_schema::frontmatter;
 use mars_schema::item::ItemKind;
 use mars_schema::names::ItemName;
@@ -160,7 +160,7 @@ pub fn apply_renames(
         return Ok(());
     }
 
-    for item in target.items.values_mut().filter(|item| {
+    for item in target.with_displaced_mut().filter(|item| {
         item.id.kind == ItemKind::Skill
             && index
                 .renamed_skills
@@ -195,16 +195,12 @@ pub fn apply_renames(
         }
     }
 
-    let agent_keys: Vec<DestPath> = target
-        .items
-        .iter()
-        .filter(|(_, item)| item.id.kind == ItemKind::Agent)
-        .map(|(key, _)| key.clone())
-        .collect();
-
-    for key in agent_keys {
+    let mut rewritten = Vec::new();
+    for (position, item) in target.with_displaced().enumerate() {
+        if item.id.kind != ItemKind::Agent {
+            continue;
+        }
         let (source_path, source_name, installed_name, content) = {
-            let item = &target.items[&key];
             let content = match &item.rewritten_content {
                 Some(content) => content.clone(),
                 None => match std::fs::read_to_string(&item.source_path) {
@@ -270,8 +266,14 @@ pub fn apply_renames(
             diag,
             &mut changed,
         );
-        if changed && let Some(target_item) = target.items.get_mut(&key) {
-            target_item.rewritten_content = Some(rewritten_content);
+        if changed {
+            rewritten.push((position, rewritten_content));
+        }
+    }
+    let mut rewritten = rewritten.into_iter().peekable();
+    for (position, item) in target.with_displaced_mut().enumerate() {
+        if let Some((_, content)) = rewritten.next_if(|(at, _)| *at == position) {
+            item.rewritten_content = Some(content);
         }
     }
 
@@ -299,7 +301,7 @@ fn target_has_item(
     kind: ItemKind,
     name: &ItemName,
 ) -> bool {
-    target.items.values().any(|item| {
+    target.with_displaced().any(|item| {
         item.source_name == *source_name && item.id.kind == kind && item.id.name == *name
     })
 }
@@ -414,7 +416,7 @@ fn source_has_unrenamed_item(
     kind: ItemKind,
     name: &ItemName,
 ) -> bool {
-    target.items.values().any(|item| {
+    target.with_displaced().any(|item| {
         item.source_name == *source_name && item.id.kind == kind && item.id.name == *name
     })
 }

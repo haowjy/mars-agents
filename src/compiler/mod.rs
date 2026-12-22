@@ -175,6 +175,49 @@ fn compile_inner(
         );
     }
 
+    // Plan native agent emissions once before target sync: both `KeptLoadable` and the
+    // post-sync lifecycle read this plan, so each Agent is routed once per sync.
+    let loaded = &applied.planned.targeted.resolved.loaded;
+    let mut ownership_lock = loaded.old_lock.clone();
+    crate::lock::apply_apply_outcomes_to_lock(
+        &mut ownership_lock,
+        &loaded.old_lock,
+        &applied.applied.outcomes,
+    );
+    let planned_agents = native_agents::plan_agent_emissions(
+        &mars_agent_scan,
+        if request.options.dry_run {
+            &loaded.old_lock
+        } else {
+            &ownership_lock
+        },
+        &native_agents_policy,
+        &configured_emit_harnesses,
+        effective_project,
+        &mut native_model_router,
+    );
+
+    // Settled before any target is written: skills are installed before the native Agent files
+    // that decide some of them.
+    let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
+        &applied.planned.targeted.target,
+        &adopted_target_paths,
+        &configured_emit_harnesses,
+        |item, content, profile| {
+            native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
+                native_agents::route_declared(
+                    item,
+                    profile,
+                    &native_agents_policy,
+                    &configured_emit_harnesses,
+                    effective_project,
+                    &mut native_model_router,
+                )
+            })
+        },
+    );
+    kept_loadable.report(diag);
+
     // Install canonical content before emitting config that refers to it.
     if !request.options.dry_run
         && let Some(progress) = &request.options.progress
@@ -194,16 +237,13 @@ fn compile_inner(
         applied,
         request,
         native_agents_policy.clone(),
+        &kept_loadable,
         &saves,
         diag,
     );
     let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
     let outcomes = &synced.applied.applied.outcomes;
-    let mut ownership_lock = crate::lock::ownership_lock_for_native_emission(
-        old_lock,
-        outcomes,
-        &synced.target_outcomes,
-    );
+    crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
     // Post-target-sync MCP and hook config-entry compilation. Merge-mode hook
     // bindings are emitted only after their directories are installed.
@@ -224,7 +264,6 @@ fn compile_inner(
     synced.config_files_changed = config_entry_compilation.config_files_changed;
     synced.removed_config_entry_outputs = config_entry_compilation.removed_outputs;
 
-    let loaded = &synced.applied.planned.targeted.resolved.loaded;
     let native_ownership_lock = if request.options.dry_run {
         old_lock
     } else {
@@ -246,7 +285,6 @@ fn compile_inner(
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
-        configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
         adopted_paths: &adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
@@ -260,11 +298,10 @@ fn compile_inner(
     let (compiled_native_outputs, native_removals) =
         native_agents::run_native_agent_post_sync_lifecycle(
             &native_reconcile_ctx,
-            &native_agents_policy,
             &mars_agent_scan,
-            &loaded.effective.project,
+            &planned_agents,
             &native_compile_ctx,
-            &mut native_model_router,
+            &native_model_router,
             diag,
         );
     synced.compiled_native_outputs = compiled_native_outputs;
@@ -347,7 +384,7 @@ pub fn native_agents_policy(
             diag.warn_advisory(
                 "agent-emission-deprecated",
                 format!(
-                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.51) and \
+                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.52) and \
                      ignored because [settings.native_agents] is set; delete it."
                 ),
             );
@@ -357,7 +394,7 @@ pub fn native_agents_policy(
             diag.warn_advisory(
                 "agent-copy-deprecated",
                 format!(
-                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.51) and \
+                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.52) and \
                      ignored because [settings.native_agents] is set; delete it."
                 ),
             );
@@ -429,7 +466,7 @@ fn warn_shadowed_legacy_sources(
         let prefix = legacy_source_prefix(source);
         diag.warn_advisory(
             code,
-            format!("{prefix}{key} is deprecated and will be removed in Mars 0.51; delete it."),
+            format!("{prefix}{key} is deprecated and will be removed in Mars 0.52; delete it."),
         );
     }
 }
@@ -538,7 +575,7 @@ fn legacy_native_agents_policy(
                 "agent-emission-deprecated",
                 format!(
                     "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                     Mars 0.51; replace it with [settings.native_agents] harnesses = {list} \
+                     Mars 0.52; replace it with [settings.native_agents] harnesses = {list} \
                      and every_agent = true."
                 ),
             );
@@ -555,7 +592,7 @@ fn legacy_native_agents_policy(
                     "agent-copy-deprecated",
                     format!(
                         "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                         removed in Mars 0.51; delete it (ignored while \
+                         removed in Mars 0.52; delete it (ignored while \
                          agent_emission = \"always\")."
                     ),
                 );
@@ -584,7 +621,7 @@ fn legacy_native_agents_policy(
                 diag.warn_advisory(
                     "agent-emission-deprecated",
                     format!(
-                        "{subject} are deprecated and will be removed in Mars 0.51; replace \
+                        "{subject} are deprecated and will be removed in Mars 0.52; replace \
                          them with [settings.native_agents] harnesses = {list} and \
                          every_agent = false."
                     ),
@@ -595,7 +632,7 @@ fn legacy_native_agents_policy(
                     "agent-emission-deprecated",
                     format!(
                         "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.51; replace it with [settings.native_agents] harnesses = [] and \
+                         Mars 0.52; replace it with [settings.native_agents] harnesses = [] and \
                          every_agent = false."
                     ),
                 );
@@ -604,7 +641,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.51; delete it; no native copies under Meridian is \
+                             removed in Mars 0.52; delete it; no native copies under Meridian is \
                              the default."
                         ),
                     );
@@ -618,7 +655,7 @@ fn legacy_native_agents_policy(
                     "agent-emission-deprecated",
                     format!(
                         "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.51; delete it (\"auto\" is the default)."
+                         Mars 0.52; delete it (\"auto\" is the default)."
                     ),
                 );
             }
@@ -628,7 +665,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.51; delete it; no native copies under Meridian is \
+                             removed in Mars 0.52; delete it; no native copies under Meridian is \
                              the default."
                         ),
                     );
@@ -646,7 +683,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.51; replace it with [settings.native_agents] \
+                             removed in Mars 0.52; replace it with [settings.native_agents] \
                              harnesses = {list} (note: harnesses applies outside Meridian too)."
                         ),
                     );
@@ -691,6 +728,7 @@ pub(crate) fn sync_targets_under_policy(
     old_lock: &crate::lock::LockFile,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
+    kept_loadable: &skills::kept_loadable::KeptLoadable,
     diag: &mut DiagnosticCollector,
 ) -> Vec<crate::target_sync::TargetSyncOutcome> {
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
@@ -701,6 +739,7 @@ pub(crate) fn sync_targets_under_policy(
         old_lock,
         force,
         saves,
+        kept_loadable,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
     };
     // Known harness targets ignore canonical agent outcomes (`default_dest_path` is `None`);

@@ -83,10 +83,10 @@ impl Lost {
     }
 }
 
-/// A secondary artifact emitted alongside the primary lowered file (e.g. Codex `openai.yaml`).
+/// A secondary artifact emitted alongside the primary lowered file (e.g. Codex `agents/openai.yaml`).
 #[derive(Debug, Clone)]
 pub struct LoweredSibling {
-    /// Path relative to the skill directory root (e.g. `openai.yaml`).
+    /// Path relative to the skill directory root (e.g. `agents/openai.yaml`).
     pub rel_path: String,
     pub bytes: Vec<u8>,
 }

@@ -66,7 +66,6 @@ pub(crate) struct NativeAgentSurfaceCompileOptions {
 pub(crate) struct NativeAgentCompileCtx<'a> {
     pub layout: &'a Layout,
     pub old_lock: &'a crate::lock::LockFile,
-    pub configured_emit_harnesses: &'a [mars_schema::HarnessId],
     /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
@@ -105,6 +104,9 @@ struct NativeAgentEmitCtx<'a> {
 pub(crate) struct MarsCanonicalAgent {
     pub agent_name: String,
     pub canonical_dest_path: String,
+    /// Raw file bytes read from `.mars/agents/<stem>.md`, to check whether a declared Agent
+    /// matches what was scanned without re-routing it.
+    pub raw_content: String,
     pub profile: mars_schema::agent::AgentProfile,
     /// The consumer's `[agents.<name>]` overlay, already merged into `profile` except for
     /// the scalar layers that outrank model policies.
@@ -127,13 +129,29 @@ impl MarsAgentScan {
     }
 }
 
-/// A launch-route resolution failure recorded during native agent compilation.
-struct RouteWarning {
+/// A launch-route resolution failure recorded when planning native agent emissions.
+pub(crate) struct RouteWarning {
     agent: String,
     /// `Some(h)` when the unfiltered path wrote a file without a model for `h`; `None` when the
     /// selective path omitted the copy.
     harness: Option<HarnessId>,
     reason: String,
+}
+
+impl RouteWarning {
+    fn report(&self, diag: &mut DiagnosticCollector) {
+        let message = match self.harness {
+            Some(harness) => format!(
+                "agent `{}` for {harness} written without a model: its launch route did not resolve: {}",
+                self.agent, self.reason
+            ),
+            None => format!(
+                "agent `{}` gets no native copy: its launch route did not resolve: {}",
+                self.agent, self.reason
+            ),
+        };
+        diag.warn("native-route-failed", message);
+    }
 }
 
 /// Command-scoped native model router. Both unfiltered and routing-filtered native emissions
@@ -144,8 +162,6 @@ pub(crate) struct NativeModelRoutingRuntime<'a> {
     env: RouteEnv,
     /// The project's settings and each agent's config-file model lines.
     config: EffectiveProjectConfig,
-    /// Agents whose launch route failed to resolve.
-    route_errors: Vec<RouteWarning>,
 }
 
 impl<'a> NativeModelRoutingRuntime<'a> {
@@ -189,27 +205,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             aliases,
             env,
             config,
-            route_errors: Vec::new(),
-        }
-    }
-
-    /// Warns for each agent whose route failed to resolve.
-    pub(crate) fn report_route_errors(&mut self, diag: &mut DiagnosticCollector) {
-        for RouteWarning {
-            agent,
-            harness,
-            reason,
-        } in self.route_errors.drain(..)
-        {
-            let message = match harness {
-                Some(harness) => format!(
-                    "agent `{agent}` for {harness} written without a model: its launch route did not resolve: {reason}"
-                ),
-                None => format!(
-                    "agent `{agent}` gets no native copy: its launch route did not resolve: {reason}"
-                ),
-            };
-            diag.warn("native-route-failed", message);
         }
     }
 
@@ -261,11 +256,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         agent: AgentRef<'_>,
         list: &ModelList,
         harness: HarnessId,
-    ) -> NativeEmission {
+    ) -> (NativeEmission, Option<RouteWarning>) {
         match self.resolve_policy(agent, list, Some(harness)) {
-            Ok(launch) => self
-                .emission_from_launch(agent, list, harness, &launch, true)
-                .expect("clear_fallback = true always yields an emission"),
+            Ok(launch) => (
+                self.emission_from_launch(agent, list, harness, &launch, true)
+                    .expect("clear_fallback = true always yields an emission"),
+                None,
+            ),
             Err(MarsError::Selection {
                 code: "model_candidates_exhausted",
                 ..
@@ -289,7 +286,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                                 .1
                                 .is_some()
                     });
-                if let Some(token) = first_unchecked {
+                let emission = if let Some(token) = first_unchecked {
                     NativeEmission::new(
                         harness,
                         NativeModel::Unchecked(token.to_string()),
@@ -301,7 +298,8 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                         NativeModel::Clear,
                         self.profile_for_token(agent, list, None, harness),
                     )
-                }
+                };
+                (emission, None)
             }
             Err(err) => {
                 // Any router error on the write-to-every-harness path still writes the file
@@ -310,15 +308,17 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     MarsError::Selection { message, .. } => message,
                     other => other.to_string(),
                 };
-                self.route_errors.push(RouteWarning {
-                    agent: agent.name.to_string(),
-                    harness: Some(harness),
-                    reason,
-                });
-                NativeEmission::new(
-                    harness,
-                    NativeModel::Clear,
-                    self.profile_for_token(agent, list, None, harness),
+                (
+                    NativeEmission::new(
+                        harness,
+                        NativeModel::Clear,
+                        self.profile_for_token(agent, list, None, harness),
+                    ),
+                    Some(RouteWarning {
+                        agent: agent.name.to_string(),
+                        harness: Some(harness),
+                        reason,
+                    }),
                 )
             }
         }
@@ -331,32 +331,37 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         agent: AgentRef<'_>,
         list: &ModelList,
         selected: &[HarnessId],
-    ) -> Option<NativeEmission> {
+    ) -> (Option<NativeEmission>, Option<RouteWarning>) {
         if selected.is_empty() {
-            return None;
+            return (None, None);
         }
         match self.resolve_policy(agent, list, None) {
-            Ok(launch) => mars_schema::harness::parse(&launch.routing.harness)
-                .filter(|harness| selected.contains(harness))
-                .and_then(|harness| {
-                    self.emission_from_launch(agent, list, harness, &launch, false)
-                }),
+            Ok(launch) => (
+                mars_schema::harness::parse(&launch.routing.harness)
+                    .filter(|harness| selected.contains(harness))
+                    .and_then(|harness| {
+                        self.emission_from_launch(agent, list, harness, &launch, false)
+                    }),
+                None,
+            ),
             Err(MarsError::Selection {
                 code: "model_candidates_exhausted",
                 ..
-            }) => None,
+            }) => (None, None),
             Err(err) => {
                 // A selection error's `Display` ends in the empty route report.
                 let reason = match err {
                     MarsError::Selection { message, .. } => message,
                     other => other.to_string(),
                 };
-                self.route_errors.push(RouteWarning {
-                    agent: agent.name.to_string(),
-                    harness: None,
-                    reason,
-                });
-                None
+                (
+                    None,
+                    Some(RouteWarning {
+                        agent: agent.name.to_string(),
+                        harness: None,
+                        reason,
+                    }),
+                )
             }
         }
     }
@@ -483,6 +488,7 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
         agents.push(MarsCanonicalAgent {
             agent_name,
             canonical_dest_path,
+            raw_content: content,
             profile,
             overlay: None,
             body,
@@ -549,17 +555,14 @@ pub(crate) fn reconcile_native_agent_surfaces(
 }
 
 fn desired_native_agent_outputs(
-    emitting: &[AgentEmissions<'_>],
+    emitting: &[AgentEmissions],
     failed_canonical_paths: &HashSet<String>,
     previous_lock: &crate::lock::LockFile,
     ctx: &NativeAgentCompileCtx<'_>,
 ) -> HashSet<(String, String)> {
     let mut desired = HashSet::new();
-    for AgentEmissions {
-        agent, emissions, ..
-    } in emitting
-    {
-        for NativeEmission { harness, .. } in emissions {
+    for AgentEmissions { agent, planned } in emitting {
+        for NativeEmission { harness, .. } in &planned.emissions {
             let extension = crate::compiler::lowering::lowering(*harness)
                 .agent
                 .extension();
@@ -604,8 +607,8 @@ fn desired_native_agent_outputs(
 /// Compile native harness agents from a pre-scanned canonical store.
 pub(crate) fn compile_native_agents(
     ctx: &NativeAgentCompileCtx<'_>,
-    emitting: &[AgentEmissions<'_>],
-    model_router: &mut NativeModelRoutingRuntime<'_>,
+    emitting: &[AgentEmissions],
+    model_router: &NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Vec<CompiledNativeOutput> {
     let emit_ctx = NativeAgentEmitCtx {
@@ -623,12 +626,9 @@ pub(crate) fn compile_native_agents(
     let mut codex_emitted = false;
     let mut codex_concerns = Vec::new();
 
-    for AgentEmissions {
-        agent, emissions, ..
-    } in emitting
-    {
+    for AgentEmissions { agent, planned } in emitting {
         let mut unchecked = UncheckedModel::default();
-        for emission in emissions {
+        for emission in &planned.emissions {
             let concerns = emit_lowered_native_agent(
                 &NativeAgentEmit {
                     harness: &emission.harness,
@@ -661,7 +661,11 @@ pub(crate) fn compile_native_agents(
         }
         unchecked.record(&agent.agent_name, diag);
     }
-    model_router.report_route_errors(diag);
+    for AgentEmissions { planned, .. } in emitting {
+        for warning in &planned.route_warnings {
+            warning.report(diag);
+        }
+    }
     project_losses.record(ctx.layout, diag);
     for (harness, agents) in undescribed {
         let names = agents.into_iter().collect::<Vec<_>>().join(", ");
@@ -808,25 +812,93 @@ impl NativeEmission {
     }
 }
 
-/// An agent and the files it gets, worked out once per sync for both reconcile and compile: a
-/// second routing pass would warn a second time and could drift.
-pub(crate) struct AgentEmissions<'a> {
-    pub agent: &'a MarsCanonicalAgent,
+/// The native files planned for one agent, plus any route failures found while deciding them.
+pub(crate) struct PlannedEmissions {
     pub emissions: Vec<NativeEmission>,
+    pub route_warnings: Vec<RouteWarning>,
 }
 
-#[cfg(test)]
-pub(crate) fn agent_emissions<'a>(
-    agents: impl IntoIterator<Item = &'a MarsCanonicalAgent>,
+impl PlannedEmissions {
+    pub(crate) fn harnesses(&self) -> Vec<HarnessId> {
+        self.emissions.iter().map(|e| e.harness).collect()
+    }
+}
+
+/// An agent and the files it gets, worked out once per sync for `KeptLoadable`, reconcile,
+/// and compile: a second routing pass would warn a second time and could drift.
+pub(crate) struct AgentEmissions {
+    pub agent: MarsCanonicalAgent,
+    pub planned: PlannedEmissions,
+}
+
+/// Route each managed Agent in `.mars/agents/` once.
+pub(crate) fn plan_agent_emissions(
+    scan: &MarsAgentScan,
+    canonical_lock: &crate::lock::LockFile,
+    policy: &NativeAgentsPolicy,
+    harnesses: &[HarnessId],
+    config: &EffectiveProjectConfig,
+    model_router: &mut NativeModelRoutingRuntime<'_>,
+) -> Vec<AgentEmissions> {
+    let managed = resolve_native_agent_profiles(&scan.agents, config)
+        .into_iter()
+        .filter(|agent| {
+            canonical_lock.contains_output(
+                crate::lock::CANONICAL_TARGET_ROOT,
+                &agent.canonical_dest_path,
+            )
+        })
+        .collect();
+    agent_emissions(managed, policy, harnesses, model_router)
+}
+
+/// Harnesses the plan gives a declared Agent a file in, or `None` when `.mars/agents/` does not
+/// hold what is declared: a kept edit, a displaced project Agent, a dry run.
+pub(crate) fn planned_harnesses(
+    planned: &[AgentEmissions],
+    item: &crate::sync::target::TargetItem,
+    content: &str,
+) -> Option<Vec<HarnessId>> {
+    planned
+        .iter()
+        .find(|planned| {
+            planned.agent.canonical_dest_path == item.dest_path.as_str()
+                && planned.agent.raw_content == content
+        })
+        .map(|same| same.planned.harnesses())
+}
+
+/// Harnesses a declared Agent the plan does not cover would get a file in. A route that fails is
+/// not reported, because no file is written from it.
+pub(crate) fn route_declared(
+    item: &crate::sync::target::TargetItem,
+    profile: &mars_schema::agent::AgentProfile,
+    policy: &NativeAgentsPolicy,
+    harnesses: &[HarnessId],
+    config: &EffectiveProjectConfig,
+    model_router: &mut NativeModelRoutingRuntime<'_>,
+) -> Vec<HarnessId> {
+    let name = profile.name.as_deref().unwrap_or(item.id.name.as_str());
+    let overlay = config.agents.get(name);
+    let profile = &effective_native_profile(profile, overlay, config);
+    let agent = AgentRef {
+        name,
+        profile,
+        overlay,
+    };
+    qualifying_agent_emissions(agent, policy, harnesses, model_router).harnesses()
+}
+
+fn agent_emissions(
+    agents: Vec<MarsCanonicalAgent>,
     policy: &NativeAgentsPolicy,
     configured_emit_harnesses: &[mars_schema::HarnessId],
     model_router: &mut NativeModelRoutingRuntime<'_>,
-) -> Vec<AgentEmissions<'a>> {
+) -> Vec<AgentEmissions> {
     agents
         .into_iter()
-        .map(|agent| AgentEmissions {
-            agent,
-            emissions: qualifying_agent_emissions(
+        .map(|agent| {
+            let planned = qualifying_agent_emissions(
                 AgentRef {
                     name: &agent.agent_name,
                     profile: &agent.profile,
@@ -835,7 +907,8 @@ pub(crate) fn agent_emissions<'a>(
                 policy,
                 configured_emit_harnesses,
                 model_router,
-            ),
+            );
+            AgentEmissions { agent, planned }
         })
         .collect()
 }
@@ -846,20 +919,34 @@ pub(crate) fn qualifying_agent_emissions(
     policy: &NativeAgentsPolicy,
     configured_emit_harnesses: &[mars_schema::HarnessId],
     model_router: &mut NativeModelRoutingRuntime<'_>,
-) -> Vec<NativeEmission> {
+) -> PlannedEmissions {
     let (unconditional, selective) = policy.partition_harnesses(configured_emit_harnesses);
     let list = model_router.model_list(agent.name, agent.profile);
-    let mut emissions: Vec<NativeEmission> = unconditional
-        .into_iter()
-        .map(|harness| model_router.resolve_for_harness(agent, &list, harness))
-        .collect();
+    let mut emissions =
+        Vec::with_capacity(unconditional.len() + usize::from(!selective.is_empty()));
+    let mut route_warnings = Vec::new();
+    for harness in unconditional {
+        let (emission, warning) = model_router.resolve_for_harness(agent, &list, harness);
+        emissions.push(emission);
+        if let Some(warning) = warning {
+            route_warnings.push(warning);
+        }
+    }
     if !selective.is_empty()
         && is_native_route(agent.name, agent.profile.mode.as_ref(), &policy.fanout)
-        && let Some(emission) = model_router.resolve_selective(agent, &list, &selective)
     {
-        emissions.push(emission);
+        let (emission, warning) = model_router.resolve_selective(agent, &list, &selective);
+        if let Some(emission) = emission {
+            emissions.push(emission);
+        }
+        if let Some(warning) = warning {
+            route_warnings.push(warning);
+        }
     }
-    emissions
+    PlannedEmissions {
+        emissions,
+        route_warnings,
+    }
 }
 
 /// What each target's files leave out of the project-wide tool rules, found across all agents
@@ -1132,62 +1219,23 @@ fn native_acceptance_policy(
     }
 }
 
-/// Reconcile native harness agents, then compile when policy allows.
+/// Reconcile native harness agents, then compile from the pre-planned emissions.
 pub(crate) fn run_native_agent_post_sync_lifecycle(
     reconcile_ctx: &NativeAgentReconcileCtx<'_>,
-    policy: &NativeAgentsPolicy,
     scan: &MarsAgentScan,
-    config: &crate::config::EffectiveProjectConfig,
+    emitting: &[AgentEmissions],
     compile_ctx: &NativeAgentCompileCtx<'_>,
-    model_router: &mut NativeModelRoutingRuntime<'_>,
+    model_router: &NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
 ) -> (Vec<CompiledNativeOutput>, NativeRemovals) {
-    // Resolve per-agent overlays into effective profiles ONCE here, so reconcile and
-    // compile qualify against identical state without each re-deriving it (and without
-    // threading the overlay map through their contexts).
-    let resolved = resolve_native_agent_profiles(&scan.agents, config);
-    let lock_index = crate::lock::LockIndex::new(compile_ctx.old_lock);
-    let emitting: Vec<AgentEmissions<'_>> = resolved
-        .iter()
-        .filter_map(|agent| {
-            let dest = crate::types::DestPath::from(agent.canonical_dest_path.as_str());
-            let (_, locked_item, _) =
-                lock_index.item_for_output(crate::lock::CANONICAL_TARGET_ROOT, &dest)?;
-            let offered_harnesses: Vec<HarnessId> = compile_ctx
-                .configured_emit_harnesses
-                .iter()
-                .copied()
-                .filter(|harness| {
-                    crate::layer::offered_to(
-                        locked_item.source.as_ref(),
-                        mars_schema::item::ItemKind::Agent,
-                        &harness.target_dir(),
-                    )
-                })
-                .collect();
-            Some(AgentEmissions {
-                agent,
-                emissions: qualifying_agent_emissions(
-                    AgentRef {
-                        name: &agent.agent_name,
-                        profile: &agent.profile,
-                        overlay: agent.overlay.as_ref(),
-                    },
-                    policy,
-                    &offered_harnesses,
-                    model_router,
-                ),
-            })
-        })
-        .collect();
     let desired = desired_native_agent_outputs(
-        &emitting,
+        emitting,
         &scan.failed_canonical_paths,
         reconcile_ctx.old_lock,
         compile_ctx,
     );
     let removed_native_outputs = reconcile_native_agent_surfaces(reconcile_ctx, &desired, diag);
-    let compiled_native_outputs = compile_native_agents(compile_ctx, &emitting, model_router, diag);
+    let compiled_native_outputs = compile_native_agents(compile_ctx, emitting, model_router, diag);
     (compiled_native_outputs, removed_native_outputs)
 }
 
@@ -1221,6 +1269,7 @@ fn resolve_native_agent_profiles(
             MarsCanonicalAgent {
                 agent_name: agent.agent_name.clone(),
                 canonical_dest_path: agent.canonical_dest_path.clone(),
+                raw_content: agent.raw_content.clone(),
                 profile,
                 overlay: overlay.cloned(),
                 body: agent.body.clone(),

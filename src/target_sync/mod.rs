@@ -9,6 +9,7 @@ use mars_schema::item::ItemKind;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::compiler::skills::kept_loadable::KeptLoadable;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layout::Layout;
@@ -47,6 +48,7 @@ pub struct TargetSyncContext<'a> {
     pub force: bool,
     /// Where an edited copy is saved before it is replaced.
     pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
+    pub(crate) kept_loadable: &'a KeptLoadable,
     /// Managed native agent paths to exempt from orphan cleanup (selective mode).
     pub orphan_preserve_paths: Option<&'a HashMap<String, HashSet<String>>>,
 }
@@ -132,6 +134,15 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
     }
 }
 
+fn keeps_loadable(
+    kept_loadable: &KeptLoadable,
+    outcome: &ActionOutcome,
+    target_name: &str,
+) -> bool {
+    crate::harness::registry::harness_for_target(target_name)
+        .is_some_and(|harness| kept_loadable.keeps(outcome.item_id.name.as_str(), harness))
+}
+
 /// Before `apply` replaces or removes skills in `.mars`: for each target copy of each skill the
 /// plan overwrites or removes, record the files it was installed with (`BeforeApply`), which only
 /// the `.mars` copy about to change still says. A destination with an active entry keeps it: an
@@ -182,7 +193,7 @@ pub(crate) fn before_apply(
                 {
                     continue;
                 }
-                let Some(copy) = skill::prepare_quiet(&store_copy, target) else {
+                let Some(copy) = skill::installed_basis(&store_copy, target) else {
                     continue;
                 };
                 let shipped = skill::shipped(
@@ -218,6 +229,7 @@ pub(crate) fn preview_target_overwrites(
     outcomes: &[ActionOutcome],
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
+    kept_loadable: &KeptLoadable,
     diag: &mut DiagnosticCollector,
 ) {
     use crate::sync::plan::PlannedAction;
@@ -264,14 +276,28 @@ pub(crate) fn preview_target_overwrites(
                     }
                     None => store_copy.clone(),
                 };
-                let Some(copy) = skill::prepare_quiet(&source, target_name) else {
+                let kept = keeps_loadable(kept_loadable, outcome, target_name);
+                let Some(copy) = skill::prepare_quiet(&source, target_name, kept) else {
                     continue;
                 };
                 let entry = pending.active(old_lock, target_name, &dest_rel);
                 let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
-                let shipped =
+                let mut shipped =
                     skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
-                skill::classify(&dest, &copy, &shipped, recorded, entry)
+                let Some(state) = skill::classify_write(
+                    &dest,
+                    target_name,
+                    &dest_rel,
+                    &copy,
+                    &mut shipped,
+                    recorded,
+                    entry,
+                    force,
+                    diag,
+                ) else {
+                    continue;
+                };
+                state
             } else {
                 let desired = if outcome.item_id.kind == ItemKind::Agent {
                     let bytes = match incoming {
@@ -496,11 +522,24 @@ fn plan_copy<'a>(
         if skill::skill_variant_key(target_name).is_some() {
             crate::compiler::variants::validate_skill_variants(&source, name, diag);
         }
-        let copy =
-            skill::prepare(&source, target_name, diag, name).map_err(|e| (dest_rel.clone(), e))?;
+        let kept = keeps_loadable(ctx.kept_loadable, outcome, target_name);
+        let copy = skill::prepare(&source, target_name, kept, diag, name)
+            .map_err(|e| (dest_rel.clone(), e))?;
         let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
-        let shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
-        let state = skill::classify(&dest, &copy, &shipped, recorded, entry);
+        let mut shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
+        let Some(state) = skill::classify_write(
+            &dest,
+            target_name,
+            &dest_rel,
+            &copy,
+            &mut shipped,
+            recorded,
+            entry,
+            ctx.force,
+            diag,
+        ) else {
+            return Ok(None);
+        };
         (
             state,
             Some(PlannedSkill {
@@ -784,8 +823,13 @@ mod tests {
             old_lock,
             force,
             saves: saves(root),
+            kept_loadable: none_kept(),
             orphan_preserve_paths: None,
         }
+    }
+
+    fn none_kept() -> &'static KeptLoadable {
+        Box::leak(Box::default())
     }
 
     fn saves(root: &Path) -> &'static crate::conflict_saves::ConflictSaves {
@@ -799,6 +843,47 @@ mod tests {
         let mut outcome = make_outcome(dest, ActionTaken::Skipped);
         outcome.installed_checksum = Some(checksum.into());
         outcome
+    }
+
+    /// Mars 0.50 and older wrote Codex's policy beside `SKILL.md`, where Codex does not read it.
+    #[test]
+    fn a_codex_policy_an_older_mars_wrote_moves_to_where_codex_reads_it() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join(".mars/skills/hidden");
+        std::fs::create_dir_all(&source).unwrap();
+        let skill = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+        std::fs::write(source.join("SKILL.md"), skill).unwrap();
+        let dest = dir.path().join(".codex/skills/hidden");
+        std::fs::create_dir_all(&dest).unwrap();
+        let rendered = "---\nname: hidden\ndescription: d\n---\nBody\n";
+        std::fs::write(dest.join("SKILL.md"), rendered).unwrap();
+        let policy = "policy:\n  allow_implicit_invocation: false\n";
+        std::fs::write(dest.join("openai.yaml"), policy).unwrap();
+        std::fs::write(dest.join("notes.txt"), "mine").unwrap();
+        let shipped = ["SKILL.md", "openai.yaml"].map(String::from).into();
+        let recorded = skill::shipped_hash(&dest, &shipped).unwrap();
+        let mut lock = lock_with_target_outputs(".codex", &[("skills/hidden", recorded.as_ref())]);
+        for item in lock.items.values_mut() {
+            item.kind = ItemKind::Skill;
+        }
+        let mut outcome = make_outcome("skills/hidden", ActionTaken::Skipped);
+        outcome.item_id.kind = ItemKind::Skill;
+        outcome.item_id.name = ItemName::from("hidden");
+        let mut diag = DiagnosticCollector::new();
+
+        sync_managed_targets(
+            &crate::layout::Layout::project(dir.path()),
+            &[".codex".to_string()],
+            &[outcome],
+            &target_sync_ctx(&lock, false, dir.path()),
+            &mut diag,
+        );
+
+        assert!(!dest.join("openai.yaml").exists());
+        let moved = std::fs::read_to_string(dest.join("agents/openai.yaml")).unwrap();
+        assert_eq!(moved, policy);
+        assert!(dest.join("notes.txt").exists());
+        assert!(diag.drain().is_empty(), "not taken for an edit");
     }
 
     #[test]
@@ -856,6 +941,7 @@ mod tests {
                 old_lock: &old_lock,
                 force: false,
                 saves: saves(dir.path()),
+                kept_loadable: none_kept(),
                 orphan_preserve_paths: Some(&preserve),
             },
             &mut diag,

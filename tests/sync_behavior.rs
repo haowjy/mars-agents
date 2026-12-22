@@ -613,8 +613,8 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
         .assert()
         .success();
 
-    let openai_yaml = project.child(".codex/skills/planning/openai.yaml");
-    assert!(openai_yaml.exists(), "expected Codex openai.yaml sibling");
+    let openai_yaml = project.child(".codex/skills/planning/agents/openai.yaml");
+    assert!(openai_yaml.exists(), "expected Codex agents/openai.yaml");
     let yaml_bytes = fs::read_to_string(openai_yaml.path()).unwrap();
     assert!(yaml_bytes.contains("allow_implicit_invocation: false"));
 
@@ -636,6 +636,131 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
     assert!(
         !openai_yaml.exists(),
         "openai.yaml should be removed when model-invocable becomes true"
+    );
+}
+
+/// The Agents installed decide it on every sync, both ways, with the skill's package unchanged.
+#[test]
+fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
+    let dir = TempDir::new().unwrap();
+    let hidden = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    let skills = create_source(&dir, "skills", &[], &[("hidden", hidden)]);
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\", \".codex\", \".opencode\"]\n\
+             [dependencies.skills]\npath = \"{}\"\n",
+            portable_path(&skills)
+        ))
+        .unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    let lists = |skills: &str| {
+        agent
+            .write_str(&format!(
+                "---\nname: worker\ndescription: d\nskills: {skills}\n---\nBody\n"
+            ))
+            .unwrap();
+    };
+    let sync = |flag: &str| {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        if !flag.is_empty() {
+            cmd.arg(flag);
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let hidden_in_harnesses = || {
+        let claude = fs::read_to_string(project.child(".claude/skills/hidden/SKILL.md")).unwrap();
+        let codex = project.child(".codex/skills/hidden/agents/openai.yaml");
+        let hidden = claude.contains("disable-model-invocation: true");
+        assert_eq!(codex.exists(), hidden);
+        hidden
+    };
+
+    lists("{}");
+    let first = sync("");
+    assert!(hidden_in_harnesses());
+    assert!(first.contains("(invocation)"), "{first}");
+
+    for listing in ["{available: [hidden]}", "{load: [hidden]}"] {
+        lists(listing);
+        let flipped = sync("");
+        assert!(!hidden_in_harnesses(), "{listing}");
+        assert!(!flipped.contains("loadable"), "{flipped}");
+        assert!(sync("").contains("already up to date"));
+        let verbose = sync("--verbose");
+        assert!(verbose.contains("because `worker` lists it"), "{verbose}");
+        assert!(!verbose.contains("dropped for .opencode"), "{verbose}");
+        offline_mars(dir.path())
+            .args(["doctor", "--root", project.path().to_str().unwrap()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("all checks passed"));
+
+        lists("{}");
+        sync("");
+        assert!(hidden_in_harnesses(), "after {listing}");
+    }
+    let canonical = fs::read_to_string(project.child(".mars/skills/hidden/SKILL.md")).unwrap();
+    assert_eq!(canonical, hidden);
+}
+
+#[test]
+fn codex_policy_does_not_claim_a_file_the_user_added_inside_an_installed_skill() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str("[settings]\ntargets = [\".codex\"]\n")
+        .unwrap();
+    let skill = project.child(".mars-src/skills/hidden/SKILL.md");
+    let text = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    skill.write_str(text).unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    agent
+        .write_str("---\nname: worker\ndescription: d\nskills: {available: [hidden]}\n---\nBody\n")
+        .unwrap();
+    let sync = || {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        cmd
+    };
+    sync().assert().success();
+
+    let policy = project.child(".codex/skills/hidden/agents/openai.yaml");
+    let personal = "interface:\n  display_name: Mine\n";
+    policy.write_str(personal).unwrap();
+    fs::remove_file(agent.path()).unwrap();
+    for update in [false, true] {
+        if update {
+            skill.write_str(&format!("{text}Updated body\n")).unwrap();
+        }
+        sync()
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("skills/hidden/agents/openai.yaml"));
+        assert_eq!(fs::read_to_string(policy.path()).unwrap(), personal);
+    }
+    // One that already says what Mars would write is no reason to hold the skill back.
+    policy
+        .write_str("policy:\n  allow_implicit_invocation: false\n")
+        .unwrap();
+    sync()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("openai.yaml").not());
+    let installed = project.child(".codex/skills/hidden/SKILL.md");
+    assert!(
+        fs::read_to_string(installed.path())
+            .unwrap()
+            .contains("Updated body")
     );
 }
 
@@ -2581,6 +2706,84 @@ fn project_agent_does_not_pull_filtered_out_skill_from_user_level_package() {
         !project.child(".claude/skills/secret").path().exists(),
         "filtered-out user skill was installed in .claude/skills"
     );
+}
+
+/// A skill only the user level supplies works on this machine and nowhere else, so the project's
+/// agent is reported; a project copy that gives way to the user level's own is still the project's.
+#[test]
+fn project_agent_using_a_skill_only_the_user_level_supplies_warns() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let user = dir.child(".mars/test-env/mars-home/.mars-src");
+    user.child("skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser\n")
+        .unwrap();
+    user.child("agents/mine.md")
+        .write_str("---\nname: mine\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    project
+        .child(".mars-src/agents/editor.md")
+        .write_str("---\nname: editor\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    sync_project(&dir, &project).stderr(
+        predicate::str::contains(
+            "agent `editor` uses skill `outlining`, which only your user level supplies",
+        )
+        .and(predicate::str::contains("agent `mine`").not()),
+    );
+
+    dir.child("ppkg/mars.toml")
+        .write_str("[package]\nname = \"ppkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("ppkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nProject\n")
+        .unwrap();
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.ppkg]\npath = \"{}\"\n",
+            dir.child("ppkg")
+                .path()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&dir, &project);
+    offline_mars(dir.path())
+        .args(["validate", "--root"])
+        .arg(project.path())
+        .assert()
+        .stderr(predicate::str::contains("which only your").not())
+        .stdout(predicate::str::contains("which only your").not());
+
+    // The user level's packages give way to the project's, until the project drops its own.
+    fs::remove_dir_all(user.child("skills/outlining").path()).unwrap();
+    dir.child("upkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser package\n")
+        .unwrap();
+    let upkg = dir.child("upkg").path().display().to_string();
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.upkg]\npath = \"{}\"\n",
+            upkg.replace('\\', "/")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
+    manifest.write_str(&own).unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains(
+        "agent `editor` uses skill `outlining`, which only your upkg (user level) supplies",
+    ));
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
 }
 
 #[test]

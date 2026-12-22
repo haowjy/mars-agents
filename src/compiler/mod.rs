@@ -184,7 +184,7 @@ fn compile_inner(
         &loaded.old_lock,
         &applied.applied.outcomes,
     );
-    let native_agent_plan = native_agents::NativeAgentPlan::plan(
+    let planned_agents = native_agents::plan_agent_emissions(
         &mars_agent_scan,
         if request.options.dry_run {
             &loaded.old_lock
@@ -204,13 +204,16 @@ fn compile_inner(
         &adopted_target_paths,
         &configured_emit_harnesses,
         |item, content, profile| {
-            native_agent_plan.harnesses_for_declared(
-                item,
-                content,
-                profile,
-                effective_project,
-                &mut native_model_router,
-            )
+            native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
+                native_agents::route_declared(
+                    item,
+                    profile,
+                    &native_agents_policy,
+                    &configured_emit_harnesses,
+                    effective_project,
+                    &mut native_model_router,
+                )
+            })
         },
     );
     kept_loadable.report(diag);
@@ -296,7 +299,7 @@ fn compile_inner(
         native_agents::run_native_agent_post_sync_lifecycle(
             &native_reconcile_ctx,
             &mars_agent_scan,
-            &native_agent_plan,
+            &planned_agents,
             &native_compile_ctx,
             &native_model_router,
             diag,

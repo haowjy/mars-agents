@@ -120,37 +120,42 @@ pub(crate) fn shipped(
     paths
 }
 
-/// A claim for a skill is not a claim for an occupied path it never shipped.
+/// Check incoming paths against the previous claim before including them in the write.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn claim_write_paths(
+pub(crate) fn classify_write(
     dest: &Path,
     target: &str,
     dest_rel: &str,
     copy: &SkillProjection,
     shipped: &mut BTreeSet<String>,
+    recorded: Option<&ContentHash>,
+    entry: Option<&PendingTargetOp>,
     force: bool,
-    saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut crate::diagnostic::DiagnosticCollector,
-) -> bool {
+) -> Option<TargetDest> {
     let desired: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
-    if is_real_dir(dest) {
-        for path in desired.difference(shipped) {
-            if matches!(found(dest, path), Found::Absent) {
-                continue;
-            }
-            let rel = format!("{dest_rel}/{path}");
-            if !force {
-                crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
-                return false;
-            }
-            if !saves.save_or_keep(target, dest_rel, dest, diag) {
-                return false;
-            }
-            break;
-        }
+    let collision = is_real_dir(dest)
+        .then(|| {
+            desired
+                .difference(shipped)
+                .find(|path| !matches!(found(dest, path), Found::Absent))
+        })
+        .flatten();
+    if let Some(path) = collision
+        && !force
+    {
+        let rel = format!("{dest_rel}/{path}");
+        crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
+        return None;
     }
+    let replaces_unclaimed = collision.is_some();
     shipped.extend(desired);
-    true
+    Some(if replaces_unclaimed {
+        // Like an edit, an unclaimed file replaced under --force must be saved first.
+        TargetDest::Edited
+    } else {
+        classify(dest, copy, shipped, recorded, entry)
+    })
 }
 
 /// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's

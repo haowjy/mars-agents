@@ -284,19 +284,20 @@ pub(crate) fn preview_target_overwrites(
                 let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
                 let mut shipped =
                     skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
-                if !skill::claim_write_paths(
+                let Some(state) = skill::classify_write(
                     &dest,
                     target_name,
                     &dest_rel,
                     &copy,
                     &mut shipped,
+                    recorded,
+                    entry,
                     force,
-                    saves,
                     diag,
-                ) {
+                ) else {
                     continue;
-                }
-                skill::classify(&dest, &copy, &shipped, recorded, entry)
+                };
+                state
             } else {
                 let desired = if outcome.item_id.kind == ItemKind::Agent {
                     let bytes = match incoming {
@@ -526,19 +527,19 @@ fn plan_copy<'a>(
             .map_err(|e| (dest_rel.clone(), e))?;
         let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
         let mut shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
-        if !skill::claim_write_paths(
+        let Some(state) = skill::classify_write(
             &dest,
             target_name,
             &dest_rel,
             &copy,
             &mut shipped,
+            recorded,
+            entry,
             ctx.force,
-            ctx.saves,
             diag,
-        ) {
+        ) else {
             return Ok(None);
-        }
-        let state = skill::classify(&dest, &copy, &shipped, recorded, entry);
+        };
         (
             state,
             Some(PlannedSkill {

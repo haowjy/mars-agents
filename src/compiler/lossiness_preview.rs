@@ -16,6 +16,7 @@ use crate::compiler::lossiness;
 use crate::compiler::native_agents::{
     AgentRef, NativeEmission, NativeModelRoutingRuntime, qualifying_agent_emissions,
 };
+use crate::compiler::skills::kept_loadable::KeptLoadable;
 use crate::compiler::variants;
 use crate::compiler::{NativeAgentsPolicy, native_agents_policy};
 use crate::config::Settings;
@@ -71,6 +72,31 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         },
     );
 
+    let contents = |kind: mars_schema::item::DefinitionKind| {
+        prepared
+            .definitions
+            .iter()
+            .filter(move |definition| definition.kind == kind)
+            .map(|definition| {
+                let content = String::from_utf8_lossy(&definition.normalized_bytes).into_owned();
+                (definition.slug.clone(), content)
+            })
+    };
+    let kept_loadable = KeptLoadable::for_package(
+        contents(mars_schema::item::DefinitionKind::Skill),
+        contents(mars_schema::item::DefinitionKind::Agent),
+        &configured_harnesses,
+        |name, profile| {
+            let agent = AgentRef {
+                name,
+                profile,
+                overlay: None,
+            };
+            model_router.planned_harnesses(agent, &policy, &configured_harnesses)
+        },
+    );
+    kept_loadable.report(&mut diag);
+
     for definition in &prepared.definitions {
         let content = String::from_utf8_lossy(&definition.normalized_bytes);
         match definition.kind {
@@ -89,10 +115,13 @@ pub fn collect_prepared_source_lossiness_diagnostics(
                 let skill_dir = source_path.parent().unwrap_or(authored_root);
                 variants::validate_skill_variants(skill_dir, &definition.slug, &mut diag);
                 for harness_key in &native_skill_keys {
+                    let kept_loadable = mars_schema::harness::parse(harness_key)
+                        .is_some_and(|harness| kept_loadable.keeps(&definition.slug, harness));
                     variants::emit_prepared_skill_lossiness_for_harness(
                         skill_dir,
                         &content,
                         harness_key,
+                        kept_loadable,
                         &definition.slug,
                         &mut diag,
                     )?;

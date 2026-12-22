@@ -887,6 +887,7 @@ pub(crate) fn sync_targets(
     applied: AppliedState,
     request: &SyncRequest,
     native_agents_policy: crate::compiler::NativeAgentsPolicy,
+    kept_loadable: &crate::compiler::skills::kept_loadable::KeptLoadable,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
@@ -901,6 +902,7 @@ pub(crate) fn sync_targets(
                 &applied.applied.outcomes,
                 request.options.force,
                 saves,
+                kept_loadable,
                 diag,
             );
         }
@@ -935,6 +937,7 @@ pub(crate) fn sync_targets(
         &applied.planned.targeted.resolved.loaded.old_lock,
         request.options.force,
         saves,
+        kept_loadable,
         diag,
     );
 

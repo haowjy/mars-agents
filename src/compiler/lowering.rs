@@ -57,8 +57,8 @@ pub(crate) struct SkillKeys {
 pub(crate) enum ModelOff {
     /// `disable-model-invocation: true`.
     Key,
-    /// An `openai.yaml` file beside the skill.
-    SiblingFile,
+    /// The policy in this file of the skill's folder (Codex's `agents/openai.yaml`).
+    PolicyFile(&'static str),
     /// No switch: the explicit `false` is reported lost.
     Lost,
 }
@@ -95,7 +95,7 @@ const CLAUDE: Lowering = Lowering {
 const CODEX: Lowering = Lowering {
     agent: AgentFormat::CodexToml,
     skill: SkillKeys {
-        model_off: ModelOff::SiblingFile,
+        model_off: ModelOff::PolicyFile("agents/openai.yaml"),
         user_off: UserOff::Lost,
     },
     needs_description: false,

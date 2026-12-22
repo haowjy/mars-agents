@@ -301,6 +301,12 @@ fn stage_plugin_inner(
 
     let aliases = crate::models::merged_model_aliases(&graph, &effective, diag);
     let terms = tree::TermSet::new(package.requires_meridian.is_some());
+    let tree_harnesses: Vec<_> = profiles.iter().map(|profile| profile.harness).collect();
+    let kept_loadable = crate::compiler::skills::kept_loadable::KeptLoadable::for_plugin(
+        &prepared_target.target,
+        &tree_harnesses,
+    );
+    kept_loadable.report(diag);
     let tree_input = tree::TreeInput {
         metadata: &metadata,
         root_source: &root_source,
@@ -309,6 +315,7 @@ fn stage_plugin_inner(
         aliases: &aliases,
         graph: &graph,
         target: &prepared_target.target,
+        kept_loadable: &kept_loadable,
         rename_index: &prepared_target.rename_index,
         collision_renames: &prepared_target.collision_renames,
         dep_precedence: &prepared_target.dep_precedence,

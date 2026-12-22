@@ -65,6 +65,16 @@ impl TargetState {
         &self.displaced_items
     }
 
+    /// The installed items, then the project items one of this machine's displaced: the renames and
+    /// `[package.tools]` that shape what everyone else installs apply to those too.
+    pub(crate) fn with_displaced(&self) -> impl Iterator<Item = &TargetItem> {
+        self.items.values().chain(&self.displaced_items)
+    }
+
+    pub(crate) fn with_displaced_mut(&mut self) -> impl Iterator<Item = &mut TargetItem> {
+        self.items.values_mut().chain(&mut self.displaced_items)
+    }
+
     /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
     /// project item it displaced is not recorded in `mars.lock` as installed at that path, or the
     /// next sync would take the file for that item's and overwrite it.

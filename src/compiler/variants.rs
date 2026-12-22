@@ -208,12 +208,18 @@ pub(crate) fn project_skill_for_target_with_checked_schema(
     source: &Path,
     dest: &Path,
     harness_variant_key: Option<&str>,
+    kept_loadable: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
 ) -> Result<bool, MarsError> {
     let native_projection = match harness_variant_key {
         Some(key) => Some(prepare_native_skill_projection_impl(
-            source, key, diag, skill_name, false,
+            source,
+            key,
+            kept_loadable,
+            diag,
+            skill_name,
+            false,
         )?),
         None => None,
     };
@@ -284,18 +290,22 @@ impl SkillProjection {
     }
 }
 
+/// `kept_loadable`: this copy leaves a `model-invocable: false` skill model-invocable
+/// (`compiler::skills::kept_loadable`).
 pub(crate) fn prepare_native_skill_projection(
     source: &Path,
     harness_key: &str,
+    kept_loadable: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
 ) -> Result<SkillProjection, MarsError> {
-    prepare_native_skill_projection_impl(source, harness_key, diag, skill_name, true)
+    prepare_native_skill_projection_impl(source, harness_key, kept_loadable, diag, skill_name, true)
 }
 
 fn prepare_native_skill_projection_impl(
     source: &Path,
     harness_key: &str,
+    kept_loadable: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
     emit_schema_diags: bool,
@@ -303,10 +313,12 @@ fn prepare_native_skill_projection_impl(
     let selected_skill =
         harness_skill_variant_path(source, harness_key).unwrap_or_else(|| source.join("SKILL.md"));
     let selected_content = fs::read_to_string(&selected_skill)?;
-    let lowered = lower_projected_skill_for_harness(
+    let lowered = lower_skill_content_for_harness(
         source,
+        &fs::read_to_string(source.join("SKILL.md"))?,
         &selected_content,
         harness_key,
+        kept_loadable,
         skill_name,
         diag,
         emit_schema_diags,
@@ -382,6 +394,7 @@ pub(crate) fn emit_prepared_skill_lossiness_for_harness(
     authored_skill_dir: &Path,
     prepared_base_content: &str,
     harness_key: &str,
+    kept_loadable: bool,
     skill_name: &str,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<(), MarsError> {
@@ -390,9 +403,11 @@ pub(crate) fn emit_prepared_skill_lossiness_for_harness(
         None => prepared_base_content.to_owned(),
     };
     if let Some(lowered) = lower_skill_content_for_harness(
+        authored_skill_dir,
         prepared_base_content,
         &selected_content,
         harness_key,
+        kept_loadable,
         skill_name,
         diag,
         true,
@@ -402,29 +417,13 @@ pub(crate) fn emit_prepared_skill_lossiness_for_harness(
     Ok(())
 }
 
-fn lower_projected_skill_for_harness(
-    source: &Path,
-    selected_content: &str,
-    harness_key: &str,
-    skill_name: &str,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    emit_schema_diags: bool,
-) -> Result<Option<crate::compiler::lossiness::LoweredOutput>, MarsError> {
-    let base_content = fs::read_to_string(source.join("SKILL.md"))?;
-    lower_skill_content_for_harness(
-        &base_content,
-        selected_content,
-        harness_key,
-        skill_name,
-        diag,
-        emit_schema_diags,
-    )
-}
-
+#[allow(clippy::too_many_arguments)]
 fn lower_skill_content_for_harness(
+    skill_dir: &Path,
     base_content: &str,
     selected_content: &str,
     harness_key: &str,
+    kept_loadable: bool,
     skill_name: &str,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     emit_schema_diags: bool,
@@ -434,7 +433,7 @@ fn lower_skill_content_for_harness(
     let Some(harness) = mars_schema::harness::parse(harness_key) else {
         return Ok(None);
     };
-    let Some(profile) = mars_schema::skill::read(base_content).fields else {
+    let Some(mut profile) = mars_schema::skill::read(base_content).fields else {
         return Ok(None);
     };
 
@@ -460,10 +459,12 @@ fn lower_skill_content_for_harness(
             return Ok(None);
         }
     };
+    profile.model_invocable |= kept_loadable;
     Ok(Some(lower_skill_for_harness(
         harness,
         &profile,
         selected_fm.body(),
+        |path| fs::read_to_string(skill_dir.join(path)).ok(),
     )))
 }
 

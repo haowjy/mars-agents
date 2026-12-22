@@ -219,6 +219,7 @@ pub(super) struct TreeInput<'a> {
     pub aliases: &'a IndexMap<String, crate::models::ModelAlias>,
     pub graph: &'a ResolvedGraph,
     pub target: &'a TargetState,
+    pub kept_loadable: &'a crate::compiler::skills::kept_loadable::KeptLoadable,
     pub rename_index: &'a RenameIndex,
     pub collision_renames: &'a [CollisionRename],
     pub dep_precedence: &'a [SourceName],
@@ -659,6 +660,9 @@ fn write_skill(
         &item.source_path,
         &destination,
         Some(profile.harness.as_str()),
+        input
+            .kept_loadable
+            .keeps(item.id.name.as_str(), profile.harness),
         diag,
         item.id.name.as_str(),
     )?;

@@ -361,6 +361,23 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         }
     }
 
+    /// Harnesses where native emission policy calls for an Agent file, before checking the
+    /// destination. A route that does not resolve is the emission pass's to report.
+    pub(crate) fn planned_harnesses(
+        &mut self,
+        agent: AgentRef<'_>,
+        policy: &NativeAgentsPolicy,
+        configured: &[HarnessId],
+    ) -> Vec<HarnessId> {
+        let reported = self.route_errors.len();
+        let written = qualifying_agent_emissions(agent, policy, configured, self)
+            .into_iter()
+            .map(|emission| emission.harness)
+            .collect();
+        self.route_errors.truncate(reported);
+        written
+    }
+
     /// The profile as it launches on the model `token` routes to for `harness`, or with no model
     /// at all (`None`); see [`crate::build::policy::profile_for_model`].
     pub(crate) fn profile_for_token(

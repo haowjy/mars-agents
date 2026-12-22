@@ -31,7 +31,7 @@ group pure "crates/mars-schema & WASM"
 end
 group binary "Binary Compiler, Targets & Build"
   compiler["src/compiler\nCompile, Config & Native Agents"]:::primary file="src/compiler/mod.rs:61"
-  tsync["src/target_sync\nFile & Skill Projection"]:::teal file="src/target_sync/mod.rs:62"
+  tsync["src/target_sync\nFile & Skill Projection"]:::teal file="src/target_sync/mod.rs:64"
   targets["src/target\nTargetSpec & keyed_entries"]:::accent file="src/target/table.rs:28"
   own["surface_ownership &\nmachine.lock"]:::amber file="src/surface_ownership/mod.rs:75"
   build["src/build\nlaunch-bundle & plugin"]:::rose file="src/build/mod.rs:55"
@@ -64,12 +64,12 @@ prepare -> build : "launch-bundle & plugin"
 - File: crates/mars-schema-wasm/src/lib.rs:1
 
 ## compiler
-`compile` (`src/compiler/mod.rs:61`) orchestrates `cleanup_legacy_provided`, `build_target`, `preflight_config_entries`, `create_plan`, `check_frozen_gate`, `apply_plan`, `sync_targets`, `compile_config_entries` (`src/compiler/config_entries/mod.rs:54`), `run_native_agent_post_sync_lifecycle` (`src/compiler/native_agents.rs:1136`), and `finalize`.
+`compile` (`src/compiler/mod.rs:61`) orchestrates `cleanup_legacy_provided`, `build_target`, `preflight_config_entries`, `create_plan`, `check_frozen_gate`, `apply_plan`, `sync_targets`, `compile_config_entries` (`src/compiler/config_entries/mod.rs:54`), `run_native_agent_post_sync_lifecycle` (`src/compiler/native_agents.rs:1153`), and `finalize`.
 - File: src/compiler/mod.rs:61
 
 ## tsync
-`sync_managed_targets` (`src/target_sync/mod.rs:62`) projects skills (filtering `variants/`, rendering `SKILL.md` per harness, generating Codex `openai.yaml` when `model-invocable: false`), copies agents and hook/MCP dirs, preserves user files inside skill dirs, and journals in-flight skill writes in `.mars/pending-targets.json`.
-- File: src/target_sync/mod.rs:62
+`sync_managed_targets` (`src/target_sync/mod.rs:64`) projects skills (filtering `variants/`, rendering `SKILL.md` per harness, generating Codex `agents/openai.yaml` when `model-invocable: false`; `KeptLoadable` in `src/compiler/skills/kept_loadable.rs` leaves a hidden skill model-invocable where an Agent that lists it needs the harness's copy), copies agents and hook/MCP dirs, preserves user files inside skill dirs, and journals in-flight skill writes in `.mars/pending-targets.json`.
+- File: src/target_sync/mod.rs:64
 
 ## targets
 Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:173`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`).
@@ -96,7 +96,7 @@ Native agents as `.claude/agents/<name>.md`; skills projected into `.claude/skil
 - File: src/target/table.rs:154
 
 ### Codex (`.codex`) {#tgt-codex .teal} [First-Class]
-Native agents as `.codex/agents/<name>.toml`; skills projected with `openai.yaml` when `model-invocable: false`; hooks merged into `.codex/hooks.json` with positional trust diff (`codex-hooks-need-trust`); MCP under `[mcp_servers]` in `.codex/config.toml`.
+Native agents as `.codex/agents/<name>.toml`; skills projected with `agents/openai.yaml` when `model-invocable: false`; hooks merged into `.codex/hooks.json` with positional trust diff (`codex-hooks-need-trust`); MCP under `[mcp_servers]` in `.codex/config.toml`.
 - MCP File: `.codex/config.toml` (`TomlTable`)
 - Hooks: `.codex/hooks.json` (array merge + trust check)
 - File: src/target/table.rs:164

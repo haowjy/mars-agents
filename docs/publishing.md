@@ -278,6 +278,16 @@ For CI or inspection, `mars build plugin PATH --out <dir>` writes only the owned
 tree and sentinel. It does not write package-root catalogs or `package.json`, and it can
 build a package without `[plugin]`.
 
+### Skills for some agents only
+
+A skill with `model-invocable: false` is hidden from the model in the built plugin (OpenCode and
+Antigravity cannot hide one), unless an agent the plugin ships lists it under `skills.load` or
+`skills.available`. Then every tree leaves the restriction out, because a harness could not load a
+hidden skill for the agent. The
+rule covers the agents and skills of the package and of the dependencies built into the plugin.
+`mars build plugin --verbose` names each such skill and the agents that list it. See
+[`model-invocable`](config/skill-compilation.md#model-invocable).
+
 ### OpenCode agents
 
 The OpenCode tree registers each published agent through the plugin `ctx.agent` API as

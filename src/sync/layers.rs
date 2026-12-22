@@ -62,30 +62,23 @@ pub(crate) struct LayerGraph {
 }
 
 impl LayerGraph {
-    /// Frame a layer resolution error so it names the layer and, for the user level, gives the
-    /// command that fixes it without mentioning `--frozen` (which is internal to the replay).
+    /// Name the layer in a resolution error, which speaks of the layer's own package names. The
+    /// user level replays its lock whether or not this sync is `--frozen`, so its errors don't
+    /// mention it; its own sync resolves again, which settles a lock that no longer fits or
+    /// reports what is wrong there.
     pub(crate) fn frame_error(&self, err: MarsError) -> MarsError {
         let message = if self.prefix == crate::layer::USER_PREFIX {
-            let sync = crate::layout::RootKind::User.cmd("sync");
-            let upgrade = crate::layout::RootKind::User.cmd("upgrade");
-            match &err {
-                MarsError::FrozenViolation { message } => {
-                    let detail = message.strip_prefix("--frozen ").unwrap_or(message);
-                    if detail.contains("is incompatible:") {
-                        format!("user level: {detail}; run `{sync}` or `{upgrade}`")
-                    } else {
-                        format!("user level: {detail}; run `{sync}`")
-                    }
-                }
-                MarsError::CommitUnreachable { commit, url } => format!(
-                    "user level: locked commit {commit} is no longer reachable in {url}; run `{sync}` or `{upgrade}`"
-                ),
-                MarsError::Source {
-                    source_name,
-                    message,
-                } => format!("user level: {source_name}: {message}; run `{sync}`"),
-                _ => format!("user level: {err}; run `{sync}`"),
-            }
+            let detail = match &err {
+                MarsError::FrozenViolation { message } => message
+                    .strip_prefix("--frozen ")
+                    .unwrap_or(message)
+                    .to_string(),
+                _ => err.to_string(),
+            };
+            format!(
+                "user level: {detail}; run `{}`",
+                crate::layout::RootKind::User.cmd("sync")
+            )
         } else if let Some(provider) = self.effective.dependencies.keys().next() {
             format!("host `{provider}`: {err}")
         } else {

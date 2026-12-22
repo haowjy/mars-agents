@@ -748,12 +748,19 @@ fn codex_policy_does_not_claim_a_file_the_user_added_inside_an_installed_skill()
             .stderr(predicate::str::contains("skills/hidden/agents/openai.yaml"));
         assert_eq!(fs::read_to_string(policy.path()).unwrap(), personal);
     }
-    fs::remove_file(policy.path()).unwrap();
-    sync().assert().success();
+    // One that already says what Mars would write is no reason to hold the skill back.
+    policy
+        .write_str("policy:\n  allow_implicit_invocation: false\n")
+        .unwrap();
+    sync()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("openai.yaml").not());
+    let installed = project.child(".codex/skills/hidden/SKILL.md");
     assert!(
-        fs::read_to_string(policy.path())
+        fs::read_to_string(installed.path())
             .unwrap()
-            .contains("allow_implicit_invocation: false")
+            .contains("Updated body")
     );
 }
 

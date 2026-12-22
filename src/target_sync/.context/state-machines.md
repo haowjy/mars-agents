@@ -65,8 +65,8 @@ unchanged. The record covers the shipped files only
 (`skill::shipped_hash`). `skill::shipped` starts with the files named by an active
 `.mars/pending-targets.json` entry or the projection without generated files. It adds a generated
 file only if that reproduces the record. An occupied incoming path the previous copy did not
-ship blocks the write unless the user runs `--force`, which saves the copy before replacing
-it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
+ship blocks the write, unless it already holds what Mars would write or the user runs
+`--force`, which saves the copy before replacing it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
 from the copy without a generated file (`skill::installed_basis`) and the record says whether
 there was one.
 

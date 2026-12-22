@@ -133,12 +133,23 @@ pub(crate) fn classify_write(
     force: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Option<TargetDest> {
-    let desired: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
+    let desired: BTreeMap<String, ContentHash> = copy
+        .files()
+        .into_iter()
+        .map(|(path, hash)| (path, ContentHash::from(hash)))
+        .collect();
+    // A file that already holds what Mars would write is no loss to claim.
     let collision = is_real_dir(dest)
         .then(|| {
-            desired
-                .difference(shipped)
-                .find(|path| !matches!(found(dest, path), Found::Absent))
+            desired.iter().find_map(|(path, hash)| {
+                let free = shipped.contains(path)
+                    || match found(dest, path) {
+                        Found::Absent => true,
+                        Found::File(actual) => actual == *hash,
+                        Found::Other => false,
+                    };
+                (!free).then_some(path)
+            })
         })
         .flatten();
     if let Some(path) = collision
@@ -148,14 +159,15 @@ pub(crate) fn classify_write(
         crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
         return None;
     }
-    let replaces_unclaimed = collision.is_some();
-    shipped.extend(desired);
-    Some(if replaces_unclaimed {
+    let state = if collision.is_some() {
         // Like an edit, an unclaimed file replaced under --force must be saved first.
         TargetDest::Edited
     } else {
+        // Against the previous files alone: the lock's checksum covers no incoming one.
         classify(dest, copy, shipped, recorded, entry)
-    })
+    };
+    shipped.extend(desired.into_keys());
+    Some(state)
 }
 
 /// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's
@@ -190,10 +202,13 @@ pub(crate) fn classify(
         };
     };
     let current = real_dir
-        && shipped.iter().all(|path| match desired.get(path) {
-            Some(hash) => matches!(found(dest, path), Found::File(actual) if &actual == hash),
-            None => matches!(found(dest, path), Found::Absent),
-        });
+        && desired.iter().all(
+            |(path, hash)| matches!(found(dest, path), Found::File(actual) if &actual == hash),
+        )
+        && shipped
+            .iter()
+            .filter(|path| !desired.contains_key(*path))
+            .all(|path| matches!(found(dest, path), Found::Absent));
     if current {
         return TargetDest::Current;
     }

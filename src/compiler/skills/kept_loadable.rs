@@ -17,11 +17,6 @@ use mars_schema::agent::AgentProfile;
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
 
-use crate::compiler::NativeAgentsPolicy;
-use crate::compiler::native_agents::{
-    AgentRef, NativeModelRoutingRuntime, effective_native_profile,
-};
-use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::DiagnosticCollector;
 use crate::sync::target::{TargetItem, TargetState};
 
@@ -111,9 +106,7 @@ impl KeptLoadable {
         target: &TargetState,
         adopted: &HashSet<(String, String)>,
         harnesses: &[HarnessId],
-        policy: &NativeAgentsPolicy,
-        config: &EffectiveProjectConfig,
-        router: &mut NativeModelRoutingRuntime<'_>,
+        mut written_for: impl FnMut(&TargetItem, &str, &AgentProfile) -> Vec<HarnessId>,
     ) -> Self {
         let machine_local =
             |item: &TargetItem| crate::layer::is_machine_local(item.source_name.as_str());
@@ -142,35 +135,28 @@ impl KeptLoadable {
             .displaced_items()
             .iter()
             .map(|item| (item, CountsFor::ProjectSkills));
-        let (agents, profiles): (Vec<ListingAgent>, Vec<AgentProfile>) = installed
-            .chain(displaced)
-            .filter(|(item, _)| item.id.kind == ItemKind::Agent)
-            .filter_map(|(item, counts_for)| {
-                let profile = mars_schema::agent::read(&item_content(item)).fields?;
-                let agent = ListingAgent {
-                    name: item.id.name.to_string(),
-                    skills: profile.skills.clone(),
-                    counts_for,
-                };
-                Some((agent, profile))
-            })
-            .unzip();
+        let (agents, declared): (Vec<ListingAgent>, Vec<(&TargetItem, String, AgentProfile)>) =
+            installed
+                .chain(displaced)
+                .filter(|(item, _)| item.id.kind == ItemKind::Agent)
+                .filter_map(|(item, counts_for)| {
+                    let content = item_content(item);
+                    let profile = mars_schema::agent::read(&content).fields?;
+                    let agent = ListingAgent {
+                        name: item.id.name.to_string(),
+                        skills: profile.skills.clone(),
+                        counts_for,
+                    };
+                    Some((agent, (item, content, profile)))
+                })
+                .unzip();
         Self::decide(&hidden, &agents, harnesses, |index| {
-            let (agent, profile) = (&agents[index], &profiles[index]);
-            // The name native emission looks overlays up by.
-            let name = profile.name.as_deref().unwrap_or(&agent.name);
-            let overlay = config.agents.get(name);
-            let effective = effective_native_profile(profile, overlay, config);
-            let agent_ref = AgentRef {
-                name,
-                profile: &effective,
-                overlay,
-            };
-            let mut written = router.planned_harnesses(agent_ref, policy, harnesses);
-            let own_file = format!("agents/{}.md", agent.name);
+            let (agent, (item, content, profile)) = (&agents[index], &declared[index]);
+            let mut written = written_for(item, content, profile);
             written.extend(harnesses.iter().filter(|harness| {
                 agent.counts_for == CountsFor::EverySkill
-                    && adopted.contains(&(harness.target_dir(), own_file.clone()))
+                    && adopted
+                        .contains(&(harness.target_dir(), item.dest_path.as_str().to_string()))
             }));
             written
         })

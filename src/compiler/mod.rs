@@ -175,15 +175,46 @@ fn compile_inner(
         );
     }
 
+    // Plan native agent emissions once before target sync: both `KeptLoadable` and the
+    // post-sync lifecycle read this plan, so each Agent is routed once per sync.
+    let loaded = &applied.planned.targeted.resolved.loaded;
+    let mut ownership_lock = loaded.old_lock.clone();
+    crate::lock::apply_apply_outcomes_to_lock(
+        &mut ownership_lock,
+        &loaded.old_lock,
+        &applied.applied.outcomes,
+    );
+    let planned_agents = native_agents::plan_agent_emissions(
+        &mars_agent_scan,
+        if request.options.dry_run {
+            &loaded.old_lock
+        } else {
+            &ownership_lock
+        },
+        &native_agents_policy,
+        &configured_emit_harnesses,
+        effective_project,
+        &mut native_model_router,
+    );
+
     // Settled before any target is written: skills are installed before the native Agent files
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
         &adopted_target_paths,
         &configured_emit_harnesses,
-        &native_agents_policy,
-        effective_project,
-        &mut native_model_router,
+        |item, content, profile| {
+            native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
+                native_agents::route_declared(
+                    item,
+                    profile,
+                    &native_agents_policy,
+                    &configured_emit_harnesses,
+                    effective_project,
+                    &mut native_model_router,
+                )
+            })
+        },
     );
     kept_loadable.report(diag);
 
@@ -212,11 +243,7 @@ fn compile_inner(
     );
     let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
     let outcomes = &synced.applied.applied.outcomes;
-    let mut ownership_lock = crate::lock::ownership_lock_for_native_emission(
-        old_lock,
-        outcomes,
-        &synced.target_outcomes,
-    );
+    crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
     // Post-target-sync MCP and hook config-entry compilation. Merge-mode hook
     // bindings are emitted only after their directories are installed.
@@ -237,7 +264,6 @@ fn compile_inner(
     synced.config_files_changed = config_entry_compilation.config_files_changed;
     synced.removed_config_entry_outputs = config_entry_compilation.removed_outputs;
 
-    let loaded = &synced.applied.planned.targeted.resolved.loaded;
     let native_ownership_lock = if request.options.dry_run {
         old_lock
     } else {
@@ -259,7 +285,6 @@ fn compile_inner(
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
-        configured_emit_harnesses: &configured_emit_harnesses,
         changed_canonical: &changed_canonical,
         adopted_paths: &adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
@@ -273,11 +298,10 @@ fn compile_inner(
     let (compiled_native_outputs, native_removals) =
         native_agents::run_native_agent_post_sync_lifecycle(
             &native_reconcile_ctx,
-            &native_agents_policy,
             &mars_agent_scan,
-            &loaded.effective.project,
+            &planned_agents,
             &native_compile_ctx,
-            &mut native_model_router,
+            &native_model_router,
             diag,
         );
     synced.compiled_native_outputs = compiled_native_outputs;

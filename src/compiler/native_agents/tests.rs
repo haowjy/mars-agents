@@ -75,6 +75,7 @@ fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
     MarsCanonicalAgent {
         agent_name,
         canonical_dest_path: format!("agents/{stem}.md"),
+        raw_content: content.to_string(),
         profile,
         overlay: None,
         body,
@@ -106,13 +107,11 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
     let mut effective = crate::config::EffectiveProjectConfig::default();
     effective.settings.targets = Some(vec![".claude".to_string()]);
     let policy = crate::compiler::native_agents_policy(&effective, None, &mut diag);
-    let agents = [agent];
-    let emitting = agent_emissions(&agents, &policy, &[HarnessId::Claude], &mut router);
+    let emitting = agent_emissions(vec![agent], &policy, &[HarnessId::Claude], &mut router);
     let records = compile_native_agents(
         &NativeAgentCompileCtx {
             layout: &crate::layout::Layout::project(dir.path()),
             old_lock: &lock,
-            configured_emit_harnesses: &[HarnessId::Claude],
             changed_canonical: &HashSet::new(),
             adopted_paths: &HashSet::new(),
             facts: &crate::sync::machine_local::Facts::default(),
@@ -127,7 +126,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
             },
         },
         &emitting,
-        &mut router,
+        &router,
         &mut diag,
     );
 
@@ -211,7 +210,6 @@ fn compile_with_policy(
     let ctx = NativeAgentCompileCtx {
         layout: &layout,
         old_lock: &LockFile::empty(),
-        configured_emit_harnesses: configured_harnesses,
         changed_canonical: &HashSet::new(),
         adopted_paths: &adopted_paths,
         facts: &crate::sync::machine_local::Facts::default(),
@@ -231,13 +229,8 @@ fn compile_with_policy(
         },
     );
     let mut router = test_router(aliases, &models_cache);
-    let emitting = agent_emissions(
-        &resolved,
-        policy,
-        ctx.configured_emit_harnesses,
-        &mut router,
-    );
-    compile_native_agents(&ctx, &emitting, &mut router, &mut diag)
+    let emitting = agent_emissions(resolved, policy, configured_harnesses, &mut router);
+    compile_native_agents(&ctx, &emitting, &router, &mut diag)
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,
@@ -342,11 +335,13 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     assert!(matches!(
         router
             .resolve_for_harness(agent, &list, HarnessId::Claude)
+            .0
             .model,
         crate::compiler::agents::lower::NativeModel::Clear
     ));
     let selective = router
         .resolve_selective(agent, &list, &[HarnessId::Claude])
+        .0
         .unwrap();
     assert!(matches!(
         selective.model,

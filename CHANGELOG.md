@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.50.8] - 2026-12-22
+
+### Upgrade notes
+- A project that uses `exclude` on a dependency may gain items on its next `mars sync`: the ones that package takes from its own dependencies. To take only some items of a package, list them with `agents` or `skills`. See [filter mode rules](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#filter-mode-rules).
+
+### Fixed
+- `exclude` on a dependency leaves out only the items it names. It also used to drop every agent and skill the package takes from its own dependencies.
+
 ## [0.50.7] - 2026-12-22
 
 ### Fixed

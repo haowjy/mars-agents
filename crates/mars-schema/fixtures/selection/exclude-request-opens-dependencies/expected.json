@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "package": "p",
+      "kind": "agent",
+      "slug": "top",
+      "path": "agents/top.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "q",
+      "kind": "agent",
+      "slug": "qa",
+      "path": "agents/qa.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "p"
+        }
+      ]
+    },
+    {
+      "package": "r",
+      "kind": "agent",
+      "slug": "ra",
+      "path": "agents/ra.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "q"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "diagnostics": []
+}

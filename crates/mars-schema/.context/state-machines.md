@@ -180,9 +180,10 @@ stateDiagram-v2
 ```
 
 - **A dependency's manifest must not widen what the consumer asked for.** `seeds` reads
-  the manifest entries only of packages reached through unfiltered `All` entries. A consumer that
-  took a package whole asked for what it lists; one that picked items from it did not, so opening
-  a package from a filtered request adds items nobody requested.
+  the manifest entries only of packages reached through `All` and `Exclude` entries
+  (`FilterMode::takes_package`). A consumer that took a package, or all of it but some items, asked
+  for what it lists; one that picked items from it did not, so opening
+  a package from a request that picks items adds items nobody requested.
 - **Only the consumer's `exclude` blocks.** A dependency's `exclude` narrows its own seed. Adding it
   to `excluded` would let one package remove what the consumer or another package asked for.
 - **Exclusion is checked in three places with three inputs**: at seeding, at a skill ref's landing

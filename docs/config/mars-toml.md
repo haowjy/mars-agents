@@ -327,7 +327,7 @@ These combinations are **rejected** at config load and CLI parse time:
 
 When no filter fields are set, all agents and skills from the source are installed (**All** mode).
 
-A filter applies to the entry that declares it. When you install a package whole, with no filter on your entry, you also get what its own `mars.toml` takes from its dependencies: the listed items where its entry has a filter, everything where it has none. When you filter your entry, you get only the items you picked and the skills those Agents declare; the package's own dependency entries add nothing.
+A filter applies to the entry that declares it. When your entry has no filter, or only an `exclude`, you also get what the package's own `mars.toml` takes from its dependencies: the listed items where its entry lists some, everything but the excluded items where it has an `exclude`, and everything where it has no filter. When you pick items instead (`agents`, `skills`, `only_skills` or `only_agents`), you get only those and the skills those Agents declare; the package's own dependency entries add nothing.
 
 For example, `writing` takes one agent from `base`:
 
@@ -346,7 +346,7 @@ Installing `writing` whole installs `proofreader` with it, and nothing else from
 url = "https://github.com/acme/writing"
 ```
 
-To leave `proofreader` out, filter your entry for `writing` and list the items you want from it. If you then want other items from `base`, list them in an entry of your own:
+To leave out an item of `writing` itself, add `exclude = ["editor"]` to its entry: you still get the rest of `writing`, and `proofreader`. `exclude` matches only the items of the package it is on, so to leave `proofreader` out, list the items you want from `writing` instead. If you then want other items from `base`, list them in an entry of your own:
 
 ```toml
 # your mars.toml

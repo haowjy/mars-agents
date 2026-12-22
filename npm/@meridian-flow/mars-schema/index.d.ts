@@ -891,7 +891,7 @@ export interface SelectionPackage {
 export type Requester =
   /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
   | { by: "consumer" }
-  /** An entry of this dependency's manifest; the dependency is reached through unfiltered entries only. */
+  /** An entry of this dependency's manifest; the dependency is reached only through entries with no filter or with `exclude`. */
   | { by: "package"; package: string }
   /** A skill ref of this Agent. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };

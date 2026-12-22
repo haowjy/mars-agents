@@ -46,6 +46,15 @@ pub enum FilterMode {
     OnlyAgents,
 }
 
+impl FilterMode {
+    /// Whether the request takes the package itself, all of it or all but what it names, rather
+    /// than picking items from it. Taking a package brings what its own manifest takes from its
+    /// dependencies.
+    pub fn takes_package(&self) -> bool {
+        matches!(self, Self::All | Self::Exclude(_))
+    }
+}
+
 /// A filter combination no mode can express. The message names the dependency.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FilterError {

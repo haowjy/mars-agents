@@ -138,7 +138,7 @@ fn old_keys_are_ignored_when_any_file_sets_the_new_table() {
     let stderr = sync(&project, &[("MERIDIAN_MANAGED", "1")]);
     assert!(
         stderr.contains(
-            "settings.agent_emission is deprecated (removed in Mars 0.51) and ignored because \
+            "settings.agent_emission is deprecated (removed in Mars 0.52) and ignored because \
              [settings.native_agents] is set"
         ),
         "{stderr}"
@@ -160,7 +160,7 @@ fn old_keys_merge_across_files_then_convert() {
     assert!(
         stderr.contains(
             "settings.agent_emission and mars.local.toml: settings.meridian.agent_copy are \
-             deprecated and will be removed in Mars 0.51; replace them with \
+             deprecated and will be removed in Mars 0.52; replace them with \
              [settings.native_agents] harnesses = [\"claude\"] and every_agent = false."
         ),
         "{stderr}"

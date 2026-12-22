@@ -125,7 +125,8 @@ lists the renamed names, instead of running your copy. A file Mars did not write
 target path (`.claude/skills/foo`) leaves only that one path untouched, with a warning naming
 `mars adopt <path>`. The sync warns once, when the record is new, one line per source and reason:
 `2 items from upkg (user level) are not installed here: skill `foo`, agent `bar`. For each: the
-project also provides it`. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
+project also provides it`. When the project's packages install the same content, you lose nothing, so only
+`mars sync --verbose` says it. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
 `--json`), and `mars why <name>` gives the reason. Within the user level, a collision renames
 every side, as in a project, except your own `.mars-src` item, which keeps its name.
 

@@ -7,6 +7,19 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-22
+
+### Added
+- `mars sync` and `mars validate` warn when a project's agent uses a skill that only your user level (`~/.mars`) supplies. It works for you, and anyone else runs the agent without the skill. See [Skills only you have](https://github.com/haowjy/mars-agents/blob/main/docs/cli/user-level.md#skills-only-you-have).
+
+### Changed
+- A skill with `model-invocable: false` stays loadable in a harness's folder, and in a built plugin, while an Agent there lists it. Before, the harness hid it from that Agent too. A `false` skill no Agent lists is still for the user only, where the harness can hide it (OpenCode and Antigravity can't). A package whose Agents rely on this sets `requires-mars = ">=0.51.0"`. See [`model-invocable`](https://github.com/haowjy/mars-agents/blob/main/docs/config/skill-compilation.md#model-invocable).
+- `settings.agent_emission` and `[settings.meridian.agent_copy]` keep working in 0.51, with their deprecation warning. They are removed in 0.52, not 0.51.
+
+### Fixed
+- `model-invocable: false` now works on Codex. Mars wrote the setting to `openai.yaml`, which Codex does not read; it now writes `agents/openai.yaml`, keeps the other keys of a package's own file, and removes the old one.
+- `mars.lock` records the right checksum for a project item that a user-level item replaces, when a rename or `[package.tools]` applies to it, so teammates' locks no longer differ over it.
+
 ## [0.50.9] - 2026-12-22
 
 ### Fixed

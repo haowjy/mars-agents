@@ -11,10 +11,11 @@
 //!
 //! 1. **Seeds.** Each of the consumer's requests seeds its package, and so does each entry of
 //!    the root package's manifest, as the consumer's own request. The root package itself is
-//!    selected whole. A request that takes everything also opens its package: every entry of an
-//!    open package's manifest seeds its target in turn, through the entry's filter, and an
-//!    unfiltered one opens it. A filtered request opens nothing, so picking items from a package
-//!    brings in none of its manifest's entries. A dependency's `exclude` narrows its own entry and
+//!    selected whole. A request that takes everything, or everything except what it names, also
+//!    opens its package (`FilterMode::takes_package`): every entry of an open package's manifest
+//!    seeds its target in turn, through the entry's filter, and opens it by the same rule. Picking
+//!    items from a package opens nothing, so it brings in none of its manifest's entries. A
+//!    dependency's `exclude` narrows its own entry and
 //!    blocks nothing another request or a skill ref selects; only the consumer's (or the root's) does.
 //! 2. **Items per request.** `All` takes every item; `Include` takes Agents and skills by kind and
 //!    slug, and the package's bootstrap documents; `Exclude` takes all but the items it names by
@@ -162,8 +163,8 @@ pub enum Requester {
     /// An entry of the consumer, or of the root package: the root's manifest entries, its items
     /// and its Agents' skill refs are the consumer's own.
     Consumer,
-    /// An entry of this dependency's manifest. The dependency is reached through unfiltered
-    /// entries only.
+    /// An entry of this dependency's manifest. The dependency is reached only through entries
+    /// that take a package (`FilterMode::takes_package`).
     Package { package: String },
     /// A skill ref of this Agent.
     Item {
@@ -607,7 +608,8 @@ struct Seed<'a> {
 }
 
 /// The requests that seed items: the root and its manifest entries, the consumer's own, and each
-/// manifest entry of a package reached through unfiltered requests only. The root's entries are
+/// manifest entry of a package reached only through requests that take a package
+/// (`FilterMode::takes_package`). The root's entries are
 /// the consumer's own requests.
 fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
     static ALL: FilterMode = FilterMode::All;
@@ -631,7 +633,7 @@ fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
             filter: &request.filter,
             requester: Requester::Consumer,
         });
-        if request.filter == FilterMode::All && open.insert(package) {
+        if request.filter.takes_package() && open.insert(package) {
             queue.push_back(package);
         }
     }
@@ -647,7 +649,7 @@ fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
                     package: from.to_string(),
                 },
             });
-            if edge.filter == FilterMode::All && open.insert(package) {
+            if edge.filter.takes_package() && open.insert(package) {
                 queue.push_back(package);
             }
         }

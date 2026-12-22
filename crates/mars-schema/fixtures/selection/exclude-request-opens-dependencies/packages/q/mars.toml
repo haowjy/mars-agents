@@ -1,0 +1,8 @@
+[package]
+name = "q"
+version = "1.0.0"
+schema = 1
+
+[dependencies.r]
+path = "../r"
+agents = ["ra"]

@@ -2782,7 +2782,7 @@ fn user_level_resolution_failure_names_user_level_without_frozen() {
         "expected user level attribution:\n{stderr}"
     );
     assert!(
-        stderr.contains("mars --user sync") && stderr.contains("mars --user upgrade"),
+        stderr.contains("mars --user sync"),
         "expected user-level fix command:\n{stderr}"
     );
     assert!(

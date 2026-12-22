@@ -1,33 +1,34 @@
 //! The layers a project's sync brings in beside its own dependencies (`crate::layer`): the user
-//! level and a host's bundle. Each enters as ordinary dependencies named with its layer's
-//! prefix, so everything after `load_config` (resolution, the compiler, per-target lowering,
-//! `mars why`, removal) treats them as any dependency, with the layer table's rules for claims,
-//! targets and the machine-local split.
+//! level and a host's bundle. Each is loaded here as its own unprefixed configuration so
+//! `sync::resolve_graph` resolves and selects each layer in its own graph and joins them after
+//! selection under the layer's prefix (`_user-`, `_provided-`). Everything after resolution
+//! (the compiler, per-target lowering, `mars why`, removal) then treats them as any dependency,
+//! with the layer table's rules for claims, targets and the machine-local split.
 //!
-//! The user level enters as `_user-<name>` per entry of its manifest's `[dependencies]`, pinned
-//! to its own `mars.lock` (`ResolveOptions::with_user_layer`): a project sync replays what
-//! `mars --user sync` resolved, from the shared source cache, and never resolves it again. Its
-//! own items enter as `_user-self`, a path dependency on its `.mars-src/`. A user level whose lock
-//! does not load, or that was never synced, contributes nothing, with a warning.
+//! The user level replays its own `mars.lock` in frozen mode from the shared source cache and
+//! never resolves again: its own items enter its graph as `_user-self`, a path dependency on its
+//! `.mars-src/`. A user level whose lock does not load, or that was never synced, contributes
+//! nothing, with a warning.
 //!
-//! A host enters as `_provided-<host>`, a path dependency on its bundle directory. Its agents
-//! are offered to every managed target; its skills, hooks and MCP servers go only to targets that
+//! A host enters as its own bundle directory (`_provided-<host>` after joining). Its agents are
+//! offered to every managed target; its skills, hooks and MCP servers go only to targets that
 //! take a host's content (`layer::offered_to`). The bundle comes from `--provided-root`, else from
-//! the lock row an earlier sync recorded while that directory exists. A bundle is
-//! installed without the items the host excluded (`--exclude-provided`); the lock row records
-//! them, so a plain sync keeps them out, and `--provided-root` without any brings them back.
+//! the lock row an earlier sync recorded while that directory exists. A bundle is installed
+//! without the items the host excluded (`--exclude-provided`); the lock row records them, so a
+//! plain sync keeps them out, and `--provided-root` without any brings them back.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
 use mars_schema::dependency::Entry;
 use mars_schema::filter::FilterMode;
 use mars_schema::names::ItemName;
 
-use crate::config::{EffectiveDependency, EntrySource, SourceSpec};
+use crate::config::{EffectiveConfig, EffectiveDependency, EntrySource, SourceSpec};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
-use crate::layer::{HOST_PREFIX, USER_PREFIX, USER_SELF};
+use crate::layer::{HOST_PREFIX, USER_SELF};
 use crate::layout::Layout;
 use crate::lock::LockFile;
 use crate::provided::HostRecord;
@@ -50,10 +51,49 @@ struct HostBundle {
     record: HostRecord,
 }
 
+/// One layer (`_user-` or `_provided-`) loaded for a project sync: resolved and selected in its
+/// own graph, then joined into the project's graph under [`Self::prefix`].
+pub(crate) struct LayerGraph {
+    pub prefix: &'static str,
+    pub mode: crate::resolve::ResolveMode,
+    pub effective: EffectiveConfig,
+    pub lock: Option<LockFile>,
+    pub source_overrides: IndexMap<SourceName, PathBuf>,
+}
+
+impl LayerGraph {
+    /// Name the layer in a resolution error, which speaks of the layer's own package names. The
+    /// user level replays its lock whether or not this sync is `--frozen`, so its errors don't
+    /// mention it; its own sync resolves again, which settles a lock that no longer fits or
+    /// reports what is wrong there.
+    pub(crate) fn frame_error(&self, err: MarsError) -> MarsError {
+        let message = if self.prefix == crate::layer::USER_PREFIX {
+            let detail = match &err {
+                MarsError::FrozenViolation { message } => message
+                    .strip_prefix("--frozen ")
+                    .unwrap_or(message)
+                    .to_string(),
+                _ => err.to_string(),
+            };
+            format!(
+                "user level: {detail}; run `{}`",
+                crate::layout::RootKind::User.cmd("sync")
+            )
+        } else if let Some(provider) = self.effective.dependencies.keys().next() {
+            format!("host `{provider}`: {err}")
+        } else {
+            format!("host bundle: {err}")
+        };
+        MarsError::Layer {
+            message,
+            source: Box::new(err),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Layers {
-    pub dependencies: Vec<(SourceName, EffectiveDependency)>,
-    pub user_layer: crate::resolve::UserLayer,
+    pub graphs: Vec<LayerGraph>,
     /// What the lock records for each host read from a bundle directory, by host.
     pub hosts: BTreeMap<String, HostRecord>,
 }
@@ -130,6 +170,7 @@ fn path_dependency(dir: &Path, base: &Path) -> EffectiveDependency {
         filter: dependency.filter.to_mode(),
         rename: Default::default(),
         dialect: None,
+        items_only: true,
     }
 }
 
@@ -166,10 +207,11 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
         let config = crate::config::load(&user)?;
         let local = crate::config::load_local(&user)?;
         let settings = crate::config::load_user_config()?;
+        let source_overrides = local.source_overrides(user.root());
         let (effective, _) = crate::config::merge_with_root(config, local, &settings, user.root())?;
-        Ok((lock, effective))
+        Ok((lock, effective, source_overrides))
     });
-    let (lock, effective) = match loaded {
+    let (mut lock, mut effective, source_overrides) = match loaded {
         Ok(loaded) => loaded,
         Err(err) => {
             skipped(diag, err.to_string());
@@ -177,6 +219,7 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
         }
     };
 
+    let mut dependencies = IndexMap::new();
     for (name, mut dependency) in effective.dependencies {
         if let SourceSpec::Git(git) = &mut dependency.spec {
             let pin = lock.dependencies.get(&name).filter(|pin| {
@@ -200,27 +243,25 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
                 git.version.clone_from(&pin.version);
             }
         }
-        let name = SourceName::from(format!("{USER_PREFIX}{name}"));
-        layers.user_layer.roots.insert(name.clone());
-        layers.dependencies.push((name, dependency));
+        dependencies.insert(name, dependency);
     }
-    let own = SourceName::from(crate::types::SourceOrigin::LocalPackage.to_string());
-    layers.user_layer.pins = lock
-        .dependencies
-        .iter()
-        .filter(|(name, _)| **name != own)
-        .map(|(name, pin)| {
-            (
-                SourceName::from(format!("{USER_PREFIX}{name}")),
-                pin.clone(),
-            )
-        })
-        .collect();
     if user.local_source().is_dir() {
-        layers.dependencies.push((
+        dependencies.insert(
             SourceName::from(USER_SELF),
             path_dependency(&user.local_source(), user.root()),
-        ));
+        );
+    }
+    if !dependencies.is_empty() {
+        let own = SourceName::from(crate::types::SourceOrigin::LocalPackage.to_string());
+        lock.dependencies.shift_remove(&own);
+        effective.dependencies = dependencies;
+        layers.graphs.push(LayerGraph {
+            prefix: crate::layer::USER_PREFIX,
+            mode: crate::resolve::ResolveMode::Frozen,
+            effective,
+            lock: Some(lock),
+            source_overrides,
+        });
     }
     Ok(())
 }
@@ -271,10 +312,18 @@ fn host_layer(layers: &mut Layers, layout: &Layout, bundles: BTreeMap<String, Ho
         if !record.exclude.is_empty() {
             dependency.filter = FilterMode::Exclude(record.exclude.clone());
         }
-        layers.dependencies.push((
-            SourceName::from(crate::provided::source_name(&provider)),
-            dependency,
-        ));
+        let mut dependencies = IndexMap::new();
+        dependencies.insert(SourceName::from(provider.as_str()), dependency);
+        layers.graphs.push(LayerGraph {
+            prefix: HOST_PREFIX,
+            mode: crate::resolve::ResolveMode::Sync,
+            effective: EffectiveConfig {
+                dependencies,
+                project: Default::default(),
+            },
+            lock: None,
+            source_overrides: IndexMap::new(),
+        });
         layers.hosts.insert(provider, record);
     }
 }

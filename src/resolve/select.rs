@@ -55,9 +55,10 @@ fn graph_view(
     let packages: HashMap<_, _> = packages
         .into_iter()
         .map(|(name, node, extras)| {
-            let mut facts = node.prepared.selection.clone();
-            facts.edges = node.edges.clone();
-            (name.to_string(), package_view(facts, extras))
+            (
+                name.to_string(),
+                package_view(node.prepared.selection.clone(), extras),
+            )
         })
         .collect();
     GraphView {

@@ -56,6 +56,79 @@ impl RegisteredPackage {
     }
 }
 
+/// Shares fetched tags, refs, checkouts and trees across separate graph resolutions (a project's
+/// own graph, the user level's, and any host bundle).
+pub(crate) struct Resolver<'a> {
+    answers: CliAnswers<'a>,
+}
+
+impl<'a> Resolver<'a> {
+    pub(crate) fn new(
+        provider: &'a dyn SourceProvider,
+        progress: Option<&'a dyn crate::progress::ProgressSink>,
+    ) -> Self {
+        Self {
+            answers: CliAnswers::new(provider, progress),
+        }
+    }
+
+    /// Resolve and select a graph, applying `prefix` (`_user-` or `_provided-`) after selection
+    /// when joining an extra layer into the project's graph.
+    pub(crate) fn resolve(
+        &mut self,
+        config: &EffectiveConfig,
+        locked: Option<&LockFile>,
+        options: &ResolveOptions,
+        prefix: Option<&str>,
+        diag: &mut DiagnosticCollector,
+    ) -> Result<ResolvedGraph, MarsError> {
+        let request = request(config, locked, options);
+        let resolved = loop {
+            match mars_schema::resolve::resolve(&request, &self.answers) {
+                Outcome::Needs(needs) => {
+                    if !self.answers.fulfill_needs(&needs) {
+                        return Err(MarsError::Internal(format!(
+                            "resolution asked for answers that were already fulfilled: {needs:?}"
+                        )));
+                    }
+                }
+                Outcome::Failed(failed) => {
+                    for note in &failed.diagnostics {
+                        replay(note, prefix, diag);
+                    }
+                    return Err(match mars_error(failed.failure, &self.answers) {
+                        // Only `--frozen` reads a commit from the lock and stops at the first one
+                        // gone; a plain sync re-resolves, so this is the one place the lock is the
+                        // cause.
+                        MarsError::CommitUnreachable { commit, url }
+                            if prefix.is_none() && matches!(options.mode, ResolveMode::Frozen) =>
+                        {
+                            MarsError::FrozenViolation {
+                                message: format!(
+                                    "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
+                                    crate::layout::root_cmd("sync"),
+                                    crate::layout::root_cmd("upgrade"),
+                                ),
+                            }
+                        }
+                        error => error,
+                    });
+                }
+                Outcome::Resolved(resolved) => break resolved,
+            }
+        };
+        finish(config, options, resolved, &self.answers, prefix, diag)
+    }
+}
+
+/// The name `name` takes in the joined graph when brought in under `prefix`.
+pub(crate) fn layer_name(prefix: Option<&str>, name: &str) -> String {
+    match prefix {
+        Some(prefix) if !name.starts_with(prefix) => format!("{prefix}{name}"),
+        _ => name.to_string(),
+    }
+}
+
 /// Resolve `config`'s dependencies: the core walks the graph, asking `provider` through
 /// [`CliAnswers`] for tags, refs and trees as it needs them.
 pub fn resolve(
@@ -65,42 +138,8 @@ pub fn resolve(
     options: &ResolveOptions,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
-    let request = request(config, locked, options);
-    let mut answers = CliAnswers::new(provider, options.progress.as_deref());
-    let resolved = loop {
-        match mars_schema::resolve::resolve(&request, &answers) {
-            Outcome::Needs(needs) => {
-                if !answers.fulfill_needs(&needs) {
-                    return Err(MarsError::Internal(format!(
-                        "resolution asked for answers that were already fulfilled: {needs:?}"
-                    )));
-                }
-            }
-            Outcome::Failed(failed) => {
-                for note in &failed.diagnostics {
-                    replay(note, diag);
-                }
-                return Err(match mars_error(failed.failure, &answers) {
-                    // Only `--frozen` reads a commit from the lock and stops at the first one gone;
-                    // a plain sync re-resolves, so this is the one place the lock is the cause.
-                    MarsError::CommitUnreachable { commit, url }
-                        if matches!(options.mode, ResolveMode::Frozen) =>
-                    {
-                        MarsError::FrozenViolation {
-                            message: format!(
-                                "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
-                                crate::layout::root_cmd("sync"),
-                                crate::layout::root_cmd("upgrade"),
-                            ),
-                        }
-                    }
-                    error => error,
-                });
-            }
-            Outcome::Resolved(resolved) => break resolved,
-        }
-    };
-    finish(config, options, resolved, &answers, diag)
+    Resolver::new(provider, options.progress.as_deref())
+        .resolve(config, locked, options, None, diag)
 }
 
 fn request(
@@ -140,11 +179,7 @@ fn request(
                 required_by: "mars.toml".to_string(),
                 declared_in: None,
                 dialect: dependency.dialect,
-                namespace: options
-                    .user_layer
-                    .roots
-                    .contains(name)
-                    .then(|| crate::layer::USER_PREFIX.to_string()),
+                items_only: dependency.items_only,
             }
         })
         .collect();
@@ -163,8 +198,6 @@ fn request(
         locked: locked
             .into_iter()
             .flat_map(|lock| &lock.dependencies)
-            .filter(|(name, _)| crate::layer::Layer::of(name) != crate::layer::Layer::User)
-            .chain(&options.user_layer.pins)
             .map(|(name, source)| (name.to_string(), source.clone()))
             .collect(),
         mode: match &options.mode {
@@ -179,7 +212,7 @@ fn request(
     }
 }
 
-fn replay(note: &Note, diag: &mut DiagnosticCollector) {
+fn replay(note: &Note, prefix: Option<&str>, diag: &mut DiagnosticCollector) {
     let Note::Note {
         level,
         code,
@@ -189,55 +222,38 @@ fn replay(note: &Note, diag: &mut DiagnosticCollector) {
     else {
         return;
     };
+    let message = match prefix {
+        Some(crate::layer::USER_PREFIX) => format!("user level: {message}"),
+        Some(crate::layer::HOST_PREFIX) => format!("host bundle: {message}"),
+        _ => message.clone(),
+    };
     match (level, once) {
-        (Level::Warning, true) => diag.warn_once(code.clone(), message.clone()),
-        (Level::Warning, false) => diag.warn(code.clone(), message.clone()),
-        (Level::Advisory, _) => diag.warn_advisory(code.clone(), message.clone()),
-        (Level::Info, _) => diag.info(code.clone(), message.clone()),
+        (Level::Warning, true) => diag.warn_once(code.clone(), message),
+        (Level::Warning, false) => diag.warn(code.clone(), message),
+        (Level::Advisory, _) => diag.warn_advisory(code.clone(), message),
+        (Level::Info, _) => diag.info(code.clone(), message),
     }
 }
 
 /// What the core leaves to the binary, package by package in the order the core registered them:
-/// report what preparing the files found, read the manifest the way the rest of the binary does,
-/// and find the hooks and items beside the schema's.
+/// find each package's hooks and items, select on the unprefixed graph, then apply any layer
+/// prefix and report what preparing the files found.
 fn finish(
     config: &EffectiveConfig,
     options: &ResolveOptions,
     resolved: Resolved,
     answers: &CliAnswers<'_>,
+    prefix: Option<&str>,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
     let mut registry: IndexMap<SourceName, RegisteredPackage> = IndexMap::new();
-    let mut unreadable_hook_surfaces = BTreeMap::new();
     for note in &resolved.diagnostics {
         let Note::Registered { package } = note else {
-            replay(note, diag);
+            replay(note, prefix, diag);
             continue;
         };
         let core = &resolved.nodes[package];
         let node = node(core, answers)?;
-        if !options.prepared_sources.contains_key(&node.source_name) {
-            crate::package_prepare::report_dependency(
-                node.owner(),
-                &node.source_name,
-                node.resolved_ref.version.as_ref(),
-                options.is_upgrade_target(&node.source_name),
-                &node.prepared,
-                &core.normalized,
-                diag,
-            );
-        }
-        // The user can neither upgrade nor remove a host's staged hooks, so one in a retired
-        // schema is kept as the last sync installed it and never halts (`kept_hooks::settle`).
-        if !crate::layer::is_host(node.source_name.as_ref())
-            && let crate::staging::HookSurfaceState::Unreadable { hook_names } =
-                crate::staging::detect_unreadable_hook_surface(
-                    &node.rooted_ref.authored_root,
-                    diag,
-                )?
-        {
-            unreadable_hook_surfaces.insert(node.source_name.clone(), hook_names);
-        }
         let items = discover::package_items(
             &node.rooted_ref.authored_root,
             Some(node.source_name.as_ref()),
@@ -248,63 +264,102 @@ fn finish(
         .into_iter()
         .map(|item| ((item.id.kind, item.id.name.clone()), item))
         .collect::<IndexMap<_, _>>();
-        // A package that only names other packages or ships `[models]` has no items by design.
-        // Only the project's `mars.toml` names a source with a `subpath` to fix: a host's bundle
-        // and the user level's sources (its `.mars-src`, or a package its own sync reports)
-        // are not this project's to change.
-        if items.is_empty()
-            && !node.contributes_beyond_items()
-            && crate::layer::Layer::of(node.source_name.as_ref()) == crate::layer::Layer::Project
-        {
-            diag.hold_warning(
-                RecordRef::Dependency(node.source_name.to_string()),
-                "source.empty",
-                format!(
-                    "`{}` has no agents, skills, hooks or MCP servers at its root, so nothing is installed from it; Mars reads `agents/` and `skills/` inside a package root, so a `subpath` must name the folder that contains them",
-                    node.source_name
-                ),
-            );
-        }
         registry.insert(node.source_name.clone(), RegisteredPackage { node, items });
     }
 
     // Selection places the skills an Agent names and never judges a ref: sync judges against
     // what it installs (`sync::validate`), `mars check` against the package (`mars_schema::check`).
     let view = select::registry_view(config, &registry);
-    let selection = mars_schema::selection::select(&view);
-    // The lock records no filter, so a change of only names that select nothing is not news
-    // (`AGENTS.md`).
-    for unmatched in mars_schema::selection::unmatched_names(&view) {
-        if crate::layer::Layer::of(&unmatched.package) != crate::layer::Layer::Project {
-            continue;
+    let mut selection = mars_schema::selection::select(&view);
+    if prefix.is_none() {
+        // A package that only names other packages or ships `[models]` has no items by design.
+        // Only the root being synced names a source with a `subpath` to fix.
+        for (name, package) in &registry {
+            if package.items.is_empty() && !package.node.contributes_beyond_items() {
+                diag.hold_warning(
+                    RecordRef::Dependency(name.to_string()),
+                    "source.empty",
+                    format!(
+                        "`{name}` has no agents, skills, hooks or MCP servers at its root, so nothing is installed from it; Mars reads `agents/` and `skills/` inside a package root, so a `subpath` must name the folder that contains them",
+                    ),
+                );
+            }
         }
-        // A new release of either package can cause the loss: the one that lists the item or the
-        // one that no longer ships it.
-        let mut records = vec![
-            RecordRef::Dependency(unmatched.package.clone()),
-            RecordRef::Source(unmatched.package.clone()),
-        ];
-        records.extend(unmatched.listed_by.clone().map(RecordRef::Dependency));
-        diag.hold_any(
-            records,
-            crate::diagnostic::Diagnostic {
-                category: Some(crate::diagnostic::DiagnosticCategory::Advisory),
-                ..crate::diagnostic::Diagnostic::warning(
-                    mars_schema::selection::ITEM_MISSING,
-                    mars_schema::selection::unmatched_name_message(&unmatched),
-                )
-            },
-        );
+        // The lock records no filter, so a change of only names that select nothing is not news
+        // (`AGENTS.md`).
+        for unmatched in mars_schema::selection::unmatched_names(&view) {
+            // A new release of either package can cause the loss: the one that lists the item or
+            // the one that no longer ships it.
+            let mut records = vec![
+                RecordRef::Dependency(unmatched.package.clone()),
+                RecordRef::Source(unmatched.package.clone()),
+            ];
+            records.extend(unmatched.listed_by.clone().map(RecordRef::Dependency));
+            diag.hold_any(
+                records,
+                crate::diagnostic::Diagnostic {
+                    category: Some(crate::diagnostic::DiagnosticCategory::Advisory),
+                    ..crate::diagnostic::Diagnostic::warning(
+                        mars_schema::selection::ITEM_MISSING,
+                        mars_schema::selection::unmatched_name_message(&unmatched),
+                    )
+                },
+            );
+        }
     }
 
-    let nodes: IndexMap<SourceName, ResolvedNode> = registry
-        .into_iter()
-        .map(|(name, package)| (name, package.node))
-        .collect();
+    let mut nodes: IndexMap<SourceName, ResolvedNode> = IndexMap::with_capacity(registry.len());
+    let mut unreadable_hook_surfaces = BTreeMap::new();
+    for (raw_name, package) in registry {
+        let mut node = package.node;
+        let name = SourceName::from(layer_name(prefix, raw_name.as_str()));
+        node.source_name = name.clone();
+        node.resolved_ref.source_name = name.clone();
+        if !options.prepared_sources.contains_key(&name) {
+            crate::package_prepare::report_dependency(
+                node.owner(),
+                &name,
+                node.resolved_ref.version.as_ref(),
+                options.is_upgrade_target(&name),
+                &node.prepared,
+                &resolved.nodes[raw_name.as_str()].normalized,
+                diag,
+            );
+        }
+        // The user can neither upgrade nor remove a host's staged hooks, so one in a retired
+        // schema is kept as the last sync installed it and never halts (`kept_hooks::settle`).
+        if prefix != Some(crate::layer::HOST_PREFIX)
+            && let crate::staging::HookSurfaceState::Unreadable { hook_names } =
+                crate::staging::detect_unreadable_hook_surface(
+                    &node.rooted_ref.authored_root,
+                    diag,
+                )?
+        {
+            unreadable_hook_surfaces.insert(name.clone(), hook_names);
+        }
+        nodes.insert(name, node);
+    }
+
+    if prefix.is_some() {
+        for item in &mut selection.items {
+            if let Some(package) = &mut item.package {
+                *package = layer_name(prefix, package);
+            }
+            for requester in &mut item.required_by {
+                if let mars_schema::selection::Requester::Package { package }
+                | mars_schema::selection::Requester::Item { package, .. } = requester
+                {
+                    *package = layer_name(prefix, package);
+                }
+            }
+        }
+    }
     let mut order: Vec<SourceName> = nodes.keys().cloned().collect();
     order.sort();
     for fallback in &resolved.engine_fallbacks {
-        diag.record_engine_fallback(engine_fallback(fallback));
+        let mut fallback = engine_fallback(fallback);
+        fallback.source = layer_name(prefix, &fallback.source);
+        diag.record_engine_fallback(fallback);
     }
     Ok(ResolvedGraph {
         nodes,
@@ -387,7 +442,6 @@ fn node(
             plugin: core.plugin.clone(),
         },
         prepared: Arc::clone(&core.prepared),
-        edges: core.edges.clone(),
         resolved_ref: crate::source::ResolvedRef {
             source_name: name,
             version: core.resolved.version.clone(),

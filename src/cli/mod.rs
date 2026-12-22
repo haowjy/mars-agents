@@ -229,8 +229,12 @@ pub fn dispatch(cli: Cli) -> i32 {
         Ok(code) => code,
         Err(err) => {
             let cause = err.root_cause();
+            let kind = match cause {
+                MarsError::Layer { source, .. } => source.root_cause(),
+                other => other,
+            };
             if json {
-                let (code, message, report) = match cause {
+                let (code, message, report) = match kind {
                     MarsError::Selection {
                         code,
                         message,

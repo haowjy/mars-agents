@@ -3,7 +3,7 @@
 //! (`~/.mars/.mars-src`, `UserOwn`), a host's bundle (`Host`), the project's dependencies
 //! (`Project`), and the user level's installed packages (`User`). Every kind uses one rank order
 //! ([`Layer::rank`]): `Own < UserOwn < Host < Project < User`. This table is the one place a
-//! layer's properties live; sync injection (`sync::load_config`), the claim rule ([`yielded`] at
+//! layer's properties live; sync layer loading and join (`sync::layers`, `sync::resolve_graph`), the claim rule ([`yielded`] at
 //! sync; `content::ContentRoots::lookup` reads what sync recorded), the machine-local split (`lock::machine`)
 //! and target projection ([`offered_to`]) all read it.
 //!

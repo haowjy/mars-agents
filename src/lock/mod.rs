@@ -2517,10 +2517,6 @@ installed_checksum = "sha256:bbb"
                     package_root: PathBuf::from("/tmp/cache/base/plugins/base"),
                     plugin: None,
                 },
-                edges: crate::resolve::prepared_with_deps(&[])
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&[]),
                 resolved_ref: ResolvedRef {
                     source_name: git_name.clone(),
@@ -2548,10 +2544,6 @@ installed_checksum = "sha256:bbb"
                     package_root: PathBuf::from("/tmp/cache/local/plugins/local"),
                     plugin: None,
                 },
-                edges: crate::resolve::prepared_with_deps(&[])
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&[]),
                 resolved_ref: ResolvedRef {
                     source_name: path_name.clone(),
@@ -2650,10 +2642,6 @@ installed_checksum = "sha256:bbb"
                     package_root: PathBuf::from("/tmp/cache/base"),
                     plugin: None,
                 },
-                edges: crate::resolve::prepared_with_deps(&[])
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&[]),
                 resolved_ref: ResolvedRef {
                     source_name: source_name.clone(),

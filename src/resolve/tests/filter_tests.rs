@@ -105,6 +105,7 @@ fn filtered_parent_transitive_dep_materializes_only_frontmatter_required_items()
             },
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     let config = EffectiveConfig {

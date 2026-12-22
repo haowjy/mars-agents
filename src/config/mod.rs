@@ -332,6 +332,9 @@ pub struct EffectiveDependency {
     pub filter: FilterMode,
     pub rename: RenameMap,
     pub dialect: Option<Dialect>,
+    /// True for folders that only supply items (`.mars-src`, a host bundle): do not follow
+    /// `[dependencies]` in any `mars.toml` found there.
+    pub items_only: bool,
 }
 
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE, Layout, RootKind};
@@ -763,6 +766,7 @@ pub fn merge_with_root(
                 filter,
                 rename,
                 dialect,
+                items_only: false,
             },
         );
     }

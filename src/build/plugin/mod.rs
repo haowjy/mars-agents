@@ -434,6 +434,7 @@ fn implicit_consumer_config(
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     )]);
     // A plugin is built as its author's own project syncs, so the package's entries are also the

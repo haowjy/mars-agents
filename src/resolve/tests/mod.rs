@@ -207,6 +207,7 @@ fn make_config(sources: Vec<(&str, SourceSpec)>) -> EffectiveConfig {
                 filter: FilterMode::All,
                 rename: RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
     }

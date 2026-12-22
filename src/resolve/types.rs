@@ -1,4 +1,3 @@
-use mars_schema::resolve::LockedDependency;
 use mars_schema::version::Constraint;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -24,6 +23,15 @@ pub struct ResolvedGraph {
 }
 
 impl ResolvedGraph {
+    pub(crate) fn join(&mut self, other: Self) {
+        self.nodes.extend(other.nodes);
+        self.order = self.nodes.keys().cloned().collect();
+        self.order.sort();
+        self.selection.items.extend(other.selection.items);
+        self.unreadable_hook_surfaces
+            .extend(other.unreadable_hook_surfaces);
+    }
+
     pub(crate) fn dependency_depths(
         &self,
         dependencies: &IndexMap<SourceName, EffectiveDependency>,
@@ -129,9 +137,6 @@ pub struct ResolvedNode {
     pub fetch_url: Option<SourceUrl>,
     pub rooted_ref: RootedSourceRef,
     pub prepared: std::sync::Arc<mars_schema::prepare::Prepared>,
-    /// Its manifest entries, by the names their packages have in the graph. `prepared` has the
-    /// names its author wrote, which differ for a user-level package (`_user-<name>`).
-    pub edges: Vec<mars_schema::selection::Request>,
     pub resolved_ref: ResolvedRef,
     pub manifest: Option<Manifest>,
 }
@@ -172,9 +177,15 @@ impl ResolvedNode {
 
     /// The graph names of the packages this depends on, in declaration order.
     pub fn deps(&self) -> impl Iterator<Item = SourceName> + '_ {
-        self.edges
+        let prefix = crate::layer::Layer::of(self.source_name.as_str()).prefix();
+        self.prepared
+            .selection
+            .edges
             .iter()
-            .map(|edge| SourceName::from(edge.name.as_str()))
+            .map(move |edge| match prefix {
+                Some(prefix) => SourceName::from(format!("{prefix}{}", edge.name)),
+                None => SourceName::from(edge.name.as_str()),
+            })
     }
 
     /// Whether the package gives a consumer something other than items: other packages to
@@ -227,21 +238,8 @@ pub struct ResolveOptions {
     pub(crate) source_overrides: indexmap::IndexMap<SourceName, std::path::PathBuf>,
     pub(crate) prepared_sources:
         indexmap::IndexMap<SourceName, std::sync::Arc<mars_schema::prepare::Prepared>>,
-    /// The user level's part of the graph. See [`Self::with_user_layer`].
-    pub(crate) user_layer: UserLayer,
     /// Optional progress sink for transient terminal status updates.
     pub progress: Option<crate::progress::SharedProgress>,
-}
-
-/// What `sync::layers` injected for the user level into a project's graph.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct UserLayer {
-    /// The root dependencies the injection added (`_user-<name>`). Each is namespaced
-    /// (`mars_schema::resolve::Dependency::namespace`): what its packages declare is named
-    /// `_user-*` too and replays [`Self::pins`] exactly.
-    pub roots: HashSet<SourceName>,
-    /// The user level's lock rows, as `_user-<name>`: the only pins its sources replay.
-    pub pins: indexmap::IndexMap<SourceName, LockedDependency>,
 }
 
 impl Default for ResolveOptions {
@@ -254,7 +252,6 @@ impl Default for ResolveOptions {
             ignore_requires_meridian: false,
             source_overrides: indexmap::IndexMap::new(),
             prepared_sources: indexmap::IndexMap::new(),
-            user_layer: UserLayer::default(),
             progress: None,
         }
     }
@@ -287,13 +284,6 @@ impl ResolveOptions {
         source_overrides: indexmap::IndexMap<SourceName, std::path::PathBuf>,
     ) -> Self {
         self.source_overrides = source_overrides;
-        self
-    }
-
-    /// Pin the user level's sources to its own lock: a project sync replays them and never
-    /// resolves them again (`mars --user sync` does), whatever the project's lock says.
-    pub(crate) fn with_user_layer(mut self, user_layer: UserLayer) -> Self {
-        self.user_layer = user_layer;
         self
     }
 

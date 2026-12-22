@@ -93,10 +93,6 @@ fn make_graph_config(
                     package_root: tree_path.clone(),
                     plugin: None,
                 },
-                edges: crate::package_prepare::prepare_tree_for_test(name, &tree_path)
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::package_prepare::prepare_tree_for_test(name, &tree_path),
                 resolved_ref: crate::source::ResolvedRef {
                     source_name: name.into(),
@@ -128,6 +124,7 @@ fn make_graph_config(
                 filter,
                 rename: mars_schema::names::RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
     }
@@ -209,7 +206,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             dropped: crate::lock::LockFile::empty(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
-            user_layer: Default::default(),
+            extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
             sync_lock: Some(sync_lock),
         },
@@ -270,7 +267,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             dropped: crate::lock::LockFile::empty(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
-            user_layer: Default::default(),
+            extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
             sync_lock: Some(sync_lock),
         },
@@ -320,10 +317,6 @@ fn graph_with_versions(entries: &[(&str, &str, &str)]) -> ResolvedGraph {
                     package_root: PathBuf::from(format!("/tmp/{name}")),
                     plugin: None,
                 },
-                edges: crate::resolve::prepared_with_deps(&[])
-                    .selection
-                    .edges
-                    .clone(),
                 prepared: crate::resolve::prepared_with_deps(&[]),
                 resolved_ref: crate::source::ResolvedRef {
                     source_name: (*name).into(),

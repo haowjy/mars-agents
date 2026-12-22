@@ -124,6 +124,13 @@ pub enum MarsError {
         source: Box<MarsError>,
     },
 
+    #[error("{message}")]
+    Layer {
+        message: String,
+        #[source]
+        source: Box<MarsError>,
+    },
+
     #[error("config error: {0}")]
     Config(#[from] ConfigError),
 
@@ -287,7 +294,9 @@ impl MarsError {
     /// - 3: source, I/O, HTTP, or git CLI error
     pub fn exit_code(&self) -> i32 {
         match self {
-            MarsError::WithDiagnostics { source, .. } => source.exit_code(),
+            MarsError::WithDiagnostics { source, .. } | MarsError::Layer { source, .. } => {
+                source.exit_code()
+            }
             MarsError::Link { .. }
             | MarsError::Config(_)
             | MarsError::Lock(_)

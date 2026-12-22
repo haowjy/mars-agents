@@ -464,6 +464,7 @@ mod tests {
                 filter: FilterMode::All,
                 rename: RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
         let effective = EffectiveConfig {
@@ -589,6 +590,7 @@ mod tests {
                     filter: FilterMode::All,
                     rename: RenameMap::new(),
                     dialect: None,
+                    items_only: false,
                 },
             );
         }

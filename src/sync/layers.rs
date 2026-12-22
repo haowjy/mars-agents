@@ -61,6 +61,43 @@ pub(crate) struct LayerGraph {
     pub source_overrides: IndexMap<SourceName, PathBuf>,
 }
 
+impl LayerGraph {
+    /// Frame a layer resolution error so it names the layer and, for the user level, gives the
+    /// command that fixes it without mentioning `--frozen` (which is internal to the replay).
+    pub(crate) fn frame_error(&self, err: MarsError) -> MarsError {
+        let message = if self.prefix == crate::layer::USER_PREFIX {
+            let sync = crate::layout::RootKind::User.cmd("sync");
+            let upgrade = crate::layout::RootKind::User.cmd("upgrade");
+            match &err {
+                MarsError::FrozenViolation { message } => {
+                    let detail = message.strip_prefix("--frozen ").unwrap_or(message);
+                    if detail.contains("is incompatible:") {
+                        format!("user level: {detail}; run `{sync}` or `{upgrade}`")
+                    } else {
+                        format!("user level: {detail}; run `{sync}`")
+                    }
+                }
+                MarsError::CommitUnreachable { commit, url } => format!(
+                    "user level: locked commit {commit} is no longer reachable in {url}; run `{sync}` or `{upgrade}`"
+                ),
+                MarsError::Source {
+                    source_name,
+                    message,
+                } => format!("user level: {source_name}: {message}; run `{sync}`"),
+                _ => format!("user level: {err}; run `{sync}`"),
+            }
+        } else if let Some(provider) = self.effective.dependencies.keys().next() {
+            format!("host `{provider}`: {err}")
+        } else {
+            format!("host bundle: {err}")
+        };
+        MarsError::Layer {
+            message,
+            source: Box::new(err),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Layers {
     pub graphs: Vec<LayerGraph>,
@@ -140,6 +177,7 @@ fn path_dependency(dir: &Path, base: &Path) -> EffectiveDependency {
         filter: dependency.filter.to_mode(),
         rename: Default::default(),
         dialect: None,
+        items_only: true,
     }
 }
 

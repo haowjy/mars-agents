@@ -56,7 +56,7 @@ relative `MARS_HOME` is taken from the working directory, and a relative `HOME` 
 |---|---|
 | `~/.mars/mars.toml` | The user level's manifest: a project `mars.toml` (`[dependencies]`, `[local-dependencies]`, `[settings]`, …) with no `targets` |
 | `~/.mars/mars.lock` | Its lock, in the same format as a project's |
-| `~/.mars/.mars-src/` | Your own items, written by hand, as in a project's `.mars-src/` |
+| `~/.mars/.mars-src/` | Your own items, written by hand, as in a project's `.mars-src/` (items only; any `[dependencies]` in a `mars.toml` here does nothing) |
 | `~/.mars/config.toml` | The settings layer beneath every root, the user level included ([User config](../config/mars-toml.md#user-config)) |
 | `~/.mars/curated.toml` | The user tier of `mars models list` curation ([Curated model rules](../config/choosing-models.md#curated-model-rules-the-file-format)) |
 | `~/.mars/skills/`, `agents/`, … | The store: what a project keeps in `.mars/`, directly in the folder |
@@ -108,7 +108,7 @@ the project's targets:
   upgrade` moves it, and each project installs the change on its next sync. A user
   dependency's own dependencies come in as `_user-<name>` too, so they never merge with the
   project's.
-- `_user-self`: your `~/.mars/.mars-src/`.
+- `_user-self`: your `~/.mars/.mars-src/`. It contributes items only: any `[dependencies]` in a `mars.toml` inside `.mars-src/` does nothing (declare user dependencies in `~/.mars/mars.toml`).
 - Hooks and MCP servers come in as well. The user store holds only agents and skills (it has
   no targets), so a project installs those from the source.
 

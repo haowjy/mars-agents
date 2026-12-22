@@ -124,6 +124,7 @@ fn make_graph_config(
                 filter,
                 rename: mars_schema::names::RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
     }

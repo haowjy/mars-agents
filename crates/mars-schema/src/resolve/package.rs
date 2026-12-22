@@ -861,6 +861,22 @@ impl<'a> Run<'a> {
             return Ok(cached.clone());
         }
         let tree = self.rooted_tree(dep, rooted)?;
+        if dep.items_only {
+            let mut prepared = crate::prepare::prepare_root(
+                &*tree,
+                crate::prepare::PrepareContext::AuthoredLocal,
+                None,
+                crate::prepare::RootOptions {
+                    fallback_name: Some(&dep.name),
+                    ..crate::prepare::RootOptions::default()
+                },
+            )
+            .prepared;
+            self.read_error(rooted)?;
+            prepared.manifest = None;
+            prepared.selection.edges.clear();
+            return Ok((Arc::new(prepared), BTreeMap::new()));
+        }
         if matches!(plugin, Some(PluginRoot::Kept { .. })) {
             // Installation reads the listing's component rules. For the kept graph, only Mars's
             // own manifest can add dependencies or engine requirements.
@@ -1009,6 +1025,7 @@ impl<'a> Run<'a> {
                     required_by: dep.name.clone(),
                     declared_in: Some(rooted.clone()),
                     dialect: None,
+                    items_only: false,
                 }
             })
             .collect()

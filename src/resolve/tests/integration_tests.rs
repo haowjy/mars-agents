@@ -105,6 +105,7 @@ fn duplicate_source_identity_detects_same_url_and_subpath() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     dependencies.insert(
@@ -123,6 +124,7 @@ fn duplicate_source_identity_detects_same_url_and_subpath() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     let config = EffectiveConfig {
@@ -198,6 +200,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     dependencies.insert(
@@ -216,6 +219,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     let config = EffectiveConfig {
@@ -371,6 +375,7 @@ fn resolver_reads_manifest_from_package_root_not_checkout_root() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     let config = EffectiveConfig {
@@ -424,6 +429,7 @@ fn ssh_and_https_direct_deps_same_repo_detected_as_duplicate() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     deps.insert(
@@ -436,6 +442,7 @@ fn ssh_and_https_direct_deps_same_repo_detected_as_duplicate() {
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     );
     let config = EffectiveConfig {

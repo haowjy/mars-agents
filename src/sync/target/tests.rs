@@ -110,6 +110,7 @@ fn make_graph_and_config(
                 filter,
                 rename: RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
     }

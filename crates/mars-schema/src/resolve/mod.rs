@@ -261,6 +261,9 @@ pub struct Dependency {
     pub declared_in: Option<Rooted>,
     /// The inbound dialect the root's entry sets; read for the root's entries only.
     pub dialect: Option<Dialect>,
+    /// True for folders that only supply items (`.mars-src`, a host bundle): read as authored
+    /// local content and ignore any `mars.toml` `[dependencies]` inside them.
+    pub items_only: bool,
 }
 
 /// How a run treats the lock.

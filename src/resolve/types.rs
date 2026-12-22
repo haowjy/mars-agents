@@ -28,13 +28,6 @@ impl ResolvedGraph {
         self.order = self.nodes.keys().cloned().collect();
         self.order.sort();
         self.selection.items.extend(other.selection.items);
-        self.selection
-            .missing_skills
-            .extend(other.selection.missing_skills);
-        self.selection
-            .diagnostics
-            .extend(other.selection.diagnostics);
-        self.version_constraints.extend(other.version_constraints);
         self.unreadable_hook_surfaces
             .extend(other.unreadable_hook_surfaces);
     }

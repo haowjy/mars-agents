@@ -72,30 +72,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Resolve and select a graph, applying `prefix` (`_user-` or `_provided-`) after selection
+    /// when joining an extra layer into the project's graph.
     pub(crate) fn resolve(
-        &mut self,
-        config: &EffectiveConfig,
-        locked: Option<&LockFile>,
-        options: &ResolveOptions,
-        diag: &mut DiagnosticCollector,
-    ) -> Result<ResolvedGraph, MarsError> {
-        self.resolve_part(config, locked, options, None, diag)
-    }
-
-    /// Resolve and select a layer (`_user-` or `_provided-`) in its own graph, then apply `prefix`
-    /// to every name so it can join the project's graph without colliding.
-    pub(crate) fn resolve_layer(
-        &mut self,
-        config: &EffectiveConfig,
-        locked: Option<&LockFile>,
-        options: &ResolveOptions,
-        prefix: &str,
-        diag: &mut DiagnosticCollector,
-    ) -> Result<ResolvedGraph, MarsError> {
-        self.resolve_part(config, locked, options, Some(prefix), diag)
-    }
-
-    fn resolve_part(
         &mut self,
         config: &EffectiveConfig,
         locked: Option<&LockFile>,
@@ -115,7 +94,7 @@ impl<'a> Resolver<'a> {
                 }
                 Outcome::Failed(failed) => {
                     for note in &failed.diagnostics {
-                        replay(note, diag);
+                        replay(note, prefix, diag);
                     }
                     return Err(match mars_error(failed.failure, &self.answers) {
                         // Only `--frozen` reads a commit from the lock and stops at the first one
@@ -159,7 +138,8 @@ pub fn resolve(
     options: &ResolveOptions,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
-    Resolver::new(provider, options.progress.as_deref()).resolve(config, locked, options, diag)
+    Resolver::new(provider, options.progress.as_deref())
+        .resolve(config, locked, options, None, diag)
 }
 
 fn request(
@@ -199,6 +179,7 @@ fn request(
                 required_by: "mars.toml".to_string(),
                 declared_in: None,
                 dialect: dependency.dialect,
+                items_only: dependency.items_only,
             }
         })
         .collect();
@@ -231,7 +212,7 @@ fn request(
     }
 }
 
-fn replay(note: &Note, diag: &mut DiagnosticCollector) {
+fn replay(note: &Note, prefix: Option<&str>, diag: &mut DiagnosticCollector) {
     let Note::Note {
         level,
         code,
@@ -241,11 +222,16 @@ fn replay(note: &Note, diag: &mut DiagnosticCollector) {
     else {
         return;
     };
+    let message = match prefix {
+        Some(crate::layer::USER_PREFIX) => format!("user level: {message}"),
+        Some(crate::layer::HOST_PREFIX) => format!("host bundle: {message}"),
+        _ => message.clone(),
+    };
     match (level, once) {
-        (Level::Warning, true) => diag.warn_once(code.clone(), message.clone()),
-        (Level::Warning, false) => diag.warn(code.clone(), message.clone()),
-        (Level::Advisory, _) => diag.warn_advisory(code.clone(), message.clone()),
-        (Level::Info, _) => diag.info(code.clone(), message.clone()),
+        (Level::Warning, true) => diag.warn_once(code.clone(), message),
+        (Level::Warning, false) => diag.warn(code.clone(), message),
+        (Level::Advisory, _) => diag.warn_advisory(code.clone(), message),
+        (Level::Info, _) => diag.info(code.clone(), message),
     }
 }
 
@@ -263,7 +249,7 @@ fn finish(
     let mut registry: IndexMap<SourceName, RegisteredPackage> = IndexMap::new();
     for note in &resolved.diagnostics {
         let Note::Registered { package } = note else {
-            replay(note, diag);
+            replay(note, prefix, diag);
             continue;
         };
         let core = &resolved.nodes[package];
@@ -354,8 +340,19 @@ fn finish(
         nodes.insert(name, node);
     }
 
-    if let Some(prefix) = prefix {
-        prefix_selection(&mut selection, prefix);
+    if prefix.is_some() {
+        for item in &mut selection.items {
+            if let Some(package) = &mut item.package {
+                *package = layer_name(prefix, package);
+            }
+            for requester in &mut item.required_by {
+                if let mars_schema::selection::Requester::Package { package }
+                | mars_schema::selection::Requester::Item { package, .. } = requester
+                {
+                    *package = layer_name(prefix, package);
+                }
+            }
+        }
     }
     let mut order: Vec<SourceName> = nodes.keys().cloned().collect();
     order.sort();
@@ -371,49 +368,10 @@ fn finish(
         version_constraints: resolved
             .constraints
             .into_iter()
-            .map(|(name, constraints)| {
-                let constraints = constraints
-                    .into_iter()
-                    .map(|(requester, constraint)| {
-                        let requester = if requester == "mars.toml" {
-                            requester
-                        } else {
-                            layer_name(prefix, &requester)
-                        };
-                        (requester, constraint)
-                    })
-                    .collect();
-                (SourceName::from(layer_name(prefix, &name)), constraints)
-            })
+            .map(|(name, constraints)| (SourceName::from(name), constraints))
             .collect(),
         unreadable_hook_surfaces,
     })
-}
-
-fn prefix_selection(selection: &mut mars_schema::selection::SelectionResult, prefix: &str) {
-    let p = |name: &str| layer_name(Some(prefix), name);
-    for item in &mut selection.items {
-        if let Some(package) = &mut item.package {
-            *package = p(package);
-        }
-        for requester in &mut item.required_by {
-            match requester {
-                mars_schema::selection::Requester::Consumer => {}
-                mars_schema::selection::Requester::Package { package }
-                | mars_schema::selection::Requester::Item { package, .. } => {
-                    *package = p(package);
-                }
-            }
-        }
-    }
-    for missing in &mut selection.missing_skills {
-        if let Some(package) = &mut missing.package {
-            *package = p(package);
-        }
-        for package in &mut missing.searched {
-            *package = p(package);
-        }
-    }
 }
 
 fn engine_fallback(fallback: &mars_schema::resolve::EngineFallback) -> EngineFallback {

@@ -387,6 +387,7 @@ pub(crate) fn resolve_graph(
         &loaded.effective,
         Some(&loaded.old_lock),
         &resolve_options,
+        None,
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
@@ -417,20 +418,21 @@ pub(crate) fn resolve_graph(
         loaded.dependency_changes.extend(bump_changes);
     }
 
-    for layer in std::mem::take(&mut loaded.extra_layers) {
+    for mut layer in std::mem::take(&mut loaded.extra_layers) {
         let layer_options = ResolveOptions {
-            mode: layer.mode,
-            source_overrides: layer.source_overrides,
-            prepared_sources: Default::default(),
+            mode: layer.mode.clone(),
+            source_overrides: std::mem::take(&mut layer.source_overrides),
             ..resolve_options.clone()
         };
-        let layer_graph = resolver.resolve_layer(
-            &layer.effective,
-            layer.lock.as_ref(),
-            &layer_options,
-            layer.prefix,
-            diag,
-        )?;
+        let layer_graph = resolver
+            .resolve(
+                &layer.effective,
+                layer.lock.as_ref(),
+                &layer_options,
+                Some(layer.prefix),
+                diag,
+            )
+            .map_err(|err| layer.frame_error(err))?;
         graph.join(layer_graph);
         for (name, dependency) in layer.effective.dependencies {
             let name = SourceName::from(crate::resolve::layer_name(

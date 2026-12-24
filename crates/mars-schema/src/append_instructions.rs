@@ -1,22 +1,23 @@
-//! `append_instructions` value: a string or list of strings, with `"..."` as a list item
-//! standing for the text from the layer below.
+//! `append_instructions` value: a string or list of strings, where a text that is only `...`
+//! stands for the text from the layer below.
 //!
 //! Shared across `[models.<alias>]`, `[agents.<name>]`, `models` entries, and agent profiles.
 
 use serde::{Deserialize, Serialize};
 
-/// The list item that stands for the text from the layer below. Only a whole list item matching
-/// this token splices; `"..."` inside a text string or as a plain string value is literal.
+/// The text that stands for the text from the layer below, as a list item or as the whole string,
+/// with or without whitespace around it. Within a longer text it is literal.
 pub const APPEND_INSTRUCTIONS_SPLICE: &str = "...";
 
 /// One layer's authored `append_instructions`: either replaces the lower layer, or splices the
-/// lower layer's text at the single `"..."` item.
+/// lower layer's text where it says `...`. Every text held is trimmed and none is empty or `...`,
+/// so a value, merged or not, reads back from `mars.lock` as it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppendInstructions {
-    /// A plain string or a list with no `"..."`: replaces the lower layer's text.
+    /// No `...`: replaces the lower layer's text.
     /// Empty (`""`, `[]`, or all-whitespace items) clears the lower layer.
     Replace(Vec<String>),
-    /// A list containing `"..."` once: `before`, then the lower layer's text, then `after`.
+    /// `...` once: `before`, then the lower layer's text, then `after`.
     Splice {
         before: Vec<String>,
         after: Vec<String>,
@@ -27,9 +28,9 @@ pub enum AppendInstructions {
 pub enum AppendInstructionsError {
     /// Value is neither a string nor a list of strings.
     InvalidType { found: String },
-    /// List contains `"..."` more than once.
+    /// `...` more than once.
     SpliceTwice,
-    /// List contains `"..."` in a context with no layer below (an agent profile).
+    /// `...` in a context with no layer below (an agent profile).
     SpliceInProfile,
 }
 
@@ -48,27 +49,20 @@ impl AppendInstructionsError {
 }
 
 impl AppendInstructions {
-    /// Build from a single plain string. Plain strings always replace (never splice, even if the
-    /// string itself is `"..."`). Empty or whitespace-only clears.
-    pub fn from_string(text: &str) -> Self {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            Self::Replace(Vec::new())
-        } else {
-            Self::Replace(vec![trimmed.to_string()])
-        }
-    }
-
-    /// Build from a list of string items. A list item equal to `"..."` splices the layer below.
-    pub fn from_list(
-        items: Vec<String>,
+    /// Build from the authored texts; a plain string is a list of one.
+    fn from_texts<T: AsRef<str>>(
+        texts: impl IntoIterator<Item = T>,
         allow_splice: bool,
     ) -> Result<Self, AppendInstructionsError> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let mut saw_splice = false;
-        for item in items {
-            if item == APPEND_INSTRUCTIONS_SPLICE {
+        for text in texts {
+            let text = text.as_ref().trim();
+            if text.is_empty() {
+                continue;
+            }
+            if text == APPEND_INSTRUCTIONS_SPLICE {
                 if !allow_splice {
                     return Err(AppendInstructionsError::SpliceInProfile);
                 }
@@ -78,14 +72,10 @@ impl AppendInstructions {
                 saw_splice = true;
                 continue;
             }
-            let trimmed = item.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
             if saw_splice {
-                after.push(trimmed.to_string());
+                after.push(text.to_string());
             } else {
-                before.push(trimmed.to_string());
+                before.push(text.to_string());
             }
         }
         if saw_splice {
@@ -103,7 +93,7 @@ impl AppendInstructions {
     ) -> Result<Option<Self>, AppendInstructionsError> {
         match value {
             serde_yaml::Value::Null => Ok(None),
-            serde_yaml::Value::String(text) => Ok(Some(Self::from_string(text))),
+            serde_yaml::Value::String(text) => Self::from_texts([text], allow_splice).map(Some),
             serde_yaml::Value::Sequence(seq) => {
                 let mut items = Vec::with_capacity(seq.len());
                 for item in seq {
@@ -112,9 +102,9 @@ impl AppendInstructions {
                             found: crate::ordered::plain(value),
                         });
                     };
-                    items.push(text.to_string());
+                    items.push(text);
                 }
-                Self::from_list(items, allow_splice).map(Some)
+                Self::from_texts(items, allow_splice).map(Some)
             }
             other => Err(AppendInstructionsError::InvalidType {
                 found: crate::ordered::plain(other),
@@ -201,11 +191,8 @@ impl<'de> Deserialize<'de> for AppendInstructions {
             }
 
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(AppendInstructions::from_string(value))
-            }
-
-            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
-                Ok(AppendInstructions::from_string(&value))
+                AppendInstructions::from_texts([value], true)
+                    .map_err(|err| E::custom(err.message()))
             }
 
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
@@ -216,7 +203,7 @@ impl<'de> Deserialize<'de> for AppendInstructions {
                 while let Some(item) = seq.next_element::<String>()? {
                     items.push(item);
                 }
-                AppendInstructions::from_list(items, true)
+                AppendInstructions::from_texts(items, true)
                     .map_err(|err| serde::de::Error::custom(err.message()))
             }
         }

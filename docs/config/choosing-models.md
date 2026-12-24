@@ -125,6 +125,8 @@ The package's list no longer matters to this agent: it runs on `sol`, backed up 
 
 Attach extra system instructions to a model, an agent, or an agent on one model with `append_instructions` (or `append-instructions`; both spellings work). Use `["...", "your text"]` to add to what a package or lower config file already ships instead of replacing it (`""` or `[]` clears it).
 
+A text that is only `...` always stands for the lower layer's text, whether it is a list item or the whole string, and with or without spaces around it. So `append_instructions = "..."` keeps the lower text as it is, and with nothing below it adds nothing. It may appear once in a list. A package profile can't use it, because a profile has no layer below. Inside a longer text, `...` is ordinary punctuation.
+
 ### Add instructions to a model
 
 Put `append_instructions` on `[models.<alias>]` to apply it to every Meridian launch on that model (with or without an agent). A table with only `append_instructions` assumes the alias is already defined below it (for example in a package or user config); otherwise add `model = "..."` or `match = [...]` too:
@@ -160,6 +162,8 @@ override = { append-instructions = ["...", "Run the full table before writing th
 ```
 
 (You can also set `append-instructions` directly on an entry of `models = [...]`, in config or in a package profile, when you are already listing that model there.)
+
+**In a package profile, a new rule can also add a backup.** In a profile with no `models`, each `model-policies` rule that names a model by `alias` or `model` puts that model in the agent's list, even when the rule only adds text: the agent can then run on it when its default can't. Add `no-fallback: true` to the rule if you want the text without the backup. A rule in your own config, like the one above, never adds a backup. See [`model-policies`](agent-profiles.md#model-policies).
 
 ### Check it worked
 

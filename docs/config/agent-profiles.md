@@ -562,7 +562,7 @@ Each setting comes from the highest matching source that sets it: within a layer
 
 **Declared backups.** One function builds the agent's list : the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
 
-A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry.
+A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry, and a concrete rule whose `override` only sets `append-instructions` is a backup too: give it `no-fallback: true` to add the text without the backup.
 
 These rules describe automatic fallback, not equivalent explicit overrides:
 `--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.

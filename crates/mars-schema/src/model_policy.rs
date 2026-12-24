@@ -633,7 +633,10 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value, allow_splice: bool) ->
     };
     let settings: serde_yaml::Mapping = mapping
         .iter()
-        .filter(|(key, _)| key.as_str().is_some_and(|key| OVERRIDE_KEYS.contains(&key)))
+        .filter(|(key, _)| {
+            key.as_str()
+                .is_some_and(|key| ENTRY_KEYS.contains(&key) && OVERRIDE_KEYS.contains(&key))
+        })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let overrides = read_overrides(&settings, allow_splice, &mut errors);

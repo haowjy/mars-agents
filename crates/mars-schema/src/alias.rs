@@ -62,8 +62,8 @@ impl ModelAlias {
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
     /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`,
-    /// `prompting` or `append_instructions` (`""` or `[]`) clears the lower one, and a list
-    /// containing `"..."` in `append_instructions` splices the lower layer's text at that point.
+    /// `prompting` or `append_instructions` (`""` or `[]`) clears the lower one, and
+    /// `...` in `append_instructions` splices the lower layer's text at that point.
     pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
         let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
             (lower.harness.clone(), lower.spec.clone())

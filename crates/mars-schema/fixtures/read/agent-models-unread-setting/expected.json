@@ -1,0 +1,71 @@
+{
+  "frontmatter": [
+    [
+      "models",
+      [
+        {
+          "model": "terra",
+          "effort": "high",
+          "network-allow": [
+            "example.test"
+          ],
+          "network-deny": [
+            "other.test"
+          ]
+        }
+      ]
+    ]
+  ],
+  "fields": {
+    "name": null,
+    "description": null,
+    "harness": null,
+    "model": null,
+    "models": [
+      {
+        "model": "terra",
+        "effort": "high"
+      }
+    ],
+    "mode": null,
+    "model-invocable": true,
+    "user-invocable": true,
+    "approval": null,
+    "sandbox": null,
+    "network": null,
+    "network-allow": [],
+    "network-deny": [],
+    "effort": null,
+    "skills": {
+      "load": [],
+      "available": []
+    },
+    "subagents": [],
+    "tools": [],
+    "harness-overrides": {},
+    "model-policies": []
+  },
+  "body": "",
+  "diagnostics": [
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "models",
+        0,
+        "network-allow"
+      ],
+      "message": "[models[0]] unknown key `network-allow` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    },
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "models",
+        0,
+        "network-deny"
+      ],
+      "message": "[models[0]] unknown key `network-deny` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    }
+  ]
+}

@@ -163,8 +163,8 @@ pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Extra instructions appended to the agent's prompt on every model. A string or list
-    /// without `"..."` replaces the lower layer (`""` or `[]` clears); a list with `"..."`
-    /// splices the lower layer's text at that point.
+    /// without `...` replaces the lower layer (`""` or `[]` clears); `...` splices the lower
+    /// layer's text at that point.
     #[serde(
         default,
         rename = "append-instructions",

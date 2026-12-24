@@ -11,7 +11,9 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::models::{catalog_provider_canonical, glob_match, infer_provider_from_model_id};
+use crate::models::{
+    catalog_provider_canonical, glob_match, infer_provider_from_model_id, provider_family,
+};
 
 /// One entry in `[settings] disabled-models`.
 ///
@@ -45,27 +47,38 @@ impl DisabledModel {
     /// Whether this entry disables `target`.
     pub fn matches(&self, target: &DisabledModelTarget<'_>) -> bool {
         match self {
-            Self::Lab(lab) => target
-                .lab
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_some_and(|target_lab| {
-                    catalog_provider_canonical(target_lab) == catalog_provider_canonical(lab)
-                }),
-            Self::Provider(provider) => target
-                .provider
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_some_and(|target_provider| {
-                    catalog_provider_canonical(target_provider)
-                        == catalog_provider_canonical(provider)
-                }),
+            Self::Lab(lab) => target.lab.is_some_and(|made_by| names(lab, made_by)),
+            Self::Provider(provider) => target.provider.is_some_and(|host| names(provider, host)),
             Self::ModelGlob(pattern) => {
-                let bare = bare_model_id(target.id.trim());
-                !bare.is_empty() && glob_match(pattern, bare)
+                let bare = comparable(bare_model_id(target.id.trim()));
+                let pattern = comparable(pattern);
+                !bare.is_empty()
+                    && (glob_match(&pattern, &bare) || glob_match(&pattern, without_variant(&bare)))
             }
         }
     }
+
+    /// Whether this is a `lab` entry that names `lab`.
+    pub fn names_lab(&self, lab: &str) -> bool {
+        matches!(self, Self::Lab(entry) if names(entry, lab))
+    }
+}
+
+/// Whether an entry's `value` names `key`: the same provider, or the one `key` is a route of
+/// (`openai` names `openai-codex`, not the other way round).
+fn names(value: &str, key: &str) -> bool {
+    let value = catalog_provider_canonical(value);
+    !value.is_empty() && (value == catalog_provider_canonical(key) || value == provider_family(key))
+}
+
+/// Hosts spell one model several ways (`GLM-5`, `claude-opus-4.6` and `claude-opus-4-6`).
+fn comparable(name: &str) -> String {
+    name.to_lowercase().replace('.', "-")
+}
+
+/// A model's name without the variant a host adds after `:` (`grok-4:free` is `grok-4`).
+fn without_variant(name: &str) -> &str {
+    name.split_once(':').map_or(name, |(name, _)| name)
 }
 
 impl fmt::Display for DisabledModel {
@@ -114,6 +127,12 @@ impl<'de> Deserialize<'de> for DisabledModel {
                             if trimmed.is_empty() {
                                 return Err(de::Error::custom(format!(
                                     "disabled-models `{key}` must be a non-empty string"
+                                )));
+                            }
+                            if key == "model-glob" && trimmed.contains('/') {
+                                return Err(de::Error::custom(format!(
+                                    "disabled-models `model-glob` is compared with the name after the last `/`, so `{trimmed}` matches nothing; write `{}`",
+                                    bare_model_id(trimmed)
                                 )));
                             }
                             let entry = match key.as_str() {
@@ -193,16 +212,40 @@ pub fn lab_from_canonical(canonical: &str) -> Option<&str> {
 /// Index built over models.dev rows for resolving a model's lab by the shared rule:
 /// 1. `canonical_model_id`'s lab (from the row itself, or from unanimous catalog rows with the
 ///    same bare model ID);
-/// 2. else the lab that other catalog models with the same `/` prefix have;
-/// 3. else the `/` prefix without a leading `~`;
-/// 4. else (for bare IDs with no `/` prefix) [`infer_provider_from_model_id`].
+/// 2. else the lab of the catalog models with the same `/` prefix ([`dominant_labs`]);
+/// 3. else the lab of the catalog models with the same first word (`grok` is xAI's);
+/// 4. else [`infer_provider_from_model_id`];
+/// 5. else the `/` prefix without a leading `~`.
 #[derive(Debug, Clone, Default)]
 pub struct LabIndex {
-    /// Bare lowercased model ID -> `Some(lab)` when every row naming a lab agrees, `None` on
+    /// Bare model name, as [`comparable`] spells it -> `Some(lab)` when every row naming a lab agrees, `None` on
     /// conflict.
     by_bare_id: HashMap<String, Option<String>>,
     /// Lowercased model prefix -> lab inferred from catalog rows sharing that prefix.
     by_prefix: HashMap<String, String>,
+    /// First word of the bare model name -> lab inferred from catalog rows sharing that word.
+    by_first_word: HashMap<String, String>,
+}
+
+/// The lab of each key that four in five of its rows agree on. A key several labs share, such as
+/// a host's (`deepinfra/`), says nothing about who made a model.
+fn dominant_labs(counts: HashMap<String, BTreeMap<String, usize>>) -> HashMap<String, String> {
+    counts
+        .into_iter()
+        .filter_map(|(key, labs)| {
+            let rows: usize = labs.values().sum();
+            let (lab, most) = labs.into_iter().max_by_key(|(_, count)| *count)?;
+            (most * 5 >= rows * 4).then_some((key, lab))
+        })
+        .collect()
+}
+
+/// The letters a model's bare name starts with: `grok` for `grok-4.3`.
+fn first_word(bare: &str) -> &str {
+    let end = bare
+        .find(|letter: char| !letter.is_ascii_alphabetic())
+        .unwrap_or(bare.len());
+    &bare[..end]
 }
 
 impl LabIndex {
@@ -210,6 +253,7 @@ impl LabIndex {
     pub fn from_rows<'a>(rows: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Self {
         let mut by_bare_id: HashMap<String, Option<String>> = HashMap::new();
         let mut prefix_counts: HashMap<String, BTreeMap<String, usize>> = HashMap::new();
+        let mut word_counts: HashMap<String, BTreeMap<String, usize>> = HashMap::new();
 
         for (id, canonical) in rows {
             let Some(canonical) = canonical else {
@@ -220,7 +264,15 @@ impl LabIndex {
             };
             let lab = lab.to_ascii_lowercase();
             let id = id.trim();
-            let bare = bare_model_id(id).to_ascii_lowercase();
+            let bare = comparable(bare_model_id(id));
+            let word = first_word(&bare);
+            if !word.is_empty() {
+                *word_counts
+                    .entry(word.to_owned())
+                    .or_default()
+                    .entry(lab.clone())
+                    .or_insert(0) += 1;
+            }
             if !bare.is_empty() {
                 match by_bare_id.entry(bare) {
                     std::collections::hash_map::Entry::Vacant(slot) => {
@@ -236,7 +288,7 @@ impl LabIndex {
                 }
             }
             if let Some(prefix) = model_prefix(id) {
-                let key = prefix.to_ascii_lowercase();
+                let key = prefix.trim_start_matches('~').to_ascii_lowercase();
                 *prefix_counts
                     .entry(key)
                     .or_default()
@@ -245,35 +297,27 @@ impl LabIndex {
             }
         }
 
-        let by_prefix = prefix_counts
-            .into_iter()
-            .filter_map(|(prefix, counts)| {
-                let mut best: Option<(String, usize, bool)> = None;
-                for (lab, count) in counts {
-                    match &mut best {
-                        None => best = Some((lab, count, false)),
-                        Some((best_lab, best_count, tied)) => {
-                            if count > *best_count {
-                                *best_lab = lab;
-                                *best_count = count;
-                                *tied = false;
-                            } else if count == *best_count {
-                                *tied = true;
-                            }
-                        }
-                    }
-                }
-                match best {
-                    Some((lab, _, false)) => Some((prefix, lab)),
-                    _ => None,
-                }
-            })
-            .collect();
-
         Self {
             by_bare_id,
-            by_prefix,
+            by_prefix: dominant_labs(prefix_counts),
+            by_first_word: dominant_labs(word_counts),
         }
+    }
+
+    /// Every lab a row names, repeats included.
+    pub fn labs(&self) -> impl Iterator<Item = &str> {
+        self.by_bare_id
+            .values()
+            .flatten()
+            .chain(self.by_prefix.values())
+            .map(String::as_str)
+    }
+
+    /// The lab whose models carry `prefix` (`qwen` is `alibaba`).
+    pub fn lab_of_prefix(&self, prefix: &str) -> Option<&str> {
+        self.by_prefix
+            .get(&prefix.trim().to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     /// Resolve the lab for a model with `id` and optional `canonical_model_id`.
@@ -285,27 +329,22 @@ impl LabIndex {
         }
         let trimmed = id.trim();
         let bare = bare_model_id(trimmed);
-        if !bare.is_empty()
-            && let Some(Some(lab)) = self.by_bare_id.get(&bare.to_ascii_lowercase())
+        let name = comparable(bare);
+        if let Some(Some(lab)) = [name.as_str(), without_variant(&name)]
+            .iter()
+            .find_map(|name| self.by_bare_id.get(*name))
         {
             return Some(lab.clone());
         }
-        if let Some(prefix) = model_prefix(trimmed) {
-            let lower = prefix.to_ascii_lowercase();
-            if let Some(lab) = self.by_prefix.get(&lower) {
-                return Some(lab.clone());
-            }
-            let stripped = lower.trim_start_matches('~').trim();
-            if stripped != lower
-                && let Some(lab) = self.by_prefix.get(stripped)
-            {
-                return Some(lab.clone());
-            }
-            return (!stripped.is_empty()).then(|| stripped.to_owned());
-        }
-        (!bare.is_empty())
-            .then(|| infer_provider_from_model_id(bare).map(str::to_owned))
-            .flatten()
+        let prefix = model_prefix(trimmed)
+            .map(|prefix| prefix.trim_start_matches('~').trim().to_ascii_lowercase());
+        prefix
+            .as_ref()
+            .and_then(|prefix| self.by_prefix.get(prefix))
+            .or_else(|| self.by_first_word.get(first_word(&name)))
+            .cloned()
+            .or_else(|| infer_provider_from_model_id(bare).map(str::to_owned))
+            .or_else(|| prefix.filter(|prefix| !prefix.is_empty()))
     }
 }
 
@@ -317,7 +356,7 @@ mod tests {
     fn lab_index_follows_canonical_then_prefix_then_stripped_prefix() {
         let rows = [
             ("qwen/qwen-2.5-72b", Some("alibaba/qwen-2.5-72b")),
-            ("z-ai/glm-5.3", Some("zhipu/glm-5.3")),
+            ("z-ai/glm-5.3", Some("zhipuai/glm-5.3")),
             (
                 "anthropic/claude-opus-5-5",
                 Some("anthropic/claude-opus-5-5"),
@@ -332,7 +371,7 @@ mod tests {
         // Unlisted qwen/ model inherits Alibaba from sibling qwen/ rows.
         assert_eq!(index.lab_of("qwen/qwen3-new", None), Some("alibaba".into()));
         // Unlisted z-ai/ model inherits Zhipu from sibling z-ai/ rows.
-        assert_eq!(index.lab_of("z-ai/glm-5.4", None), Some("zhipu".into()));
+        assert_eq!(index.lab_of("z-ai/glm-5.4", None), Some("zhipuai".into()));
         // Provider-qualified OpenRouter id still extracts the lab prefix.
         assert_eq!(
             index.lab_of("openrouter/qwen/qwen3-new", None),
@@ -347,6 +386,12 @@ mod tests {
         assert_eq!(
             index.lab_of("claude-opus-5-5", None),
             Some("anthropic".into())
+        );
+        // So does an unlisted model whose first word one lab uses, on a host several labs share.
+        assert_eq!(index.lab_of("glm-9", None), Some("zhipuai".into()));
+        assert_eq!(
+            index.lab_of("some-host/glm-9", None),
+            Some("zhipuai".into())
         );
         // Bare ID not in catalog falls back to prefix inference.
         assert_eq!(index.lab_of("gpt-6-luna", None), Some("openai".into()));
@@ -397,6 +442,32 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_covers_every_spelling_and_route_of_what_it_names() {
+        let glob = |pattern: &str, id: &str| {
+            DisabledModel::ModelGlob(pattern.into()).matches(&DisabledModelTarget {
+                id,
+                ..Default::default()
+            })
+        };
+        assert!(glob("glm-*", "zai-org/GLM-5"));
+        assert!(glob("claude-opus-4-6", "anthropic/claude-opus-4.6"));
+        assert!(glob("grok-4", "x-ai/grok-4:free"));
+        assert!(glob("grok-4:free", "x-ai/grok-4:free"));
+        assert!(!glob("grok-4:free", "x-ai/grok-4"));
+        assert!(!glob("grok-4", "grok-4-fast"));
+
+        let host = |entry: &str, provider: &str| {
+            DisabledModel::Provider(entry.into()).matches(&DisabledModelTarget {
+                id: "gpt-5",
+                provider: Some(provider),
+                ..Default::default()
+            })
+        };
+        assert!(host("OpenAI", "openai-codex"));
+        assert!(!host("openai-codex", "openai"));
+    }
+
+    #[test]
     fn deserialize_rejects_bad_entries() {
         let bad = [
             r#"{}"#,
@@ -405,6 +476,7 @@ mod tests {
             r#"{ lab = "   " }"#,
             r#"{ lab = 42 }"#,
             r#"{ lba = "openai" }"#,
+            r#"{ model-glob = "openai/gpt-*" }"#,
         ];
         for raw in bad {
             let doc = format!("entry = {raw}");

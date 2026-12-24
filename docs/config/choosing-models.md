@@ -263,16 +263,19 @@ disabled-models = [
 
 Each entry names one thing:
 
-- `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it (for example, `qwen/` models resolve to `alibaba` and `z-ai/` models resolve to `zhipu`, using models.dev's `canonical_model_id` first, then sibling models with the same prefix, then the prefix without a leading `~`).
-- `{ provider = "deepinfra" }` disables every route that connects to that provider.
-- `{ model-glob = "grok-*" }` matches the model's bare name without its lab prefix, with `*` as the only wildcard; without a `*`, it disables that one model.
+- `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it as models.dev names it. That is not always the prefix in a model's ID: `qwen/` models are made by `alibaba`, `z-ai/` models by `zhipuai` and `x-ai/` models by `xai`. Mars warns about a lab it doesn't know, and says which name to write when you used the prefix. A model Mars has never heard of counts as made by the lab whose models start with the same word (`grok-99` is `xai`'s); when that says nothing either, the launch goes ahead with a warning that the `lab` entries could not be checked.
+- `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.
+- `{ model-glob = "grok-*" }` matches the model's name after its last `/`, with `*` as the only wildcard; without a `*`, it disables that one model. Hosts spell names differently, so case and `.` against `-` don't count, and `grok-4` also covers `grok-4:free`. A dated name such as `gpt-4o-2024-08-06` is another name: write `gpt-4o*` to cover it.
 
 How disabling behaves:
 
 - **Files add up.** Entries in `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` combine. There is no order and no exception entry: a project cannot re-enable a lab you disabled in your user config. A dependency package's `[settings]` is ignored and cannot disable models for the project that installs it.
-- **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one.
+- **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one; it never falls back to the harness's default.
 - **Names resolve before disabling.** An auto-resolving alias such as `opus` resolves to the newest matching version first and never slides back to an older version because the newest is disabled.
 - **Asking for a disabled model fails.** Passing `-m <model>` or running `mars models resolve <model>` on a disabled model fails and names the config file that disabled it.
+- **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model-glob`, would meet there, so the launch warns instead.
+- **Synced agent files never name a disabled model.** `mars sync` writes the first enabled model of the list, or no model when the harness runs none of them, in which case the agent uses the session's model. A harness whose provider or lab is disabled gets no agent files, and the sync says so.
+- **`harness-overrides` isn't checked.** Mars passes those keys to the harness as written, so a model named there can still run.
 - **`mars models list` marks disabled rows** in the `ELIGIBILITY` column (and sets `disabled: true` in `--json`).
 - **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
 

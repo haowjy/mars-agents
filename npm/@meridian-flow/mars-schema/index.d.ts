@@ -1240,7 +1240,10 @@ export function resolveAliases(
 
 // ---- Disabled models, lab rule, and TOML editing ------------------------------------------
 
-/** Mars's model-glob matcher: only `*` is a wildcard; every other character is literal. */
+/**
+ * Mars's glob for alias and policy patterns: only `*` is a wildcard, and case counts. To judge a
+ * `disabled-models` entry use `matchDisabledModels`, which also evens out how hosts spell a name.
+ */
 export function matchModelGlob(pattern: string, text: string): boolean;
 
 /** Minimal catalog row read by `modelLab` and `modelLabs`. */
@@ -1251,8 +1254,9 @@ export interface LabRow {
 
 /**
  * Resolve the lab that made `model` using the shared rule: `canonical_model_id` prefix, else
- * unanimous catalog row by bare id, else the lab of sibling models with the same `/` prefix,
- * else the `/` prefix without a leading `~`, else Mars's bare model-id prefix fallback.
+ * unanimous catalog row by bare id, else the lab of the models with the same `/` prefix, else of
+ * those with the same first word (`grok`), else Mars's own list of first words, else the `/`
+ * prefix without a leading `~`.
  */
 export function modelLab(model: LabRow, rows?: LabRow[]): string | null;
 
@@ -1269,7 +1273,10 @@ export interface DisabledModelTarget {
   provider?: string | null;
 }
 
-/** Return every entry in `entries` that disables `model`, in the order given. */
+/**
+ * Return every entry in `entries` that disables `model`, in the order given. Case and `.` against
+ * `-` don't count, `grok-4` covers `grok-4:free`, and the provider `openai` covers `openai-codex`.
+ */
 export function matchDisabledModels(
   model: DisabledModelTarget,
   entries: DisabledModelEntry[],
@@ -1278,7 +1285,8 @@ export function matchDisabledModels(
 /** One comment-preserving edit applied by `editToml`. */
 export type TomlEditOp =
   | { op: "set"; path: string[]; value: JsonValue }
-  | { op: "remove"; path: string[] }
+  /** Removes the key, or with `index` one entry of the array at `path`, and its own comments. */
+  | { op: "remove"; path: string[]; index?: number }
   | { op: "append"; path: string[]; value: JsonValue };
 
 /**

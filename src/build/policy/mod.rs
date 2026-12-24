@@ -9,6 +9,7 @@ use crate::build::bundle::ExecutionPolicy;
 use crate::config::{ComposedOverlay, EffectiveProjectConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
+use crate::models::disabled::DisabledModels;
 use crate::models::{self, ModelAlias};
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
@@ -392,22 +393,6 @@ fn unrouted<T>(
     }
 }
 
-fn route_provider<'a>(
-    candidate: &'a model::ResolvedModel<'_>,
-    resolution: &'a harness::HarnessResolution,
-) -> Option<&'a str> {
-    if let Some(selected) = resolution.route_trace.selected_assessment()
-        && let Some(slug) = selected.chosen_slug.as_deref()
-        && let Some((provider, _)) = slug.split_once('/')
-    {
-        return Some(provider);
-    }
-    candidate
-        .provider_constraint
-        .as_deref()
-        .or(candidate.provider_for_order.as_deref())
-}
-
 fn selected_alias_token<'a, 'm>(resolved_model: &'a model::ResolvedModel<'m>) -> Option<&'a str> {
     resolved_model
         .alias
@@ -480,6 +465,10 @@ impl RouteEnv {
             models::refresh_diagnostic(&catalog_outcome)
                 .filter(|diagnostic| diagnostic.shown(false))
                 .map(|diagnostic| diagnostic.message),
+        );
+        warnings.extend(
+            DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
+                .unknown_entries(),
         );
         Self {
             harness_scope,
@@ -631,6 +620,24 @@ impl<'a> Routes<'a> {
         self.denial(home.as_str())
     }
 
+    /// A candidate `disabled-models` keeps from running: asked for, it fails the launch; in a
+    /// list, the walk goes on.
+    fn disabled<T>(
+        &self,
+        named: walk::Candidate<'_>,
+        message: String,
+        row: routing::report::ModelAttemptReport,
+        warnings: Vec<String>,
+    ) -> Result<Evaluation<T, Unrouted>, MarsError> {
+        if matches!(named, walk::Candidate::Asked(_)) {
+            return Err(self.failure("model_disabled", message, row));
+        }
+        Ok(Evaluation::Unroutable {
+            reason: walk::Reason::new("model_disabled", message),
+            detail: Unrouted { row, warnings },
+        })
+    }
+
     fn evaluate<'m>(
         &mut self,
         named: walk::Candidate<'_>,
@@ -674,36 +681,25 @@ impl<'a> Routes<'a> {
                 ),
             ));
         }
-        let candidate_lab = (!candidate.model.trim().is_empty()
-            && !self.config.disabled_model_sources.is_empty())
-        .then(|| models::model_family(&candidate.model, &self.env.cache.catalog))
-        .flatten();
-        if !candidate.model.trim().is_empty() && !self.config.disabled_model_sources.is_empty() {
-            let disabled = self.config.matching_disabled_models(
+        let disabled =
+            DisabledModels::new(&self.config.disabled_model_sources, &self.env.cache.catalog);
+        if !candidate.model.trim().is_empty() {
+            let by = disabled.of_model(
                 &candidate.model,
-                candidate_lab.as_deref(),
-                candidate.provider_constraint.as_deref(),
+                candidate
+                    .provider_constraint
+                    .as_deref()
+                    .or(candidate.provider_for_order.as_deref()),
             );
-            if !disabled.is_empty() {
-                let message =
-                    EffectiveProjectConfig::disabled_model_message(&candidate.model, &disabled);
-                if matches!(named, walk::Candidate::Asked(_)) {
-                    return Err(self.failure(
-                        "model_disabled",
-                        message,
-                        routing::report::ModelAttemptReport::unassessed(
-                            &candidate.model_token,
-                            &candidate.model,
-                            candidate.model_source.label(),
-                        ),
-                    ));
-                }
-                return Ok(unrouted(
-                    named,
+            if !by.is_empty() {
+                let row = routing::report::ModelAttemptReport::unassessed(
+                    &candidate.model_token,
                     &candidate.model,
-                    &candidate.warnings,
-                    walk::Reason::new("model_disabled", message),
-                ));
+                    candidate.model_source.label(),
+                );
+                let message =
+                    models::disabled::message(&format!("model `{}`", candidate.model), &by);
+                return self.disabled(named, message, row, candidate.warnings);
             }
         }
         let matched = self.list.match_policies(
@@ -735,6 +731,7 @@ impl<'a> Routes<'a> {
                 harness_scope: self.env.harness_scope.clone(),
                 excluded_harnesses: input.excluded_harnesses,
                 catalog_model_slugs: Some(&self.env.catalog_slugs),
+                disabled: Some(disabled),
             },
             &mut self.env.session,
             |harness| native_auth.state(harness),
@@ -746,38 +743,6 @@ impl<'a> Routes<'a> {
         let preference = self.preference(asked);
         match result {
             Ok(harness::HarnessAttempt::Selected(resolution)) => {
-                if !candidate.model.trim().is_empty()
-                    && !self.config.disabled_model_sources.is_empty()
-                {
-                    let provider = route_provider(&candidate, &resolution);
-                    let disabled = self.config.matching_disabled_models(
-                        &candidate.model,
-                        candidate_lab.as_deref(),
-                        provider,
-                    );
-                    if !disabled.is_empty() {
-                        let message = EffectiveProjectConfig::disabled_model_message(
-                            &candidate.model,
-                            &disabled,
-                        );
-                        let row = routing::report::ModelAttemptReport::from_trace(
-                            &candidate.model_token,
-                            &candidate.model,
-                            candidate.model_source.label(),
-                            &resolution.route_trace,
-                        );
-                        if matches!(named, walk::Candidate::Asked(_)) {
-                            return Err(self.failure("model_disabled", message, row));
-                        }
-                        return Ok(Evaluation::Unroutable {
-                            reason: walk::Reason::new("model_disabled", message),
-                            detail: Unrouted {
-                                row,
-                                warnings: candidate.warnings,
-                            },
-                        });
-                    }
-                }
                 // Below the profile, an inherited model may not move a new agent off a reachable
                 // harness it declared; above the profile (same agent), it may route like `-m`.
                 if matches!(named, walk::Candidate::Inherited(_))
@@ -887,6 +852,9 @@ impl<'a> Routes<'a> {
                     candidate.model_source.label(),
                     &trace,
                 );
+                if let Some(message) = trace.disabled_message(&candidate.model) {
+                    return self.disabled(named, message, row, candidate.warnings);
+                }
                 if input.harness_override.is_some()
                     && trace.assessments.iter().any(|assessment| {
                         matches!(
@@ -1302,6 +1270,22 @@ impl Routes<'_> {
         }
 
         warnings.extend(harness_resolution.warnings);
+        if let Some(harness) = mars_schema::harness::parse(&harness_resolution.harness.value) {
+            let slug = harness_resolution
+                .route_trace
+                .selected_assessment()
+                .and_then(|assessment| assessment.chosen_slug.as_deref())
+                .and_then(routing::slug::parse);
+            warnings.extend(
+                DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
+                    .unchecked(
+                        harness,
+                        slug.map(|slug| slug.provider)
+                            .or(resolved_model.provider_constraint.as_deref()),
+                        resolved_model.model.trim(),
+                    ),
+            );
+        }
         provenance.insert(
             "harness_source".to_string(),
             harness_resolution.harness.source.label().to_string(),

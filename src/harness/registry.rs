@@ -22,6 +22,8 @@ pub enum HarnessClass {
 pub struct ProbeSpec {
     pub probe: ProbeDriver,
     pub slugs: SlugShape,
+    /// The one provider every call goes to, whoever made the model; `None` when the slug names it.
+    pub connects_to: Option<&'static str>,
 }
 
 /// How a probe-backed harness spells the models it lists.
@@ -81,6 +83,7 @@ const PI: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<PiProbeResult>(),
         slugs: SlugShape::Qualified,
+        connects_to: None,
     }),
     plugin_hosted: false,
 };
@@ -89,6 +92,7 @@ const OPENCODE: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<OpenCodeProbeResult>(),
         slugs: SlugShape::Qualified,
+        connects_to: None,
     }),
     plugin_hosted: false,
 };
@@ -97,6 +101,7 @@ const AGY: HarnessDescriptor = HarnessDescriptor {
     class: HarnessClass::ProbeBacked(ProbeSpec {
         probe: ProbeDriver::of::<AgyProbeResult>(),
         slugs: SlugShape::Bare,
+        connects_to: Some("google"),
     }),
     plugin_hosted: true,
 };
@@ -133,6 +138,14 @@ pub fn native_provider(id: HarnessId) -> Option<&'static str> {
     match descriptor(id).class {
         HarnessClass::Native { provider, .. } => Some(provider),
         HarnessClass::ProbeBacked(_) => None,
+    }
+}
+
+/// The provider every call of the harness goes to; `None` when it depends on the model's slug.
+pub fn connects_to(id: HarnessId) -> Option<&'static str> {
+    match descriptor(id).class {
+        HarnessClass::Native { provider, .. } => Some(provider),
+        HarnessClass::ProbeBacked(spec) => spec.connects_to,
     }
 }
 

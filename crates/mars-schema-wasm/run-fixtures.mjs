@@ -449,17 +449,25 @@ assert.equal(attempt(() => wasm.resolveEffort("high", null, "gemini")).error?.co
   const rows = [
     { id: "qwen/qwen-2.5-72b", canonical_model_id: "alibaba/qwen-2.5-72b" },
     { id: "qwen/qwen3-new", canonical_model_id: null },
-    { id: "z-ai/glm-5.3", canonical_model_id: "zhipu/glm-5.3" },
+    { id: "z-ai/glm-5.3", canonical_model_id: "zhipuai/glm-5.3" },
     { id: "z-ai/glm-5.4" },
     { id: "~custom/model-1" },
   ];
-  assert.deepStrictEqual(wasm.modelLabs(rows), ["alibaba", "alibaba", "zhipu", "zhipu", "custom"]);
+  assert.deepStrictEqual(wasm.modelLabs(rows), ["alibaba", "alibaba", "zhipuai", "zhipuai", "custom"]);
   assert.equal(wasm.modelLab({ id: "qwen/qwen3-new" }, rows), "alibaba");
   const matched = wasm.matchDisabledModels(
     { id: "qwen/qwen3-new", lab: "alibaba", provider: "openrouter" },
     [{ lab: "alibaba" }, { provider: "deepinfra" }, { "model-glob": "qwen3-*" }],
   );
   assert.deepStrictEqual(matched, [{ lab: "alibaba" }, { "model-glob": "qwen3-*" }]);
+  assert.deepStrictEqual(
+    wasm.matchDisabledModels({ id: "x-ai/Grok-4.1:free" }, [{ "model-glob": "grok-4-1" }]),
+    [{ "model-glob": "grok-4-1" }],
+  );
+  assert.equal(
+    wasm.editToml("a = [\n  1, # one\n  2, # two\n]\n", [{ op: "remove", path: ["a"], index: 0 }]),
+    "a = [\n  2, # two\n]\n",
+  );
   const edited = wasm.editToml(
     '# header\n[settings]\n# note\ndefault_model = "opus" # inline\ndisabled-models = [{ lab = "openai" }]\n',
     [

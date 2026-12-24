@@ -108,24 +108,32 @@ impl Catalog {
 
     /// Whether any provider lists the model `id`, whatever `catalog_providers` leaves in.
     pub fn lists(&self, id: &str) -> bool {
+        self.any_id(|row| row == id)
+    }
+
+    /// Whether `accepts` takes the ID of any row, whatever `catalog_providers` leaves in.
+    pub fn any_id(&self, accepts: impl Fn(&str) -> bool) -> bool {
         self.0
             .providers
             .iter()
-            .any(|provider| provider.rows().iter().any(|row| row.id == id))
+            .any(|provider| provider.rows().iter().any(|row| accepts(&row.id)))
     }
 
     /// The lab that made `id`, by the shared rule (`canonical_model_id`, sibling prefix lab,
     /// prefix without `~`, bare model-id fallback).
     pub fn lab_of(&self, id: &str) -> Option<String> {
-        let labs = self.0.labs.get_or_init(|| {
+        self.labs().lab_of(id, None)
+    }
+
+    pub fn labs(&self) -> &LabIndex {
+        self.0.labs.get_or_init(|| {
             LabIndex::from_rows(self.0.providers.iter().flat_map(|provider| {
                 provider
                     .rows()
                     .iter()
                     .map(|row| (row.id.as_str(), row.canonical_model_id.as_deref()))
             }))
-        });
-        labs.lab_of(id, None)
+        })
     }
 
     /// The rows of the provider `canonical` names, as [`catalog_provider_canonical`] spells it.

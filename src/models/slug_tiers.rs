@@ -47,18 +47,23 @@ fn split_tier(slug: &str) -> Option<(&str, EffortLevel)> {
     Some((family, EffortLevel::parse(level)?)).filter(|(family, _)| !family.is_empty())
 }
 
+/// The model `slug` names without its effort tier.
+pub(crate) fn family(slug: &str) -> &str {
+    split_tier(slug).map_or(slug, |(family, _)| family)
+}
+
 fn family_tiers(
     normalized: &str,
-    slugs: &[String],
+    slugs: &[impl AsRef<str>],
 ) -> Option<(String, BTreeMap<EffortLevel, String>)> {
     let mut family = None;
     let mut tiers = BTreeMap::new();
-    for slug in slugs {
+    for slug in slugs.iter().map(AsRef::as_ref) {
         if let Some((name, level)) = split_tier(slug)
             && normalize(name) == normalized
         {
             family.get_or_insert_with(|| name.to_string());
-            tiers.entry(level).or_insert_with(|| slug.clone());
+            tiers.entry(level).or_insert_with(|| slug.to_string());
         }
     }
     Some((family?, tiers))
@@ -67,9 +72,12 @@ fn family_tiers(
 /// `model` in `slugs`, by normalized name: a listed slug, or a family whose tiers are listed.
 /// This is the one rule for whether such a harness lists a model, for routing and for the slug
 /// a launch sends.
-pub fn find(model: &str, slugs: &[String]) -> Option<Found> {
+pub fn find(model: &str, slugs: &[impl AsRef<str>]) -> Option<Found> {
     let normalized = normalize(model);
-    let exact = slugs.iter().find(|slug| normalize(slug) == normalized);
+    let exact = slugs
+        .iter()
+        .map(AsRef::as_ref)
+        .find(|slug| normalize(slug) == normalized);
     let carried = exact
         .and_then(|slug| split_tier(slug))
         .map(|(_, level)| level);
@@ -84,7 +92,9 @@ pub fn find(model: &str, slugs: &[String]) -> Option<Found> {
         });
     }
     exact.map(|slug| Found {
-        listed: Listed::Untiered { slug: slug.clone() },
+        listed: Listed::Untiered {
+            slug: slug.to_string(),
+        },
         carried: None,
     })
 }

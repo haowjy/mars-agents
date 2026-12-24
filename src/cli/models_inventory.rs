@@ -283,6 +283,16 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         }
         routing_diagnostics.extend(unknown);
     }
+    let disabled_entries = config
+        .as_ref()
+        .map(|config| config.effective.disabled_model_sources.as_slice())
+        .unwrap_or_default();
+    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    let unknown_disabled = disabled.unknown_entries();
+    if !json {
+        print_warnings(&unknown_disabled);
+    }
+    routing_diagnostics.extend(unknown_disabled);
     let view = rules.project(&possible, scope);
     let diagnostics = view
         .diagnostics
@@ -341,27 +351,15 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                 )
             })
             .flatten();
-        let disabled_matches = config
-            .as_ref()
-            .filter(|c| !c.effective.disabled_model_sources.is_empty())
-            .map(|c| {
-                let lab = models::model_family(&row.key.model_id, &cache.catalog)
-                    .or_else(|| models::model_family(&row.key.harness_model_id, &cache.catalog));
-                c.effective.matching_disabled_models(
-                    &row.key.model_id,
-                    lab.as_deref(),
-                    row.key.provider.as_deref(),
-                )
-            })
-            .unwrap_or_default();
-        let disabled = !disabled_matches.is_empty();
-        let disabled_reason = disabled.then(|| {
-            crate::config::EffectiveProjectConfig::disabled_model_message(
-                &row.key.model_id,
-                &disabled_matches,
-            )
+        let disabled_by = disabled.of_route(
+            row.key.harness,
+            row.key.provider.as_deref(),
+            &row.key.model_id,
+        );
+        let disabled_reason = (!disabled_by.is_empty()).then(|| {
+            models::disabled::message(&format!("model `{}`", row.key.model_id), &disabled_by)
         });
-        let (eligibility, reason) = if disabled {
+        let (eligibility, reason) = if disabled_reason.is_some() {
             (Some("disabled".to_owned()), disabled_reason.clone())
         } else {
             assessment.map_or((None, None), |(state, reason)| {
@@ -391,7 +389,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
             "via": via(row),
             "aliases": alias_names,
             "curated": {"decision": decision, "tier": tier},
-            "disabled": disabled,
+            "disabled": disabled_reason.is_some(),
             "disabled_reason": disabled_reason,
             "eligibility": eligibility,
             "reason": reason,
@@ -493,6 +491,8 @@ fn assess(
         row.key.provider.as_deref(),
         installed,
         Some(catalog_slugs),
+        // The listing marks a disabled row itself.
+        None,
         settings,
     );
     let input: RoutingInput<'_> = evidence.routing_input();
@@ -619,6 +619,7 @@ mod tests {
             chosen_model: Some("gpt-5".into()),
             match_evidence: Some(MatchEvidence::Confirmed),
             skip_reason: None,
+            disabled_by: vec![],
         };
         assert!(associated_verdict(&row, &assessment).is_none());
         assessment.chosen_slug = Some("openai/gpt-6".into());

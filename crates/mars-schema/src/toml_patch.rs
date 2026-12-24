@@ -17,8 +17,13 @@ pub enum TomlEditOp {
         path: Vec<String>,
         value: OrderedValue,
     },
-    /// Remove the key or table at `path`. A missing key or ancestor is a no-op.
-    Remove { path: Vec<String> },
+    /// Remove the key or table at `path`, or the entry at `index` of the array there, with the
+    /// comments above and beside it. What is not there is a no-op.
+    Remove {
+        path: Vec<String>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
     /// Append `value` to the array at `path`, creating missing tables and an array if absent.
     Append {
         path: Vec<String>,
@@ -65,12 +70,18 @@ pub fn edit_toml(text: &str, ops: &[TomlEditOp]) -> Result<String, TomlEditError
     for op in ops {
         match op {
             TomlEditOp::Set { path, value } => apply_set(&mut doc, path, value)?,
-            TomlEditOp::Remove { path } => apply_remove(&mut doc, path)?,
+            TomlEditOp::Remove { path, index } => apply_remove(&mut doc, path, *index)?,
             TomlEditOp::Append { path, value } => apply_append(&mut doc, path, value)?,
         }
     }
 
-    Ok(doc.to_string())
+    let edited = doc.to_string();
+    // `toml_edit` writes every line ending as `\n`.
+    Ok(if text.contains("\r\n") {
+        edited.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        edited
+    })
 }
 
 fn split_path(path: &[String]) -> Result<(&[String], &str), TomlEditError> {
@@ -175,7 +186,11 @@ fn apply_set(
     Ok(())
 }
 
-fn apply_remove(doc: &mut DocumentMut, path: &[String]) -> Result<(), TomlEditError> {
+fn apply_remove(
+    doc: &mut DocumentMut,
+    path: &[String],
+    index: Option<usize>,
+) -> Result<(), TomlEditError> {
     let (ancestors, leaf) = split_path(path)?;
     let mut current: &mut dyn TableLike = doc.as_table_mut();
 
@@ -195,8 +210,94 @@ fn apply_remove(doc: &mut DocumentMut, path: &[String]) -> Result<(), TomlEditEr
         current = next;
     }
 
-    current.remove(leaf);
+    let Some(index) = index else {
+        current.remove(leaf);
+        return Ok(());
+    };
+    match current.get_mut(leaf) {
+        None | Some(Item::None) => {}
+        Some(Item::Value(Value::Array(array))) => remove_entry(array, index),
+        Some(Item::ArrayOfTables(tables)) => {
+            if index < tables.len() {
+                tables.remove(index);
+            }
+        }
+        Some(_) => return Err(not_an_array(path)),
+    }
     Ok(())
+}
+
+fn not_an_array(path: &[String]) -> TomlEditError {
+    TomlEditError::TypeMismatch(format!("`{}` is not an array", path.join(".")))
+}
+
+fn raw_text(raw: Option<&toml_edit::RawString>) -> String {
+    raw.and_then(toml_edit::RawString::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// `text` up to its first line break, and the rest. A comment beside an array entry is stored in
+/// what follows the comma, so the first part belongs to the entry before.
+fn split_first_line(text: &str) -> (&str, &str) {
+    text.split_at(text.find('\n').unwrap_or(text.len()))
+}
+
+/// Adds `value` as the array's last entry, on its own line when the array is written that way.
+fn push_entry(array: &mut Array, mut value: Value) {
+    let mut tail = raw_text(Some(array.trailing()));
+    let indent = array.iter().last().map(|last| {
+        let prefix = raw_text(last.decor().prefix());
+        prefix
+            .rsplit_once('\n')
+            .map_or(prefix.clone(), |(_, indent)| indent.to_owned())
+    });
+    if !array.trailing_comma()
+        && let Some(last) = array.len().checked_sub(1).and_then(|i| array.get_mut(i))
+    {
+        let suffix = raw_text(last.decor().suffix());
+        if suffix.contains('\n') {
+            last.decor_mut().set_suffix("");
+        }
+        tail = suffix + &tail;
+    }
+    let Some(close) = tail.rfind('\n') else {
+        array.push(value);
+        return;
+    };
+    let indent = indent.unwrap_or_else(|| "  ".to_owned());
+    value
+        .decor_mut()
+        .set_prefix(format!("{}\n{indent}", &tail[..close]));
+    array.push_formatted(value);
+    array.set_trailing(&tail[close..]);
+    array.set_trailing_comma(true);
+}
+
+fn remove_entry(array: &mut Array, index: usize) {
+    if index >= array.len() {
+        return;
+    }
+    let removed = array.remove(index);
+    let before = raw_text(removed.decor().prefix());
+    let (beside_previous, _) = split_first_line(&before);
+    let multiline = before.contains('\n');
+    if let Some(next) = array.get_mut(index) {
+        let prefix = raw_text(next.decor().prefix());
+        if multiline {
+            let (_, own) = split_first_line(&prefix);
+            next.decor_mut()
+                .set_prefix(format!("{beside_previous}{own}"));
+        } else if index == 0 {
+            next.decor_mut().set_prefix(before);
+        }
+    } else if multiline {
+        let tail = raw_text(removed.decor().suffix()) + &raw_text(Some(array.trailing()));
+        let (_, own) = split_first_line(&tail);
+        let trailing = format!("{beside_previous}{own}");
+        array.set_trailing(trailing);
+        array.set_trailing_comma(!array.is_empty());
+    }
 }
 
 fn apply_append(
@@ -207,29 +308,25 @@ fn apply_append(
     let (ancestors, leaf) = split_path(path)?;
     let dotted = path.join(".");
     let (parent, _in_inline) = ensure_parent_table(doc, ancestors)?;
-    let new_val = to_toml_value(value, &dotted)?;
-
-    match parent.get_mut(leaf) {
-        None => {
-            let mut arr = Array::new();
-            arr.push(new_val);
-            parent.insert(leaf, Item::Value(Value::Array(arr)));
-            Ok(())
-        }
-        Some(item) if item.is_none() => {
-            let mut arr = Array::new();
-            arr.push(new_val);
-            *item = Item::Value(Value::Array(arr));
-            Ok(())
-        }
-        Some(Item::Value(Value::Array(arr))) => {
-            arr.push(new_val);
-            Ok(())
-        }
-        Some(_) => Err(TomlEditError::TypeMismatch(format!(
-            "`{dotted}` is not an array"
-        ))),
+    if let Some(Item::ArrayOfTables(tables)) = parent.get_mut(leaf) {
+        let OrderedValue::Object(map) = value else {
+            return Err(TomlEditError::TypeMismatch(format!(
+                "`{dotted}` holds tables"
+            )));
+        };
+        tables.push(to_table(map, &dotted)?);
+        return Ok(());
     }
+    let new_val = to_toml_value(value, &dotted)?;
+    if parent.get(leaf).is_none_or(Item::is_none) {
+        write_leaf(parent, leaf, Item::Value(Value::Array(Array::new())));
+    }
+    let array = parent
+        .get_mut(leaf)
+        .and_then(Item::as_array_mut)
+        .ok_or_else(|| not_an_array(path))?;
+    push_entry(array, new_val);
+    Ok(())
 }
 
 fn to_toml_value(value: &OrderedValue, path: &str) -> Result<Value, TomlEditError> {
@@ -338,6 +435,7 @@ model = \"claude-fable-5-1\"
                 },
                 TomlEditOp::Remove {
                     path: vec!["models".into(), "fable".into()],
+                    index: None,
                 },
             ],
         )
@@ -376,12 +474,64 @@ model = \"claude-fable-5-1\"
     }
 
     #[test]
+    fn array_entries_come_and_go_with_their_own_comments() {
+        let path = || vec!["disabled-models".to_string()];
+        let append = |text: &str| {
+            let op = TomlEditOp::Append {
+                path: path(),
+                value: val(json!({ "lab": "xai" })),
+            };
+            edit_toml(text, &[op]).expect("append")
+        };
+        let remove = |text: &str, index| {
+            let op = TomlEditOp::Remove {
+                path: path(),
+                index: Some(index),
+            };
+            edit_toml(text, &[op]).expect("remove")
+        };
+        let list = "disabled-models = [\n  # above a\n  { lab = \"a\" }, # by a\n  { lab = \"b\" }, # by b\n]\n";
+        let added = append(list);
+        assert_eq!(
+            added,
+            list.replace("# by b\n", "# by b\n  { lab = \"xai\" },\n")
+        );
+        assert_eq!(remove(&added, 2), list);
+        assert_eq!(
+            remove(list, 0),
+            "disabled-models = [\n  { lab = \"b\" }, # by b\n]\n"
+        );
+        assert_eq!(
+            remove(list, 1),
+            "disabled-models = [\n  # above a\n  { lab = \"a\" }, # by a\n]\n"
+        );
+        assert_eq!(remove(list, 9), list);
+        assert_eq!(
+            append("disabled-models = [\n  { lab = \"a\" } # by a\n]\n"),
+            "disabled-models = [\n  { lab = \"a\" }, # by a\n  { lab = \"xai\" },\n]\n"
+        );
+
+        let line = "disabled-models = [{ lab = \"a\" }, { lab = \"b\" }]\r\n";
+        assert_eq!(remove(line, 0), "disabled-models = [{ lab = \"b\" }]\r\n");
+        assert_eq!(remove(line, 1), "disabled-models = [{ lab = \"a\" }]\r\n");
+
+        let tables = "[[disabled-models]]\nlab = \"a\" # by a\n";
+        let added = append(tables);
+        assert_eq!(
+            added,
+            format!("{tables}\n[[disabled-models]]\nlab = \"xai\"\n")
+        );
+        assert_eq!(remove(&added, 1), tables);
+    }
+
+    #[test]
     fn remove_missing_key_is_noop() {
         let input = "# keep me\n[settings]\ndefault_model = \"sonnet\"\n";
         let out = edit_toml(
             input,
             &[TomlEditOp::Remove {
                 path: vec!["settings".into(), "disabled-models".into()],
+                index: None,
             }],
         )
         .expect("noop");

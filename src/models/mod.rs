@@ -20,6 +20,7 @@ pub(crate) mod catalog;
 mod catalog_api;
 mod catalog_cache;
 mod dependencies;
+pub(crate) mod disabled;
 pub mod harness;
 pub mod harness_model;
 pub mod possible;

@@ -291,12 +291,13 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           command: sdist
-          args: --out dist
+          # Outside the source tree: maturin 1.17 packs its own output otherwise.
+          args: --out ${{ runner.temp }}/sdist
 
       - uses: actions/upload-artifact@v7
         with:
           name: sdist
-          path: dist/*.tar.gz
+          path: ${{ runner.temp }}/sdist/*.tar.gz
 
   pypi-publish:
     name: Publish PyPI

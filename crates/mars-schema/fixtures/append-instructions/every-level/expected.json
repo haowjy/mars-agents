@@ -1,0 +1,40 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "config.toml",
+      "text": "1 Settings."
+    },
+    {
+      "source": "alias",
+      "name": "earth",
+      "file": "config.toml",
+      "text": "2 Alias earth."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "config.toml",
+      "text": "3 Alias terra."
+    },
+    {
+      "source": "overlay",
+      "name": "prober",
+      "file": "config.toml",
+      "text": "4 Agent."
+    },
+    {
+      "source": "profile-model-policy",
+      "name": "terra",
+      "file": "agent.md",
+      "text": "5 Profile entry."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "gpt-*",
+      "file": "config.toml",
+      "text": "6 Agent on this model."
+    }
+  ],
+  "errors": []
+}

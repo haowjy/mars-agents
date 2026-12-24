@@ -11,18 +11,21 @@ use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel};
 use crate::error::MarsError;
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession, NativeAuthCache};
 use crate::models::availability::{AvailabilityStatus, ModelAvailability};
+use crate::models::disabled::DisabledModels;
 use crate::models::probes::Listing;
 use crate::models::probes::ProbeRefreshMode;
 use crate::models::probes::cache::CachedProbeOutcome;
 use crate::models::{self, HarnessSource, ModelAlias, ModelSpec};
 use crate::types::MarsContext;
+use mars_schema::append_instructions::ResolvedInstructions;
+use mars_schema::model_rules::ModelName;
 
 use super::output;
 
 pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    catalog_providers, load_project_config_layers_optional, model_instructions_for,
+    models_cache_ttl_hours, print_alias_instructions_text,
 };
 pub use super::models_prompting::PromptingArgs;
 
@@ -58,7 +61,7 @@ pub enum ModelsCommand {
 
 #[derive(Debug, Parser)]
 pub struct ListArgs {
-    /// Include hidden curated rows.
+    /// Include rows hidden by curation and rows `disabled-models` leaves out.
     #[arg(long)]
     pub all: bool,
     /// Assess runtime eligibility for each displayed harness model.
@@ -207,6 +210,7 @@ struct ResolveRuntime<'a> {
     auth: &'a NativeAuthCache,
     cache: &'a models::ModelsCache,
     catalog_model_slugs: &'a [String],
+    disabled: DisabledModels<'a>,
     outcome: &'a models::RefreshOutcome,
     installed: &'a HashSet<String>,
     routing_settings: &'a ResolvedRoutingSettings,
@@ -221,6 +225,7 @@ struct RouteTraceInput<'a> {
     provider_constraint: Option<&'a str>,
     installed: &'a HashSet<String>,
     catalog_model_slugs: Option<&'a [String]>,
+    disabled: DisabledModels<'a>,
     routing_settings: &'a ResolvedRoutingSettings,
 }
 
@@ -240,14 +245,62 @@ struct OutputResolvedInput<'a> {
 struct OutputPassthroughInput<'a> {
     auth: &'a NativeAuthCache,
     name: &'a str,
+    merged: &'a IndexMap<String, ModelAlias>,
+    dependency_aliases: &'a IndexMap<String, ModelAlias>,
+    project_config: Option<&'a crate::config::LoadedProjectConfig>,
+    cache: &'a models::ModelsCache,
     outcome: &'a models::RefreshOutcome,
     installed: &'a HashSet<String>,
     capability_session: &'a mut CapabilitySession,
     catalog_model_slugs: Option<&'a [String]>,
+    disabled: DisabledModels<'a>,
     routing_settings: &'a ResolvedRoutingSettings,
     cache_error: Option<&'a str>,
     routing_diagnostics: &'a [String],
     json: bool,
+}
+
+/// Says that `disabled-models` keeps `model_id` from running, and fails the command.
+fn refuse_disabled(
+    name: &str,
+    source: &str,
+    model_id: &str,
+    message: &str,
+    routing_diagnostics: &[String],
+    json: bool,
+) -> i32 {
+    if json {
+        let mut out = serde_json::json!({
+            "name": name,
+            "source": source,
+            "model_id": model_id,
+            "resolved_model": model_id,
+            "disabled": true,
+            "error": {"code": "model_disabled", "message": message},
+        });
+        add_routing_diagnostics_json(&mut out, routing_diagnostics);
+        super::output::print_json_pretty(&out);
+    } else {
+        eprintln!("error: {message}");
+    }
+    1
+}
+
+/// Why `model_id` may not run at all, or had every route taken away.
+fn disabled_message(
+    disabled: DisabledModels<'_>,
+    model_id: &str,
+    provider: Option<&str>,
+    trace: &crate::routing::RoutingTrace,
+) -> Option<String> {
+    let by = disabled.of_model(model_id, provider);
+    if by.is_empty() {
+        return trace.disabled_message(model_id);
+    }
+    Some(models::disabled::message(
+        &format!("model `{model_id}`"),
+        &by,
+    ))
 }
 
 fn routing_settings_evidence<'a>(
@@ -259,6 +312,7 @@ fn routing_settings_evidence<'a>(
         input.provider_constraint,
         input.installed,
         input.catalog_model_slugs,
+        Some(input.disabled),
         input.routing_settings,
     )
 }
@@ -391,12 +445,13 @@ pub(super) fn print_route_text(report: &RouteDecisionReport) {
 fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let native_auth = NativeAuthCache::default();
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(
-        &ctx.layout,
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let merged = models::merged_runtime_aliases(
+        &lock.dependency_model_aliases,
         project_config
             .as_ref()
             .map(|loaded| &loaded.effective.models),
-    )?;
+    );
     let mars = ctx.layout.store();
     let ttl = models_cache_ttl_hours(project_config.as_ref());
     let refresh =
@@ -407,6 +462,10 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         .as_ref()
         .map(|loaded| &loaded.effective.settings)
         .unwrap_or(&default_settings);
+    let disabled_entries = project_config
+        .as_ref()
+        .map(|loaded| loaded.effective.disabled_model_sources.as_slice())
+        .unwrap_or_default();
     let mut routing_settings = ResolvedRoutingSettings::from_settings(settings);
     routing_settings.target_source = project_config
         .as_ref()
@@ -466,6 +525,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             auth: &native_auth,
             cache,
             catalog_model_slugs,
+            disabled: DisabledModels::new(disabled_entries, &cache.catalog),
             outcome,
             installed: &installed,
             routing_settings: &routing_settings,
@@ -476,6 +536,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
                 args,
                 alias,
                 merged: &merged,
+                dependency_aliases: &lock.dependency_model_aliases,
                 project_config: project_config.as_ref(),
                 runtime,
                 routing_diagnostics: &routing_diagnostics,
@@ -501,6 +562,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             provider_constraint: provider_constraint.as_deref(),
             installed: &installed,
             catalog_model_slugs: Some(catalog_slugs.as_slice()),
+            disabled: DisabledModels::new(disabled_entries, &cache.catalog),
             routing_settings: &routing_settings,
         };
         let route_trace =
@@ -517,6 +579,23 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             .loaded_outcome(mars_schema::HarnessId::OpenCode)
             .cloned()
             .unwrap_or(CachedProbeOutcome::Unavailable);
+        if let Some(message) = disabled_message(
+            DisabledModels::new(disabled_entries, &cache.catalog),
+            &resolved.model_id,
+            provider_constraint
+                .as_deref()
+                .or(Some(resolved.provider.as_str())),
+            &route_trace,
+        ) {
+            return Ok(refuse_disabled(
+                &args.name,
+                "alias_prefix",
+                &resolved.model_id,
+                &message,
+                &routing_diagnostics,
+                json,
+            ));
+        }
         return run_output_resolved(OutputResolvedInput {
             name: &args.name,
             resolved: &resolved,
@@ -538,13 +617,23 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let passthrough_catalog_slugs = cache_result
         .as_ref()
         .map(|(cache, _)| models::catalog_model_slugs(cache));
+    let fallback_cache = models::ModelsCache::default();
+    let passthrough_cache = cache_result
+        .as_ref()
+        .map(|(cache, _)| cache)
+        .unwrap_or(&fallback_cache);
     run_output_passthrough(OutputPassthroughInput {
         auth: &native_auth,
         name: &args.name,
+        merged: &merged,
+        dependency_aliases: &lock.dependency_model_aliases,
+        project_config: project_config.as_ref(),
+        cache: passthrough_cache,
         outcome: &outcome,
         installed: &installed,
         capability_session: &mut capability_session,
         catalog_model_slugs: passthrough_catalog_slugs.as_deref(),
+        disabled: DisabledModels::new(disabled_entries, &passthrough_cache.catalog),
         routing_settings: &routing_settings,
         cache_error: cache_error.as_deref(),
         routing_diagnostics: &routing_diagnostics,
@@ -584,6 +673,7 @@ struct ResolveExactAliasInput<'a> {
     args: &'a ResolveAliasArgs,
     alias: &'a ModelAlias,
     merged: &'a IndexMap<String, ModelAlias>,
+    dependency_aliases: &'a IndexMap<String, ModelAlias>,
     project_config: Option<&'a crate::config::LoadedProjectConfig>,
     runtime: ResolveRuntime<'a>,
     routing_diagnostics: &'a [String],
@@ -598,6 +688,7 @@ fn run_resolve_exact_alias(
         args,
         alias,
         merged,
+        dependency_aliases,
         project_config,
         runtime,
         routing_diagnostics,
@@ -623,6 +714,7 @@ fn run_resolve_exact_alias(
             provider_constraint: provider_constraint.as_deref(),
             installed: runtime.installed,
             catalog_model_slugs: Some(runtime.catalog_model_slugs),
+            disabled: runtime.disabled,
             routing_settings: runtime.routing_settings,
         };
         route_trace = Some(route_trace_for_resolved_model_with_probes(
@@ -630,6 +722,21 @@ fn run_resolve_exact_alias(
             capability_session,
         ));
         if let Some(trace) = route_trace.as_ref() {
+            if let Some(message) = disabled_message(
+                runtime.disabled,
+                &r.model_id,
+                provider_constraint.as_deref().or(Some(r.provider.as_str())),
+                trace,
+            ) {
+                return Ok(refuse_disabled(
+                    &r.name,
+                    &source,
+                    &r.model_id,
+                    &message,
+                    routing_diagnostics,
+                    json,
+                ));
+            }
             apply_route_to_resolved_alias(
                 r,
                 trace,
@@ -658,6 +765,23 @@ fn run_resolve_exact_alias(
         .cloned()
         .unwrap_or(CachedProbeOutcome::Unavailable);
 
+    let canonical_id = resolved_entry
+        .as_ref()
+        .map(|r| r.model_id.as_str())
+        .unwrap_or("");
+    let ResolvedInstructions {
+        pieces: append_instructions,
+        replaced: replaced_append_instructions,
+    } = model_instructions_for(
+        ModelName {
+            id: canonical_id,
+            alias: Some(name),
+        },
+        merged,
+        dependency_aliases,
+        project_config,
+        runtime.cache,
+    );
     if json {
         if let Some(r) = resolved_entry.as_ref() {
             let mut out = serde_json::json!({
@@ -673,6 +797,13 @@ fn run_resolve_exact_alias(
                 "description": r.description,
                 "note": r.note,
             });
+            if !append_instructions.is_empty() {
+                out["append_instructions"] = serde_json::json!(append_instructions);
+            }
+            if !replaced_append_instructions.is_empty() {
+                out["replaced_append_instructions"] =
+                    serde_json::json!(replaced_append_instructions);
+            }
             out["probe_cache"] = serde_json::json!(probe_outcome.cache_status());
             if let Some(error) = unavailable_harness_error(r) {
                 out["error"] = serde_json::json!(error);
@@ -777,6 +908,7 @@ fn run_resolve_exact_alias(
         if let Some(note) = &r.note {
             println!("Note:     {}", note);
         }
+        print_alias_instructions_text(&append_instructions, &replaced_append_instructions, "");
         if let Some(report) = report.as_ref() {
             print_route_text(report);
         }
@@ -932,10 +1064,15 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let OutputPassthroughInput {
         auth,
         name,
+        merged,
+        dependency_aliases,
+        project_config,
+        cache,
         outcome,
         installed,
         capability_session,
         catalog_model_slugs,
+        disabled,
         routing_settings,
         cache_error,
         routing_diagnostics,
@@ -977,6 +1114,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         provider_constraint.as_deref(),
         installed,
         catalog_model_slugs,
+        Some(disabled),
         routing_settings,
     );
     let trace = crate::routing::evaluate_candidates(
@@ -984,6 +1122,21 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         capability_session,
         |harness| auth.state(harness),
     );
+    if let Some(message) = disabled_message(
+        disabled,
+        &passthrough_model_id,
+        provider_constraint.as_deref(),
+        &trace,
+    ) {
+        return Ok(refuse_disabled(
+            name,
+            "passthrough",
+            &passthrough_model_id,
+            &message,
+            routing_diagnostics,
+            json,
+        ));
+    }
     let mut report = model_report(
         name,
         &passthrough_model_id,
@@ -1042,6 +1195,19 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let harness_candidates = models::harness::harness_candidates_for_provider(provider_for_order);
 
     let warning = passthrough_catalog_warning(name, &trace);
+    let ResolvedInstructions {
+        pieces: append_instructions,
+        replaced: replaced_append_instructions,
+    } = model_instructions_for(
+        ModelName {
+            id: &passthrough_model_id,
+            alias: None,
+        },
+        merged,
+        dependency_aliases,
+        project_config,
+        cache,
+    );
 
     if json {
         let mut out = serde_json::json!({
@@ -1055,6 +1221,12 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
             "harness_candidates": harness_candidates,
             "description": serde_json::Value::Null,
         });
+        if !append_instructions.is_empty() {
+            out["append_instructions"] = serde_json::json!(append_instructions);
+        }
+        if !replaced_append_instructions.is_empty() {
+            out["replaced_append_instructions"] = serde_json::json!(replaced_append_instructions);
+        }
         if let Some(warning) = warning.as_deref() {
             out["warning"] = serde_json::json!(warning);
         }
@@ -1082,6 +1254,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         if !harness_candidates.is_empty() {
             println!("Candidates: {}", harness_candidates.join(", "));
         }
+        print_alias_instructions_text(&append_instructions, &replaced_append_instructions, "");
         print_route_text(&report);
     }
 

@@ -10,6 +10,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
+use crate::append_instructions::AppendInstructions;
+use crate::model_rules::ModelName;
 use crate::models::{CachedModel, auto_resolve_all, infer_provider_from_model_id};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -22,6 +24,8 @@ pub struct ModelAlias {
     pub prompting: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<AppendInstructions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<EffortRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,8 +62,9 @@ impl ModelAlias {
 
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
-    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`
-    /// or `prompting` clears the lower one (see the accessors).
+    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`,
+    /// `prompting` or `append_instructions` (`""` or `[]`) clears the lower one, and
+    /// `...` in `append_instructions` splices the lower layer's text at that point.
     pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
         let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
             (lower.harness.clone(), lower.spec.clone())
@@ -74,6 +79,10 @@ impl ModelAlias {
                 .or_else(|| lower.description.clone()),
             prompting: self.prompting.clone().or_else(|| lower.prompting.clone()),
             note: self.note.clone().or_else(|| lower.note.clone()),
+            append_instructions: AppendInstructions::merge_layers(
+                lower.append_instructions.as_ref(),
+                self.append_instructions.as_ref(),
+            ),
             default_effort: self.default_effort.or(lower.default_effort),
             autocompact: self.autocompact.or(lower.autocompact),
             autocompact_pct: self.autocompact_pct.or(lower.autocompact_pct),
@@ -197,6 +206,8 @@ struct RawModelAlias {
     prompting: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default, alias = "append-instructions")]
+    append_instructions: Option<AppendInstructions>,
     #[serde(default)]
     native: Option<toml::Value>,
     #[serde(default)]
@@ -322,6 +333,7 @@ impl<'de> Deserialize<'de> for ModelAlias {
             description: raw.description,
             prompting: raw.prompting,
             note: raw.note,
+            append_instructions: raw.append_instructions,
             default_effort,
             autocompact,
             autocompact_pct,
@@ -381,6 +393,257 @@ impl ModelAlias {
             } => auto_resolve_all(provider.as_deref(), match_patterns, exclude_patterns, rows),
         }
     }
+}
+
+/// What a model token names.
+#[derive(Debug, Clone)]
+pub struct NamedModel<'a> {
+    pub id: String,
+    /// The alias the token is, if it is one.
+    pub alias: Option<&'a ModelAlias>,
+    /// The provider the alias or the token holds the model to.
+    pub provider_constraint: Option<String>,
+    /// The provider to look for first: the constraint, else what the model says.
+    pub provider: Option<String>,
+    /// An alias `rows` resolves to no model: the token stands in as the model ID.
+    pub unresolved: bool,
+}
+
+/// The model `token` names: an alias's, else the token's own ID. An alias that sets no `model`
+/// or `match` at any layer is an error.
+pub fn name_model<'a>(
+    token: &str,
+    aliases: &'a IndexMap<String, ModelAlias>,
+    rows: &[CachedModel],
+) -> Result<NamedModel<'a>, String> {
+    let Some(alias) = aliases.get(token) else {
+        return Ok(name_literal_model(token));
+    };
+    if matches!(alias.spec, ModelSpec::Inherit) {
+        return Err(alias_has_no_model(token));
+    }
+    let resolved = alias.resolve(rows);
+    let unresolved = resolved.is_none();
+    let (raw, token_provider) = split_provider_constrained_model_token(token);
+    let id = resolved.unwrap_or(raw);
+    Ok(NamedModel {
+        provider: resolve_provider_for_alias(alias, rows)
+            .or_else(|| infer_provider_from_model_id(&id).map(str::to_string)),
+        id,
+        alias: Some(alias),
+        provider_constraint: provider_constraint_for_alias(alias).or(token_provider),
+        unresolved,
+    })
+}
+
+/// The model whose ID `token` is, whatever aliases there are.
+pub fn name_literal_model(token: &str) -> NamedModel<'static> {
+    let (id, provider_constraint) = split_provider_constrained_model_token(token);
+    NamedModel {
+        provider: provider_constraint
+            .clone()
+            .or_else(|| infer_provider_from_model_id(&id).map(str::to_string)),
+        id,
+        alias: None,
+        provider_constraint,
+        unresolved: false,
+    }
+}
+
+/// Every alias that resolves to `model`, by name, with the alias it was chosen by even when
+/// `rows` can't resolve that one.
+pub fn resolving_alias_names<'a>(
+    aliases: &'a IndexMap<String, ModelAlias>,
+    model: ModelName<'a>,
+    rows: &[CachedModel],
+) -> Vec<&'a str> {
+    if model.id.is_empty() {
+        return model.alias.into_iter().collect();
+    }
+    let mut names: Vec<&str> = aliases
+        .iter()
+        .filter(|(name, alias)| {
+            model.alias == Some(name.as_str())
+                || match alias.pinned_model_id() {
+                    Some(id) => split_provider_constrained_model_token(id).0 == model.id,
+                    None => alias.resolve(rows).as_deref() == Some(model.id),
+                }
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// A model token as `provider/model`: the model, and the provider when the token names one.
+pub fn split_provider_constrained_model_token(token: &str) -> (String, Option<String>) {
+    let trimmed = token.trim();
+    let Some((provider, model_name)) = trimmed.split_once('/') else {
+        return (trimmed.to_string(), None);
+    };
+    let provider = provider.trim();
+    let model_name = model_name.trim();
+    if provider.is_empty() || model_name.is_empty() {
+        return (trimmed.to_string(), None);
+    }
+    (model_name.to_string(), Some(provider.to_ascii_lowercase()))
+}
+
+/// Why an alias that sets no `model` or `match`, with nothing below it, resolves nothing.
+pub fn alias_has_no_model(name: &str) -> String {
+    format!("alias `{name}` has no model: it sets none and no layer below defines `{name}`")
+}
+
+/// The provider an alias's model comes from: the resolved model's, else the one the alias names.
+pub fn resolve_provider_for_alias(alias: &ModelAlias, rows: &[CachedModel]) -> Option<String> {
+    let provider = resolve_model_and_provider(alias, rows)
+        .map(|(_model_id, provider)| provider)
+        .or_else(|| provider_from_alias_spec(alias));
+
+    provider.filter(|value| crate::models::provider_is_resolved(value))
+}
+
+/// The model ID `alias` resolves to and its provider, `unknown` when nothing names one.
+pub fn resolve_model_and_provider(
+    alias: &ModelAlias,
+    rows: &[CachedModel],
+) -> Option<(String, String)> {
+    let model_id = alias.resolve(rows)?;
+    let spec_provider = provider_from_alias_spec(alias);
+    // An auto alias with no `provider` takes the resolved row's.
+    let provider = if alias.pinned_model_id().is_some() {
+        spec_provider
+    } else {
+        spec_provider.or_else(|| {
+            rows.iter()
+                .find(|m| m.id == model_id)
+                .map(|m| m.provider.clone())
+        })
+    };
+    Some((model_id, provider.unwrap_or_else(|| "unknown".to_string())))
+}
+
+/// Authored provider restriction, never inferred from a preferred harness.
+/// A provider-qualified pinned model supplies a restriction when the field is absent.
+pub fn provider_constraint_for_alias(alias: &ModelAlias) -> Option<String> {
+    let (provider, model) = match &alias.spec {
+        ModelSpec::Pinned { model, provider }
+        | ModelSpec::PinnedWithMatch {
+            model, provider, ..
+        } => (provider.as_deref(), Some(model.as_str())),
+        ModelSpec::AutoResolve { provider, .. } => (provider.as_deref(), None),
+        ModelSpec::Inherit => (None, None),
+    };
+    provider
+        .map(|provider| provider.trim().to_ascii_lowercase())
+        .or_else(|| model.and_then(|model| split_provider_constrained_model_token(model).1))
+}
+
+fn provider_from_alias_spec(alias: &ModelAlias) -> Option<String> {
+    match &alias.spec {
+        ModelSpec::Pinned { model, provider }
+        | ModelSpec::PinnedWithMatch {
+            model, provider, ..
+        } => provider
+            .clone()
+            .or_else(|| provider_constraint_for_alias(alias))
+            .or_else(|| infer_provider_from_model_id(model).map(str::to_string)),
+        ModelSpec::AutoResolve { provider, .. } => provider.clone(),
+        ModelSpec::Inherit => None,
+    }
+}
+
+/// The aliases a project resolves against: built-ins when no layer sets routing, else the layers
+/// alone. A consumer entry with no routing still has the built-in of its name below it.
+pub fn merged_runtime_aliases(
+    dependency_aliases: &IndexMap<String, ModelAlias>,
+    project_aliases: Option<&IndexMap<String, ModelAlias>>,
+) -> IndexMap<String, ModelAlias> {
+    let project = project_aliases.cloned().unwrap_or_default();
+    let merged = overlay_aliases(
+        &builtin_floor(dependency_aliases, &project),
+        dependency_aliases,
+    );
+    overlay_aliases(&merged, &project)
+}
+
+/// What sits below the layers: every built-in when no layer sets routing, else only the
+/// built-ins a routing-less consumer entry names, so its note or effort lands on something.
+pub fn builtin_floor(
+    dependency_aliases: &IndexMap<String, ModelAlias>,
+    consumer: &IndexMap<String, ModelAlias>,
+) -> IndexMap<String, ModelAlias> {
+    let routes = |aliases: &IndexMap<String, ModelAlias>| {
+        aliases
+            .values()
+            .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
+    };
+    let builtins = builtin_aliases();
+    if !routes(dependency_aliases) && !routes(consumer) {
+        return builtins;
+    }
+    builtins
+        .into_iter()
+        .filter(|(name, _)| {
+            consumer
+                .get(name)
+                .is_some_and(|alias| matches!(alias.spec, ModelSpec::Inherit))
+        })
+        .collect()
+}
+
+/// The aliases a project has before it or its packages define any.
+pub fn builtin_aliases() -> IndexMap<String, ModelAlias> {
+    let mut m = IndexMap::new();
+    let add = |m: &mut IndexMap<String, ModelAlias>,
+               name: &str,
+               provider: &str,
+               match_patterns: &[&str],
+               exclude: &[&str]| {
+        m.insert(
+            name.to_string(),
+            ModelAlias {
+                harness: None,
+                description: None,
+                prompting: None,
+                note: None,
+                append_instructions: None,
+                default_effort: None,
+                autocompact: None,
+                autocompact_pct: None,
+                spec: ModelSpec::AutoResolve {
+                    provider: Some(provider.to_string()),
+                    match_patterns: match_patterns.iter().map(|s| s.to_string()).collect(),
+                    exclude_patterns: exclude.iter().map(|s| s.to_string()).collect(),
+                },
+            },
+        );
+    };
+    add(&mut m, "opus", "anthropic", &["*opus*"], &[]);
+    add(&mut m, "sonnet", "anthropic", &["*sonnet*"], &[]);
+    add(&mut m, "haiku", "anthropic", &["*haiku*"], &[]);
+    add(
+        &mut m,
+        "codex",
+        "openai",
+        &["*codex*"],
+        &["*-mini", "*-spark", "*-max"],
+    );
+    add(
+        &mut m,
+        "gpt",
+        "openai",
+        &["gpt-5*"],
+        &["*codex*", "*-mini", "*-nano", "*-chat", "*-turbo"],
+    );
+    add(
+        &mut m,
+        "gemini",
+        "google",
+        &["gemini*", "*pro*"],
+        &["*-customtools"],
+    );
+    m
 }
 
 #[cfg(test)]

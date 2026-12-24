@@ -1,0 +1,9 @@
+[settings]
+append_instructions = 5
+
+[models.terra]
+model = "gpt-6.1-terra"
+append_instructions = ["...", "x", "..."]
+
+[agents.prober]
+append_instructions = "Still read."

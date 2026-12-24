@@ -44,9 +44,11 @@ enum AvailableSkillOutcome {
     Missing,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_prompt_surface(
     content_roots: &ContentRoots,
     agent_body: &str,
+    append_instructions: Option<&str>,
     profile_skills: &SkillsSpec,
     extra_skills: &[String],
     harness_id: &str,
@@ -126,6 +128,7 @@ pub(crate) fn compile_prompt_surface(
 
     let system_instruction = compose_system_instruction(
         agent_body,
+        append_instructions,
         &supplemental_documents,
         &available_skills,
         REPORT_INSTRUCTION,
@@ -347,6 +350,7 @@ fn render_skill_content_block(skill_name: &str, body: &str) -> String {
 
 fn compose_system_instruction(
     agent_body: &str,
+    append_instructions: Option<&str>,
     supplemental_documents: &[SupplementalDoc],
     available_skills: &[AvailableSkill],
     report_instruction: &str,
@@ -356,6 +360,13 @@ fn compose_system_instruction(
     let body = agent_body.trim();
     if !body.is_empty() {
         blocks.push(format!("# Agent Profile\n\n{body}"));
+    }
+
+    if let Some(extra) = append_instructions
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        blocks.push(extra.to_string());
     }
 
     // Auto-loaded skills: full content, already sorted by type priority

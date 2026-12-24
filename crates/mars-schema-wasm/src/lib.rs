@@ -159,7 +159,8 @@ pub fn version() -> String {
 }
 
 /// Read one schema file. `path` is package-relative and picks the reader: `mars.toml`,
-/// `agents/<slug>.md` or `skills/<slug>/SKILL.md`. Any other path throws.
+/// `config.toml`, `mars.local.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`. Any other
+/// path throws.
 #[wasm_bindgen]
 pub fn read(path: JsValue, text: JsValue) -> Result<JsValue, JsValue> {
     let (path, text) = (text_arg(&path, "path")?, text_arg(&text, "text")?);
@@ -735,6 +736,7 @@ struct AliasRow {
     provider: String,
     provider_key: Option<String>,
     release_date: Option<String>,
+    canonical_model_id: Option<String>,
 }
 
 impl AliasRow {
@@ -752,6 +754,7 @@ fn alias_rows(rows: JsValue) -> Result<Vec<mars_schema::models::CachedModel>, Js
             provider: row.provider,
             id: row.id,
             release_date: row.release_date,
+            canonical_model_id: row.canonical_model_id,
             ..Default::default()
         })
         .collect())
@@ -841,4 +844,100 @@ pub fn resolve_aliases(manifest: JsValue, rows: JsValue) -> Result<JsValue, JsVa
             .map(|(name, alias)| (name, alias.resolve(&rows)))
             .collect::<indexmap::IndexMap<_, _>>(),
     )
+}
+
+/// The `append_instructions` a launch appends, in order: `{source, name?, file?, text}[]`, from
+/// `{layers, model?, literalModel?, agent?, dependencyAliases?}` and every models.dev row. The code
+/// that fills the launch bundle's `append_instructions`.
+#[wasm_bindgen(js_name = resolveAppendInstructions)]
+pub fn resolve_append_instructions(rows: JsValue, launch: JsValue) -> Result<JsValue, JsValue> {
+    let launch: mars_schema::config_layers::Launch = parse_fields(launch)?;
+    let pieces =
+        mars_schema::config_layers::resolve_append_instructions(&launch, alias_rows(rows)?)
+            .map_err(|message| fail("model.unnamed", message))?;
+    to_js(&pieces)
+}
+
+// ---- Disabled models, lab rule, and TOML editing ------------------------------------------
+
+/// Mars's model-glob matcher: only `*` is a wildcard; every other character is literal.
+#[wasm_bindgen(js_name = matchModelGlob)]
+pub fn match_model_glob(pattern: JsValue, text: JsValue) -> Result<bool, JsValue> {
+    let pattern = text_arg(&pattern, "pattern")?;
+    let text = text_arg(&text, "text")?;
+    Ok(mars_schema::models::glob_match(&pattern, &text))
+}
+
+#[derive(serde::Deserialize)]
+struct LabRowInput {
+    id: String,
+    #[serde(default)]
+    canonical_model_id: Option<String>,
+}
+
+/// Resolve the lab for one model (`{ id, canonical_model_id? }`) using `rows` as the catalog
+/// context for bare-id and prefix-sibling inference.
+#[wasm_bindgen(js_name = modelLab)]
+pub fn model_lab(model: JsValue, rows: JsValue) -> Result<JsValue, JsValue> {
+    let model: LabRowInput = parse_input(model)?;
+    let rows: Vec<LabRowInput> = if rows.is_undefined() || rows.is_null() {
+        Vec::new()
+    } else {
+        parse_input(rows)?
+    };
+    let index = mars_schema::disabled_models::LabIndex::from_rows(
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.canonical_model_id.as_deref())),
+    );
+    to_js(&index.lab_of(&model.id, model.canonical_model_id.as_deref()))
+}
+
+/// Resolve the lab for every row in `rows` in one pass, returning a parallel array of
+/// `string | null`.
+#[wasm_bindgen(js_name = modelLabs)]
+pub fn model_labs(rows: JsValue) -> Result<JsValue, JsValue> {
+    let rows: Vec<LabRowInput> = parse_input(rows)?;
+    let index = mars_schema::disabled_models::LabIndex::from_rows(
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.canonical_model_id.as_deref())),
+    );
+    let labs: Vec<Option<String>> = rows
+        .iter()
+        .map(|row| index.lab_of(&row.id, row.canonical_model_id.as_deref()))
+        .collect();
+    to_js(&labs)
+}
+
+#[derive(serde::Deserialize)]
+struct DisabledTargetInput {
+    id: String,
+    #[serde(default)]
+    lab: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+}
+
+/// Return every entry in `entries` that disables `model` (`{ id, lab?, provider? }`), in the
+/// order given.
+#[wasm_bindgen(js_name = matchDisabledModels)]
+pub fn match_disabled_models(model: JsValue, entries: JsValue) -> Result<JsValue, JsValue> {
+    let model: DisabledTargetInput = parse_fields(model)?;
+    let entries: Vec<mars_schema::disabled_models::DisabledModel> = parse_input(entries)?;
+    let target = mars_schema::disabled_models::DisabledModelTarget {
+        id: &model.id,
+        lab: model.lab.as_deref(),
+        provider: model.provider.as_deref(),
+    };
+    let matched = mars_schema::disabled_models::matching_entries(&target, &entries);
+    to_js(&matched)
+}
+
+/// Apply `set`, `remove`, and `append` edits to TOML text while preserving comments and every
+/// untouched line.
+#[wasm_bindgen(js_name = editToml)]
+pub fn edit_toml(text: JsValue, ops: JsValue) -> Result<String, JsValue> {
+    let text = text_arg(&text, "text")?;
+    check_well_formed(&ops)?;
+    let ops: Vec<mars_schema::toml_patch::TomlEditOp> = parse_input(ops)?;
+    mars_schema::toml_patch::edit_toml(&text, &ops).map_err(|error| fail(error.code(), error))
 }

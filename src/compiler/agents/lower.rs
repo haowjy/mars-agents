@@ -358,16 +358,24 @@ impl<'a> AgentLoweringCtx<'a> {
         profile: &'a AgentProfile,
         body: &str,
         model_field: &'a NativeModel,
+        append_instructions: Option<&str>,
     ) -> Self {
         let eff = Effective::new(profile);
         let lowered_skills = lower_agent_skills(eff.skills(), policy.skills, body);
+        // `.agy` files name no model and headless agy loads them alongside Meridian's block,
+        // so they receive no `append_instructions` text.
+        let body = if harness == HarnessId::Agy {
+            lowered_skills.body
+        } else {
+            append_optional_instructions(&lowered_skills.body, append_instructions)
+        };
         Self {
             harness,
             policy,
             profile,
             model_field,
             eff,
-            body: lowered_skills.body,
+            body,
             native_skills: lowered_skills.native_preload,
             yaml: serde_yaml::Mapping::new(),
             lossy: Vec::new(),
@@ -695,6 +703,13 @@ fn dedupe_skill_names(skills: &[String]) -> Vec<String> {
     deduped
 }
 
+fn append_optional_instructions(body: &str, instructions: Option<&str>) -> String {
+    let Some(instructions) = instructions.map(str::trim).filter(|text| !text.is_empty()) else {
+        return body.to_string();
+    };
+    append_guidance(body, instructions)
+}
+
 fn append_guidance(body: &str, guidance: &str) -> String {
     let line_ending = body_line_ending(body);
     let mut lowered = body.to_string();
@@ -773,8 +788,16 @@ fn lower_markdown_agent(
     profile: &AgentProfile,
     body: &str,
     model_field: &NativeModel,
+    append_instructions: Option<&str>,
 ) -> LoweredOutput {
-    let mut ctx = AgentLoweringCtx::new(harness, policy, profile, body, model_field);
+    let mut ctx = AgentLoweringCtx::new(
+        harness,
+        policy,
+        profile,
+        body,
+        model_field,
+        append_instructions,
+    );
     for &field in policy.fields {
         ctx.apply_field(field);
     }
@@ -794,10 +817,16 @@ fn lower_markdown_agent(
 /// - Dropped: tools (no allowlist), disallowed-tools,
 ///   mcp (approximate), network, mode, model-policies, cross-family, fanout
 /// - harness-overrides.codex entries are added as TOML keys unless Mars lowers that key itself
-fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel) -> LoweredOutput {
+fn lower_to_codex(
+    profile: &AgentProfile,
+    body: &str,
+    model_field: &NativeModel,
+    append_instructions: Option<&str>,
+) -> LoweredOutput {
     let eff = Effective::new(profile);
     let target = "Codex";
     let lowered_skills = lower_agent_skills(eff.skills(), AgentSkillsPolicy::BodyGuidance, body);
+    let lowered_body = append_optional_instructions(&lowered_skills.body, append_instructions);
     let mut lossy = Vec::new();
 
     // Effort — exact (lowered to model_reasoning_effort); Codex takes every level.
@@ -918,8 +947,8 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
         model_reasoning_effort: effort_str,
         sandbox_mode: sandbox_str,
         approval_policy,
-        developer_instructions: (!lowered_skills.body.trim().is_empty())
-            .then_some(lowered_skills.body.trim_end()),
+        developer_instructions: (!lowered_body.trim().is_empty())
+            .then_some(lowered_body.trim_end()),
     };
 
     let mut out = toml::to_string_pretty(&doc).unwrap_or_default();
@@ -967,11 +996,28 @@ pub fn lower_for_harness_with_model(
     body: &str,
     model_field: &NativeModel,
 ) -> LoweredOutput {
+    lower_for_harness_with_instructions(harness, profile, body, model_field, None)
+}
+
+/// Lower an agent to the native format of `harness`, appending `append_instructions` to its body
+/// (skipped for `.agy`).
+pub fn lower_for_harness_with_instructions(
+    harness: HarnessId,
+    profile: &AgentProfile,
+    body: &str,
+    model_field: &NativeModel,
+    append_instructions: Option<&str>,
+) -> LoweredOutput {
     match lowering(harness).agent {
-        AgentFormat::Markdown(policy) => {
-            lower_markdown_agent(harness, policy, profile, body, model_field)
-        }
-        AgentFormat::CodexToml => lower_to_codex(profile, body, model_field),
+        AgentFormat::Markdown(policy) => lower_markdown_agent(
+            harness,
+            policy,
+            profile,
+            body,
+            model_field,
+            append_instructions,
+        ),
+        AgentFormat::CodexToml => lower_to_codex(profile, body, model_field, append_instructions),
     }
 }
 

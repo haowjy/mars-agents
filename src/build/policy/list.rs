@@ -1,58 +1,16 @@
-//! The one ordered list of models an agent has, and the per-model settings rules beside it.
+//! The one ordered list of models an agent has. The settings each model runs with are matched in
+//! `mars_schema::config_layers`.
 //!
 //! Every consumer reads this list: the launch bundle, native agent emission, plugin builds,
 //! `mars agents` and `mars models prompting`. None derives its own backups.
 
 use mars_schema::agent::AgentProfile;
-use mars_schema::model_policy::{
-    ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule, ModelsItem,
-};
+use mars_schema::model_policy::{ModelEntry, ModelPolicyMatchType, ModelsItem};
 
 use std::path::PathBuf;
 
-use super::{MatchedModelPolicy, PolicyLayer};
+use super::{Matcher, PolicyLayer};
 use crate::config::ListLayer;
-
-/// How an entry or a rule names the model it is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Matcher {
-    /// A name written in a `models` list: an alias of that name, else a model ID.
-    Name,
-    /// `match: {alias: x}` in `model-policies`.
-    Alias,
-    /// `match: {model: x}` in `model-policies`.
-    Model,
-    /// `match: {model-glob: x}`: a rule only, never an entry.
-    Glob,
-}
-
-impl From<ModelPolicyMatchType> for Matcher {
-    fn from(match_type: ModelPolicyMatchType) -> Self {
-        match match_type {
-            ModelPolicyMatchType::Alias => Self::Alias,
-            ModelPolicyMatchType::Model => Self::Model,
-            ModelPolicyMatchType::ModelGlob => Self::Glob,
-        }
-    }
-}
-
-impl Matcher {
-    /// Whether a rule with this matcher and `value` is about the model that `canonical_id`
-    /// names, chosen as `alias_token` when it came from an alias.
-    pub(crate) fn matches(
-        self,
-        value: &str,
-        canonical_id: &str,
-        alias_token: Option<&str>,
-    ) -> bool {
-        match self {
-            Self::Name => alias_token == Some(value) || canonical_id == value,
-            Self::Alias => alias_token == Some(value),
-            Self::Model => canonical_id == value,
-            Self::Glob => crate::models::glob_match(value, canonical_id),
-        }
-    }
-}
 
 impl Role {
     pub(crate) fn label(self) -> &'static str {
@@ -85,31 +43,6 @@ pub(crate) struct ListEntry {
     pub file: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone)]
-struct Rule {
-    matcher: Matcher,
-    value: String,
-    overrides: ModelPolicyOverride,
-}
-
-impl Rule {
-    fn of(rule: &ModelPolicyRule) -> Self {
-        Self {
-            matcher: rule.match_type.into(),
-            value: rule.match_value.clone(),
-            overrides: rule.overrides.clone(),
-        }
-    }
-
-    fn of_entry(entry: &ModelEntry) -> Self {
-        Self {
-            matcher: Matcher::Name,
-            value: entry.model.clone(),
-            overrides: entry.overrides.clone(),
-        }
-    }
-}
-
 /// An entry before roles are known.
 #[derive(Debug, Clone)]
 struct Draft {
@@ -132,16 +65,12 @@ pub(crate) enum LostDefault {
     Emptied,
 }
 
-/// The agent's list of models and the rules that set what runs with each.
+/// The agent's list of models.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ModelList {
     entries: Vec<ListEntry>,
     /// How the layers left a list that had a default without one, `None` when they did not.
     lost_default: Option<LostDefault>,
-    /// Each config file's entries, then its `model-policies`, highest file first.
-    overlay_rules: Vec<Rule>,
-    /// The profile's `models` entries when it has them, then its `model-policies`.
-    profile_rules: Vec<Rule>,
     /// The models the config files' lines drop, each once.
     dropped: Vec<String>,
 }
@@ -180,23 +109,6 @@ impl ModelList {
         config_default: Option<&str>,
     ) -> Self {
         let mut drafts = drafts_through(profile, layers);
-        let mut profile_rules: Vec<Rule> = Vec::new();
-        if let Some(models) = &profile.models {
-            profile_rules.extend(models.iter().map(Rule::of_entry));
-        }
-        profile_rules.extend(profile.model_policies.iter().map(Rule::of));
-
-        // A higher file's rule for a model decides what it sets; a lower file's sets the rest.
-        let overlay_rules = layers
-            .iter()
-            .rev()
-            .flat_map(|layer| {
-                let entries = (layer.models.iter().flatten())
-                    .filter_map(|item| item.entry().map(Rule::of_entry));
-                entries.chain(layer.model_policies.iter().map(Rule::of))
-            })
-            .collect();
-
         let mut dropped: Vec<String> = Vec::new();
         for item in layers
             .iter()
@@ -243,8 +155,6 @@ impl ModelList {
         Self {
             entries,
             lost_default,
-            overlay_rules,
-            profile_rules,
             dropped,
         }
     }
@@ -376,66 +286,6 @@ impl ModelList {
     /// model.
     pub(crate) fn lost_default(&self) -> Option<LostDefault> {
         self.lost_default
-    }
-
-    /// The rules of each layer that are about the model `canonical_id` names, ordered by
-    /// precedence. `settings` are the project's `[[settings.model-policies]]`.
-    pub(crate) fn match_policies(
-        &self,
-        settings: &[ModelPolicyRule],
-        canonical_id: &str,
-        alias_token: Option<&str>,
-    ) -> MatchedPolicies {
-        if canonical_id.is_empty() {
-            return MatchedPolicies::default();
-        }
-        let matching = |layer: PolicyLayer, rules: &mut dyn Iterator<Item = Rule>| {
-            let rules: Vec<_> = rules
-                .enumerate()
-                .filter(|(_, rule)| rule.matcher.matches(&rule.value, canonical_id, alias_token))
-                .map(|(index, rule)| (index, rule.overrides))
-                .collect();
-            (!rules.is_empty()).then_some(MatchedModelPolicy { layer, rules })
-        };
-        MatchedPolicies {
-            overlay: matching(
-                PolicyLayer::Overlay,
-                &mut self.overlay_rules.iter().cloned(),
-            ),
-            profile: matching(
-                PolicyLayer::Profile,
-                &mut self.profile_rules.iter().cloned(),
-            ),
-            settings: matching(PolicyLayer::Settings, &mut settings.iter().map(Rule::of)),
-        }
-    }
-}
-
-/// The rules each layer has for one model. A setting comes from the highest layer with a rule
-/// that sets it; within a layer, the entry comes first and then its rules in order, and a rule
-/// that leaves a setting unset leaves it to the next.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct MatchedPolicies {
-    overlay: Option<MatchedModelPolicy>,
-    profile: Option<MatchedModelPolicy>,
-    settings: Option<MatchedModelPolicy>,
-}
-
-impl MatchedPolicies {
-    pub(super) fn layer(&self, layer: PolicyLayer) -> Option<&MatchedModelPolicy> {
-        match layer {
-            PolicyLayer::Overlay => self.overlay.as_ref(),
-            PolicyLayer::Profile => self.profile.as_ref(),
-            PolicyLayer::Settings => self.settings.as_ref(),
-        }
-    }
-
-    /// The highest layer's rule: what names the match when no single setting decides.
-    pub(super) fn first(&self) -> Option<&MatchedModelPolicy> {
-        self.overlay
-            .as_ref()
-            .or(self.profile.as_ref())
-            .or(self.settings.as_ref())
     }
 }
 
@@ -627,6 +477,12 @@ fn put_first(model: &str, layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::policy::agent_rules;
+    use indexmap::IndexMap;
+    use mars_schema::append_instructions::ResolvedInstructions;
+    use mars_schema::config_layers::{AliasView, ConfigLayers};
+    use mars_schema::model_policy::ModelPolicyRule;
+    use mars_schema::model_rules::{MatchedPolicies, ModelName};
 
     fn profile(frontmatter: &str) -> AgentProfile {
         mars_schema::agent::read(&format!("---\nname: a\n{frontmatter}\n---\nbody\n"))
@@ -640,6 +496,49 @@ mod tests {
         ListLayer::of(crate::config::ConfigFile::Project, None, &overlay)
             .into_iter()
             .collect()
+    }
+
+    /// What `profile`, `files` and the settings' rules say about a model.
+    fn matched(
+        profile: &AgentProfile,
+        files: &[ListLayer],
+        settings: &[ModelPolicyRule],
+        id: &str,
+        alias: Option<&str>,
+    ) -> (MatchedPolicies, ResolvedInstructions) {
+        let none = IndexMap::new();
+        let mut layers = ConfigLayers::default();
+        layers.push(
+            Some("settings.toml".into()),
+            None,
+            Some(settings),
+            &none,
+            &IndexMap::new(),
+        );
+        for file in files {
+            let overlay = crate::config::AgentOverlay {
+                models: file.models.clone(),
+                model_policies: Some(file.model_policies.clone()),
+                ..Default::default()
+            };
+            layers.push(
+                file.file.as_ref().map(|path| path.display().to_string()),
+                None,
+                None,
+                &none,
+                &IndexMap::from([("a".to_string(), overlay)]),
+            );
+        }
+        let agent = agent_rules(Some("a"), profile, Some("prober.md"));
+        let model = ModelName { id, alias };
+        let matched = layers.match_policies(&agent, model);
+        let aliases = AliasView {
+            dependency: &none,
+            merged: &none,
+            rows: &[],
+        };
+        let instructions = layers.instructions(&agent, model, &aliases, &matched);
+        (matched, instructions)
     }
 
     /// `token:role` and `(when)` where set.
@@ -739,7 +638,8 @@ mod tests {
         let list = ModelList::build(&rich, &overlay(r#"model = "sol""#), None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "opus:backup(review)"]);
         let setting = |alias: &str| {
-            list.match_policies(&[], alias, Some(alias))
+            matched(&rich, &[], &[], alias, Some(alias))
+                .0
                 .layer(PolicyLayer::Profile)
                 .and_then(|m| m.setting("effort"))
                 .map(|(_, v)| v.to_string())
@@ -870,7 +770,7 @@ mod tests {
         .concat();
         let list = ModelList::build(&plain, &layers, None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "luna:backup"]);
-        let matched = list.match_policies(&[], "sol", Some("sol"));
+        let (matched, _) = matched(&plain, &layers, &[], "sol", Some("sol"));
         let overlay_rule = matched.layer(PolicyLayer::Overlay).expect("overlay rule");
         assert_eq!(overlay_rule.setting("effort").map(|(_, v)| v), Some("low"));
     }
@@ -883,8 +783,7 @@ mod tests {
         let over = overlay(
             "models = [\"sol\", \"terra\"]\n[[model-policies]]\nmatch = { alias = \"sol\" }\noverride = { approval = \"auto\" }",
         );
-        let list = ModelList::build(&own, &over, None);
-        let matched = list.match_policies(&[], "sol-1", Some("sol"));
+        let matched = matched(&own, &over, &[], "sol-1", Some("sol")).0;
         let value = |layer, key| {
             matched
                 .layer(layer)
@@ -965,14 +864,16 @@ mod tests {
         let project = overlay(
             "models = [\"...\", \"luna\"]\n[[model-policies]]\nmatch = { alias = \"sonnet\" }\noverride = { effort = \"low\" }\n[[model-policies]]\nmatch = { model-glob = \"claude-opus*\" }\noverride = { effort = \"high\" }",
         );
-        let list = ModelList::build(&own, &[user, project].concat(), None);
+        let files = [user, project].concat();
+        let list = ModelList::build(&own, &files, None);
         // The project's bare `luna` stays on request, as the user's entry set it.
         assert_eq!(
             shape(&list),
             ["opus:default", "sonnet:backup", "luna:on-request"]
         );
         let overlay_value = |model_id: &str, alias: &str, key: &str| {
-            list.match_policies(&[], model_id, Some(alias))
+            matched(&own, &files, &[], model_id, Some(alias))
+                .0
                 .layer(PolicyLayer::Overlay)
                 .and_then(|m| m.setting(key))
                 .map(|(_, v)| v.to_string())
@@ -1125,5 +1026,161 @@ mod tests {
             r#"models = ["opus", "sonnet", { model = "neon", drop = true }, { model = "x", drop = true }, "..."]"#
         );
         assert_eq!(printed[1], r#"models = ["opus", "sonnet", "luna", "..."]"#);
+    }
+
+    #[test]
+    fn entry_beats_glob_for_effort_and_append_instructions() {
+        let p = profile(
+            "models:\n  - {model: terra, effort: high, append-instructions: PROFILE-ENTRY}\nmodel-policies:\n  - match: {model-glob: 'gpt-*'}\n    override: {effort: low, append-instructions: PROFILE-GLOB}",
+        );
+        let (m, instructions) = matched(&p, &[], &[], "gpt-6.1-terra", Some("terra"));
+        let prof = m.layer(PolicyLayer::Profile).expect("profile match");
+        assert_eq!(prof.setting("effort").map(|(_, v)| v), Some("high"));
+        let ResolvedInstructions { pieces, replaced } = instructions;
+        assert_eq!(
+            pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            ["PROFILE-ENTRY"]
+        );
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].text, "PROFILE-GLOB");
+
+        // A full-ID run matches the glob rule, not the alias entry (matching Mars 0.51.1).
+        let (m_id, by_id) = matched(&p, &[], &[], "gpt-6.1-terra", None);
+        let prof_id = m_id.layer(PolicyLayer::Profile).expect("profile match");
+        assert_eq!(prof_id.setting("effort").map(|(_, v)| v), Some("low"));
+        assert_eq!(
+            by_id
+                .pieces
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>(),
+            ["PROFILE-GLOB"]
+        );
+    }
+
+    #[test]
+    fn append_instructions_splices_across_files_and_tracks_replaced_pieces() {
+        let p = profile("models:\n  - {model: terra, append-instructions: PROFILE}");
+        let user = ListLayer::of(
+            crate::config::ConfigFile::User,
+            Some(PathBuf::from("user.toml")),
+            &toml::from_str::<crate::config::AgentOverlay>(
+                "models = [{ model = \"terra\", append-instructions = [\"...\", \"USER\"] }]",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let project = ListLayer::of(
+            crate::config::ConfigFile::Project,
+            Some(PathBuf::from("mars.toml")),
+            &toml::from_str::<crate::config::AgentOverlay>(
+                "models = [{ model = \"terra\", append-instructions = [\"...\", \"PROJECT\"] }]",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let settings_rules: Vec<ModelPolicyRule> = vec![
+            toml::from_str(
+                "match = { model = \"gpt-6.1-terra\" }\noverride = { append-instructions = \"SETTINGS\" }",
+            )
+            .unwrap(),
+        ];
+        let (_, instructions) = matched(
+            &p,
+            &[user, project],
+            &settings_rules,
+            "gpt-6.1-terra",
+            Some("terra"),
+        );
+        let ResolvedInstructions { pieces, replaced } = instructions;
+        // Profile's plain string replaces settings; user and project splice after profile.
+        assert_eq!(
+            pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            ["PROFILE", "USER", "PROJECT"]
+        );
+        assert_eq!(pieces[0].file.as_deref(), Some("prober.md"));
+        assert_eq!(pieces[1].file.as_deref(), Some("user.toml"));
+        assert_eq!(pieces[2].file.as_deref(), Some("mars.toml"));
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].text, "SETTINGS");
+        assert_eq!(replaced[0].file.as_deref(), Some("settings.toml"));
+        assert_eq!(replaced[0].replaced_by.as_deref(), Some("prober.md"));
+    }
+
+    #[test]
+    fn native_files_carry_append_instructions_except_agy() {
+        use crate::compiler::agents::lower::{NativeModel, lower_for_harness_with_instructions};
+        use crate::models::{ModelAlias, ModelsCache};
+        use indexmap::IndexMap;
+        use mars_schema::HarnessId;
+
+        let p = profile("models:\n  - {model: terra, append-instructions: ENTRY}");
+        let mut dep_aliases = IndexMap::new();
+        dep_aliases.insert(
+            "terra".to_string(),
+            toml::from_str::<ModelAlias>(
+                "model = \"gpt-6.1-terra\"\nappend_instructions = \"TERRA-FIRST\"",
+            )
+            .unwrap(),
+        );
+        dep_aliases.insert(
+            "earth".to_string(),
+            toml::from_str::<ModelAlias>(
+                "model = \"gpt-6.1-terra\"\nappend_instructions = \"EARTH-SECOND\"",
+            )
+            .unwrap(),
+        );
+        let cache = ModelsCache::default();
+        let aliases = AliasView {
+            dependency: &dep_aliases,
+            merged: &dep_aliases,
+            rows: &cache.models,
+        };
+        let resolved_native = crate::build::policy::profile_for_model(
+            &p,
+            None,
+            &ConfigLayers::default(),
+            &agent_rules(Some("a"), &p, None),
+            &aliases,
+            Some(crate::build::policy::ModelRef {
+                token: "terra",
+                canonical_id: "gpt-6.1-terra",
+                alias: dep_aliases.get("terra"),
+            }),
+            &crate::build::policy::EffortRoute {
+                harness: HarnessId::Codex,
+                catalog: &cache.catalog,
+            },
+        );
+        assert_eq!(
+            resolved_native.append_instructions.as_deref(),
+            Some("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY")
+        );
+
+        let codex = String::from_utf8(
+            lower_for_harness_with_instructions(
+                HarnessId::Codex,
+                &resolved_native.profile,
+                "# Body",
+                &NativeModel::Set("gpt-6.1-terra".into()),
+                resolved_native.append_instructions.as_deref(),
+            )
+            .bytes,
+        )
+        .unwrap();
+        assert!(codex.contains("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY"));
+
+        let agy = String::from_utf8(
+            lower_for_harness_with_instructions(
+                HarnessId::Agy,
+                &resolved_native.profile,
+                "# Body",
+                &NativeModel::Clear,
+                resolved_native.append_instructions.as_deref(),
+            )
+            .bytes,
+        )
+        .unwrap();
+        assert!(!agy.contains("TERRA-FIRST") && !agy.contains("ENTRY"));
     }
 }

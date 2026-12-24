@@ -1,6 +1,7 @@
 //! Model-policy definition and validation shared by profiles and consumer config.
 
 use crate::agent::{ApprovalMode, EffortRequest, SandboxMode};
+use crate::append_instructions::{AppendInstructions, AppendInstructionsError};
 use crate::network::NetworkPolicy;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,13 @@ pub struct ModelPolicyOverride {
     pub approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    #[serde(
+        default,
+        rename = "append-instructions",
+        alias = "append_instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<AppendInstructions>,
 }
 
 impl ModelPolicyOverride {
@@ -32,6 +40,7 @@ impl ModelPolicyOverride {
             && self.sandbox.is_none()
             && self.approval.is_none()
             && self.network.is_none()
+            && self.append_instructions.is_none()
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -103,6 +112,12 @@ pub enum ModelPolicyRuleParseError {
     WhenInvalid {
         found: String,
     },
+    AppendInstructionsInvalid {
+        found: String,
+    },
+    AppendInstructionsDuplicate,
+    AppendInstructionsSpliceTwice,
+    AppendInstructionsSpliceInProfile,
     /// An entry of a `models` list is neither a model name nor a mapping.
     EntryMustBeNameOrMapping {
         found: String,
@@ -138,7 +153,7 @@ impl ModelPolicyRuleParseError {
                 "model policy `override` must be a mapping".to_string()
             }
             Self::UnknownOverrideKey { key } => format!(
-                "unknown model policy override `{key}`; expected effort, sandbox, approval, or network"
+                "unknown model policy override `{key}`; expected effort, sandbox, approval, network, or append-instructions"
             ),
             Self::NetworkHostsNotAllowed { key } => format!(
                 "model policy override `{key}` is not supported; set it on settings, the profile, an agent overlay, or the CLI"
@@ -155,6 +170,20 @@ impl ModelPolicyRuleParseError {
             }
             Self::WhenInvalid { .. } => {
                 "model policy `when` must be a non-empty one-line string".to_string()
+            }
+            Self::AppendInstructionsInvalid { .. } => {
+                "model entry `append-instructions` must be a string or a list of strings"
+                    .to_string()
+            }
+            Self::AppendInstructionsDuplicate => {
+                "model entry cannot set both `append-instructions` and `append_instructions`"
+                    .to_string()
+            }
+            Self::AppendInstructionsSpliceTwice => {
+                "`...` may appear at most once in `append-instructions`".to_string()
+            }
+            Self::AppendInstructionsSpliceInProfile => {
+                "`...` stands for the text from the layer below; a profile has none".to_string()
             }
             Self::RuleMustBeMapping { .. } => "model policy rule must be a mapping".to_string(),
             Self::EntryMustBeNameOrMapping { .. } => {
@@ -178,6 +207,8 @@ const OVERRIDE_KEYS: &[&str] = &[
     "network",
     "network-allow",
     "network-deny",
+    "append-instructions",
+    "append_instructions",
 ];
 
 /// What reading one rule found, all in one pass: the rule when nothing in it is rejected, every
@@ -187,7 +218,7 @@ pub(crate) struct RuleReading {
     pub unknown: Vec<String>,
 }
 
-pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
+pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value, allow_splice: bool) -> RuleReading {
     use ModelPolicyRuleParseError as Error;
     let Some(rule) = value.as_mapping() else {
         return RuleReading {
@@ -204,7 +235,7 @@ pub(crate) fn read_model_policy_rule(value: &serde_yaml::Value) -> RuleReading {
 
     let overrides = match rule.get(serde_yaml::Value::String("override".to_string())) {
         Some(value) if !value.is_null() => match value.as_mapping() {
-            Some(mapping) => read_overrides(mapping, &mut errors),
+            Some(mapping) => read_overrides(mapping, allow_splice, &mut errors),
             None => {
                 errors.push(Error::OverrideMustBeMapping {
                     found: crate::ordered::plain(value),
@@ -333,9 +364,13 @@ fn read_match(
 /// The override keys Mars reads; each rejected one adds its own error.
 fn read_overrides(
     mapping: &serde_yaml::Mapping,
+    allow_splice: bool,
     errors: &mut Vec<ModelPolicyRuleParseError>,
 ) -> ModelPolicyOverride {
-    let mut overrides = ModelPolicyOverride::default();
+    let mut overrides = ModelPolicyOverride {
+        append_instructions: read_append_instructions(mapping, allow_splice, errors),
+        ..Default::default()
+    };
     for (key, value) in mapping {
         let Some(key) = key.as_str().filter(|key| OVERRIDE_KEYS.contains(key)) else {
             errors.push(ModelPolicyRuleParseError::UnknownOverrideKey {
@@ -345,6 +380,9 @@ fn read_overrides(
             });
             continue;
         };
+        if matches!(key, "append-instructions" | "append_instructions") {
+            continue;
+        }
         if matches!(key, "network-allow" | "network-deny") {
             errors.push(ModelPolicyRuleParseError::NetworkHostsNotAllowed {
                 key: key.to_string(),
@@ -420,6 +458,7 @@ pub const MODELS_SPLICE: &str = "...";
 /// One item of a config layer's `models`: an entry, [`MODELS_SPLICE`], or a model the line
 /// drops from the list below (`{ model = "x", drop = true }`).
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ModelsItem {
     Rest,
     Entry(ModelEntry),
@@ -533,6 +572,8 @@ const ENTRY_KEYS: &[&str] = &[
     "sandbox",
     "approval",
     "network",
+    "append-instructions",
+    "append_instructions",
 ];
 
 pub(crate) struct EntryReading {
@@ -541,7 +582,7 @@ pub(crate) struct EntryReading {
 }
 
 /// Reads an entry written as a name or as a mapping with flat settings.
-pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
+pub(crate) fn read_model_entry(value: &serde_yaml::Value, allow_splice: bool) -> EntryReading {
     use ModelPolicyRuleParseError as Error;
     let fail = |error| EntryReading {
         entry: Err(vec![error]),
@@ -594,11 +635,11 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
         .iter()
         .filter(|(key, _)| {
             key.as_str()
-                .is_some_and(|key| matches!(key, "effort" | "sandbox" | "approval" | "network"))
+                .is_some_and(|key| ENTRY_KEYS.contains(&key) && OVERRIDE_KEYS.contains(&key))
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    let overrides = read_overrides(&settings, &mut errors);
+    let overrides = read_overrides(&settings, allow_splice, &mut errors);
     let no_fallback = read_no_fallback(mapping, &mut errors);
     let when = read_when(mapping, &mut errors);
     let entry = match model {
@@ -611,6 +652,35 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
         _ => Err(errors),
     };
     EntryReading { entry, unknown }
+}
+
+fn read_append_instructions(
+    mapping: &serde_yaml::Mapping,
+    allow_splice: bool,
+    errors: &mut Vec<ModelPolicyRuleParseError>,
+) -> Option<AppendInstructions> {
+    let kebab = mapping.get(serde_yaml::Value::String("append-instructions".to_string()));
+    let snake = mapping.get(serde_yaml::Value::String("append_instructions".to_string()));
+    if kebab.is_some() && snake.is_some() {
+        errors.push(ModelPolicyRuleParseError::AppendInstructionsDuplicate);
+        return None;
+    }
+    let raw = kebab.or(snake)?;
+    match AppendInstructions::from_yaml(raw, allow_splice) {
+        Ok(value) => value,
+        Err(AppendInstructionsError::InvalidType { found }) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsInvalid { found });
+            None
+        }
+        Err(AppendInstructionsError::SpliceTwice) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsSpliceTwice);
+            None
+        }
+        Err(AppendInstructionsError::SpliceInProfile) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsSpliceInProfile);
+            None
+        }
+    }
 }
 
 /// The key that turns a config file's `models` entry into a drop. A profile has no list below
@@ -666,7 +736,7 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
         if name == MODELS_SPLICE {
             return Ok(ModelsItem::Rest);
         }
-        read_model_entry(&serde_yaml::Value::String(name.to_string()))
+        read_model_entry(&serde_yaml::Value::String(name.to_string()), true)
             .entry
             .map(ModelsItem::Entry)
             .map_err(|errors| E::custom(entry_error(&errors)))
@@ -693,7 +763,7 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
         if let Some(drop) = drop {
             return read_drop(&entry, &drop, &others).map_err(serde::de::Error::custom);
         }
-        read_model_entry(&serde_yaml::Value::Mapping(entry))
+        read_model_entry(&serde_yaml::Value::Mapping(entry), true)
             .entry
             .map(ModelsItem::Entry)
             .map_err(|errors| serde::de::Error::custom(entry_error(&errors)))
@@ -723,6 +793,9 @@ impl Serialize for ModelEntry {
             if let Some(value) = self.overrides.get(key) {
                 map.serialize_entry(key, value)?;
             }
+        }
+        if let Some(append_instructions) = &self.overrides.append_instructions {
+            map.serialize_entry("append-instructions", append_instructions)?;
         }
         map.end()
     }
@@ -771,7 +844,7 @@ impl<'de> Deserialize<'de> for ModelPolicyRule {
                         map.next_value::<serde::de::IgnoredAny>()?;
                     }
                 }
-                read_model_policy_rule(&serde_yaml::Value::Mapping(rule))
+                read_model_policy_rule(&serde_yaml::Value::Mapping(rule), true)
                     .rule
                     .map_err(|errors| {
                         serde::de::Error::custom(

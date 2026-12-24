@@ -382,6 +382,41 @@ for (const name of cases("alias-resolve-all")) {
   const { rows, manifest } = json("alias-resolve-all", name, "request.json");
   check(wasm.resolveAliases(manifest, rows), json("alias-resolve-all", name, "expected.json"), `alias-resolve-all/${name}`);
 }
+for (const name of cases("append-instructions")) {
+  const { rows, ...launch } = json("append-instructions", name, "request.json");
+  const errors = [];
+  const read = (file, path = file) => {
+    if (!existsSync(join(fixtures, "append-instructions", name, file))) return undefined;
+    const reading = wasm.read(path, text("append-instructions", name, file));
+    for (const { severity, code, path } of reading.diagnostics) if (severity === "error") errors.push({ file, code, path });
+    return { file, ...reading };
+  };
+  launch.layers = ["config.toml", "mars.toml", "mars.local.toml"].map(file => read(file)).filter(Boolean);
+  const profile = read("agent.md", "agents/agent.md");
+  if (profile) launch.agent = { ...launch.agent, file: profile.file, fields: profile.fields };
+  const pieces = wasm.resolveAppendInstructions(rows, launch);
+  check(pieces, json("append-instructions", name, "expected.json").pieces, `append-instructions/${name}`);
+  check(errors, json("append-instructions", name, "expected.json").errors, `append-instructions/${name} errors`);
+}
+assert.equal(attempt(() => wasm.resolveAppendInstructions([], { layers: [], modle: "x" })).error?.code, "input.invalid", "resolveAppendInstructions: a misspelled key");
+assert.equal(attempt(() => wasm.resolveAppendInstructions([], { layers: [{ models: { x: { note: "n" } } }], model: "x" })).error?.code, "model.unnamed", "an alias that names no model");
+// both spellings read, set and remove
+for (const [spelled, returned, table] of [
+  ["append_instructions", "append_instructions", "settings"],
+  ["append-instructions", "append_instructions", "settings"],
+  ["append_instructions", "append_instructions", "models"],
+  ["append-instructions", "append_instructions", "models"],
+  ["append_instructions", "append-instructions", "agents"],
+  ["append-instructions", "append-instructions", "agents"],
+]) {
+  const at = table === "settings" ? ["settings"] : [table, "x"];
+  const before = `# mine\n[${at.join(".")}]\n${table === "models" ? 'model = "m"\n' : ""}`;
+  const set = wasm.editToml(before, [{ op: "set", path: [...at, spelled], value: ["...", "Text."] }]);
+  const value = at.reduce((from, key) => from[key], wasm.read("config.toml", set));
+  assert.deepStrictEqual(value[returned], ["...", "Text."], `${table} ${spelled}`);
+  assert.equal(wasm.editToml(set, [{ op: "remove", path: [...at, spelled] }]), before, `remove ${table} ${spelled}`);
+  checked++;
+}
 assert.equal(attempt(() => wasm.resolveAlias([], { match: ["a"], typo: 1 })).error?.code, "input.invalid", "an alias key Mars does not read");
 // an argument that is not a string is `input.invalid`, never a memory error
 for (const bad of [5, {}, true, null, undefined, [], new Uint8Array(2)]) {
@@ -421,5 +456,69 @@ check(wasm.resolveAliases({}, []), {}, "resolveAliases of a manifest with no mod
 check(wasm.effortLevels(), json("effort-levels", "expected.json"), "effortLevels");
 assert.equal(attempt(() => wasm.resolveEffort("loud", null, "claude")).error?.code, "input.invalid", "unknown effort");
 assert.equal(attempt(() => wasm.resolveEffort("high", null, "gemini")).error?.code, "input.invalid", "unknown host");
+
+// read accepts config.toml and mars.local.toml, and reads disabled-models on its own
+{
+  for (const name of ["config.toml", "mars.local.toml"]) {
+    const reading = wasm.read(name, '[settings]\ndefault_model = "sonnet"\ndisabled-models = [{ lab = "openai" }]\n');
+    assert.deepStrictEqual(reading.diagnostics, [], `${name} clean diagnostics`);
+    assert.deepStrictEqual(reading.settings, { default_model: "sonnet", "disabled-models": [{ lab: "openai" }] });
+    checked++;
+  }
+  // A mistake elsewhere in [settings] cannot drop disabled-models.
+  const brokenBeside = wasm.read("mars.toml", '[settings]\nmodels_cache_ttl_hours = "bad"\ndisabled-models = [{ lab = "openai" }]\n');
+  assert.deepStrictEqual(brokenBeside.settings, { "disabled-models": [{ lab: "openai" }] });
+  assert.ok(brokenBeside.diagnostics.some(d => d.severity === "error" && d.code === "config.invalid"));
+  // A bad entry in disabled-models is an error while valid sibling entries remain.
+  const badEntry = wasm.read("config.toml", '[settings]\ndisabled-models = [{ lab = "openai" }, { bad = "x" }]\n');
+  assert.deepStrictEqual(badEntry.settings, { "disabled-models": [{ lab: "openai" }] });
+  assert.ok(badEntry.diagnostics.some(d => d.severity === "error" && d.path.join(".") === "settings.disabled-models.1"));
+  checked++;
+}
+
+// matchModelGlob, modelLab, modelLabs, matchDisabledModels, editToml
+{
+  assert.equal(wasm.matchModelGlob("grok-*", "grok-3"), true);
+  assert.equal(wasm.matchModelGlob("grok-?", "grok-3"), false);
+  assert.equal(wasm.matchModelGlob("grok-3", "grok-3"), true);
+  const rows = [
+    { id: "qwen/qwen-2.5-72b", canonical_model_id: "alibaba/qwen-2.5-72b" },
+    { id: "qwen/qwen3-new", canonical_model_id: null },
+    { id: "z-ai/glm-5.3", canonical_model_id: "zhipuai/glm-5.3" },
+    { id: "z-ai/glm-5.4" },
+    { id: "~custom/model-1" },
+  ];
+  assert.deepStrictEqual(wasm.modelLabs(rows), ["alibaba", "alibaba", "zhipuai", "zhipuai", "custom"]);
+  assert.equal(wasm.modelLab({ id: "qwen/qwen3-new" }, rows), "alibaba");
+  const matched = wasm.matchDisabledModels(
+    { id: "qwen/qwen3-new", lab: "alibaba", provider: "openrouter" },
+    [{ lab: "alibaba" }, { provider: "deepinfra" }, { "model-glob": "qwen3-*" }],
+  );
+  assert.deepStrictEqual(matched, [{ lab: "alibaba" }, { "model-glob": "qwen3-*" }]);
+  assert.deepStrictEqual(
+    wasm.matchDisabledModels({ id: "x-ai/Grok-4.1:free" }, [{ "model-glob": "grok-4-1" }]),
+    [{ "model-glob": "grok-4-1" }],
+  );
+  assert.equal(
+    wasm.editToml("a = [\n  1, # one\n  2, # two\n]\n", [{ op: "remove", path: ["a"], index: 0 }]),
+    "a = [\n  2, # two\n]\n",
+  );
+  const edited = wasm.editToml(
+    '# header\n[settings]\n# note\ndefault_model = "opus" # inline\ndisabled-models = [{ lab = "openai" }]\n',
+    [
+      { op: "set", path: ["settings", "default_model"], value: "sonnet" },
+      { op: "append", path: ["settings", "disabled-models"], value: { "model-glob": "grok-*" } },
+      { op: "remove", path: ["settings", "missing"] },
+    ],
+  );
+  assert.ok(edited.includes("# header"));
+  assert.ok(edited.includes("# note"));
+  assert.ok(edited.includes('default_model = "sonnet" # inline'));
+  assert.deepStrictEqual(wasm.read("config.toml", edited).settings, {
+    default_model: "sonnet",
+    "disabled-models": [{ lab: "openai" }, { "model-glob": "grok-*" }],
+  });
+  checked++;
+}
 
 console.log(`mars-schema-wasm fixtures passed (${checked} checks)`);

@@ -58,16 +58,35 @@ pub fn place_model(overlay: &mut AgentOverlay, model: &str, role: Role, current:
 /// models they don't name stay; a line with no `...` has nothing to drop from. Saving the file refuses what the loader would: an empty line or entry, a model
 /// listed twice, two `...`.
 pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Vec<String> {
+    let existing: std::collections::HashMap<String, ModelEntry> = overlay
+        .models
+        .iter()
+        .flatten()
+        .filter_map(|item| {
+            item.entry()
+                .map(|entry| (entry.model.clone(), entry.clone()))
+        })
+        .collect();
     let mut items: Vec<ModelsItem> = tokens
         .iter()
         .map(|token| match token.trim() {
             MODELS_SPLICE => ModelsItem::Rest,
-            model => ModelsItem::Entry(ModelEntry {
-                model: model.to_string(),
-                ..ModelEntry::default()
-            }),
+            model => {
+                let entry = existing.get(model).cloned().unwrap_or_else(|| ModelEntry {
+                    model: model.to_string(),
+                    ..ModelEntry::default()
+                });
+                ModelsItem::Entry(entry)
+            }
         })
         .collect();
+    // Promoting an on-request entry to the first slot makes it the default; clear `no-fallback`
+    // so the saved line passes `models.default-no-fallback`.
+    if let Some(ModelsItem::Entry(first)) = items.first_mut()
+        && first.no_fallback == Some(true)
+    {
+        first.no_fallback = None;
+    }
     let follows = items.contains(&ModelsItem::Rest);
     let kept: Vec<String> = (overlay.models.iter().flatten())
         .filter(|_| follows)
@@ -82,6 +101,21 @@ pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Vec<String> 
     items.splice(at..at, kept.iter().cloned().map(ModelsItem::Drop));
     overlay.models = Some(items);
     kept
+}
+
+/// What the line's entries set beside the model's name, by model, as the file spells it.
+pub fn entry_settings(overlay: &AgentOverlay) -> Vec<(String, toml::Table)> {
+    (overlay.models.iter().flatten())
+        .filter_map(ModelsItem::entry)
+        .filter_map(|entry| match toml::Value::try_from(entry) {
+            // An entry that sets nothing is a plain name.
+            Ok(toml::Value::Table(mut settings)) => {
+                settings.remove("model");
+                Some((entry.model.clone(), settings))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The agent's `[agents.<name>]` table with its model list as `file` sees it: the profile and
@@ -106,7 +140,8 @@ pub(crate) fn as_config(
     };
     let items = ModelList::line_for(profile, below, own);
     let seen = ModelList::build(profile, through, None);
-    let (_, rows) = views.assess(name, profile, &seen, source_path, false)?;
+    let assessed = views.assess(name, profile, &seen, source_path, false)?;
+    let rows = || assessed.models.iter().chain(&assessed.disabled);
 
     let label = |each: ConfigFile| match (each, layout.kind(), config.file(each)) {
         (ConfigFile::User, _, Some(path)) | (_, RootKind::User, Some(path)) => {
@@ -154,7 +189,7 @@ pub(crate) fn as_config(
                 // The profile can name a model by alias and by model ID: the line's one entry
                 // can't run only when neither does.
                 ModelsItem::Entry(entry) => {
-                    let named = || rows.iter().filter(|row| row.model == entry.model);
+                    let named = || rows().filter(|row| row.model == entry.model);
                     let failed = (!named().any(|row| row.runs)).then(|| named().next());
                     failed.flatten().map(|row| {
                         let why = row
@@ -200,7 +235,7 @@ fn toml_key(name: &str) -> String {
 }
 
 /// A comment ends at the line's end, so a reason with a newline would break the TOML.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

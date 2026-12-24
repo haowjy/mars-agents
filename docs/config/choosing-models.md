@@ -121,6 +121,143 @@ models = ["sol", "sonnet"]
 
 The package's list no longer matters to this agent: it runs on `sol`, backed up by `sonnet`. Choose this when you want to be the only author of the list and not follow what the package adds later. `sol` keeps the package's `when` text for it, because an entry that sets no `when` inherits the lower layer's.
 
+## Append instructions to a model or agent
+
+Attach extra system instructions with `append_instructions` (or `append-instructions`; both spellings work). Where you write it decides which launches get the text:
+
+| The text is about | Write it on | Reaches |
+|---|---|---|
+| How you work, whatever runs | `[settings]` | Every launch, with or without an agent |
+| A habit of one model | `[models.<alias>]` | Every launch on that model |
+| One agent's job | `[agents.<name>]` | That agent on every model |
+| How one agent should use one model | a rule in `[[agents.<name>.model-policies]]`, or an entry of its `models` | That agent on that model |
+
+A launch appends the texts in the order of the table, most general first, with a blank line between them. All four together, in one file:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+append_instructions = "Write commit messages in American English."
+
+[models.terra]
+append_instructions = ["...", "Record the exact command line for every failed check."]
+
+[agents.prober]
+append_instructions = ["...", "Include reproduction commands in every failure note."]
+
+[[agents.prober.model-policies]]
+match = { alias = "terra" }
+override = { append-instructions = ["...", "Run the full table before writing the summary."] }
+```
+
+`prober` on `terra` gets all four texts. `prober` on another model gets the first and third, another agent on `terra` the first two, and `mars build launch-bundle --model opus` with no agent only the first.
+
+The levels add up: a text on `[agents.prober]` never replaces the one on `[settings]`. Within one level, your config files layer (`~/.mars/config.toml`, then `mars.toml`, then `mars.local.toml`, over what a package ships). Use `["...", "your text"]` to add to what a package or lower config file already has instead of replacing it (`""` or `[]` clears it).
+
+A text that is only `...` always stands for the lower layer's text, whether it is a list item or the whole string, and with or without spaces around it. So `append_instructions = "..."` keeps the lower text as it is, and with nothing below it adds nothing. It may appear once in a list. A package profile can't use it, because a profile has no layer below. Inside a longer text, `...` is ordinary punctuation.
+
+### Add instructions to every launch
+
+Put `append_instructions` under `[settings]`: in `~/.mars/config.toml` for all your projects, in `mars.toml` for everyone on the project, or in `mars.local.toml` for this checkout.
+
+```toml
+# ~/.mars/config.toml
+[settings]
+min_mars_version = "0.52.0"
+append_instructions = "Write commit messages in American English."
+```
+
+To drop your user text in one project, set `append_instructions = ""` under `[settings]` in its `mars.toml` or `mars.local.toml`; to keep it and add the project's, write `["...", "the project's text"]`. Only your own config files count: a package you install can't set it, and its `[settings]` is ignored as a whole.
+
+To add a text for a model on every launch, prefer `[models.<alias>]`. A `[[settings.model-policies]]` rule can hold one too, and is the way to cover a glob of models; that text belongs to the fourth level, under the agent's own rules, so an agent's entry or rule for the model replaces it unless it has `"..."`.
+
+**A `[settings] model-policies` list replaces the whole list of the file below it, permissions included**, even when the new rule only adds text. Say `~/.mars/config.toml` restricts a model, and a project's `mars.toml` adds a rule for the same model that only sets `append_instructions`:
+
+```toml
+# ~/.mars/config.toml
+[[settings.model-policies]]
+match = { model = "gpt-5" }
+override = { sandbox = "read-only", approval = "confirm" }
+```
+
+```toml
+# mars.toml: in this project, gpt-5 is no longer read-only
+[[settings.model-policies]]
+match = { model = "gpt-5" }
+override = { append_instructions = "Record every failed command." }
+```
+
+To add only text, write it on `[models.<alias>]`, or on an agent's `models` entry or `[[agents.<name>.model-policies]]` rule: those keep the permissions set below them. If you do want a second `[settings]` list, repeat the lower file's rules in it.
+
+### Add instructions to a model
+
+Put `append_instructions` on `[models.<alias>]` to apply it to every Meridian launch on that model (with or without an agent). A table with only `append_instructions` assumes the alias is already defined below it (for example in a package or user config); otherwise add `model = "..."` or `match = [...]` too:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+
+[models.terra]
+append_instructions = [
+  "...",
+  "Also record the exact command line for every failed check.",
+]
+```
+
+### Add instructions to an agent
+
+Put `append_instructions` on `[agents.<name>]` to apply it on every model that agent runs:
+
+```toml
+[agents.prober]
+append_instructions = ["...", "Include exact reproduction commands in every failure note."]
+```
+
+### Add instructions to an agent on one model
+
+Use a `[[agents.<name>.model-policies]]` rule when you want to add text for one model without changing the agent's default model:
+
+```toml
+[[agents.prober.model-policies]]
+match = { alias = "terra" }
+override = { append-instructions = ["...", "Run the full table before writing the summary."] }
+```
+
+(You can also set `append-instructions` directly on an entry of `models = [...]`, in config or in a package profile, when you are already listing that model there.)
+
+A package profile has no key for text on every model: `append_instructions` at the top of its frontmatter does nothing. Write that text in the profile's body.
+
+**In a package profile, a new rule can also add a backup.** In a profile with no `models`, each `model-policies` rule that names a model by `alias` or `model` puts that model in the agent's list, even when the rule only adds text: the agent can then run on it when its default can't. Add `no-fallback: true` to the rule if you want the text without the backup. A rule in your own config, like the one above, never adds a backup. See [`model-policies`](agent-profiles.md#model-policies).
+
+### If someone still runs Mars 0.51
+
+**Mars 0.51 can't read a file that has `append_instructions` in the `override` of a `model-policies` rule**, under `[agents.<name>]` or `[settings]`: every command stops with `unknown model policy override`. In `~/.mars/config.toml` that stops every project on that machine. `min_mars_version` doesn't help, because 0.51 fails before it reads it.
+
+Until every machine that reads the file has 0.52.0, put the text on the agent's `models` entry instead. Mars 0.51 ignores it there, as it does under `[settings]`, `[models.<alias>]` and `[agents.<name>]`:
+
+```toml
+[agents.prober]
+models = [{ model = "terra", append_instructions = "Run the full table before writing the summary." }, "..."]
+```
+
+An entry also puts its model in the agent's list: here `terra` becomes `prober`'s default. For a model the agent should run only when asked, write it after `"..."` with `no-fallback = true`.
+
+### Check it worked
+
+```bash
+mars agents show prober
+mars models resolve terra
+mars build launch-bundle --agent prober --model terra --json
+```
+
+`mars agents show` prints the active `append-instructions` pieces for the default model and any listed backup or on-request model, the file each piece came from, and any piece a higher layer replaced. `mars models resolve` shows what a launch on that model with no agent gets. When a `[[agents.<name>.model-policies]]` rule targets a model that is not in the agent's `models` list (such as `terra` when `prober` lists only `sol`), `mars build launch-bundle --agent prober --model terra --json` shows the exact `append_instructions` array Meridian receives.
+
+- **Several aliases of one model:** each one's text is appended, by alias name, a text two of them share once.
+- **Disabled models:** a model that [`disabled-models`](#disable-models-labs-or-providers) covers never runs, so `mars agents show`, `mars models aliases` and native files leave out its text.
+- **Full model IDs:** alias-level `[models.<alias>]` text follows the model that runs (even when launched by full model ID or `--literal-model`). An agent's `models` entry or `match = { alias = "..." }` rule requires launching by that alias name, just as its `effort`, `approval`, and `sandbox` do; use `match = { model = "..." }` or `match = { model-glob = "..." }` if a per-agent rule should also apply to full-ID launches.
+- **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
+- **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`), which hold every text the same agent gets from `meridian spawn`, `[settings]` included. A native file in a repository therefore holds text from your own `~/.mars/config.toml`: keep private notes out of it if you commit those files. That text also changes the files' checksums in `mars.lock`, so two people with different `[settings]` text get different locks from the same sources. `mars build plugin` leaves out the `[settings]` text. `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
+
 ## Start from the list the agent has
 
 To reorder the list, or drop a model from it, start from the list as it stands:
@@ -247,6 +384,50 @@ A `[models.<alias>]` that sets none of `model`, `harness`, `match`, `exclude` or
 `note`, say) adds to the alias below it instead of defining one; that is how you note a package's
 alias without copying it.
 
+## Disable models, labs, or providers
+
+When you don't want a particular lab, provider, or model family to see your work — even if an agent's package lists it or another host serves it — disable it under `[settings]`:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+disabled-models = [
+  { lab = "openai" },
+  { provider = "deepinfra" },
+  { model-glob = "grok-*" },
+]
+```
+
+Each entry names one thing:
+
+- `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it as models.dev names it. That is not always the prefix in a model's ID: `qwen/` models are made by `alibaba`, `z-ai/` models by `zhipuai` and `x-ai/` models by `xai`. Mars warns about a lab it doesn't know, and says which name to write when you used the prefix. A model Mars has never heard of counts as made by the lab whose models start with the same word (`grok-99` is `xai`'s); when that says nothing either, the launch goes ahead with a warning that the `lab` entries could not be checked.
+- `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.
+- `{ model-glob = "grok-*" }` matches the model's name after its last `/`, with `*` as the only wildcard; without a `*`, it disables that one model. Hosts spell names differently, so case and `.` against `-` don't count, and `grok-4` also covers `grok-4:free`. A dated name such as `gpt-4o-2024-08-06` is another name: write `gpt-4o*` to cover it.
+
+With `{ model-glob = "gemini-4-neon*" }` in `~/.mars/config.toml`, an agent whose list is `neon, opus, sol` runs on `opus`, and `mars agents show` says why:
+
+```text
+runs on:     opus (claude-opus-5-6) · claude · medium   [profile: .../.mars/agents/solo-dev.md]
+             replaces default `neon`: model `gemini-4-neon` is disabled by { model-glob = "gemini-4-neon*" } in /home/you/.mars/config.toml
+  opus         backup     claude    medium  Careful, with strong taste
+  sol          backup     codex     medium  Long, hard technical work
+```
+
+A disabled model that isn't the default gets a line under the list instead: ``left out `neon`: model `gemini-4-neon` is disabled by ...``.
+
+How disabling behaves:
+
+- **Files add up.** Entries in `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` combine. There is no order and no exception entry: a project cannot re-enable a lab you disabled in your user config. A dependency package's `[settings]` is ignored and cannot disable models for the project that installs it.
+- **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one; it never falls back to the harness's default.
+- **Names resolve before disabling.** An auto-resolving alias such as `opus` resolves to the newest matching version first and never slides back to an older version because the newest is disabled.
+- **Asking for a disabled model fails.** Passing `-m <model>` or running `mars models resolve <model>` on a disabled model fails and names the config file that disabled it.
+- **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model-glob`, would meet there, so the launch warns instead.
+- **Synced agent files never name a disabled model.** `mars sync` writes the first enabled model of the list, or no model when the harness runs none of them, in which case the agent uses the session's model. A harness whose provider or lab is disabled gets no agent files, and the sync says so.
+- **`harness-overrides` isn't checked.** Mars passes those keys to the harness as written, so a model named there can still run.
+- **Listings leave disabled models out**, so nobody picks one. `mars agents list` and `mars agents show` print, below the models an agent can run, which model was left out and the entry and file that did it. `mars models list` ends with a count of the rows it left out; `mars models list --all` shows them, marked `disabled` with the entry and file. A model with a route through another provider stays listed.
+- **`mars models aliases` still lists a disabled alias.** It shows what each alias names, not what runs; `mars models resolve` says whether one is disabled.
+- **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
+
 ## Hide models from `mars models list`
 
 `mars models list` shows every model each harness can run, preview and dated duplicates included.
@@ -280,7 +461,7 @@ follows.
 | `mars models aliases` | Every alias, what it resolves to, its description and `note` |
 | `meridian spawn subagents reviewer` | What a lead agent sees when it picks a model for this agent: the same list and notes (Meridian's command) |
 
-A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find.
+A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find. A model you [disabled](#disable-models-labs-or-providers) has no row, only a `left out` line.
 
 ## The one-command path
 
@@ -297,7 +478,11 @@ mars agents set reviewer --models sol,... --user-config
 mars models alias qwen qwen3.8-flash --harness opencode --note "bulk reads only" --for reviewer,coder --user-config
 ```
 
-The first writes `models = ["sonnet", "..."]`. Run both of the first two and the project's line sits above your user config's: `agents show` lists `sonnet`, then `sol`, then `opus`. `agents set` takes plain names, so it can't write a `when` or `no-fallback`: edit the file for those, as in the sections above. `models alias` refuses, and writes nothing, when no installed harness can run the model, so run it on a machine that has the harness. Its flags are in [commands](../cli/commands.md#mars-models-alias).
+The first writes `models = ["sonnet", "..."]`. Run both of the first two and the project's line sits above your user config's: `agents show` lists `sonnet`, then `sol`, then `opus`. `agents set` takes plain names, so it can't write a `when` or `no-fallback`: edit the file for those, as in the sections above.
+
+A model that already has an entry in the file's line keeps that entry's settings, `approval` and `sandbox` included, and the command prints what it kept. To remove a setting, edit the file. A model marked `no-fallback`, in this file or below it, stays on request unless you put it first, and the command says so.
+
+`models alias` refuses, and writes nothing, when no installed harness can run the model, so run it on a machine that has the harness. Its flags are in [commands](../cli/commands.md#mars-models-alias).
 
 For the full rules (layer order, what `"..."` removes, duplicate entries, `min_mars_version`) see [`models` in an overlay](mars-toml.md#models-in-an-overlay) and, for aliases, [Merge Precedence](mars-toml.md#merge-precedence).
 

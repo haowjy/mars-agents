@@ -13,7 +13,7 @@ harness, then `harness_order` or the default order (Claude, Codex, Pi, OpenCode,
 ```mermaid
 stateDiagram-v2
   [*] --> CandidateQueued: preferred, then harness_order or default order, then default_harness, then all known
-  CandidateQueued --> Blocked: permission, not installed, provider constraint, or no match
+  CandidateQueued --> Blocked: permission, not installed, provider constraint, disabled-models, or no match
   CandidateQueued --> Unverified: matched but evidence is passthrough or the auth check is inconclusive
   CandidateQueued --> Eligible: matched with runtime evidence
   Blocked --> CandidateQueued: next candidate

@@ -96,6 +96,16 @@ pub fn catalog_provider_canonical(key: &str) -> String {
     }
 }
 
+/// The provider `key` is a route of: a harness lists a subscription as its own provider
+/// (`openai-codex`), and the call still goes to the lab. Any other key is its own.
+pub fn provider_family(key: &str) -> String {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "openai-codex" => "openai".to_string(),
+        "anthropic-claude" => "anthropic".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// The providers a project reads when it sets no `catalog_providers`.
 pub const DEFAULT_CATALOG_PROVIDERS: &[&str] = &[
     "anthropic",
@@ -106,6 +116,12 @@ pub const DEFAULT_CATALOG_PROVIDERS: &[&str] = &[
     "xai",
     "openrouter",
 ];
+
+/// `unknown` (any case) and blank are resolution sentinels, not providers.
+pub fn provider_is_resolved(provider: &str) -> bool {
+    let trimmed = provider.trim();
+    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")
+}
 
 /// Whether a provider key is one of the project's `catalog_providers`: the rule that narrows
 /// models.dev to the rows aliases resolve over. `*` allows every provider; a key compares by

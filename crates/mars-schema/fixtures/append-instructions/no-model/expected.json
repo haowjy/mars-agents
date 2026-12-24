@@ -1,0 +1,16 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "config.toml",
+      "text": "Settings."
+    },
+    {
+      "source": "overlay",
+      "name": "prober",
+      "file": "config.toml",
+      "text": "Agent."
+    }
+  ],
+  "errors": []
+}

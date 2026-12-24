@@ -96,9 +96,24 @@ export interface ToolRule {
   origin: "profile" | "package" | "overlay" | "project";
 }
 
+/**
+ * Text appended to a launch's prompt. A string or a list without `"..."` replaces the text of the
+ * layer below (`""` or `[]` clears it); a text that is only `"..."`, once, stands for the text
+ * below. A profile has no layer below, so it takes no `"..."`. Mars reads the key as
+ * `append_instructions` or `append-instructions`, never both in one table; each type here has the
+ * spelling `read` returns, whichever the file uses. `read` returns one text as a string.
+ */
+export type AppendInstructions = string | string[];
+
 export interface ModelPolicyRule {
   match: { model: string } | { alias: string } | { "model-glob": string };
-  override?: { effort?: Effort | "auto"; sandbox?: Sandbox; approval?: Approval; network?: Network };
+  override?: {
+    effort?: Effort | "auto";
+    sandbox?: Sandbox;
+    approval?: Approval;
+    network?: Network;
+    "append-instructions"?: AppendInstructions;
+  };
   "no-fallback"?: boolean;
   /** One non-empty line. */
   when?: string;
@@ -116,6 +131,7 @@ export interface ModelEntry {
   sandbox?: Sandbox;
   approval?: Approval;
   network?: Network;
+  "append-instructions"?: AppendInstructions;
 }
 
 /** In a config file's `models` line, takes `model` out of what `"..."` brings in; a model the
@@ -255,6 +271,8 @@ export interface ModelAlias {
   prompting?: string;
   /** One line of local rules for using the model. */
   note?: string;
+  /** For every launch on the model the alias resolves to, however the launch names it. */
+  append_instructions?: AppendInstructions;
   default_effort?: Effort | "auto";
   autocompact?: number;
   autocompact_pct?: number;
@@ -263,6 +281,8 @@ export interface ModelAlias {
 /** Launch overrides for one agent, `[agents.<name>]`. Omitted keys are unset. */
 export interface AgentOverlay {
   description?: string;
+  /** For the agent on every model. */
+  "append-instructions"?: AppendInstructions;
   /** Replaces the default (the first entry) of the list below and keeps the rest; beside
    * `models` it applies first, then `models` edits the list. */
   model?: string;
@@ -290,6 +310,12 @@ export interface SkillOverlay {
   "user-invocable"?: boolean;
 }
 
+/** One entry in `[settings] disabled-models`. */
+export type DisabledModelEntry =
+  | { lab: string }
+  | { provider: string }
+  | { "model-glob": string };
+
 /** `[settings]`, in the spellings Mars writes back; omitted when the file has none. Keys unset in the file are omitted. */
 export interface Settings {
   targets?: string[];
@@ -313,6 +339,11 @@ export interface Settings {
   "model-policies"?: ModelPolicyRule[];
   /** Categories (`lab`) for every agent, replacing each profile's list. `[]` turns it off. */
   "cross-family"?: string[];
+  /** Disabled models (`lab`, `provider`, or `model-glob`); additive across config files. */
+  "disabled-models"?: DisabledModelEntry[];
+  /** For every launch, with or without an agent. A package's own `[settings]` never reaches its
+   * dependents, so take this from the person's config files only. */
+  append_instructions?: AppendInstructions;
 }
 
 /**
@@ -356,10 +387,10 @@ export type Reading =
 
 /**
  * Read one file; the package-relative `path` picks the reader. Any path other than
- * `mars.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md` throws `read.unrecognized-path`, and
- * an argument that is not a string throws `input.invalid`.
+ * `mars.toml`, `config.toml`, `mars.local.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`
+ * throws `read.unrecognized-path`, and an argument that is not a string throws `input.invalid`.
  */
-export function read(path: "mars.toml", text: string): ManifestRead;
+export function read(path: "mars.toml" | "config.toml" | "mars.local.toml", text: string): ManifestRead;
 export function read(path: `agents/${string}.md`, text: string): DefinitionRead<AgentFields>;
 export function read(path: `skills/${string}/SKILL.md`, text: string): DefinitionRead<SkillFields>;
 export function read(path: string, text: string): Reading;
@@ -1190,6 +1221,8 @@ export interface ModelRow {
   /** A row from Mars's own snapshot: `provider` is the display name, so this key is used instead. */
   provider_key?: string | null;
   release_date?: string | null;
+  /** Read by `resolveAppendInstructions` alone, to tell which lab made a model. */
+  canonical_model_id?: string | null;
 }
 
 /**
@@ -1229,3 +1262,124 @@ export function resolveAliases(
   manifest: { models?: { [alias: string]: ModelAlias } },
   rows: ModelRow[],
 ): { [alias: string]: string | null };
+
+/** A config file: what to call it in a piece's `file`, and the tables `read` returned for it. */
+export interface ConfigLayer {
+  file?: string;
+  settings?: Settings;
+  models?: { [alias: string]: ModelAlias };
+  agents?: { [name: string]: AgentOverlay };
+  /** Any other key of the reading; not read. */
+  [other: string]: unknown;
+}
+
+export interface AppendInstructionsLaunch {
+  /** Lowest first: user, project, local. `{ file, ...read("mars.toml", text) }` is one. */
+  layers: ConfigLayer[];
+  /** An alias or a model ID, as `mars build launch-bundle --model` takes it. Left out, the
+   * harness picks the model: only the texts that don't depend on it apply. */
+  model?: string | null;
+  /** `model` is an ID even where an alias has the same name (`--literal-model`). */
+  literalModel?: boolean;
+  agent?: {
+    /** The name `[agents.<name>]` goes by. */
+    name: string;
+    /** What to call the profile in a piece's `file`. */
+    file?: string;
+    /** The `fields` that `read` returned for the profile. */
+    fields?: Partial<AgentFields> | null;
+  } | null;
+  /** The `[models]` of the installed packages, the first package to define an alias winning.
+   * Their texts are reported as from `mars.lock`. */
+  dependencyAliases?: { [alias: string]: ModelAlias };
+}
+
+/** One text a launch appends, as the launch bundle's `append_instructions` holds it. */
+export interface AppendInstructionPiece {
+  /** `settings` is `[settings] append_instructions`; `settings-model-policy` is a rule in
+   * `[[settings.model-policies]]`. `overlay` is `[agents.<name>]`. */
+  source:
+    | "settings"
+    | "alias"
+    | "overlay"
+    | "settings-model-policy"
+    | "profile-model-policy"
+    | "overlay-model-policy";
+  /** The alias, the agent, or the model or pattern the entry or rule names; `settings` has none. */
+  name?: string;
+  file?: string;
+  text: string;
+}
+
+/**
+ * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to
+ * the model, the agent, then the agent on that model. Join them with a blank line. The code that
+ * fills the launch bundle.
+ *
+ * `rows` is every models.dev row, not narrowed: the layers' `catalog_providers` is applied here.
+ * A model the layers' `disabled-models` covers gets `[]`; an entry for a `provider` is about a
+ * route, so check that one with `matchDisabledModels`. Throws `model.unnamed` for an alias that
+ * sets no `model` or `match` at any layer.
+ */
+export function resolveAppendInstructions(
+  rows: ModelRow[],
+  launch: AppendInstructionsLaunch,
+): AppendInstructionPiece[];
+
+// ---- Disabled models, lab rule, and TOML editing ------------------------------------------
+
+/**
+ * Mars's glob for alias and policy patterns: only `*` is a wildcard, and case counts. To judge a
+ * `disabled-models` entry use `matchDisabledModels`, which also evens out how hosts spell a name.
+ */
+export function matchModelGlob(pattern: string, text: string): boolean;
+
+/** Minimal catalog row read by `modelLab` and `modelLabs`. */
+export interface LabRow {
+  id: string;
+  canonical_model_id?: string | null;
+}
+
+/**
+ * Resolve the lab that made `model` using the shared rule: `canonical_model_id` prefix, else
+ * unanimous catalog row by bare id, else the lab of the models with the same first word (`grok`),
+ * else Mars's own list of first words, else the lab of the models with the same `/` prefix, else
+ * the `/` prefix without a leading `~`.
+ */
+export function modelLab(model: LabRow, rows?: LabRow[]): string | null;
+
+/** Resolve the lab for each row in `rows` in one pass, returning a parallel array. */
+export function modelLabs(rows: LabRow[]): (string | null)[];
+
+/** Model facts checked by `matchDisabledModels`. */
+export interface DisabledModelTarget {
+  /** Model id (bare or prefixed); `model-glob` matches the bare name after the last `/`. */
+  id: string;
+  /** Lab that made the model (from `modelLab`/`modelLabs`). */
+  lab?: string | null;
+  /** Provider the call connects to. */
+  provider?: string | null;
+}
+
+/**
+ * Return every entry in `entries` that disables `model`, in the order given. Case and `.` against
+ * `-` don't count, `grok-4` covers `grok-4:free`, and the provider `openai` covers `openai-codex`.
+ */
+export function matchDisabledModels(
+  model: DisabledModelTarget,
+  entries: DisabledModelEntry[],
+): DisabledModelEntry[];
+
+/** One comment-preserving edit applied by `editToml`. */
+export type TomlEditOp =
+  | { op: "set"; path: string[]; value: JsonValue }
+  /** Removes the key, or with `index` one entry of the array at `path`, and its own comments. */
+  | { op: "remove"; path: string[]; index?: number }
+  | { op: "append"; path: string[]; value: JsonValue };
+
+/**
+ * Apply `set`, `remove` and `append` edits to TOML text, preserving comments and every
+ * untouched line. Throws `toml.invalid`, `toml.invalid-path`, `toml.null-value`,
+ * `toml.integer-too-large`, `toml.non-finite-float`, `toml.type-mismatch`, or `input.*`.
+ */
+export function editToml(text: string, ops: TomlEditOp[]): string;

@@ -4,11 +4,11 @@
 //! slices of it: the project's `catalog_providers` and the one provider a model's reasoning is
 //! joined from. Rows stay raw JSON until one of those slices asks for them.
 
+use mars_schema::disabled_models::LabIndex;
 use mars_schema::models::{CachedModel, catalog_provider_canonical};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
@@ -43,24 +43,12 @@ impl Provider {
     }
 }
 
-/// The model ID with any provider or route prefix up to its last `/` removed.
-pub(crate) fn bare_model_id(id: &str) -> &str {
-    id.rsplit_once('/').map_or(id, |(_, bare)| bare)
-}
-
-fn lab_from_canonical(canonical: &str) -> Option<&str> {
-    let (lab, _) = canonical.split_once('/')?;
-    let lab = lab.trim();
-    (!lab.is_empty()).then_some(lab)
-}
-
 #[derive(Debug, Default)]
 struct CatalogInner {
     providers: Vec<Provider>,
-    /// Bare lowercased model ID → `Some(lab)` when every row naming a lab agrees, `None` on
-    /// conflict. Built lazily on the first `lab_of` call so commands that never compare labs
-    /// decode no extra providers.
-    labs: OnceLock<HashMap<String, Option<String>>>,
+    /// Shared lab index over every provider's rows. Built lazily on the first `labs` call so
+    /// commands that never compare labs decode no extra providers.
+    labs: OnceLock<LabIndex>,
 }
 
 /// Every provider's rows, in snapshot order. Cloning shares them.
@@ -120,52 +108,26 @@ impl Catalog {
 
     /// Whether any provider lists the model `id`, whatever `catalog_providers` leaves in.
     pub fn lists(&self, id: &str) -> bool {
+        self.any_id(|row| row == id)
+    }
+
+    /// Whether `accepts` takes the ID of any row, whatever `catalog_providers` leaves in.
+    pub fn any_id(&self, accepts: impl Fn(&str) -> bool) -> bool {
         self.0
             .providers
             .iter()
-            .any(|provider| provider.rows().iter().any(|row| row.id == id))
+            .any(|provider| provider.rows().iter().any(|row| accepts(&row.id)))
     }
 
-    /// The lab models.dev names for `id` (the prefix of `canonical_model_id` before `/`), looked
-    /// up by bare model ID across every provider. Returns `None` when no row names a lab or when
-    /// rows disagree.
-    pub fn lab_of(&self, id: &str) -> Option<&str> {
-        let bare = bare_model_id(id.trim()).to_ascii_lowercase();
-        if bare.is_empty() {
-            return None;
-        }
-        let labs = self.0.labs.get_or_init(|| {
-            let mut map: HashMap<String, Option<String>> = HashMap::new();
-            for provider in &self.0.providers {
-                for row in provider.rows() {
-                    let Some(canonical) = row.canonical_model_id.as_deref() else {
-                        continue;
-                    };
-                    let Some(lab) = lab_from_canonical(canonical) else {
-                        continue;
-                    };
-                    let bare_row = bare_model_id(row.id.trim()).to_ascii_lowercase();
-                    if bare_row.is_empty() {
-                        continue;
-                    }
-                    let lab = lab.to_ascii_lowercase();
-                    match map.entry(bare_row) {
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(Some(lab));
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut slot) => {
-                            if let Some(existing) = slot.get()
-                                && existing != &lab
-                            {
-                                *slot.get_mut() = None;
-                            }
-                        }
-                    }
-                }
-            }
-            map
-        });
-        labs.get(&bare).and_then(|lab| lab.as_deref())
+    pub fn labs(&self) -> &LabIndex {
+        self.0.labs.get_or_init(|| {
+            LabIndex::from_rows(self.0.providers.iter().flat_map(|provider| {
+                provider
+                    .rows()
+                    .iter()
+                    .map(|row| (row.id.as_str(), row.canonical_model_id.as_deref()))
+            }))
+        })
     }
 
     /// The rows of the provider `canonical` names, as [`catalog_provider_canonical`] spells it.

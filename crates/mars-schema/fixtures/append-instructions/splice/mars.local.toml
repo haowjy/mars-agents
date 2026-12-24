@@ -1,0 +1,5 @@
+[settings]
+append-instructions = "..."
+
+[models.terra]
+append_instructions = [" ... ", "Local terra."]

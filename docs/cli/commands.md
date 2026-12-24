@@ -626,7 +626,11 @@ every project on the machine. Why it behaves this way is in `src/models/.context
 
 Lists curated harness×model rows from installed-harness Possible evidence plus
 literal declarations. The default view shows effective `show` rows; `--all`
-includes hidden rows and their decision tier. `--harness` accepts a registered
+includes hidden rows and their decision tier. Rows that
+[`disabled-models`](../config/choosing-models.md#disable-models-labs-or-providers) covers are left
+out too: the listing ends with a line counting them (`left_out` in `--json`, present only then), and
+`--all` shows them with ELIGIBILITY `disabled` and the entry and file at the end of the row
+(`disabled: true` and `disabled_reason` in `--json`). `--harness` accepts a registered
 harness name; `--match` is an ad-hoc case-insensitive glob over the exact launch
 model ID (`*` crosses `/`). Neither narrowing option changes curation or routing.
 `--live` adds fixed-harness routing eligibility (`eligible`, `unverified`, or
@@ -641,7 +645,7 @@ CURATION, ELIGIBILITY, and ALIASES. `--json` returns `models` rows with
 `harness`, `harness_model_id`, `model_id`, `provider`, `origin`, full `provenance`,
 `via`, `aliases`, `curated: {decision,tier}`, and `eligibility`/`reason`.
 `eligibility` and `reason` are always present: both are `null` without
-`--live`; with `--live`, eligibility is a string or `null` if no assessment
+`--live`, except on a disabled row; with `--live`, eligibility is a string or `null` if no assessment
 can be associated with that exact row, and reason is a string or `null`.
 `provider` and `provenance` may be `null`; enumerated provenance
 includes `probe`, `observed_at`, `auth_gated`, `latest_attempt_ok`, and
@@ -665,7 +669,8 @@ and alias metadata. `harness` is nullable static authored preference;
 alias inventory should use this command. With `catalog_providers` set, both
 `models aliases` and `models list` hide what is on a provider outside it: `models aliases` ends with
 a line counting what it left out (`left_out` in `--json`, present only then), and `models list --all`
-shows the hidden rows (`decision: hidden`).
+shows the hidden rows (`decision: hidden`). `models aliases` lists an alias of a disabled model like
+any other; `models resolve` on it fails and names the entry.
 
 ### `mars models catalog`
 
@@ -884,13 +889,13 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root` or 
 - `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `every_agent = true` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
 - `subagents`: the profile's list of agents it may spawn.
-- `default` and `models` (`--json` only): what the agent runs on, and every model in its list (`role` `default`, `backup` or `on-request`, with each alias's `description` and `note`), from cached data with no harness probe; see below.
+- `default` and `models` (`--json` only): what the agent runs on, and every model in its list (`role` `default`, `backup` or `on-request`, with each alias's `description` and `note`), from cached data with no harness probe; see below. A disabled model is in `disabled_models` instead.
 
 `show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
 
 The JSON of `list` and `show` (the `default` and `selected` routes, each model entry's `role` and `reason` codes) is in [JSON output](json-output.md#what-an-agent-runs-on).
 
-The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (for example `reading opencode's model listing failed`, a note on an unverified route that still runs the model); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries.
+The text form of `show` prints the same: a `runs on:` line (the selected route and the file that decided it), then one row per entry with harness, effort, `when` (or the first sentence of the alias description), the alias's `note` in brackets and the reason in brackets. Reasons in text are sentences (for example `reading opencode's model listing failed`, a note on an unverified route that still runs the model); the codes stay in `--json`. The header fields (`harness`, `approval`, `sandbox`, `network`, `effort`) are what a launch uses, with the config's `[agents.NAME]` applied, as `build launch-bundle` reports them. Text `list` adds a `RUNS ON` column, `model · harness`, from the same `default` the JSON carries, and a line under the table for each disabled model: how many agents list it, whose default it is, and the entry and file that disabled it.
 
 `list --json` and `show --json` carry the command's warnings (an agent file skipped as unreadable) in `warnings`, an array of the lines the text form prints on stderr; under `--json` they are not printed.
 
@@ -898,4 +903,4 @@ A name that matches nothing fails with exit 3 and, with `--json`, the error code
 
 `--as-config` prints, for `show NAME` or for every agent `list` keeps, the agent's list as the chosen file sees it (the profile and the model lines of that file and the files below it) as one `models` line, under a comment naming the file and what to do with the table: replace its `model` line, its `models` line, both, or add a `models` line when it has neither. A file of the root is named by file name; the user config, and every file at the user level (`mars --user`), by its path. Pasted unchanged, the agent runs as before; edited, it runs on the edit. Every entry is spelled out, with the `when` and settings the chosen file itself wrote, on-request entries say `no-fallback = true`, and a backup the files below hold on request (a `model` line promoted it) says `no-fallback = false`; what a lower file or the package set flows through a bare entry. The line ends with `"..."` unless the file's own line has none (a comment then says the line replaces the list below); with no default in the package, `"..."` comes first, where the harness's own pick is. A model that can't run on this machine keeps its entry, with the reason as a comment: the same line serves your other machines. On-request entries the list holds ahead of its default print after it, which changes no launch. A comment names a file above that also edits the list, since the edit may not show through it. The output is TOML.
 
-`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; entries are written as plain names, so a `when` or `no-fallback` set on one of them is gone. The line's drop entries (`{ model = "x", drop = true }`) stay when the new line has `...`, after the names and in front of `...`, and the output names each one it kept (`kept_drops` in `--json`); a line with no `...` has nothing to drop from, so they go. A model the new line names loses its drop. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it (`"0.45.4"` when the line keeps a drop). A name no installed agent has fails with exit 3. The file's comments and formatting are kept.
+`mars agents set NAME --models A,B,C` writes that agent's `models` line in `[agents.NAME]` of the config file this level writes (`--user` for the user level's, `--user-config` for your user config, which every project reads), default first; a `...` entry stands for the list the layer below produces. It replaces the `models` line and removes a `model` line in the same table that the new line makes inert (a line with no `...` replaces the list below, so `model` applies to nothing), and says so; any model that stays in the line keeps its per-model entry settings (`when`, `no-fallback`, `effort`, `approval`, `sandbox`, `network`, `append_instructions`), except promoting an on-request entry to default drops its `no-fallback` mark. The output names each setting it kept and its value, to be removed by editing the file (`kept_settings` in `--json`: `[{"model": "terra", "settings": {"approval": "never"}}]`), and each model it names that stays on request, marked so by this file or a layer below it (`on_request` in `--json`: model names). The line's drop entries (`{ model = "x", drop = true }`) stay when the new line has `...`, after the names and in front of `...`, and the output names each one it kept (`kept_drops` in `--json`); a line with no `...` has nothing to drop from, so they go. A model the new line names loses its drop. A model listed twice, `...` twice, and a name that is neither an alias nor a model the catalog lists (the check of `build launch-bundle -m`; a catalog that lists nothing cannot say, so it refuses nothing), fail. It adds `min_mars_version = "0.42.0"` under `[settings]` of the file it writes when that file lacks it (`"0.45.4"` when the line keeps a drop). A name no installed agent has fails with exit 3. The file's comments and formatting are kept.

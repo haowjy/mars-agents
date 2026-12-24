@@ -351,7 +351,8 @@ fn model_name_for_alias(
     alias: &ModelAlias,
     cache: &models::ModelsCache,
 ) -> String {
-    models::resolve_model_id_for_alias(alias, cache)
+    alias
+        .resolve(&cache.models)
         .unwrap_or_else(|| alias.pinned_model_id().unwrap_or(alias_name).to_string())
 }
 

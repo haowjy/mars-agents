@@ -78,7 +78,7 @@ Both paths pick the model the way `meridian spawn` and `mars build launch-bundle
 
 **`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of plugin-hosted harness IDs (`agy`) whose agents Meridian delivers itself. Any configured plugin-hosted harness not named in `MERIDIAN_DELIVERS_AGENTS` always receives every agent in its native directory (today: `.agy/agents/` for `agy --agent <profile>`), regardless of `harnesses` or `every_agent`, both inside and outside Meridian. When Meridian's agy custom-agent setting is off, Meridian sets `MERIDIAN_DELIVERS_AGENTS=agy`, so Mars treats `agy` like any other delivered harness and withholds `.agy/agents/` unless `agy` is listed in `harnesses`. Nothing else changes for it: Antigravity keeps its skills, hooks, and MCP servers in `.agy/`, and routing is independent of agent delivery.
 
-> **Deprecated in Mars 0.50 (removed in 0.52):** `settings.agent_emission` and `settings.meridian.agent_copy` still work in 0.50 and 0.51 and emit a deprecation warning with the exact `[settings.native_agents]` replacement. If any config file sets `[settings.native_agents]`, old keys are ignored with a warning. `agent_copy.include_fanout` was removed in Mars 0.50.
+> **Deprecated in Mars 0.50 (removed in 0.53):** `settings.agent_emission` and `settings.meridian.agent_copy` still work through 0.52 and emit a deprecation warning with the exact `[settings.native_agents]` replacement. If any config file sets `[settings.native_agents]`, old keys are ignored with a warning. `agent_copy.include_fanout` was removed in Mars 0.50.
 
 When a native artifact is not emitted because `harnesses` excludes it or
 routing-filtered mode does not qualify it, Mars reconciles all harness shapes in

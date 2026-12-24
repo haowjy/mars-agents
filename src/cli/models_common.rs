@@ -2,6 +2,11 @@
 
 use crate::error::MarsError;
 use crate::models::{self, ModelAlias};
+use mars_schema::append_instructions::{
+    AppendInstructionPiece, ReplacedInstructionPiece, ResolvedInstructions,
+};
+use mars_schema::config_layers::{AgentRules, AliasView, ConfigLayers};
+use mars_schema::model_rules::ModelName;
 
 pub(super) fn load_project_config_layers_optional(
     layout: &crate::layout::Layout,
@@ -40,4 +45,101 @@ pub(super) fn load_merged_aliases(
         &lock.dependency_model_aliases,
         consumer,
     ))
+}
+
+fn layers<'a>(
+    project_config: Option<&'a crate::config::LoadedProjectConfig>,
+    none: &'a ConfigLayers,
+) -> &'a ConfigLayers {
+    project_config.map_or(none, |loaded| &loaded.effective.layers)
+}
+
+/// One alias's own `append_instructions`.
+pub(super) fn alias_instructions_for(
+    name: &str,
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    project_config: Option<&crate::config::LoadedProjectConfig>,
+) -> ResolvedInstructions {
+    let none = ConfigLayers::default();
+    layers(project_config, &none).alias_instructions(name, dependency_aliases)
+}
+
+/// The `append_instructions` of a launch on `model` with no agent.
+pub(super) fn model_instructions_for(
+    model: ModelName<'_>,
+    merged: &indexmap::IndexMap<String, ModelAlias>,
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    project_config: Option<&crate::config::LoadedProjectConfig>,
+    cache: &models::ModelsCache,
+) -> ResolvedInstructions {
+    let none = ConfigLayers::default();
+    let layers = layers(project_config, &none);
+    let agent = AgentRules::default();
+    layers.instructions(
+        &agent,
+        model,
+        &AliasView {
+            dependency: dependency_aliases,
+            merged,
+            rows: &cache.models,
+        },
+        &layers.match_policies(&agent, model),
+    )
+}
+
+/// Print active and replaced `append_instructions` pieces under `header`, indented by `indent`.
+pub(super) fn print_instruction_block(
+    header: &str,
+    pieces: &[AppendInstructionPiece],
+    replaced: &[ReplacedInstructionPiece],
+    indent: &str,
+) {
+    if pieces.is_empty() && replaced.is_empty() {
+        return;
+    }
+    println!("{indent}{header}");
+    for piece in pieces {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
+        println!("{indent}  [{origin}{file}]");
+        for line in piece.text.lines() {
+            println!("{indent}    {line}");
+        }
+    }
+    for piece in replaced {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
+        let by = piece
+            .replaced_by
+            .as_deref()
+            .map(|f| format!(" (replaced by {f})"))
+            .unwrap_or_else(|| " (replaced)".to_string());
+        println!("{indent}  [replaced {origin}{file}{by}]");
+        for line in piece.text.lines() {
+            println!("{indent}    {line}");
+        }
+    }
+}
+
+/// Print active and replaced `append_instructions` pieces for a model or alias.
+pub(super) fn print_alias_instructions_text(
+    pieces: &[AppendInstructionPiece],
+    replaced: &[ReplacedInstructionPiece],
+    indent: &str,
+) {
+    print_instruction_block("Append-instructions:", pieces, replaced, indent);
 }

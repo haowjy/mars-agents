@@ -438,8 +438,8 @@ harnesses = ["claude"]
 |---|---|---|---|
 | `targets` | string[] | unset | Managed target directories copied from `.mars/`. A sync writes and removes only what it recorded in these targets. The next sync removes what Mars installed in a target you take out of the list (as `mars unlink <target>` does) when neither `mars.toml` nor `mars.local.toml` names it, except an output you changed after Mars wrote it: that stays, is no longer tracked, and the sync says which; `mars link <target>` installs it again. `mars.local.toml`'s `targets` adds to `mars.toml`'s on this machine (`mars link --local <target>` writes it); a target only the local file names has its lock records in `.mars/machine.lock`, not the committed `mars.lock`. `.cursor` is retired: a sync warns (`retired-target`) while it is listed and writes nothing there ([Cursor](retired-keys.md#cursor)) |
 | `native_agents` | table | unset | Controls which harnesses receive native agent files (`harnesses`) and whether every agent is written (`every_agent`). Also accepted as `native-agents`. Needs Mars 0.50.0 (older Mars ignores it as `field.unknown`). See [`[settings.native_agents]`](#settingsnative_agents) |
-| `agent_emission` | string | unset | **Deprecated in Mars 0.50 (removed in 0.52).** Replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
-| `agent_copy` | table | unset | **Deprecated in Mars 0.50 (removed in 0.52).** Under `[settings.meridian.agent_copy]`; replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
+| `agent_emission` | string | unset | **Deprecated in Mars 0.50 (removed in 0.53).** Replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
+| `agent_copy` | table | unset | **Deprecated in Mars 0.50 (removed in 0.53).** Under `[settings.meridian.agent_copy]`; replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
@@ -451,8 +451,10 @@ harnesses = ["claude"]
 | `tools` | table | `{}` | Project-wide tool denies, written `[settings.tools]`. See [Project-wide tool rules](#project-wide-tool-rules) |
 | `harness_order` | string[] | unset | Ordered harness preference for launch-bundle candidate selection, including `agy`; defaults to `claude, codex, pi, opencode, agy`. For one model, a verified harness beats an unverified one (a listing that failed or is missing), so a later harness can beat an earlier one. A harness not listed is still tried after the listed ones; target scope and caller exclusions still apply |
 | `provider_order` | string[] | unset | Provider preference for model-first routing tie-breaks, used after model-name matching. Entries are kept as written. `mars models list` warns once for an entry Mars has not seen in its model catalog, a harness probe listing, or a harness's native provider; it only reads probes the listing already loaded. `models resolve`, sync and launch bundles do not check |
-| `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. See [Model policies](schema-v1.md#model-policies) |
+| `model-policies` | rule[] | `[]` | Model policy rules for every agent, written `[[settings.model-policies]]`; they apply after an agent's own rules. A higher file's list replaces the lower file's whole list, permissions included, even when its rules only add text ([how to add only text](choosing-models.md#add-instructions-to-every-launch)). See [Model policies](schema-v1.md#model-policies) |
 | `cross-family` | string \| string[] | unset | `cross-family` for every agent (known: `lab`; `"lab"` is shorthand for `["lab"]`; `cross_family` is also read). Replaces each agent's profile value; an `[agents.<name>]` `cross-family` replaces it for that agent. `[]` turns it off everywhere. A higher file replaces a lower one's. Unknown categories warn once and are ignored; `true`/`false` warns and is read as off. Needs Mars 0.46.1 (an older one ignores it). See [Turn it off for every agent](choosing-models.md#turn-it-off-for-every-agent) |
+| `disabled-models` | table[] | `[]` | Models, labs, or providers that may not run. Each entry sets exactly one of `lab` (who made the model), `provider` (who the call connects to), or `model-glob` (`*`-only glob matched against the model name after its last `/`; case and `.` against `-` don't count). Entries from `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` add up; there is no order and no exception. A package's `[settings]` cannot set it for dependents. Read on its own so a mistake elsewhere in `[settings]` cannot drop it; an unreadable entry is an error on that file, and a `lab` or `model-glob` that covers no model Mars knows is a warning. Needs Mars 0.52.0 (an older one ignores it). See [Disable models, labs, or providers](choosing-models.md#disable-models-labs-or-providers) |
+| `append_instructions` | string \| string[] | unset | Extra instructions appended to the prompt of every launch, with or without an agent, ahead of a model's and an agent's (also accepts `append-instructions`). A string or list without `"..."` replaces the lower file's text (`""` or `[]` clears); `"..."` stands for it. Read from your own config files only: a package's `[settings]` cannot set it for dependents. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions](choosing-models.md#append-instructions-to-a-model-or-agent) |
 
 `.mars/` is always the canonical compiled store. Target sync is opt-in: if `targets` is not set, Mars creates no target-sync targets by default. `managed_root`, the older spelling of a single target, is [retired](retired-keys.md#managed_root): Mars no longer reads it.
 
@@ -678,6 +680,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
+| `append-instructions` | string \| string[] | Extra instructions appended to this agent's prompt on every model (also accepts `append_instructions`). A string or list without `"..."` replaces a lower layer's text (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 | `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `cross-family` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list and `[settings] cross-family`; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored. Needs Mars 0.46.0 (an older one ignores it) |
@@ -695,16 +698,18 @@ agent = "deny"
 
 An overlay's `effort`, `approval`, `sandbox` and `network` take the same values as an Agent file, and the file fails to load on any other, at the line of the value: ``mars.toml: TOML parse error at line 5 ... `approval` has invalid value `yolo`; allowed: default, auto, confirm, never``.
 
-An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow`, `network_deny` and `cross_family` are read.
+An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow`, `network_deny`, `cross_family` and `append_instructions` are read.
 
 Each `model-policies` rule has a `match` table with exactly one of `alias`, `model`,
 or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay and
 settings rules supply conditional settings; only `models` entries (and a profile's older
-`model` and concrete rules) make the agent's list. An `override` may set `effort`, `approval`, `sandbox` and `network`, and `network` follows the same
+`model` and concrete rules) make the agent's list. An `override` may set `effort`, `approval`, `sandbox`, `network`, and `append-instructions` (`append_instructions`, requiring Mars 0.52.0; [Mars 0.51 can't read the file](choosing-models.md#if-someone-still-runs-mars-051)), and `network` follows the same
 precedence as `sandbox`; any other key, `harness` for
 instance, fails `mars.toml` at load. Network host sets are deliberately not valid there. Each setting comes from the first matching source that sets it, and one that leaves it unset passes it on: the overlay's entries and rules, then the profile's, then
 settings rules; see [Model policies](schema-v1.md#model-policies) and the profile's
 [`model-policies`](agent-profiles.md#model-policies).
+
+`append_instructions` has four places (`[settings]`, `[models.<alias>]`, `[agents.<name>]`, and `models` entries with `model-policies` `override`), which append in that order separated by blank lines; [Append instructions](choosing-models.md#append-instructions-to-a-model-or-agent) shows them together and says which to use. Within one place, a string or list without `"..."` replaces the lower layer (`""` or `[]` clears). A text that is only `...`, spaces around it or not, always stands for the lower layer's text, as a list item or as the whole string; with nothing below it adds nothing. `...` twice in a list, or anywhere in a package profile, is an error; inside a longer text it is literal. Alias text comes from every alias that currently resolves to the chosen model (including full model IDs and `--literal-model`), in alphabetical order of alias name with duplicates dropped — not every ID a `match` glob could accept. An entry's or `match = { alias = "..." }` rule's text needs the alias name, as its `effort` and permissions do. Repointing an alias to another model keeps that alias's `append_instructions` until cleared or replaced. `prompting` stays separate (advice for the caller).
 
 #### `models` in an overlay
 
@@ -713,7 +718,7 @@ To do one of the common things with an agent's models (change its default, add a
 `models` is the agent's whole ordered list for this layer; the first entry is the default, and
 the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
 default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table
-with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`, or a
+with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`, or a
 drop: `{ model = "x", drop = true }` and no other key.
 An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
 beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
@@ -777,7 +782,8 @@ models = [
   agent keeps the package's list. A model the agent's list already has, from this file or any layer below
   it, keeps its role: `--for` writes nothing for it, and only `--first` or `--backup` moves it. A model
   the file drops is asked for by name, so `--for` removes its drop and places it. `agents set` keeps the
-  line's drops while its new line has `"..."`.
+  line's drops while its new line has `"..."`, and the settings of each model it names that already has
+  an entry in the line, and prints both.
   `--user-config` writes your user config, so the change reaches every project. Both commands add
   `min_mars_version = "0.42.0"` under `[settings]` of the file they write, since `models` needs that
   Mars (`"0.45.4"` when the line keeps a drop). `mars validate`, `mars sync` and `mars check` warn for a name in any `models` list that is
@@ -907,7 +913,8 @@ exclude = ["*thinking*"]
 | `autocompact` | u32 | no | Token count threshold that triggers context compaction (0–4294967295) |
 | `autocompact_pct` | u8 | no | Context fill percentage (1–100) that triggers compaction; launchers may combine it with `autocompact` when the harness exposes both controls |
 | `default_effort` | string | no | Effort used when nothing above the alias sets one: any value an Agent's `effort` takes, case-insensitive: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. `none` and `minimal` need `requires-mars >= 0.35.0` |
-| `prompting` | string | no | Guidance text that `mars models prompting <alias>` prints |
+| `prompting` | string | no | Guidance text that `mars models prompting <alias>` prints (for the caller, not the run's system prompt) |
+| `append_instructions` | string \| string[] | no | Extra instructions appended to the system prompt of every launch on this model (also accepts `append-instructions`). A string or list without `"..."` replaces the lower layer (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0. See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 
 Compaction settings come only from the alias. An Agent has no compaction keys in schema 1, and an `[agents.<name>]` overlay has none, so a threshold moves with the model rather than with the Agent. `default_effort` is the last step of the [precedence chain](schema-v1.md#model-policies).
 
@@ -963,7 +970,7 @@ Conflicts never block sync — they warn and continue.
 An alias a higher layer sets over a lower one merges **field by field**, the same way between a dependency's alias and the consumer's and between config layers (`~/.mars/config.toml` < `mars.toml` < `mars.local.toml`):
 
 - `model`, `match`, `exclude`, `provider` and `harness` move as one group. A higher layer that sets any of them replaces all of the lower layer's, so a pin inherits neither the package's globs nor the harness chosen for them, and routes as it did before.
-- `description`, `prompting`, `note`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting` or `note` clears the text below it and shows as none.
+- `description`, `prompting`, `note`, `append_instructions`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting` or `note` clears the text below it; for `append_instructions`, a string or list without `"..."` replaces (`""` or `[]` clears), and `"..."` stands for the lower layer's text.
 
 An entry that sets none of the routing fields (for example `[models.opus]` with only `note`) is valid in a project, user or local file and adds to the alias below it; the built-in aliases are below it even when other entries replace them. With nothing below it, `mars validate` warns and a launch naming it fails with "alias `x` has no model". A package manifest may not ship one: `mars check` and a dependent's sync refuse it. `note` and such an entry need Mars 0.42.0.
 

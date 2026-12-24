@@ -64,7 +64,7 @@ Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the o
 ## Models catalog
 
 `models.rs` is the models.dev row (`CachedModel`) and the pure selection over rows
-(`auto_resolve_all`, `glob_match`); `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
+(`auto_resolve_all`, `glob_match`); `disabled_models.rs` is `[settings] disabled-models` (`DisabledModel`), the shared lab rule (`LabIndex`: `canonical_model_id` lab, else the lab of models with the same first word, else `infer_provider_from_model_id`, else the lab of models with the same prefix, else the prefix; `known_lab` stops before that last guess, for whoever must tell two labs apart), and `matching_entries`, exported to WASM as `matchModelGlob`, `modelLab`, `modelLabs`, and `matchDisabledModels`; `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
 over rows: the binary's snapshot and Flow's rows go through the same code, and the WASM
 `resolveAlias`, `aliasCandidates` and `resolveAliases` call them; the CLI's `src/models/` calls the
 same methods and holds no copy of the selection. Keep alias rules there. `provider_filter` and
@@ -74,6 +74,17 @@ resolving over all of models.dev narrows first.
 Providers compare by `catalog_provider_canonical` of the raw models.dev key (`provider_key`), never
 by display name: `meta` and `meta-llama` both display as "Meta". Fetching, the snapshot file and the
 per-project provider filter are the binary's.
+
+`alias.rs` also holds what a model token names (`name_model`, the provider split, the built-in aliases
+below a project's own) and which aliases resolve to a model.
+
+`config_layers.rs` keeps what each config file says about rules and `append_instructions` (`ConfigLayers`):
+`match_policies` finds the entries and rules about a model (`model_rules.rs`), and `instructions` orders
+the text. The binary's config fold pushes each file into one, and the launch bundle, native files, the
+`mars models` views and the WASM `resolveAppendInstructions` all ask it. The binary keeps what it does
+with a match (approval, sandbox, effort, network precedence) and the model list. A new place for
+`append_instructions` is a step of `instructions`, a `source` in `index.d.ts` and a case under
+`fixtures/append-instructions/`.
 
 `effort.rs` is the one effort rule (`resolve_effort`, `harness_levels`): a request moves to the nearest level on the ladder (a tie goes up, set by `TIES_GO_UP`)
 the model's row and the host both take, and the move is reported. Both the CLI and the WASM
@@ -89,10 +100,9 @@ dependencies (`Config`: `[settings]`, `[models]`, `[agents]`, `[skills]`, `[plug
 `mars.local.toml` and user `config.toml` the binary builds on it (`read<T>`). `read_consumer` is the
 one function that reads a `mars.toml` and returns its refusals (`ConsumerRead`: `[settings.tools]`
 with a `*`, an unparseable `min_mars_version`, a table that fails); the CLI's `parse_config` and the
-WASM `read('mars.toml')` (`manifest::read_all`) both call it, and neither repeats a step. It reads
+WASM `read('mars.toml' | 'config.toml' | 'mars.local.toml')` (`manifest::read_all`) both call it, and neither repeats a step. It reads
 the whole file in one serde pass, and when that fails reads each table alone (`settings`, each
-`models.<alias>`, `agents.<name>`, `skills.<name>`), so one broken value costs its own table and an
-issue whose path names it. `parse_error` keeps the whole-file error because the CLI refuses the
+`models.<alias>`, `agents.<name>`, `skills.<name>`), reading `[settings] disabled-models` on its own so a bad value elsewhere in `[settings]` cannot drop it and an invalid entry reports its own path. `toml_patch.rs` (`editToml`) applies `set`, `remove` (a key, or one array entry by `index`) and `append` edits via `toml_edit` while preserving comments and untouched lines. `parse_error` keeps the whole-file error because the CLI refuses the
 project's own file whole with that text, line number included; the WASM never shows it. The binary
 loads files and maps errors to its own type; the TOML shape, the validations and the unknown-key
 notes live here. Do not use `#[serde(flatten)]` in `Config` or anything it nests: `serde_ignored`

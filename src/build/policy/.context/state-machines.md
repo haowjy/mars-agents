@@ -24,7 +24,7 @@ stateDiagram-v2
   candidate --> skipped_on_request: an on-request entry (never chosen unless asked)
   candidate --> not_reached: an earlier candidate already won
   candidate --> evaluate: next candidate
-  evaluate --> unroutable: no_model, no_route, or a harness denial
+  evaluate --> unroutable: no_model, no_route, model_disabled, or a harness denial
   evaluate --> eligible: a runnable route (from another lab when cross-family: lab is set)
   evaluate --> same_lab: runnable, but from the spawner's lab under cross-family: lab
   evaluate --> error_asked: the asked model fails to resolve, or the CLI harness pin is rejected

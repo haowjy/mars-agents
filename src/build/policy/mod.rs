@@ -59,8 +59,10 @@ const EMPTY_INHERITED: InheritedDefaults = InheritedDefaults {
 
 pub struct PolicyInput<'a> {
     pub runtime_aliases: &'a IndexMap<String, ModelAlias>,
+    pub dependency_aliases: Option<&'a IndexMap<String, ModelAlias>>,
     pub agent: Option<&'a str>,
     pub profile: &'a AgentProfile,
+    pub profile_file: Option<&'a std::path::Path>,
     pub model_override: Option<&'a str>,
     pub literal_model: bool,
     pub harness_override: Option<&'a str>,
@@ -139,8 +141,10 @@ impl<'a> PolicyInput<'a> {
     ) -> Self {
         Self {
             runtime_aliases,
+            dependency_aliases: None,
             agent: None,
             profile,
+            profile_file: None,
             model_override: None,
             literal_model: false,
             harness_override: None,
@@ -178,8 +182,10 @@ pub struct ResolvedPolicy {
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<reasoning::EffortWarning>,
     pub execution_policy: ExecutionPolicy,
-    /// Combined `append_instructions` from alias, agent, and agent's model entry, if any.
-    pub append_instructions: Option<String>,
+    /// Ordered `append_instructions` pieces from alias, agent, and agent's model entry/policy.
+    pub append_instructions: Vec<crate::build::bundle::AppendInstructionPiece>,
+    /// Pieces replaced by a higher config layer, for `mars agents show`.
+    pub replaced_append_instructions: Vec<crate::build::bundle::ReplacedInstructionPiece>,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
 }
@@ -660,10 +666,17 @@ impl<'a> Routes<'a> {
                 ),
             ));
         }
+        let resolving_aliases = execution::resolving_alias_names(
+            input.runtime_aliases,
+            &candidate.model,
+            &self.env.cache,
+            selected_alias_token(&candidate),
+        );
         let matched = self.list.match_policies(
             self.config.settings.model_policies(),
             &candidate.model,
             selected_alias_token(&candidate),
+            &resolving_aliases,
         );
         let default_harness_order = crate::harness::registry::default_harness_order_names();
         let harness_order = self
@@ -1299,25 +1312,37 @@ impl Routes<'_> {
                 PolicySource::Profile.label().to_string(),
             );
         }
-        let append_instructions = execution::resolve_append_instructions(
+        let resolving_aliases = execution::resolving_alias_names(
             input.runtime_aliases,
             &resolved_model.model,
-            resolved_model
-                .provider_constraint
-                .as_deref()
-                .or(resolved_model.provider_for_order.as_deref()),
-            resolved_model
-                .alias
-                .map(|alias| (resolved_model.model_token.as_str(), alias)),
-            input.profile,
+            cache,
+            selected_alias_token(&resolved_model),
+        );
+        let profile_file = input.profile_file.map(|p| p.display().to_string());
+        let append_instructions = execution::resolve_append_instructions(
+            input.runtime_aliases,
+            input.dependency_aliases,
+            &effective_config.alias_instruction_layers,
+            &resolving_aliases,
+            &resolved_model.model,
+            selected_alias_token(&resolved_model),
+            input.agent,
+            profile_file.as_deref(),
             overlay,
             self.list,
+            effective_config.settings.model_policies(),
         );
-        if !append_instructions.sources.is_empty() {
-            provenance.insert(
-                "append_instructions_sources".to_string(),
-                append_instructions.sources.join(","),
-            );
+        if !append_instructions.pieces.is_empty() {
+            let sources = append_instructions
+                .pieces
+                .iter()
+                .map(|piece| match &piece.name {
+                    Some(name) => format!("{}:{name}", piece.source),
+                    None => piece.source.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            provenance.insert("append_instructions_sources".to_string(), sources);
         }
         let matched_rule = harness_resolution
             .harness
@@ -1400,7 +1425,8 @@ impl Routes<'_> {
                 timeout: None,
                 native_config: execution_resolution.native_config,
             },
-            append_instructions: append_instructions.text,
+            append_instructions: append_instructions.pieces,
+            replaced_append_instructions: append_instructions.replaced,
             provenance,
             warnings,
         }
@@ -1445,16 +1471,37 @@ pub(crate) struct ModelProfile {
 /// sync reports it once per target instead of once per Agent.
 ///
 /// `list` is the agent's [`ModelList`], whose rules are matched here ahead of the settings policies.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn profile_for_model(
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     list: &ModelList,
     aliases: &IndexMap<String, ModelAlias>,
+    dependency_aliases: Option<&IndexMap<String, ModelAlias>>,
+    alias_instruction_layers: &IndexMap<
+        String,
+        Vec<(
+            Option<std::path::PathBuf>,
+            mars_schema::append_instructions::AppendInstructions,
+        )>,
+    >,
     settings_policies: &[ModelPolicyRule],
     model: Option<ModelRef<'_>>,
+    cache: &models::ModelsCache,
     route: &EffortRoute<'_>,
 ) -> ModelProfile {
     use mars_schema::agent::{ApprovalMode, SandboxMode};
+    let resolving_aliases = model
+        .as_ref()
+        .map(|model| {
+            execution::resolving_alias_names(
+                aliases,
+                model.canonical_id,
+                cache,
+                model.alias.map(|_| model.token),
+            )
+        })
+        .unwrap_or_default();
     let matched = model
         .as_ref()
         .map(|model| {
@@ -1462,6 +1509,7 @@ pub(crate) fn profile_for_model(
                 settings_policies,
                 model.canonical_id,
                 model.alias.map(|_| model.token),
+                &resolving_aliases,
             )
         })
         .unwrap_or_default();
@@ -1528,22 +1576,26 @@ pub(crate) fn profile_for_model(
     resolved.network = network.mode;
     resolved.network_allow = PermissionSet::Add(network.allow);
     resolved.network_deny = PermissionSet::Add(network.deny);
-    resolved.append_instructions = execution::resolve_append_instructions(
-        aliases,
-        model.as_ref().map_or("", |model| model.canonical_id),
-        model
-            .as_ref()
-            .and_then(|model| models::split_provider_constrained_model_token(model.token).1)
-            .as_deref(),
-        model
-            .as_ref()
-            .and_then(|model| model.alias.map(|alias| (model.token, alias))),
-        profile,
-        overlay,
-        list,
-    )
-    .text
-    .map(mars_schema::append_instructions::AppendInstructions::from_resolved);
+    resolved.append_instructions = if route.harness == mars_schema::HarnessId::Agy {
+        None
+    } else {
+        let resolved_ai = execution::resolve_append_instructions(
+            aliases,
+            dependency_aliases,
+            alias_instruction_layers,
+            &resolving_aliases,
+            model.as_ref().map_or("", |model| model.canonical_id),
+            model
+                .as_ref()
+                .and_then(|model| model.alias.map(|_| model.token)),
+            profile.name.as_deref(),
+            None,
+            overlay,
+            list,
+            settings_policies,
+        );
+        execution::join_instruction_pieces(&resolved_ai.pieces)
+    };
     ModelProfile {
         profile: resolved,
         effort_moved,
@@ -1562,17 +1614,14 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
     resolved.network = execution.network.mode.clone();
     resolved.network_allow = PermissionSet::Add(execution.network.allow.clone());
     resolved.network_deny = PermissionSet::Add(execution.network.deny.clone());
-    resolved.append_instructions = launch
-        .append_instructions
-        .clone()
-        .map(mars_schema::append_instructions::AppendInstructions::from_resolved);
+    resolved.append_instructions = execution::join_instruction_pieces(&launch.append_instructions);
     ModelProfile {
         profile: resolved,
         effort_moved: launch.effort_moved.clone(),
     }
 }
 
-pub(crate) use execution::resolve_agent_append_instructions;
+pub(crate) use execution::{fold_alias_instructions, join_instruction_pieces};
 
 pub(super) fn matched_policy_string_override(
     matched: &MatchedPolicies,

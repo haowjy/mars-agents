@@ -58,16 +58,35 @@ pub fn place_model(overlay: &mut AgentOverlay, model: &str, role: Role, current:
 /// models they don't name stay; a line with no `...` has nothing to drop from. Saving the file refuses what the loader would: an empty line or entry, a model
 /// listed twice, two `...`.
 pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Vec<String> {
+    let existing: std::collections::HashMap<String, ModelEntry> = overlay
+        .models
+        .iter()
+        .flatten()
+        .filter_map(|item| {
+            item.entry()
+                .map(|entry| (entry.model.clone(), entry.clone()))
+        })
+        .collect();
     let mut items: Vec<ModelsItem> = tokens
         .iter()
         .map(|token| match token.trim() {
             MODELS_SPLICE => ModelsItem::Rest,
-            model => ModelsItem::Entry(ModelEntry {
-                model: model.to_string(),
-                ..ModelEntry::default()
-            }),
+            model => {
+                let entry = existing.get(model).cloned().unwrap_or_else(|| ModelEntry {
+                    model: model.to_string(),
+                    ..ModelEntry::default()
+                });
+                ModelsItem::Entry(entry)
+            }
         })
         .collect();
+    // Promoting an on-request entry to the first slot makes it the default; clear `no-fallback`
+    // so the saved line passes `models.default-no-fallback`.
+    if let Some(ModelsItem::Entry(first)) = items.first_mut()
+        && first.no_fallback == Some(true)
+    {
+        first.no_fallback = None;
+    }
     let follows = items.contains(&ModelsItem::Rest);
     let kept: Vec<String> = (overlay.models.iter().flatten())
         .filter(|_| follows)

@@ -39,8 +39,32 @@ impl From<ModelPolicyMatchType> for Matcher {
 
 impl Matcher {
     /// Whether a rule with this matcher and `value` is about the model that `canonical_id`
-    /// names, chosen as `alias_token` when it came from an alias.
+    /// names, chosen as `alias_token` when it came from an alias, or matched by any alias in
+    /// `resolving_aliases` that currently resolves to `canonical_id`.
     pub(crate) fn matches(
+        self,
+        value: &str,
+        canonical_id: &str,
+        alias_token: Option<&str>,
+        resolving_aliases: &[&str],
+    ) -> bool {
+        match self {
+            Self::Name => {
+                alias_token == Some(value)
+                    || canonical_id == value
+                    || resolving_aliases.contains(&value)
+            }
+            Self::Alias => alias_token == Some(value) || resolving_aliases.contains(&value),
+            Self::Model => canonical_id == value,
+            Self::Glob => crate::models::glob_match(value, canonical_id),
+        }
+    }
+
+    /// Whether the rule matched `canonical_id` or `alias_token` directly (exact name or glob),
+    /// rather than only through another resolving alias. Direct matches rank ahead of
+    /// alias-resolved matches within a layer without reordering higher-file glob rules below
+    /// lower-file entries.
+    pub(crate) fn is_direct(
         self,
         value: &str,
         canonical_id: &str,
@@ -50,7 +74,7 @@ impl Matcher {
             Self::Name => alias_token == Some(value) || canonical_id == value,
             Self::Alias => alias_token == Some(value),
             Self::Model => canonical_id == value,
-            Self::Glob => crate::models::glob_match(value, canonical_id),
+            Self::Glob => true,
         }
     }
 }
@@ -92,24 +116,27 @@ struct Rule {
     value: String,
     overrides: ModelPolicyOverride,
     append_instructions: Option<AppendInstructions>,
+    file: Option<PathBuf>,
 }
 
 impl Rule {
-    fn of(rule: &ModelPolicyRule) -> Self {
+    fn of(rule: &ModelPolicyRule, file: Option<PathBuf>) -> Self {
         Self {
             matcher: rule.match_type.into(),
             value: rule.match_value.clone(),
+            append_instructions: rule.overrides.append_instructions.clone(),
             overrides: rule.overrides.clone(),
-            append_instructions: None,
+            file,
         }
     }
 
-    fn of_entry(entry: &ModelEntry) -> Self {
+    fn of_entry(entry: &ModelEntry, file: Option<PathBuf>) -> Self {
         Self {
             matcher: Matcher::Name,
             value: entry.model.clone(),
             overrides: entry.overrides.clone(),
             append_instructions: entry.append_instructions.clone(),
+            file,
         }
     }
 }
@@ -186,18 +213,25 @@ impl ModelList {
         let mut drafts = drafts_through(profile, layers);
         let mut profile_rules: Vec<Rule> = Vec::new();
         if let Some(models) = &profile.models {
-            profile_rules.extend(models.iter().map(Rule::of_entry));
+            profile_rules.extend(models.iter().map(|e| Rule::of_entry(e, None)));
         }
-        profile_rules.extend(profile.model_policies.iter().map(Rule::of));
+        profile_rules.extend(profile.model_policies.iter().map(|r| Rule::of(r, None)));
 
         // A higher file's rule for a model decides what it sets; a lower file's sets the rest.
         let overlay_rules = layers
             .iter()
             .rev()
             .flat_map(|layer| {
+                let file = layer.file.clone();
                 let entries = (layer.models.iter().flatten())
-                    .filter_map(|item| item.entry().map(Rule::of_entry));
-                entries.chain(layer.model_policies.iter().map(Rule::of))
+                    .filter_map(move |item| item.entry().map(|e| Rule::of_entry(e, file.clone())));
+                let file2 = layer.file.clone();
+                entries.chain(
+                    layer
+                        .model_policies
+                        .iter()
+                        .map(move |r| Rule::of(r, file2.clone())),
+                )
             })
             .collect();
 
@@ -384,23 +418,42 @@ impl ModelList {
     }
 
     /// The rules of each layer that are about the model `canonical_id` names, ordered by
-    /// precedence. `settings` are the project's `[[settings.model-policies]]`.
+    /// precedence (exact name matches first within each layer). `settings` are the project's
+    /// `[[settings.model-policies]]`.
     pub(crate) fn match_policies(
         &self,
         settings: &[ModelPolicyRule],
         canonical_id: &str,
         alias_token: Option<&str>,
+        resolving_aliases: &[&str],
     ) -> MatchedPolicies {
         if canonical_id.is_empty() {
             return MatchedPolicies::default();
         }
         let matching = |layer: PolicyLayer, rules: &mut dyn Iterator<Item = Rule>| {
-            let rules: Vec<_> = rules
-                .enumerate()
-                .filter(|(_, rule)| rule.matcher.matches(&rule.value, canonical_id, alias_token))
-                .map(|(index, rule)| (index, rule.overrides))
-                .collect();
-            (!rules.is_empty()).then_some(MatchedModelPolicy { layer, rules })
+            let mut exact = Vec::new();
+            let mut resolved = Vec::new();
+            for (index, rule) in rules.enumerate() {
+                if !rule
+                    .matcher
+                    .matches(&rule.value, canonical_id, alias_token, resolving_aliases)
+                {
+                    continue;
+                }
+                if rule
+                    .matcher
+                    .is_direct(&rule.value, canonical_id, alias_token)
+                {
+                    exact.push((index, rule.overrides));
+                } else {
+                    resolved.push((index, rule.overrides));
+                }
+            }
+            exact.extend(resolved);
+            (!exact.is_empty()).then_some(MatchedModelPolicy {
+                layer,
+                rules: exact,
+            })
         };
         MatchedPolicies {
             overlay: matching(
@@ -411,69 +464,85 @@ impl ModelList {
                 PolicyLayer::Profile,
                 &mut self.profile_rules.iter().cloned(),
             ),
-            settings: matching(PolicyLayer::Settings, &mut settings.iter().map(Rule::of)),
+            settings: matching(
+                PolicyLayer::Settings,
+                &mut settings.iter().map(|r| Rule::of(r, None)),
+            ),
         }
     }
 
-    /// The combined `append_instructions` of all `models` entries matching `canonical_id` (or
-    /// `alias_token`), folded lowest layer first (profile < user < project < local). A plain
-    /// string or list without `"..."` replaces lower layers (`""` or `[]` clears); a list with
-    /// `"..."` splices the lower layer's entry for that model, whether or not the `models` list
-    /// itself contains `"..."`.
+    /// The combined `append_instructions` of all `models` entries and `model-policies` rules
+    /// matching `canonical_id` (or `alias_token` or `resolving_aliases`), folded lowest layer
+    /// first (settings < profile < user < project < local). Within each layer, exact-name matches
+    /// sit above alias-resolved/glob matches.
     pub(super) fn append_instructions_for_model(
         &self,
+        settings: &[ModelPolicyRule],
         canonical_id: &str,
         alias_token: Option<&str>,
-        aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
-        model_provider: Option<&str>,
-    ) -> Option<(super::PolicySource, String)> {
+        resolving_aliases: &[&str],
+        profile_path: Option<&str>,
+    ) -> (
+        Vec<crate::build::bundle::AppendInstructionPiece>,
+        Vec<crate::build::bundle::ReplacedInstructionPiece>,
+    ) {
         if canonical_id.is_empty() && alias_token.is_none() {
-            return None;
+            return (Vec::new(), Vec::new());
         }
-        let matches = |entry_model: &str| -> bool {
-            if alias_token == Some(entry_model) {
-                return true;
+        let collect_layer = |rules: &[Rule], source: &'static str, default_file: Option<&str>| {
+            let mut resolved = Vec::new();
+            let mut exact = Vec::new();
+            for rule in rules {
+                let Some(ai) = &rule.append_instructions else {
+                    continue;
+                };
+                if !rule
+                    .matcher
+                    .matches(&rule.value, canonical_id, alias_token, resolving_aliases)
+                {
+                    continue;
+                }
+                let file = rule
+                    .file
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .or_else(|| default_file.map(str::to_string));
+                let item = (source, Some(rule.value.clone()), file, ai.clone());
+                if rule
+                    .matcher
+                    .is_direct(&rule.value, canonical_id, alias_token)
+                {
+                    exact.push(item);
+                } else {
+                    resolved.push(item);
+                }
             }
-            if !canonical_id.is_empty() && canonical_id == entry_model {
-                return true;
-            }
-            if alias_token.is_none()
-                && !canonical_id.is_empty()
-                && let Some(alias) = aliases.get(entry_model)
-                && alias
-                    .matches_model_id(canonical_id, model_provider)
-                    .is_some()
-            {
-                return true;
-            }
-            false
+            // Lowest priority first so exact matches fold over alias-resolved/glob matches.
+            resolved.extend(exact);
+            resolved
         };
-        let mut combined: Option<AppendInstructions> = None;
-        let mut source: Option<super::PolicySource> = None;
 
-        // Profile entries sit below every config overlay layer.
-        for rule in &self.profile_rules {
-            if rule.matcher == Matcher::Name
-                && matches(&rule.value)
-                && let Some(ai) = &rule.append_instructions
-            {
-                combined = AppendInstructions::merge_layers(combined.as_ref(), Some(ai));
-                source = Some(super::PolicySource::ProfileModelPolicy);
-            }
-        }
-        // `overlay_rules` is ordered highest config file first, so iterate in reverse (lowest
-        // config file first: user < project < local) to fold splices and replacements in order.
-        for rule in self.overlay_rules.iter().rev() {
-            if rule.matcher == Matcher::Name
-                && matches(&rule.value)
-                && let Some(ai) = &rule.append_instructions
-            {
-                combined = AppendInstructions::merge_layers(combined.as_ref(), Some(ai));
-                source = Some(super::PolicySource::OverlayModelPolicy);
-            }
-        }
-        let text = combined.as_ref().and_then(AppendInstructions::resolve)?;
-        Some((source?, text))
+        let settings_rules: Vec<Rule> = settings.iter().map(|r| Rule::of(r, None)).collect();
+        let mut layers = Vec::new();
+        layers.extend(collect_layer(
+            &settings_rules,
+            super::PolicySource::SettingsModelPolicy.label(),
+            None,
+        ));
+        layers.extend(collect_layer(
+            &self.profile_rules,
+            super::PolicySource::ProfileModelPolicy.label(),
+            profile_path,
+        ));
+        // `overlay_rules` is ordered highest config file first; reverse to fold user < project < local.
+        let overlay_asc: Vec<Rule> = self.overlay_rules.iter().rev().cloned().collect();
+        layers.extend(collect_layer(
+            &overlay_asc,
+            super::PolicySource::OverlayModelPolicy.label(),
+            None,
+        ));
+
+        super::execution::fold_instruction_layers(&layers)
     }
 }
 
@@ -805,7 +874,7 @@ mod tests {
         let list = ModelList::build(&rich, &overlay(r#"model = "sol""#), None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "opus:backup(review)"]);
         let setting = |alias: &str| {
-            list.match_policies(&[], alias, Some(alias))
+            list.match_policies(&[], alias, Some(alias), &[alias])
                 .layer(PolicyLayer::Profile)
                 .and_then(|m| m.setting("effort"))
                 .map(|(_, v)| v.to_string())
@@ -936,7 +1005,7 @@ mod tests {
         .concat();
         let list = ModelList::build(&plain, &layers, None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "luna:backup"]);
-        let matched = list.match_policies(&[], "sol", Some("sol"));
+        let matched = list.match_policies(&[], "sol", Some("sol"), &["sol"]);
         let overlay_rule = matched.layer(PolicyLayer::Overlay).expect("overlay rule");
         assert_eq!(overlay_rule.setting("effort").map(|(_, v)| v), Some("low"));
     }
@@ -950,7 +1019,7 @@ mod tests {
             "models = [\"sol\", \"terra\"]\n[[model-policies]]\nmatch = { alias = \"sol\" }\noverride = { approval = \"auto\" }",
         );
         let list = ModelList::build(&own, &over, None);
-        let matched = list.match_policies(&[], "sol-1", Some("sol"));
+        let matched = list.match_policies(&[], "sol-1", Some("sol"), &["sol"]);
         let value = |layer, key| {
             matched
                 .layer(layer)
@@ -1038,7 +1107,7 @@ mod tests {
             ["opus:default", "sonnet:backup", "luna:on-request"]
         );
         let overlay_value = |model_id: &str, alias: &str, key: &str| {
-            list.match_policies(&[], model_id, Some(alias))
+            list.match_policies(&[], model_id, Some(alias), &[alias])
                 .layer(PolicyLayer::Overlay)
                 .and_then(|m| m.setting(key))
                 .map(|(_, v)| v.to_string())

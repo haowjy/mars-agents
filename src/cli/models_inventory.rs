@@ -17,8 +17,8 @@ use mars_schema::effort::Levels;
 
 use super::models::{CatalogViewArgs, ListArgs};
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    alias_instructions_for, catalog_providers, load_merged_aliases,
+    load_project_config_layers_optional, models_cache_ttl_hours, print_alias_instructions_text,
 };
 use super::output;
 
@@ -105,10 +105,11 @@ pub(super) fn run_aliases(
     json: bool,
 ) -> Result<i32, MarsError> {
     let config = load_project_config_layers_optional(&ctx.layout)?;
-    let aliases = load_merged_aliases(
-        &ctx.layout,
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let aliases = models::merged_runtime_aliases(
+        &lock.dependency_model_aliases,
         config.as_ref().map(|loaded| &loaded.effective.models),
-    )?;
+    );
     let (cache, outcome) = catalog(
         ctx,
         config.as_ref(),
@@ -143,6 +144,18 @@ pub(super) fn run_aliases(
                 value["resolved_model"] = serde_json::json!(alias.model_id);
                 value["description"] = serde_json::json!(alias.description);
                 value["mode"] = serde_json::json!(alias_mode(aliases.get(&alias.name)));
+                let (pieces, replaced) = alias_instructions_for(
+                    &alias.name,
+                    &lock.dependency_model_aliases,
+                    config.as_ref(),
+                    aliases.get(&alias.name),
+                );
+                if !pieces.is_empty() {
+                    value["append_instructions"] = serde_json::json!(pieces);
+                }
+                if !replaced.is_empty() {
+                    value["replaced_append_instructions"] = serde_json::json!(replaced);
+                }
                 value
             })
             .collect::<Vec<_>>();
@@ -174,6 +187,13 @@ pub(super) fn run_aliases(
                     alias.note.as_deref()
                 )
             );
+            let (pieces, replaced) = alias_instructions_for(
+                &alias.name,
+                &lock.dependency_model_aliases,
+                config.as_ref(),
+                aliases.get(&alias.name),
+            );
+            print_alias_instructions_text(&pieces, &replaced, "  ");
         }
         if let Some(left_out) = &left_out {
             println!("{left_out}");

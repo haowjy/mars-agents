@@ -160,8 +160,10 @@ pub fn build_launch_bundle(
         &ctx.layout,
         PolicyInput {
             runtime_aliases: &runtime_aliases,
+            dependency_aliases: Some(&lock.dependency_model_aliases),
             agent: request.agent.as_deref(),
             profile: &profile,
+            profile_file: agent_source_path.as_deref(),
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
@@ -187,10 +189,11 @@ pub fn build_launch_bundle(
             .map(|warning| Diagnostic::warning("launch.warning", warning)),
     );
 
+    let joined_append_instructions = policy::join_instruction_pieces(&policy.append_instructions);
     let prompt = compile_prompt_surface(
         &content_roots,
         agent_body.as_deref().unwrap_or(""),
-        policy.append_instructions.as_deref(),
+        joined_append_instructions.as_deref(),
         &profile.skills,
         &request.extra_skills,
         &policy.routing.harness,

@@ -361,14 +361,16 @@ impl<'a> AgentLoweringCtx<'a> {
     ) -> Self {
         let eff = Effective::new(profile);
         let lowered_skills = lower_agent_skills(eff.skills(), policy.skills, body);
-        let body = append_optional_instructions(
-            &lowered_skills.body,
-            profile
-                .append_instructions
-                .as_ref()
-                .and_then(mars_schema::append_instructions::AppendInstructions::resolve)
-                .as_deref(),
-        );
+        // `.agy` files name no model and headless agy loads them alongside Meridian's block,
+        // so they receive no `append_instructions` text.
+        let body = if harness == HarnessId::Agy {
+            lowered_skills.body
+        } else {
+            append_optional_instructions(
+                &lowered_skills.body,
+                profile.append_instructions.as_deref(),
+            )
+        };
         Self {
             harness,
             policy,
@@ -813,14 +815,8 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
     let eff = Effective::new(profile);
     let target = "Codex";
     let lowered_skills = lower_agent_skills(eff.skills(), AgentSkillsPolicy::BodyGuidance, body);
-    let lowered_body = append_optional_instructions(
-        &lowered_skills.body,
-        profile
-            .append_instructions
-            .as_ref()
-            .and_then(mars_schema::append_instructions::AppendInstructions::resolve)
-            .as_deref(),
-    );
+    let lowered_body =
+        append_optional_instructions(&lowered_skills.body, profile.append_instructions.as_deref());
     let mut lossy = Vec::new();
 
     // Effort — exact (lowered to model_reasoning_effort); Codex takes every level.

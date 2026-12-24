@@ -239,6 +239,16 @@ pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
+    /// Per-alias `append_instructions` layers across config files, lowest layer first, with each
+    /// file path, so bundle provenance and `mars models` / `mars agents show` can report each
+    /// piece's file and any piece a higher layer replaced.
+    pub alias_instruction_layers: IndexMap<
+        String,
+        Vec<(
+            Option<PathBuf>,
+            mars_schema::append_instructions::AppendInstructions,
+        )>,
+    >,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.
     pub agents: IndexMap<String, ComposedOverlay>,
     pub agent_list_layers: AgentListLayers,

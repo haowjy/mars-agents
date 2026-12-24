@@ -17,10 +17,10 @@ pub struct LaunchBundle {
     pub agent_source_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_body: Option<String>,
-    /// Extra instructions appended to the system prompt from the matching model alias, agent, and
-    /// agent's model entry, joined by blank lines in that order.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub append_instructions: Option<String>,
+    /// Extra instructions appended to the system prompt from matching model aliases, the agent
+    /// overlay, and the agent's model entry or `model-policies` rule, in append order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
     pub routing: Routing,
     pub execution_policy: ExecutionPolicy,
     pub prompt_surface: PromptSurface,
@@ -29,6 +29,35 @@ pub struct LaunchBundle {
     pub skills: Skills,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+}
+
+/// One resolved `append_instructions` piece in the launch bundle and CLI views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppendInstructionPiece {
+    /// Where the piece came from: `"alias"`, `"overlay"`, `"overlay-model-policy"`,
+    /// `"profile-model-policy"`, or `"settings-model-policy"`.
+    pub source: String,
+    /// Alias name, agent name, or model/rule name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Config file path or `"mars.lock"` / profile path where the piece was authored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The instruction text.
+    pub text: String,
+}
+
+/// An `append_instructions` piece from a lower layer that a higher layer replaced or cleared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplacedInstructionPiece {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

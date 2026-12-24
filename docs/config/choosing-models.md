@@ -121,13 +121,13 @@ models = ["sol", "sonnet"]
 
 ## Append instructions to a model or agent
 
-Some models need extra system instructions on every run (for example, to keep working until every case is finished), and sometimes you want to add instructions to a package's model or agent without losing what the package ships. Put `append_instructions` (or `append-instructions`; both spellings work in every place) on any of three places:
+Some models need extra system instructions on every Meridian launch (for example, to keep working until every case is finished), and sometimes you want to add instructions to a package's model or agent without losing what the package ships. Put `append_instructions` (or `append-instructions`; both spellings work in every place) on any of these places:
 
 ```toml
 [settings]
 min_mars_version = "0.52.0"
 
-# 1. Every run on this model (with or without an agent).
+# 1. Every launch on this model (with or without an agent).
 #    `["...", ...]` keeps the package's text for `terra` and adds yours after it.
 [models.terra]
 append_instructions = [
@@ -135,25 +135,26 @@ append_instructions = [
   "Also record the exact command line for every failed check.",
 ]
 
-# 2. Every run of this agent, on any model
+# 2. Every launch of this agent, on any model
 [agents.prober]
 append_instructions = ["...", "Include exact reproduction commands in every failure note."]
-# 3. This agent on one model
+# 3. This agent on one model (or in a `[[agents.prober.model-policies]]` override
+#    so you can add text for a model without changing the agent's default model)
 models = [
   { model = "terra", append_instructions = ["...", "Run the full table before writing the summary."] },
   "...",
 ]
 ```
 
-An agent profile's frontmatter takes the same field at the top level (`append-instructions:`) and on entries of its `models:` list.
+A package's agent profile takes `append-instructions` on entries of its `models:` list and inside a `model-policies` `override` (not at the top level of the profile — the profile body already holds agent-wide instructions).
 
-- **All matching texts are appended, separated by blank lines, in order:** model alias, agent, agent's model entry.
-- **Within one place, a plain string or a list without `"..."` replaces the lower layer** (`package` < `~/.mars/config.toml` < `mars.toml` < `mars.local.toml`), and `""` or `[]` clears it.
+- **All matching texts are appended, separated by blank lines, in order:** model aliases resolving to the chosen model, agent (`[agents.<name>]`), then the agent's `models` entry or `model-policies` rule.
+- **Within one place, a plain string or a list without `"..."` replaces the lower layer** (`package` < `~/.mars/config.toml` < `mars.toml` < `mars.local.toml`), and `""` or `[]` clears it. Because a plain string replaces silently, `mars agents show` and `mars models resolve` (and `mars models aliases`) print the final pieces, the file each piece came from, and any piece a higher layer replaced.
 - **Use a list with `"..."` to add to the lower layer instead of replacing it.** A list item that is exactly `"..."` stands for the text from the layer below (`["...", "mine"]` puts yours after it; `["mine", "..."]` puts yours before it). Items are joined with a blank line. `"..."` with nothing below it adds nothing; `"..."` twice in one list, or in a package agent profile (which has no layer below it), is an error. Only a whole list item counts — `"..."` inside a text string or as a plain string value is literal. For an agent's `models` entry, the layer below is that model's entry in the lower layer, whether or not the `models` list itself contains `"..."`.
-- **Full model IDs match aliases too.** A run chosen by full model ID (such as `-m gpt-6.1-terra`) gets the same alias text as `-m terra`, whether `terra` is a pinned alias or a `match` alias. If several aliases with non-empty `append_instructions` match the same model ID, Mars picks one predictably: a pinned `model` match beats a `match` glob, a more specific glob (more non-`*` characters) beats a broader one, and ties break alphabetically by alias name.
-- **Where the text goes:** `mars build launch-bundle` returns the combined text in top-level `append_instructions` (with each piece's source in `provenance.append_instructions_sources`) and also includes it in `prompt_surface.system_instruction`. Native agent files and plugin builds append it to the agent's body (`developer_instructions` on Codex) for the model the file names.
+- **The text follows the model that runs, not the name typed.** Alias text comes from every alias that currently resolves to the chosen model (however it was chosen, including a full model ID or `--literal-model`), in config order with duplicate texts dropped — not every ID an alias's `match` glob could accept. An agent's `models` entry or `model-policies` rule matches when its name resolves to that model, with an exact-name match ranked first.
+- **Where the text goes:** `mars build launch-bundle` returns the ordered list of `{source, name, file, text}` pieces in top-level `append_instructions` (and joins them into `prompt_surface.system_instruction`). Native agent files and plugin builds append it to the agent's body (`developer_instructions` on Codex) for the model the file names, updated when you run `mars sync`; `.agy` files name no model and receive none. Running plain `claude` or `codex` outside Meridian with no agent does not load Mars config and gets none.
 - **`prompting` is separate:** `prompting` on `[models.<alias>]` is advice for the *caller* briefing a model (`mars models prompting`); `append_instructions` goes into the run's own system prompt.
-- **Older Mars compatibility:** Mars before 0.52.0 ignores `append_instructions` / `append-instructions` as `field.unknown` and drops the text, so files that set it carry `min_mars_version = "0.52.0"` (or `requires-mars = ">=0.52.0"` in a package).
+- **Older Mars compatibility:** Mars before 0.52.0 ignores `append_instructions` / `append-instructions` on aliases, overlays, and `models` entries as `field.unknown` (and rejects unknown keys in `model-policies` `override`), so files that set it carry `min_mars_version = "0.52.0"` (or `requires-mars = ">=0.52.0"` in a package).
 
 The package's list no longer matters to this agent: it runs on `sol`, backed up by `sonnet`. Choose this when you want to be the only author of the list and not follow what the package adds later. `sol` keeps the package's `when` text for it, because an entry that sets no `when` inherits the lower layer's.
 

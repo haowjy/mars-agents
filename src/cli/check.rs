@@ -299,12 +299,6 @@ pub(crate) fn package_floor(
         if agent.models.is_some() {
             uses.push(keys::Used::profile_models(&definition.slug));
         }
-        if agent.append_instructions.is_some() {
-            uses.push(keys::Used::profile_append_instructions(
-                &definition.slug,
-                "append-instructions",
-            ));
-        }
         if agent
             .models
             .as_deref()
@@ -315,6 +309,16 @@ pub(crate) fn package_floor(
             uses.push(keys::Used::profile_append_instructions(
                 &definition.slug,
                 "models[].append-instructions",
+            ));
+        }
+        if agent
+            .model_policies
+            .iter()
+            .any(|rule| rule.overrides.append_instructions.is_some())
+        {
+            uses.push(keys::Used::profile_append_instructions(
+                &definition.slug,
+                "model-policies[].override.append-instructions",
             ));
         }
         // Each `effort` as its author wrote it: the reading holds only the parsed request, and a

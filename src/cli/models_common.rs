@@ -41,3 +41,57 @@ pub(super) fn load_merged_aliases(
         consumer,
     ))
 }
+
+/// Resolve an alias's active and replaced `append_instructions` pieces with file provenance.
+pub(super) fn alias_instructions_for(
+    name: &str,
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    project_config: Option<&crate::config::LoadedProjectConfig>,
+    fallback_alias: Option<&ModelAlias>,
+) -> (
+    Vec<crate::build::bundle::AppendInstructionPiece>,
+    Vec<crate::build::bundle::ReplacedInstructionPiece>,
+) {
+    let config_layers = project_config
+        .and_then(|loaded| loaded.effective.alias_instruction_layers.get(name))
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    crate::build::policy::fold_alias_instructions(
+        name,
+        dependency_aliases.get(name),
+        true,
+        config_layers,
+        fallback_alias,
+    )
+}
+
+/// Print active and replaced `append_instructions` pieces for a model alias.
+pub(super) fn print_alias_instructions_text(
+    pieces: &[crate::build::bundle::AppendInstructionPiece],
+    replaced: &[crate::build::bundle::ReplacedInstructionPiece],
+    indent: &str,
+) {
+    if pieces.is_empty() && replaced.is_empty() {
+        return;
+    }
+    println!("{indent}Append-instructions:");
+    for piece in pieces {
+        let file = piece.file.as_deref().unwrap_or("(config)");
+        println!("{indent}  [{file}]");
+        for line in piece.text.lines() {
+            println!("{indent}    {line}");
+        }
+    }
+    for piece in replaced {
+        let file = piece.file.as_deref().unwrap_or("(config)");
+        let by = piece
+            .replaced_by
+            .as_deref()
+            .map(|f| format!(" (replaced by {f})"))
+            .unwrap_or_else(|| " (replaced)".to_string());
+        println!("{indent}  [replaced {file}{by}]");
+        for line in piece.text.lines() {
+            println!("{indent}    {line}");
+        }
+    }
+}

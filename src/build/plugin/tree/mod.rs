@@ -579,16 +579,21 @@ fn lower_agent(
         });
         // A package build has no catalog: only the harness's own levels apply, which is also right
         // for a plugin other people install.
+        let empty_cache = crate::models::ModelsCache::default();
+        let empty_alias_layers = IndexMap::new();
         let resolved = crate::build::policy::profile_for_model(
             &effective,
             overlay,
             &list,
             input.aliases,
+            None,
+            &empty_alias_layers,
             input.settings_policies,
             model_ref,
+            &empty_cache,
             &crate::build::policy::EffortRoute {
                 harness: tree_profile.harness,
-                catalog: &crate::models::catalog::Catalog::default(),
+                catalog: &empty_cache.catalog,
             },
         );
         effective = resolved.profile;
@@ -602,8 +607,8 @@ fn lower_agent(
         }
         Some(model)
     } else {
-        effective.append_instructions =
-            crate::build::policy::resolve_agent_append_instructions(&effective, overlay);
+        // Harnesses whose agent files name no model (such as `.agy`) get no `append_instructions`.
+        effective.append_instructions = None;
         None
     };
     let native_model = model

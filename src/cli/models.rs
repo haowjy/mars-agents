@@ -21,8 +21,8 @@ use super::output;
 
 pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    alias_instructions_for, catalog_providers, load_project_config_layers_optional,
+    models_cache_ttl_hours, print_alias_instructions_text,
 };
 pub use super::models_prompting::PromptingArgs;
 
@@ -391,12 +391,13 @@ pub(super) fn print_route_text(report: &RouteDecisionReport) {
 fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let native_auth = NativeAuthCache::default();
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(
-        &ctx.layout,
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let merged = models::merged_runtime_aliases(
+        &lock.dependency_model_aliases,
         project_config
             .as_ref()
             .map(|loaded| &loaded.effective.models),
-    )?;
+    );
     let mars = ctx.layout.store();
     let ttl = models_cache_ttl_hours(project_config.as_ref());
     let refresh =
@@ -476,6 +477,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
                 args,
                 alias,
                 merged: &merged,
+                dependency_aliases: &lock.dependency_model_aliases,
                 project_config: project_config.as_ref(),
                 runtime,
                 routing_diagnostics: &routing_diagnostics,
@@ -584,6 +586,7 @@ struct ResolveExactAliasInput<'a> {
     args: &'a ResolveAliasArgs,
     alias: &'a ModelAlias,
     merged: &'a IndexMap<String, ModelAlias>,
+    dependency_aliases: &'a IndexMap<String, ModelAlias>,
     project_config: Option<&'a crate::config::LoadedProjectConfig>,
     runtime: ResolveRuntime<'a>,
     routing_diagnostics: &'a [String],
@@ -598,6 +601,7 @@ fn run_resolve_exact_alias(
         args,
         alias,
         merged,
+        dependency_aliases,
         project_config,
         runtime,
         routing_diagnostics,
@@ -658,6 +662,8 @@ fn run_resolve_exact_alias(
         .cloned()
         .unwrap_or(CachedProbeOutcome::Unavailable);
 
+    let (append_instructions, replaced_append_instructions) =
+        alias_instructions_for(name, dependency_aliases, project_config, Some(alias));
     if json {
         if let Some(r) = resolved_entry.as_ref() {
             let mut out = serde_json::json!({
@@ -673,6 +679,13 @@ fn run_resolve_exact_alias(
                 "description": r.description,
                 "note": r.note,
             });
+            if !append_instructions.is_empty() {
+                out["append_instructions"] = serde_json::json!(append_instructions);
+            }
+            if !replaced_append_instructions.is_empty() {
+                out["replaced_append_instructions"] =
+                    serde_json::json!(replaced_append_instructions);
+            }
             out["probe_cache"] = serde_json::json!(probe_outcome.cache_status());
             if let Some(error) = unavailable_harness_error(r) {
                 out["error"] = serde_json::json!(error);
@@ -777,6 +790,7 @@ fn run_resolve_exact_alias(
         if let Some(note) = &r.note {
             println!("Note:     {}", note);
         }
+        print_alias_instructions_text(&append_instructions, &replaced_append_instructions, "");
         if let Some(report) = report.as_ref() {
             print_route_text(report);
         }

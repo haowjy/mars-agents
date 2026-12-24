@@ -24,6 +24,8 @@ use mars_schema::tool_rule_map::ToolRuleMap;
 pub struct ComposedOverlay {
     pub description: Option<String>,
     pub append_instructions: Option<AppendInstructions>,
+    /// Per-file `append_instructions` layers for this agent, lowest layer first.
+    pub append_instructions_layers: Vec<(Option<PathBuf>, AppendInstructions)>,
     pub harness: Option<String>,
     pub effort: Option<mars_schema::agent::EffortRequest>,
     pub approval: Option<String>,
@@ -44,6 +46,10 @@ impl ComposedOverlay {
     /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
     /// `file` is the higher layer's.
     fn under(&self, higher: &AgentOverlay, file: Option<&PathBuf>) -> Self {
+        let mut append_instructions_layers = self.append_instructions_layers.clone();
+        if let Some(ai) = &higher.append_instructions {
+            append_instructions_layers.push((file.cloned(), ai.clone()));
+        }
         Self {
             description: higher
                 .description
@@ -53,6 +59,7 @@ impl ComposedOverlay {
                 self.append_instructions.as_ref(),
                 higher.append_instructions.as_ref(),
             ),
+            append_instructions_layers,
             harness: higher.harness.clone().or_else(|| self.harness.clone()),
             effort: higher.effort.or(self.effort),
             approval: higher.approval.clone().or_else(|| self.approval.clone()),
@@ -157,6 +164,15 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
                 .push((layer.tier, layer.file.clone()));
         }
         composed.models = overlay_aliases(&composed.models, layer.models);
+        for (name, alias) in layer.models {
+            if let Some(ai) = &alias.append_instructions {
+                composed
+                    .alias_instruction_layers
+                    .entry(name.clone())
+                    .or_default()
+                    .push((layer.file.clone(), ai.clone()));
+            }
+        }
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
             *entry = entry.under(overlay, layer.file.as_ref());

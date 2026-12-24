@@ -107,22 +107,6 @@ description: Implementation agent for code changes
 
 ---
 
-### `append-instructions`
-
-| | |
-|---|---|
-| Type | string or list of strings |
-| Required | no |
-| Default | none |
-
-Extra instructions appended to this agent's prompt on every model. Both `append-instructions` and `append_instructions` are read (setting both in one file is an error); list items are joined with a blank line. `"..."` as a list item is an error in a profile because there is no layer below it. An `[agents.<name>]` overlay replaces this text (or splices it with `["...", "mine"]`), and `""` or `[]` clears it. Appended after any matching model alias's `append_instructions` and before any matching `models` entry's `append-instructions`. A package that uses it sets `requires-mars` to `>=0.52.0`; `mars check` says so.
-
-```yaml
-append-instructions: Report every skipped check with the reason it was skipped.
-```
-
----
-
 ### `models`
 
 | | |
@@ -555,7 +539,7 @@ Use top-level fields for Mars semantics. Use `harness-overrides` for harness-spe
 
 ### `model-policies`
 
-Per-model settings, and, in a profile that has no `models`, declared backups and a per-model guide. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval` and `network`, an optional `when`, and an optional `no-fallback`. In a profile with `models`, write entries there; `model-policies` keeps glob rules.
+Per-model settings, and, in a profile that has no `models`, declared backups and a per-model guide. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval`, `network`, and `append-instructions` (or `append_instructions`, requiring Mars `>=0.52.0`), an optional `when`, and an optional `no-fallback`. In a profile with `models`, write entries there; `model-policies` keeps glob rules.
 
 ```yaml
 model-policies:
@@ -574,7 +558,7 @@ model-policies:
     no-fallback: true
 ```
 
-Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval` and `network` is an error, and the host sets `network-allow` and `network-deny` are not valid there.
+Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval`, `network` and `append-instructions` (`append_instructions`) is an error, and the host sets `network-allow` and `network-deny` are not valid there.
 
 **Declared backups.** One function builds the agent's list : the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
 

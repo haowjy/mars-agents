@@ -14,7 +14,7 @@ use super::policy::{
     EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
     assess_entries, model_id_of_token,
 };
-use crate::build::bundle::ExecutionPolicy;
+use crate::build::bundle::{AppendInstructionPiece, ExecutionPolicy, ReplacedInstructionPiece};
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
@@ -50,6 +50,12 @@ pub(crate) struct Selected {
     /// The launch bundle's `routing.route_trace`: every harness tried, and why each lost.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_trace: Option<RouteDecisionReport>,
+    /// Ordered `append_instructions` pieces that apply to the selected model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
+    /// `append_instructions` pieces replaced by a higher layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
     /// What the launch bundle's `execution_policy` says: the profile with the config's
     /// `[agents.NAME]` applied. `None` when no route was found.
     #[serde(skip)]
@@ -96,6 +102,7 @@ pub(crate) struct Row {
 pub(crate) struct AgentViews<'a> {
     config: &'a EffectiveProjectConfig,
     aliases: IndexMap<String, ModelAlias>,
+    dependency_aliases: IndexMap<String, ModelAlias>,
     env: RouteEnv,
     excluded: &'a [HarnessId],
 }
@@ -115,6 +122,7 @@ impl<'a> AgentViews<'a> {
         Ok(Self {
             config,
             aliases,
+            dependency_aliases: lock.dependency_model_aliases,
             env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth)
                 .with_spawner_model(spawner_model.map(str::to_owned)),
             excluded,
@@ -137,12 +145,10 @@ impl<'a> AgentViews<'a> {
         source_path: &Path,
         with_route: bool,
     ) -> Result<(Selected, Vec<Row>), MarsError> {
-        let assessed = assess_entries(
-            &mut self.env,
-            self.config,
-            PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
-            list,
-        )?;
+        let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
+        input.dependency_aliases = Some(&self.dependency_aliases);
+        input.profile_file = Some(source_path);
+        let assessed = assess_entries(&mut self.env, self.config, input, list)?;
         let selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
         let rows = assessed
             .entries
@@ -174,6 +180,8 @@ impl<'a> AgentViews<'a> {
                     fell_back_reason: policy.provenance.get("model_fallback_reason").cloned(),
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
+                    append_instructions: policy.append_instructions,
+                    replaced_append_instructions: policy.replaced_append_instructions,
                     execution: Some(policy.execution_policy),
                     model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })

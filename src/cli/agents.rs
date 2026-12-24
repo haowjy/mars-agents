@@ -523,6 +523,7 @@ fn run_show(
         }
         print_selected(&selected);
         print_rows(&models);
+        print_append_instructions(&selected);
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");
@@ -572,6 +573,48 @@ fn print_selected(selected: &Selected) {
     }
     if let Some(error) = &selected.error {
         println!("             {error}");
+    }
+}
+
+fn print_append_instructions(selected: &Selected) {
+    if selected.append_instructions.is_empty() && selected.replaced_append_instructions.is_empty() {
+        return;
+    }
+    println!("append-instructions:");
+    for piece in &selected.append_instructions {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
+        println!("  [{origin}{file}]");
+        for line in piece.text.lines() {
+            println!("    {line}");
+        }
+    }
+    for piece in &selected.replaced_append_instructions {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
+        let by = piece
+            .replaced_by
+            .as_deref()
+            .map(|f| format!(" (replaced by {f})"))
+            .unwrap_or_else(|| " (replaced)".to_string());
+        println!("  [replaced {origin}{file}{by}]");
+        for line in piece.text.lines() {
+            println!("    {line}");
+        }
     }
 }
 

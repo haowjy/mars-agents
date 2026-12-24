@@ -382,6 +382,8 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             agent.overlay,
             list,
             self.aliases,
+            None,
+            &self.config.alias_instruction_layers,
             self.config.settings.model_policies(),
             resolved
                 .as_ref()
@@ -390,6 +392,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     canonical_id: &resolved.model_id,
                     alias: self.aliases.get(&resolved.token),
                 }),
+            self.env.cache(),
             &crate::build::policy::EffortRoute {
                 harness,
                 catalog: &self.env.cache().catalog,

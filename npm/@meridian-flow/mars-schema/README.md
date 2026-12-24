@@ -327,7 +327,7 @@ To set or remove one, use `editToml` with the spelling the file already has (`ap
 
 ### Disabled models
 
-`matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to.
+`matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to. An alias pattern with a `/` (`qwen/*`) reads the `id` behind that `provider`, so pass it when the `id` carries no prefix.
 
 ```ts
 const entries = read("config.toml", userText).settings?.["disabled-models"] ?? [];
@@ -335,7 +335,7 @@ const aliases = read("mars.toml", projectText).models ?? {};
 matchDisabledModels({ id: "google/gemini-3-neon" }, entries, aliases); // [{ model: "neon" }]
 ```
 
-A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. Without `aliases` it is the name alone, so a caller that leaves them out lets an alias's models run. Pass what a launch resolves through: the installed packages' aliases under the config files', and Mars's built-in ones where neither routes any. A higher entry that sets no `model` or `match` (a `note`, say) takes them from the entry below it, so spreading one whole table over another can empty an alias.
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. Pass what a launch resolves through: the installed packages' aliases under the config files', and Mars's built-in ones where neither routes any. A higher entry that sets no `model` or `match` (a `note`, say) takes them from the entry below it, so spreading one whole table over another can empty an alias.
 
 ### Versions and selection
 

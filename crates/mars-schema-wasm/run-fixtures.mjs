@@ -499,13 +499,19 @@ assert.equal(attempt(() => wasm.resolveEffort("high", null, "gemini")).error?.co
     wasm.matchDisabledModels({ id: "x-ai/Grok-4.1:free" }, [{ "model-glob": "grok-4-1" }]),
     [{ "model-glob": "grok-4-1" }],
   );
-  // A `model` entry covers what the alias of its name does; without the aliases, that name alone.
+  // A `model` entry covers what the alias of its name does, so it needs the aliases.
   const neon = [{ model: "neon" }];
   const aliases = { neon: { provider: "google", match: ["*gemini*neon*"], exclude: ["*image*"] } };
   assert.deepStrictEqual(wasm.matchDisabledModels({ id: "google/gemini-3-neon" }, neon, aliases), neon);
   assert.deepStrictEqual(wasm.matchDisabledModels({ id: "gemini-3-neon-image" }, neon, aliases), []);
-  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "gemini-3-neon" }, neon), []);
-  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "google/Neon" }, neon), neon);
+  assert.equal(attempt(() => wasm.matchDisabledModels({ id: "gemini-3-neon" }, neon)).error?.code, "input.invalid");
+  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "gemini-3-neon" }, neon, {}), []);
+  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "google/Neon" }, neon, {}), neon);
+  // The provider a token was split into is the prefix a `/` pattern reads.
+  const coder = [{ model: "coder" }];
+  const qwen = { coder: { match: ["qwen/*coder*"] } };
+  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "qwen3-coder", provider: "qwen" }, coder, qwen), coder);
+  assert.deepStrictEqual(wasm.matchDisabledModels({ id: "qwen3-coder" }, coder, qwen), []);
   assert.equal(
     wasm.editToml("a = [\n  1, # one\n  2, # two\n]\n", [{ op: "remove", path: ["a"], index: 0 }]),
     "a = [\n  2, # two\n]\n",

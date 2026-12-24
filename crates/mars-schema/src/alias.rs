@@ -47,10 +47,15 @@ impl ModelAlias {
         }
     }
 
-    /// Whether the model `id` is one this alias names, for a `disabled-models` entry: its pinned
-    /// `model`, or one `match` and `exclude` take, under any spelling of the ID. `provider` is not
-    /// read, so another host's copy is covered too.
-    pub fn covers(&self, id: &str) -> bool {
+    /// Whether a `disabled-models` entry naming this alias covers the model `id`, which runs as
+    /// `provider`'s: its pinned `model`, or an ID `match` and `exclude` take. Whatever the alias
+    /// resolves to is covered. Its own `provider` is not read, so another host's copy is too.
+    pub fn covers(&self, id: &str, provider: Option<&str>) -> bool {
+        let id = id.trim();
+        let bare = bare_model_id(id);
+        if bare.is_empty() {
+            return false;
+        }
         if self
             .pinned_model_id()
             .is_some_and(|pinned| name_matches(bare_model_id(pinned), id))
@@ -70,20 +75,27 @@ impl ModelAlias {
                 ..
             } => (match_patterns, exclude_patterns),
         };
-        let id = comparable(id.trim());
-        let model = without_variant(bare_model_id(&id));
-        let hits = |pattern: &String, spelling: &str| glob_match(&comparable(pattern), spelling);
-        let excluded = |spelling: &str| exclude_patterns.iter().any(|p| hits(p, spelling));
-        if model.is_empty() || excluded(model) {
-            return false;
-        }
-        // A pattern may spell a `/` prefix (`qwen/*`), so the ID is read with each of its own.
-        // Exclusions that pick a host's spelling (`*/*`, `*:*`) don't exempt the bare name.
-        std::iter::successors(Some(id.as_str()), |tail| {
+        // As the resolver reads a row's ID, and with case and `.` against `-` folded.
+        let takes = |spelling: &str| {
+            [str::to_owned as fn(&str) -> String, comparable]
+                .iter()
+                .any(|read| {
+                    let spelling = read(spelling);
+                    let hits = |pattern: &String| glob_match(&read(pattern), &spelling);
+                    match_patterns.iter().all(hits) && !exclude_patterns.iter().any(hits)
+                })
+        };
+        // `qwen/qwen3-coder` as a token is `qwen3-coder` from `qwen`, which a `/` pattern needs
+        // whole. Without one the prefix would only get an ID past an `exclude`.
+        let named = provider
+            .filter(|_| match_patterns.iter().any(|pattern| pattern.contains('/')))
+            .map(|provider| format!("{provider}/{id}"));
+        // Every `/` tail of the ID, and the name without the host's `:variant`.
+        std::iter::successors(Some(named.as_deref().unwrap_or(id)), |tail| {
             tail.split_once('/').map(|(_, rest)| rest)
         })
-        .chain([model])
-        .any(|spelling| match_patterns.iter().all(|p| hits(p, spelling)) && !excluded(spelling))
+        .chain([without_variant(bare)])
+        .any(takes)
     }
 
     /// The text fields as shown: an empty one is a layer clearing the text below it, and reads

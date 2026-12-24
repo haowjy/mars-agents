@@ -1358,7 +1358,7 @@ export interface DisabledModelTarget {
   id: string;
   /** Lab that made the model (from `modelLab`/`modelLabs`). */
   lab?: string | null;
-  /** Provider the call connects to. */
+  /** Provider the call connects to; an alias's `/` pattern reads it as the `id`'s prefix. */
   provider?: string | null;
 }
 
@@ -1367,7 +1367,8 @@ export interface DisabledModelTarget {
  * `-` don't count, `grok-4` covers `grok-4:free`, and the provider `openai` covers `openai-codex`.
  *
  * A `{ model }` entry disables the model of that name and, when `aliases` has an alias of that
- * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Pass
+ * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Such
+ * an entry needs `aliases` (`{}` for none) and throws `input.invalid` without them. Pass
  * the aliases a launch resolves through: the installed packages' under the config files', and
  * Mars's built-in ones where neither routes any. An alias that sets no `model` or `match` takes
  * them from the layer below, so merge those keys, not whole entries.

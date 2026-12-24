@@ -63,9 +63,9 @@ impl DisabledModel {
             // The name counts even when it is an alias: a harness takes `opus` as a model name.
             Self::Model(name) => {
                 name_matches(name, target.id)
-                    || aliases
-                        .get(name)
-                        .is_some_and(|alias| alias.covers(target.id))
+                    || aliases.get(name).is_some_and(|alias| {
+                        alias.covers(target.id, target.maker.or(target.provider))
+                    })
             }
             Self::ModelGlob(pattern) => name_matches(pattern, target.id),
         }
@@ -206,6 +206,9 @@ pub struct DisabledModelTarget<'a> {
     pub lab: Option<&'a str>,
     /// Provider the call connects to, when known.
     pub provider: Option<&'a str>,
+    /// Provider the model's alias or token names, when known: `qwen` once `qwen/qwen3-coder`
+    /// is split apart. A `model` entry's alias reads it before `provider`.
+    pub maker: Option<&'a str>,
 }
 
 /// Every entry in `entries` that matches `target`, in the order given.
@@ -462,6 +465,7 @@ mod tests {
             id: "qwen/qwen3-coder",
             lab: Some("alibaba"),
             provider: Some("openrouter"),
+            maker: None,
         };
         let matched = matching_entries(&target, &entries, &aliases);
         assert_eq!(
@@ -476,6 +480,7 @@ mod tests {
             id: "x-ai/grok-3",
             lab: Some("xai"),
             provider: Some("openrouter"),
+            maker: None,
         };
         assert_eq!(
             matching_entries(&grok, &entries, &aliases),
@@ -486,6 +491,7 @@ mod tests {
             id: "deepseek-chat",
             lab: Some("deepseek"),
             provider: Some("DeepInfra"),
+            maker: None,
         };
         assert_eq!(
             matching_entries(&deepinfra, &entries, &aliases),
@@ -543,13 +549,21 @@ mod tests {
             glm = { model = "z-ai/GLM-5.3" }
             kimi = { model = "kimi-k3", match = ["kimi-k2*"], exclude = ["*-preview"] }
             note = { note = "no model below" }
+            big = { provider = "openrouter", match = ["*claude*opus*"], exclude = ["claude-opus-5*"] }
+            old = { match = ["*opus*"], exclude = ["claude-opus-4*"] }
+            dotted = { match = ["*opus*"], exclude = ["*4-7*"] }
+            max = { match = ["*qwen3*"], exclude = ["qwen/qwen3-max"] }
+            next = { match = ["qwen/*coder*"], exclude = ["*next*"] }
             "#,
         )
         .unwrap();
-        let named = |value: &str, id: &str| {
+        // `provider/name` here is a token split apart, as a launch checks it.
+        let named = |value: &str, token: &str| {
+            let (id, maker) = crate::alias::split_provider_constrained_model_token(token);
             DisabledModel::Model(value.into()).matches(
                 &DisabledModelTarget {
-                    id,
+                    id: &id,
+                    maker: maker.as_deref(),
                     ..Default::default()
                 },
                 &aliases,
@@ -566,13 +580,25 @@ mod tests {
             ("glm", "glm-5-3"),
             ("kimi", "kimi-k3"),
             ("kimi", "kimi-k2.5"),
+            // What the alias resolves to is covered, whatever its `exclude` says of the name.
+            ("big", "openrouter/anthropic/claude-opus-5.6"),
+            ("dotted", "claude-opus-4.7"),
+            // `-m qwen/qwen3-max` is `qwen3-max`, which the alias takes.
+            ("max", "qwen/qwen3-max"),
+            ("next", "qwen/qwen3-coder"),
+            ("next", "openrouter/qwen/qwen3-coder"),
         ] {
             assert!(named(value, id), "{value} {id}");
         }
         for (value, id) in [
             ("claude-opus-4-6", "claude-opus-4-8"),
             ("opus", "claude-sonnet-5"),
-            ("opus", "claude-opus-5-mini:free"),
+            ("opus", "claude-opus-5-mini"),
+            ("big", "anthropic/claude-opus-5-6"),
+            ("old", "anthropic/claude-opus-4-6"),
+            ("dotted", "claude-opus-4-7"),
+            ("next", "qwen/qwen3-coder-next"),
+            ("next", "qwen3-coder"),
             ("coder", "qwen/qwen3-max"),
             ("glm", "glm-5"),
             ("kimi", "kimi-k2-preview"),

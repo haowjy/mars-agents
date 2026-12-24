@@ -32,7 +32,8 @@ impl<'a> DisabledModels<'a> {
     }
 
     /// The entries that disable `model` wherever it runs. `provider` is the one its alias or
-    /// token names: it tells the lab of a model the catalog does not know.
+    /// token names: it tells the lab of a model the catalog does not know, and the prefix the
+    /// token was split from.
     pub(crate) fn of_model(
         &self,
         model: &str,
@@ -103,6 +104,7 @@ impl<'a> DisabledModels<'a> {
             id: model,
             lab: lab.as_deref(),
             provider,
+            maker,
         };
         self.entries
             .iter()

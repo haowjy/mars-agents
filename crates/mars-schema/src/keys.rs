@@ -218,12 +218,12 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 52, 0),
         gate: Gate::Present,
     },
-    // A `disabled-models` entry's `model`. Mars 0.52 refuses the entry and fails the command;
+    // A `disabled-models` entry's `model`. Mars 0.52.0 refuses the entry and fails the command;
     // Mars before 0.52.0 ignores the whole list.
     Gated {
         key: "model",
         surfaces: &[DisabledModelsEntry],
-        since: Release(0, 53, 0),
+        since: Release(0, 52, 1),
         gate: Gate::Value(any_value),
     },
     // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the

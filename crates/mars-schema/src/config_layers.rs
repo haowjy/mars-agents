@@ -321,6 +321,7 @@ pub fn resolve_append_instructions(
             id: &named.id,
             lab: lab.as_deref(),
             provider: None,
+            maker,
         };
         if !matching_entries(&target, &disabled, &merged).is_empty() {
             return Ok(Vec::new());

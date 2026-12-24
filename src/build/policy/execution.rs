@@ -8,6 +8,7 @@ use crate::build::policy::{
 use crate::config::{ComposedOverlay, Settings};
 use crate::models::ModelAlias;
 use mars_schema::agent::{AgentProfile, ApprovalMode, EffortRequest, SandboxMode};
+use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::{PermissionSet, merge_permission_set};
 
@@ -117,23 +118,23 @@ pub(crate) fn resolve_append_instructions(
     if let Some((alias_name, alias)) = resolved_alias
         && let Some(text) = alias.append_instructions()
     {
-        pieces.push(text.trim().to_string());
+        pieces.push(text);
         sources.push(format!("alias:{alias_name}"));
     }
 
-    // 2. Agent (overlay replaces profile; empty string clears)
-    if let Some(overlay_text) = overlay.and_then(|entry| entry.append_instructions.as_deref()) {
-        let trimmed = overlay_text.trim();
-        if !trimmed.is_empty() {
-            pieces.push(trimmed.to_string());
-            sources.push(Overlay.label().to_string());
-        }
-    } else if let Some(profile_text) = profile.append_instructions.as_deref() {
-        let trimmed = profile_text.trim();
-        if !trimmed.is_empty() {
-            pieces.push(trimmed.to_string());
-            sources.push(Profile.label().to_string());
-        }
+    // 2. Agent (overlay over profile; plain string/list replaces, `""`/`[]` clears, `"..."` splices)
+    let overlay_ai = overlay.and_then(|entry| entry.append_instructions.as_ref());
+    if let Some(merged) =
+        AppendInstructions::merge_layers(profile.append_instructions.as_ref(), overlay_ai)
+        && let Some(text) = merged.resolve()
+    {
+        pieces.push(text);
+        let source = if overlay_ai.is_some() {
+            Overlay
+        } else {
+            Profile
+        };
+        sources.push(source.label().to_string());
     }
 
     // 3. Agent's model entry
@@ -151,22 +152,16 @@ pub(crate) fn resolve_append_instructions(
     }
 }
 
-/// Resolve only the agent-level `append_instructions` (overlay over profile; empty string clears),
-/// for targets that have no model field.
+/// Resolve only the agent-level `append_instructions` (overlay over profile), for targets that
+/// have no model field.
 pub(crate) fn resolve_agent_append_instructions(
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
-) -> Option<String> {
-    if let Some(overlay_text) = overlay.and_then(|entry| entry.append_instructions.as_deref()) {
-        let trimmed = overlay_text.trim();
-        return (!trimmed.is_empty()).then(|| trimmed.to_string());
-    }
-    profile
-        .append_instructions
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
+) -> Option<AppendInstructions> {
+    let overlay_ai = overlay.and_then(|entry| entry.append_instructions.as_ref());
+    AppendInstructions::merge_layers(profile.append_instructions.as_ref(), overlay_ai)
+        .and_then(|merged| merged.resolve())
+        .map(AppendInstructions::from_resolved)
 }
 
 fn resolved_field<T>(value: Option<T>, source: PolicySource) -> ResolvedField<Option<T>> {

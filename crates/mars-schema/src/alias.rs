@@ -10,6 +10,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
+use crate::append_instructions::AppendInstructions;
 use crate::models::{CachedModel, auto_resolve_all, infer_provider_from_model_id};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -23,7 +24,7 @@ pub struct ModelAlias {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub append_instructions: Option<String>,
+    pub append_instructions: Option<AppendInstructions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<EffortRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,16 +59,17 @@ impl ModelAlias {
         self.note.as_deref().filter(|text| !text.is_empty())
     }
 
-    pub fn append_instructions(&self) -> Option<&str> {
+    pub fn append_instructions(&self) -> Option<String> {
         self.append_instructions
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
+            .as_ref()
+            .and_then(AppendInstructions::resolve)
     }
 
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
     /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`,
-    /// `prompting` or `append_instructions` clears the lower one (see the accessors).
+    /// `prompting` or `append_instructions` (`""` or `[]`) clears the lower one, and a list
+    /// containing `"..."` in `append_instructions` splices the lower layer's text at that point.
     pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
         let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
             (lower.harness.clone(), lower.spec.clone())
@@ -82,10 +84,10 @@ impl ModelAlias {
                 .or_else(|| lower.description.clone()),
             prompting: self.prompting.clone().or_else(|| lower.prompting.clone()),
             note: self.note.clone().or_else(|| lower.note.clone()),
-            append_instructions: self
-                .append_instructions
-                .clone()
-                .or_else(|| lower.append_instructions.clone()),
+            append_instructions: AppendInstructions::merge_layers(
+                lower.append_instructions.as_ref(),
+                self.append_instructions.as_ref(),
+            ),
             default_effort: self.default_effort.or(lower.default_effort),
             autocompact: self.autocompact.or(lower.autocompact),
             autocompact_pct: self.autocompact_pct.or(lower.autocompact_pct),
@@ -210,7 +212,7 @@ struct RawModelAlias {
     #[serde(default)]
     note: Option<String>,
     #[serde(default, alias = "append-instructions")]
-    append_instructions: Option<String>,
+    append_instructions: Option<AppendInstructions>,
     #[serde(default)]
     native: Option<toml::Value>,
     #[serde(default)]

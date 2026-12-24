@@ -1542,7 +1542,8 @@ pub(crate) fn profile_for_model(
         overlay,
         list,
     )
-    .text;
+    .text
+    .map(mars_schema::append_instructions::AppendInstructions::from_resolved);
     ModelProfile {
         profile: resolved,
         effort_moved,
@@ -1561,7 +1562,10 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
     resolved.network = execution.network.mode.clone();
     resolved.network_allow = PermissionSet::Add(execution.network.allow.clone());
     resolved.network_deny = PermissionSet::Add(execution.network.deny.clone());
-    resolved.append_instructions = launch.append_instructions.clone();
+    resolved.append_instructions = launch
+        .append_instructions
+        .clone()
+        .map(mars_schema::append_instructions::AppendInstructions::from_resolved);
     ModelProfile {
         profile: resolved,
         effort_moved: launch.effort_moved.clone(),

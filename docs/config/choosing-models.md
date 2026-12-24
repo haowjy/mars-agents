@@ -121,22 +121,26 @@ models = ["sol", "sonnet"]
 
 ## Append instructions to a model or agent
 
-Some models need extra system instructions on every run (for example, to keep working until every case is finished), and sometimes you want to add instructions to a package's agent without forking its profile. Put `append_instructions` (or `append-instructions`; both spellings work in every place) on any of three places:
+Some models need extra system instructions on every run (for example, to keep working until every case is finished), and sometimes you want to add instructions to a package's model or agent without losing what the package ships. Put `append_instructions` (or `append-instructions`; both spellings work in every place) on any of three places:
 
 ```toml
 [settings]
 min_mars_version = "0.52.0"
 
-# 1. Every run on this model (with or without an agent)
+# 1. Every run on this model (with or without an agent).
+#    `["...", ...]` keeps the package's text for `terra` and adds yours after it.
 [models.terra]
-append_instructions = "Do not end your turn while any case in the list has no result."
+append_instructions = [
+  "...",
+  "Also record the exact command line for every failed check.",
+]
 
 # 2. Every run of this agent, on any model
 [agents.prober]
-append_instructions = "Include exact reproduction commands in every failure note."
+append_instructions = ["...", "Include exact reproduction commands in every failure note."]
 # 3. This agent on one model
 models = [
-  { model = "terra", append_instructions = "Run the full table before writing the summary." },
+  { model = "terra", append_instructions = ["...", "Run the full table before writing the summary."] },
   "...",
 ]
 ```
@@ -144,7 +148,8 @@ models = [
 An agent profile's frontmatter takes the same field at the top level (`append-instructions:`) and on entries of its `models:` list.
 
 - **All matching texts are appended, separated by blank lines, in order:** model alias, agent, agent's model entry.
-- **Within one place, a higher config layer replaces a lower one** (`package` < `~/.mars/config.toml` < `mars.toml` < `mars.local.toml`), and an empty string (`append_instructions = ""`) clears the lower layer's text.
+- **Within one place, a plain string or a list without `"..."` replaces the lower layer** (`package` < `~/.mars/config.toml` < `mars.toml` < `mars.local.toml`), and `""` or `[]` clears it.
+- **Use a list with `"..."` to add to the lower layer instead of replacing it.** A list item that is exactly `"..."` stands for the text from the layer below (`["...", "mine"]` puts yours after it; `["mine", "..."]` puts yours before it). Items are joined with a blank line. `"..."` with nothing below it adds nothing; `"..."` twice in one list, or in a package agent profile (which has no layer below it), is an error. Only a whole list item counts — `"..."` inside a text string or as a plain string value is literal. For an agent's `models` entry, the layer below is that model's entry in the lower layer, whether or not the `models` list itself contains `"..."`.
 - **Full model IDs match aliases too.** A run chosen by full model ID (such as `-m gpt-6.1-terra`) gets the same alias text as `-m terra`, whether `terra` is a pinned alias or a `match` alias. If several aliases with non-empty `append_instructions` match the same model ID, Mars picks one predictably: a pinned `model` match beats a `match` glob, a more specific glob (more non-`*` characters) beats a broader one, and ties break alphabetically by alias name.
 - **Where the text goes:** `mars build launch-bundle` returns the combined text in top-level `append_instructions` (with each piece's source in `provenance.append_instructions_sources`) and also includes it in `prompt_surface.system_instruction`. Native agent files and plugin builds append it to the agent's body (`developer_instructions` on Codex) for the model the file names.
 - **`prompting` is separate:** `prompting` on `[models.<alias>]` is advice for the *caller* briefing a model (`mars models prompting`); `append_instructions` goes into the run's own system prompt.

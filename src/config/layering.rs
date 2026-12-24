@@ -12,6 +12,7 @@ use super::{
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
 use mars_schema::alias::overlay_aliases;
+use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
@@ -22,7 +23,7 @@ use mars_schema::tool_rule_map::ToolRuleMap;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComposedOverlay {
     pub description: Option<String>,
-    pub append_instructions: Option<String>,
+    pub append_instructions: Option<AppendInstructions>,
     pub harness: Option<String>,
     pub effort: Option<mars_schema::agent::EffortRequest>,
     pub approval: Option<String>,
@@ -48,10 +49,10 @@ impl ComposedOverlay {
                 .description
                 .clone()
                 .or_else(|| self.description.clone()),
-            append_instructions: higher
-                .append_instructions
-                .clone()
-                .or_else(|| self.append_instructions.clone()),
+            append_instructions: AppendInstructions::merge_layers(
+                self.append_instructions.as_ref(),
+                higher.append_instructions.as_ref(),
+            ),
             harness: higher.harness.clone().or_else(|| self.harness.clone()),
             effort: higher.effort.or(self.effort),
             approval: higher.approval.clone().or_else(|| self.approval.clone()),

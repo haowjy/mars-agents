@@ -1,6 +1,7 @@
 //! Model-policy definition and validation shared by profiles and consumer config.
 
 use crate::agent::{ApprovalMode, EffortRequest, SandboxMode};
+use crate::append_instructions::{AppendInstructions, AppendInstructionsError};
 use crate::network::NetworkPolicy;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,8 @@ pub enum ModelPolicyRuleParseError {
         found: String,
     },
     AppendInstructionsDuplicate,
+    AppendInstructionsSpliceTwice,
+    AppendInstructionsSpliceInProfile,
     /// An entry of a `models` list is neither a model name nor a mapping.
     EntryMustBeNameOrMapping {
         found: String,
@@ -161,11 +164,18 @@ impl ModelPolicyRuleParseError {
                 "model policy `when` must be a non-empty one-line string".to_string()
             }
             Self::AppendInstructionsInvalid { .. } => {
-                "model entry `append-instructions` must be a string".to_string()
+                "model entry `append-instructions` must be a string or a list of strings"
+                    .to_string()
             }
             Self::AppendInstructionsDuplicate => {
                 "model entry cannot set both `append-instructions` and `append_instructions`"
                     .to_string()
+            }
+            Self::AppendInstructionsSpliceTwice => {
+                "`...` may appear at most once in `append-instructions`".to_string()
+            }
+            Self::AppendInstructionsSpliceInProfile => {
+                "`...` stands for the text from the layer below; a profile has none".to_string()
             }
             Self::RuleMustBeMapping { .. } => "model policy rule must be a mapping".to_string(),
             Self::EntryMustBeNameOrMapping { .. } => {
@@ -423,9 +433,10 @@ pub struct ModelEntry {
     /// same model has in the layer below, else false.
     pub no_fallback: Option<bool>,
     pub overrides: ModelPolicyOverride,
-    /// Extra instructions appended when this agent runs on this model. An empty string in a
-    /// higher config layer clears the lower layer's text.
-    pub append_instructions: Option<String>,
+    /// Extra instructions appended when this agent runs on this model. A plain string or list
+    /// without `"..."` replaces lower layers (`""` or `[]` clears); a list with `"..."` splices
+    /// the lower layer's entry for the same model.
+    pub append_instructions: Option<AppendInstructions>,
 }
 
 /// The line of a config layer's `models` that stands for the list the layer below produced.
@@ -557,7 +568,7 @@ pub(crate) struct EntryReading {
 }
 
 /// Reads an entry written as a name or as a mapping with flat settings.
-pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
+pub(crate) fn read_model_entry(value: &serde_yaml::Value, allow_splice: bool) -> EntryReading {
     use ModelPolicyRuleParseError as Error;
     let fail = |error| EntryReading {
         entry: Err(vec![error]),
@@ -617,7 +628,7 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
     let overrides = read_overrides(&settings, &mut errors);
     let no_fallback = read_no_fallback(mapping, &mut errors);
     let when = read_when(mapping, &mut errors);
-    let append_instructions = read_append_instructions(mapping, &mut errors);
+    let append_instructions = read_append_instructions(mapping, allow_splice, &mut errors);
     let entry = match model {
         Some(model) if errors.is_empty() => Ok(ModelEntry {
             model,
@@ -633,21 +644,28 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
 
 fn read_append_instructions(
     mapping: &serde_yaml::Mapping,
+    allow_splice: bool,
     errors: &mut Vec<ModelPolicyRuleParseError>,
-) -> Option<String> {
+) -> Option<AppendInstructions> {
     let kebab = mapping.get(serde_yaml::Value::String("append-instructions".to_string()));
     let snake = mapping.get(serde_yaml::Value::String("append_instructions".to_string()));
     if kebab.is_some() && snake.is_some() {
         errors.push(ModelPolicyRuleParseError::AppendInstructionsDuplicate);
         return None;
     }
-    match kebab.or(snake) {
-        None | Some(serde_yaml::Value::Null) => None,
-        Some(serde_yaml::Value::String(value)) => Some(value.clone()),
-        Some(value) => {
-            errors.push(ModelPolicyRuleParseError::AppendInstructionsInvalid {
-                found: crate::ordered::plain(value),
-            });
+    let raw = kebab.or(snake)?;
+    match AppendInstructions::from_yaml(raw, allow_splice) {
+        Ok(value) => value,
+        Err(AppendInstructionsError::InvalidType { found }) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsInvalid { found });
+            None
+        }
+        Err(AppendInstructionsError::SpliceTwice) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsSpliceTwice);
+            None
+        }
+        Err(AppendInstructionsError::SpliceInProfile) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsSpliceInProfile);
             None
         }
     }
@@ -706,7 +724,7 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
         if name == MODELS_SPLICE {
             return Ok(ModelsItem::Rest);
         }
-        read_model_entry(&serde_yaml::Value::String(name.to_string()))
+        read_model_entry(&serde_yaml::Value::String(name.to_string()), true)
             .entry
             .map(ModelsItem::Entry)
             .map_err(|errors| E::custom(entry_error(&errors)))
@@ -733,7 +751,7 @@ impl<'de> serde::de::Visitor<'de> for EntryVisitor {
         if let Some(drop) = drop {
             return read_drop(&entry, &drop, &others).map_err(serde::de::Error::custom);
         }
-        read_model_entry(&serde_yaml::Value::Mapping(entry))
+        read_model_entry(&serde_yaml::Value::Mapping(entry), true)
             .entry
             .map(ModelsItem::Entry)
             .map_err(|errors| serde::de::Error::custom(entry_error(&errors)))

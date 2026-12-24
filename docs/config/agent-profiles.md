@@ -111,11 +111,11 @@ description: Implementation agent for code changes
 
 | | |
 |---|---|
-| Type | string |
+| Type | string or list of strings |
 | Required | no |
 | Default | none |
 
-Extra instructions appended to this agent's prompt on every model. Both `append-instructions` and `append_instructions` are read (setting both in one file is an error). An `[agents.<name>]` overlay replaces this text, and an empty string (`""`) clears it. Appended after any matching model alias's `append_instructions` and before any matching `models` entry's `append-instructions`. A package that uses it sets `requires-mars` to `>=0.52.0`; `mars check` says so.
+Extra instructions appended to this agent's prompt on every model. Both `append-instructions` and `append_instructions` are read (setting both in one file is an error); list items are joined with a blank line. `"..."` as a list item is an error in a profile because there is no layer below it. An `[agents.<name>]` overlay replaces this text (or splices it with `["...", "mine"]`), and `""` or `[]` clears it. Appended after any matching model alias's `append_instructions` and before any matching `models` entry's `append-instructions`. A package that uses it sets `requires-mars` to `>=0.52.0`; `mars check` says so.
 
 ```yaml
 append-instructions: Report every skipped check with the reason it was skipped.

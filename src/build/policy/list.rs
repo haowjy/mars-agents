@@ -4,6 +4,7 @@
 //! `mars agents` and `mars models prompting`. None derives its own backups.
 
 use mars_schema::agent::AgentProfile;
+use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::model_policy::{
     ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule, ModelsItem,
 };
@@ -90,7 +91,7 @@ struct Rule {
     matcher: Matcher,
     value: String,
     overrides: ModelPolicyOverride,
-    append_instructions: Option<String>,
+    append_instructions: Option<AppendInstructions>,
 }
 
 impl Rule {
@@ -414,9 +415,11 @@ impl ModelList {
         }
     }
 
-    /// The `append_instructions` of the highest-precedence `models` entry matching `canonical_id`
-    /// (or `alias_token`). Overlay layers are searched highest file first, then the profile.
-    /// An explicit empty string at a higher layer clears lower layers and returns `None`.
+    /// The combined `append_instructions` of all `models` entries matching `canonical_id` (or
+    /// `alias_token`), folded lowest layer first (profile < user < project < local). A plain
+    /// string or list without `"..."` replaces lower layers (`""` or `[]` clears); a list with
+    /// `"..."` splices the lower layer's entry for that model, whether or not the `models` list
+    /// itself contains `"..."`.
     pub(super) fn append_instructions_for_model(
         &self,
         canonical_id: &str,
@@ -445,32 +448,32 @@ impl ModelList {
             }
             false
         };
-        let search = |rules: &[Rule],
-                      source: super::PolicySource|
-         -> Option<Option<(super::PolicySource, String)>> {
-            let rule = rules.iter().find(|rule| {
-                rule.matcher == Matcher::Name
-                    && rule.append_instructions.is_some()
-                    && matches(&rule.value)
-            })?;
-            let text = rule
-                .append_instructions
-                .as_deref()
-                .unwrap_or_default()
-                .trim();
-            if text.is_empty() {
-                Some(None)
-            } else {
-                Some(Some((source, text.to_string())))
+        let mut combined: Option<AppendInstructions> = None;
+        let mut source: Option<super::PolicySource> = None;
+
+        // Profile entries sit below every config overlay layer.
+        for rule in &self.profile_rules {
+            if rule.matcher == Matcher::Name
+                && matches(&rule.value)
+                && let Some(ai) = &rule.append_instructions
+            {
+                combined = AppendInstructions::merge_layers(combined.as_ref(), Some(ai));
+                source = Some(super::PolicySource::ProfileModelPolicy);
             }
-        };
-        if let Some(found) = search(&self.overlay_rules, super::PolicySource::OverlayModelPolicy) {
-            return found;
         }
-        if let Some(found) = search(&self.profile_rules, super::PolicySource::ProfileModelPolicy) {
-            return found;
+        // `overlay_rules` is ordered highest config file first, so iterate in reverse (lowest
+        // config file first: user < project < local) to fold splices and replacements in order.
+        for rule in self.overlay_rules.iter().rev() {
+            if rule.matcher == Matcher::Name
+                && matches(&rule.value)
+                && let Some(ai) = &rule.append_instructions
+            {
+                combined = AppendInstructions::merge_layers(combined.as_ref(), Some(ai));
+                source = Some(super::PolicySource::OverlayModelPolicy);
+            }
         }
-        None
+        let text = combined.as_ref().and_then(AppendInstructions::resolve)?;
+        Some((source?, text))
     }
 }
 

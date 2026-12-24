@@ -3,6 +3,7 @@
 use crate::HarnessId;
 use serde_yaml::Value;
 
+use crate::append_instructions::{AppendInstructions, AppendInstructionsError};
 use crate::diagnostic::{SchemaDiagnostic, Severity, key_path, push_invalid, unrecognized_field};
 use crate::field_catalog::{EnumValue, Field, FieldDef, FieldShape, FieldStatus};
 use crate::frontmatter::{Frontmatter, SkillsSpec};
@@ -318,7 +319,7 @@ pub struct AgentProfile {
     pub description: Option<String>,
     /// Extra instructions appended to this agent's prompt on every model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub append_instructions: Option<String>,
+    pub append_instructions: Option<AppendInstructions>,
 
     // --- Routing fields ---
     pub harness: Option<HarnessId>,
@@ -504,7 +505,12 @@ fn push_model_policy_parse_error(
             push_agent_invalid(diags, child("when"), found, "non-empty one-line string");
         }
         crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsInvalid { found } => {
-            push_agent_invalid(diags, child("append-instructions"), found, "string");
+            push_agent_invalid(
+                diags,
+                child("append-instructions"),
+                found,
+                "string or list of strings",
+            );
         }
         crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsDuplicate => {
             diags.push(SchemaDiagnostic::new(
@@ -512,6 +518,22 @@ fn push_model_policy_parse_error(
                 Severity::Error,
                 child("append-instructions"),
                 "`append-instructions` and `append_instructions` cannot both be set",
+            ));
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsSpliceTwice => {
+            diags.push(SchemaDiagnostic::new(
+                "append-instructions.splice-twice",
+                Severity::Error,
+                child("append-instructions"),
+                "`...` may appear at most once in `append-instructions`",
+            ));
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsSpliceInProfile => {
+            diags.push(SchemaDiagnostic::new(
+                "append-instructions.splice",
+                Severity::Error,
+                child("append-instructions"),
+                "`...` stands for the text from the layer below; a profile has none",
             ));
         }
         crate::model_policy::ModelPolicyRuleParseError::EntryMustBeNameOrMapping { found } => {
@@ -617,7 +639,7 @@ fn parse_models(
             ));
             continue;
         }
-        let reading = crate::model_policy::read_model_entry(entry);
+        let reading = crate::model_policy::read_model_entry(entry, false);
         for unknown in reading.unknown {
             let mut path = entry_path();
             path.push(crate::diagnostic::PathSegment::Key(unknown.clone()));
@@ -930,7 +952,33 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::
                     ));
                     return;
                 }
-                profile.append_instructions = read_string(value, key, false, diags);
+                match AppendInstructions::from_yaml(value, false) {
+                    Ok(parsed) => profile.append_instructions = parsed,
+                    Err(AppendInstructionsError::InvalidType { found }) => {
+                        push_agent_invalid(
+                            diags,
+                            key_path(key),
+                            found,
+                            "string or list of strings",
+                        );
+                    }
+                    Err(AppendInstructionsError::SpliceTwice) => {
+                        diags.push(SchemaDiagnostic::new(
+                            "append-instructions.splice-twice",
+                            Severity::Error,
+                            key_path(key),
+                            "`...` may appear at most once in `append-instructions`",
+                        ));
+                    }
+                    Err(AppendInstructionsError::SpliceInProfile) => {
+                        diags.push(SchemaDiagnostic::new(
+                            "append-instructions.splice",
+                            Severity::Error,
+                            key_path(key),
+                            "`...` stands for the text from the layer below; a profile has none",
+                        ));
+                    }
+                }
             },
         )
         .with_aliases(&["append_instructions"]),

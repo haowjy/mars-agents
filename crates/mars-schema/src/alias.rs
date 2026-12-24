@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
+use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
 use crate::model_rules::ModelName;
-use crate::models::{CachedModel, auto_resolve_all, infer_provider_from_model_id};
+use crate::models::{CachedModel, auto_resolve_all, glob_match, infer_provider_from_model_id};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelAlias {
@@ -44,6 +45,57 @@ impl ModelAlias {
             }
             ModelSpec::AutoResolve { .. } | ModelSpec::Inherit => None,
         }
+    }
+
+    /// Whether a `disabled-models` entry naming this alias covers the model `id`, which runs as
+    /// `provider`'s: its pinned `model`, or an ID `match` and `exclude` take. Whatever the alias
+    /// resolves to is covered. Its own `provider` is not read, so another host's copy is too.
+    pub fn covers(&self, id: &str, provider: Option<&str>) -> bool {
+        let id = id.trim();
+        let bare = bare_model_id(id);
+        if bare.is_empty() {
+            return false;
+        }
+        if self
+            .pinned_model_id()
+            .is_some_and(|pinned| name_matches(bare_model_id(pinned), id))
+        {
+            return true;
+        }
+        let (match_patterns, exclude_patterns) = match &self.spec {
+            ModelSpec::Inherit | ModelSpec::Pinned { .. } => return false,
+            ModelSpec::PinnedWithMatch {
+                match_patterns,
+                exclude_patterns,
+                ..
+            }
+            | ModelSpec::AutoResolve {
+                match_patterns,
+                exclude_patterns,
+                ..
+            } => (match_patterns, exclude_patterns),
+        };
+        // As the resolver reads a row's ID, and with case and `.` against `-` folded.
+        let takes = |spelling: &str| {
+            [str::to_owned as fn(&str) -> String, comparable]
+                .iter()
+                .any(|read| {
+                    let spelling = read(spelling);
+                    let hits = |pattern: &String| glob_match(&read(pattern), &spelling);
+                    match_patterns.iter().all(hits) && !exclude_patterns.iter().any(hits)
+                })
+        };
+        // `qwen/qwen3-coder` as a token is `qwen3-coder` from `qwen`, which a `/` pattern needs
+        // whole. Without one the prefix would only get an ID past an `exclude`.
+        let named = provider
+            .filter(|_| match_patterns.iter().any(|pattern| pattern.contains('/')))
+            .map(|provider| format!("{provider}/{id}"));
+        // Every `/` tail of the ID, and the name without the host's `:variant`.
+        std::iter::successors(Some(named.as_deref().unwrap_or(id)), |tail| {
+            tail.split_once('/').map(|(_, rest)| rest)
+        })
+        .chain([without_variant(bare)])
+        .any(takes)
     }
 
     /// The text fields as shown: an empty one is a layer clearing the text below it, and reads

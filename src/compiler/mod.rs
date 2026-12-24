@@ -147,15 +147,16 @@ fn compile_inner(
             diag,
         )
     };
+    let (model_aliases, dependency_model_aliases) =
+        native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let disabled = crate::models::disabled::DisabledModels::new(
         &effective_project.disabled_model_sources,
         &models_cache.catalog,
+        &model_aliases,
     );
     for warning in disabled.unknown_entries() {
         diag.warn("disabled-models-unknown", warning);
     }
-    let (model_aliases, dependency_model_aliases) =
-        native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &dependency_model_aliases,

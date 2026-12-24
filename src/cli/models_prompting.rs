@@ -243,7 +243,7 @@ fn prompt_target_for_agent(
         .unwrap_or_default();
     let list = ModelList::for_agent(&effective_config, Some(&agent.name), &agent.profile);
     let policy = resolve_policy_in(
-        &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true),
+        &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true, aliases),
         &effective_config,
         PolicyInput::for_agent(&agent.name, &agent.profile, aliases, &[]),
         &list,

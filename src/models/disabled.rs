@@ -1,27 +1,39 @@
 //! `[settings] disabled-models` against a model, a route or a harness.
 
+use indexmap::IndexMap;
 use mars_schema::HarnessId;
 use mars_schema::disabled_models::{DisabledModel, DisabledModelTarget};
 
 use super::catalog::Catalog;
-use super::slug_tiers;
+use super::{ModelAlias, slug_tiers};
 use crate::config::DisabledModelSource;
 use crate::harness::registry;
 
-/// Every config file's entries, and the catalog that says which lab made a model.
+/// Every config file's entries, the catalog that says which lab made a model, and the aliases
+/// that say what a `model` entry covers: the merged ones a model token resolves through.
 #[derive(Debug, Clone, Copy)]
 pub struct DisabledModels<'a> {
     entries: &'a [DisabledModelSource],
     catalog: &'a Catalog,
+    aliases: &'a IndexMap<String, ModelAlias>,
 }
 
 impl<'a> DisabledModels<'a> {
-    pub(crate) fn new(entries: &'a [DisabledModelSource], catalog: &'a Catalog) -> Self {
-        Self { entries, catalog }
+    pub(crate) fn new(
+        entries: &'a [DisabledModelSource],
+        catalog: &'a Catalog,
+        aliases: &'a IndexMap<String, ModelAlias>,
+    ) -> Self {
+        Self {
+            entries,
+            catalog,
+            aliases,
+        }
     }
 
     /// The entries that disable `model` wherever it runs. `provider` is the one its alias or
-    /// token names: it tells the lab of a model the catalog does not know.
+    /// token names: it tells the lab of a model the catalog does not know, and the prefix the
+    /// token was split from.
     pub(crate) fn of_model(
         &self,
         model: &str,
@@ -92,10 +104,11 @@ impl<'a> DisabledModels<'a> {
             id: model,
             lab: lab.as_deref(),
             provider,
+            maker,
         };
         self.entries
             .iter()
-            .filter(|source| source.entry.matches(&target))
+            .filter(|source| source.entry.matches(&target, self.aliases))
             .collect()
     }
 
@@ -107,10 +120,14 @@ impl<'a> DisabledModels<'a> {
         model: &str,
     ) -> Option<String> {
         if model.is_empty() {
-            let globs =
-                |source: &DisabledModelSource| matches!(source.entry, DisabledModel::ModelGlob(_));
+            let by_name = |source: &DisabledModelSource| {
+                matches!(
+                    source.entry,
+                    DisabledModel::Model(_) | DisabledModel::ModelGlob(_)
+                )
+            };
             let known =
-                registry::native_provider(harness).is_some() && !self.entries.iter().any(globs);
+                registry::native_provider(harness).is_some() && !self.entries.iter().any(by_name);
             return (!self.entries.is_empty() && !known).then(|| {
                 format!("no model is set, so {harness} runs its own default, which Mars can't check against `disabled-models`")
             });
@@ -127,7 +144,19 @@ impl<'a> DisabledModels<'a> {
         })
     }
 
-    /// A warning for each `lab` and `model-glob` entry that covers nothing in the catalog.
+    /// Whether `entry`, one that goes by name, takes any model of the catalog.
+    fn covers_a_listed_model(&self, entry: &DisabledModel) -> bool {
+        self.catalog.any_id(|id| {
+            let target = DisabledModelTarget {
+                id,
+                ..Default::default()
+            };
+            entry.matches(&target, self.aliases)
+        })
+    }
+
+    /// A warning for each `lab`, `model` and `model-glob` entry that covers nothing in the
+    /// catalog.
     pub(crate) fn unknown_entries(&self) -> Vec<String> {
         if self.catalog.is_empty() {
             return Vec::new();
@@ -147,10 +176,23 @@ impl<'a> DisabledModels<'a> {
                             None => format!("Mars knows no lab `{lab}`"),
                         }
                     }
+                    DisabledModel::Model(name) => {
+                        let alias = self.aliases.get(name);
+                        // A pinned alias covers its model whether or not the catalog lists it.
+                        if alias.is_some_and(|alias| alias.pinned_model_id().is_some())
+                            || self.covers_a_listed_model(&source.entry)
+                        {
+                            return None;
+                        }
+                        match alias {
+                            Some(_) => format!("alias `{name}` covers no model Mars knows"),
+                            None => format!(
+                                "`{name}` is not an alias here, and Mars knows no model of that name"
+                            ),
+                        }
+                    }
                     DisabledModel::ModelGlob(pattern) => {
-                        if self.catalog.any_id(|id| {
-                            source.entry.matches(&DisabledModelTarget { id, ..Default::default() })
-                        }) {
+                        if self.covers_a_listed_model(&source.entry) {
                             return None;
                         }
                         format!("no model Mars knows matches `{pattern}`")

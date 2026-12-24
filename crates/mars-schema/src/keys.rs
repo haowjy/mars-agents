@@ -20,6 +20,8 @@ pub enum Surface {
     Settings,
     /// `[settings]` in `mars.local.toml` alone, where a key can mean more than in `mars.toml`.
     LocalSettings,
+    /// An entry of `[settings] disabled-models`.
+    DisabledModelsEntry,
     /// `[agents.<name>]` in the consumer config files.
     AgentOverlay,
     /// `[models.<alias>]` in `mars.toml`.
@@ -90,6 +92,11 @@ fn new_effort_request(value: &str) -> bool {
 fn new_default_effort(value: &str) -> bool {
     !matches!(value, "low" | "medium" | "high" | "xhigh" | "max" | "auto")
         && EffortRequest::parse(value).is_some()
+}
+
+/// For a key every value of which is new, where the message should quote the value.
+fn any_value(_: &str) -> bool {
+    true
 }
 
 /// The first Mars that honours `min_mars_version`. A floor at or below it protects nothing a
@@ -210,6 +217,14 @@ pub static GATED: &[Gated] = &[
         surfaces: &[Settings],
         since: Release(0, 52, 0),
         gate: Gate::Present,
+    },
+    // A `disabled-models` entry's `model`. Mars 0.52.0 refuses the entry and fails the command;
+    // Mars before 0.52.0 ignores the whole list.
+    Gated {
+        key: "model",
+        surfaces: &[DisabledModelsEntry],
+        since: Release(0, 52, 1),
+        gate: Gate::Value(any_value),
     },
     // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the
     // list where the entry stands, as the default when it is the line's first.
@@ -424,6 +439,20 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
         Document::Consumer | Document::Local => {
             if let Some(settings) = document.get("settings").and_then(toml::Value::as_table) {
                 scan(Settings, "settings".into(), settings);
+                let disabled = settings
+                    .get("disabled-models")
+                    .and_then(toml::Value::as_array);
+                for entry in disabled
+                    .into_iter()
+                    .flatten()
+                    .filter_map(toml::Value::as_table)
+                {
+                    scan(
+                        DisabledModelsEntry,
+                        "settings.disabled-models".into(),
+                        entry,
+                    );
+                }
                 if kind == Document::Local {
                     scan(LocalSettings, "settings".into(), settings);
                 }

@@ -231,6 +231,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         !crate::models::disabled::DisabledModels::new(
             &self.config.disabled_model_sources,
             &self.env.cache().catalog,
+            self.aliases,
         )
         .of_model(&model, provider.as_deref())
         .is_empty()

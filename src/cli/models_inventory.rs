@@ -136,7 +136,8 @@ pub(super) fn run_aliases(
         .as_ref()
         .map(|config| config.effective.disabled_model_sources.as_slice())
         .unwrap_or_default();
-    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    let disabled =
+        models::disabled::DisabledModels::new(disabled_entries, &cache.catalog, &aliases);
     // A disabled model never runs, so its alias's text reaches nothing.
     let instructions_for = |alias: &models::ResolvedAlias| {
         if disabled
@@ -330,7 +331,8 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         .as_ref()
         .map(|config| config.effective.disabled_model_sources.as_slice())
         .unwrap_or_default();
-    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    let disabled =
+        models::disabled::DisabledModels::new(disabled_entries, &cache.catalog, &aliases);
     let unknown_disabled = disabled.unknown_entries();
     if !json {
         print_warnings(&unknown_disabled);

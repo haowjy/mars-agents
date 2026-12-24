@@ -704,7 +704,7 @@ fn read_disabled_models(value: &toml::Value, issues: &mut Vec<ConfigIssue>) -> V
     let Some(items) = value.as_array() else {
         issues.push(ConfigIssue {
             path: key_path(&["settings", "disabled-models"]),
-            message: "`settings.disabled-models` must be a list of `{ lab }`, `{ provider }`, or `{ model-glob }` tables".to_owned(),
+            message: "`settings.disabled-models` must be a list of `{ lab }`, `{ provider }`, `{ model }`, or `{ model-glob }` tables".to_owned(),
         });
         return Vec::new();
     };

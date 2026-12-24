@@ -10,11 +10,14 @@ changes, and `pr-body.yml` refuses a PR that adds content under `## [Unreleased]
 release heading to `CHANGELOG.md`. Check it locally with
 `python3 scripts/changelog-notes.py validate --notes-file pr-body.md`.
 
+The bump tracks breakage, not size: a change that does not break existing behaviour is a patch,
+however much it adds.
+
 | Label | Effect |
 |---|---|
-| `release:patch` / `release:stable` | Stable patch bump |
-| `release:minor` | Minor bump |
-| `release:major` | Major bump |
+| `release:patch` / `release:stable` | Stable patch bump: features and fixes that break nothing |
+| `release:minor` | Minor bump: breaks existing behaviour, config, or on-disk state |
+| `release:major` | Major bump: breaks existing behaviour, config, or on-disk state |
 | `release:rc` | Prerelease |
 | `release:skip` | No release |
 

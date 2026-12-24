@@ -386,6 +386,7 @@ impl RouteEnv {
         layout: &crate::layout::Layout,
         refresh: models::ModelsRefreshControl,
         probe_auth: bool,
+        aliases: &IndexMap<String, ModelAlias>,
     ) -> Self {
         let mut warnings = Vec::new();
         let harness_scope =
@@ -417,8 +418,12 @@ impl RouteEnv {
                 .map(|diagnostic| diagnostic.message),
         );
         warnings.extend(
-            DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
-                .unknown_entries(),
+            DisabledModels::new(
+                &effective_config.disabled_model_sources,
+                &cache.catalog,
+                aliases,
+            )
+            .unknown_entries(),
         );
         Self {
             harness_scope,
@@ -642,8 +647,11 @@ impl<'a> Routes<'a> {
                 ),
             ));
         }
-        let disabled =
-            DisabledModels::new(&self.config.disabled_model_sources, &self.env.cache.catalog);
+        let disabled = DisabledModels::new(
+            &self.config.disabled_model_sources,
+            &self.env.cache.catalog,
+            input.runtime_aliases,
+        );
         if !candidate.model.trim().is_empty() {
             let by = disabled.of_model(
                 &candidate.model,
@@ -902,8 +910,14 @@ pub fn resolve_policy(
     input: PolicyInput<'_>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<ResolvedPolicy, MarsError> {
-    let mut env = RouteEnv::load(effective_config, layout, refresh, true)
-        .with_spawner_model(input.spawner_model.map(str::to_owned));
+    let mut env = RouteEnv::load(
+        effective_config,
+        layout,
+        refresh,
+        true,
+        input.runtime_aliases,
+    )
+    .with_spawner_model(input.spawner_model.map(str::to_owned));
     let list = ModelList::for_agent(effective_config, input.agent, input.profile);
     resolve_policy_in(&mut env, effective_config, input, &list)
 }
@@ -1246,13 +1260,17 @@ impl Routes<'_> {
                 .and_then(|assessment| assessment.chosen_slug.as_deref())
                 .and_then(routing::slug::parse);
             warnings.extend(
-                DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
-                    .unchecked(
-                        harness,
-                        slug.map(|slug| slug.provider)
-                            .or(resolved_model.provider_constraint.as_deref()),
-                        resolved_model.model.trim(),
-                    ),
+                DisabledModels::new(
+                    &effective_config.disabled_model_sources,
+                    &cache.catalog,
+                    input.runtime_aliases,
+                )
+                .unchecked(
+                    harness,
+                    slug.map(|slug| slug.provider)
+                        .or(resolved_model.provider_constraint.as_deref()),
+                    resolved_model.model.trim(),
+                ),
             );
         }
         provenance.insert(

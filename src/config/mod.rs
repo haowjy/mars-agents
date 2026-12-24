@@ -200,6 +200,12 @@ pub struct LocalSettings {
         skip_serializing_if = "Option::is_none"
     )]
     pub cross_family: Option<Vec<String>>,
+    #[serde(
+        default,
+        rename = "disabled-models",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub disabled_models: Vec<mars_schema::disabled_models::DisabledModel>,
 }
 
 /// Dev override — local path swap for a git source.
@@ -232,6 +238,28 @@ pub struct EffectiveConfig {
     pub project: EffectiveProjectConfig,
 }
 
+/// One `[settings] disabled-models` entry together with the config file that declared it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisabledModelSource {
+    pub entry: mars_schema::disabled_models::DisabledModel,
+    pub tier: ConfigFile,
+    pub file: Option<PathBuf>,
+}
+
+impl DisabledModelSource {
+    /// Human-readable file label for error messages (the file's path, or the tier's default name).
+    pub fn file_label(&self) -> String {
+        match &self.file {
+            Some(path) => path.display().to_string(),
+            None => match self.tier {
+                ConfigFile::User => "config.toml".to_owned(),
+                ConfigFile::Project => CONFIG_FILE.to_owned(),
+                ConfigFile::Local => LOCAL_CONFIG_FILE.to_owned(),
+            },
+        }
+    }
+}
+
 /// The config files composed once, bottom to top: user `config.toml` < `mars.toml` <
 /// `mars.local.toml`. Every consumer reads this one result.
 #[derive(Debug, Clone, Default)]
@@ -248,6 +276,8 @@ pub struct EffectiveProjectConfig {
     pub default_model_file: Option<PathBuf>,
     /// The config file that sets `[settings] cross-family`: the highest layer that does.
     pub cross_family_file: Option<PathBuf>,
+    /// Every `[settings] disabled-models` entry across user, project and local files, lowest first.
+    pub disabled_model_sources: Vec<DisabledModelSource>,
     /// Config layers (lowest first) that set deprecated `settings.agent_emission`.
     pub agent_emission_sources: Vec<(ConfigFile, Option<PathBuf>)>,
     /// Config layers (lowest first) that set deprecated `settings.meridian.agent_copy`.
@@ -267,6 +297,36 @@ impl EffectiveProjectConfig {
     /// The file the layer `tier` was read from.
     pub(crate) fn file(&self, tier: ConfigFile) -> Option<&Path> {
         self.files[tier as usize].as_deref()
+    }
+
+    /// Every `disabled-models` entry (with its file) that disables the given model.
+    pub(crate) fn matching_disabled_models(
+        &self,
+        model_id: &str,
+        lab: Option<&str>,
+        provider: Option<&str>,
+    ) -> Vec<&DisabledModelSource> {
+        let target = mars_schema::disabled_models::DisabledModelTarget {
+            id: model_id,
+            lab,
+            provider,
+        };
+        self.disabled_model_sources
+            .iter()
+            .filter(|source| source.entry.matches(&target))
+            .collect()
+    }
+
+    /// Format why `model_id` is disabled, naming the matching entry and file.
+    pub(crate) fn disabled_model_message(
+        model_id: &str,
+        matches: &[&DisabledModelSource],
+    ) -> String {
+        let parts: Vec<String> = matches
+            .iter()
+            .map(|source| format!("{} in {}", source.entry, source.file_label()))
+            .collect();
+        format!("model `{model_id}` is disabled by {}", parts.join(", "))
     }
 }
 

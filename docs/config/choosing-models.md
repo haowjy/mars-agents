@@ -247,6 +247,35 @@ A `[models.<alias>]` that sets none of `model`, `harness`, `match`, `exclude` or
 `note`, say) adds to the alias below it instead of defining one; that is how you note a package's
 alias without copying it.
 
+## Disable models, labs, or providers
+
+When you don't want a particular lab, provider, or model family to see your work — even if an agent's package lists it or another host serves it — disable it under `[settings]`:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+disabled-models = [
+  { lab = "openai" },
+  { provider = "deepinfra" },
+  { model-glob = "grok-*" },
+]
+```
+
+Each entry names one thing:
+
+- `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it (for example, `qwen/` models resolve to `alibaba` and `z-ai/` models resolve to `zhipu`, using models.dev's `canonical_model_id` first, then sibling models with the same prefix, then the prefix without a leading `~`).
+- `{ provider = "deepinfra" }` disables every route that connects to that provider.
+- `{ model-glob = "grok-*" }` matches the model's bare name without its lab prefix, with `*` as the only wildcard; without a `*`, it disables that one model.
+
+How disabling behaves:
+
+- **Files add up.** Entries in `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` combine. There is no order and no exception entry: a project cannot re-enable a lab you disabled in your user config. A dependency package's `[settings]` is ignored and cannot disable models for the project that installs it.
+- **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one.
+- **Names resolve before disabling.** An auto-resolving alias such as `opus` resolves to the newest matching version first and never slides back to an older version because the newest is disabled.
+- **Asking for a disabled model fails.** Passing `-m <model>` or running `mars models resolve <model>` on a disabled model fails and names the config file that disabled it.
+- **`mars models list` marks disabled rows** in the `ELIGIBILITY` column (and sets `disabled: true` in `--json`).
+- **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
+
 ## Hide models from `mars models list`
 
 `mars models list` shows every model each harness can run, preview and dated duplicates included.

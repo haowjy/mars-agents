@@ -64,7 +64,7 @@ Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the o
 ## Models catalog
 
 `models.rs` is the models.dev row (`CachedModel`) and the pure selection over rows
-(`auto_resolve_all`, `glob_match`); `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
+(`auto_resolve_all`, `glob_match`); `disabled_models.rs` is `[settings] disabled-models` (`DisabledModel`), the shared lab rule (`LabIndex`: `canonical_model_id` lab, else sibling prefix lab, else prefix without leading `~`, else bare-id fallback), and `matching_entries`, exported to WASM as `matchModelGlob`, `modelLab`, `modelLabs`, and `matchDisabledModels`; `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
 over rows: the binary's snapshot and Flow's rows go through the same code, and the WASM
 `resolveAlias`, `aliasCandidates` and `resolveAliases` call them; the CLI's `src/models/` calls the
 same methods and holds no copy of the selection. Keep alias rules there. `provider_filter` and
@@ -89,10 +89,9 @@ dependencies (`Config`: `[settings]`, `[models]`, `[agents]`, `[skills]`, `[plug
 `mars.local.toml` and user `config.toml` the binary builds on it (`read<T>`). `read_consumer` is the
 one function that reads a `mars.toml` and returns its refusals (`ConsumerRead`: `[settings.tools]`
 with a `*`, an unparseable `min_mars_version`, a table that fails); the CLI's `parse_config` and the
-WASM `read('mars.toml')` (`manifest::read_all`) both call it, and neither repeats a step. It reads
+WASM `read('mars.toml' | 'config.toml' | 'mars.local.toml')` (`manifest::read_all`) both call it, and neither repeats a step. It reads
 the whole file in one serde pass, and when that fails reads each table alone (`settings`, each
-`models.<alias>`, `agents.<name>`, `skills.<name>`), so one broken value costs its own table and an
-issue whose path names it. `parse_error` keeps the whole-file error because the CLI refuses the
+`models.<alias>`, `agents.<name>`, `skills.<name>`), reading `[settings] disabled-models` on its own so a bad value elsewhere in `[settings]` cannot drop it and an invalid entry reports its own path. `toml_patch.rs` (`editToml`) applies `set`, `remove` and `append` edits via `toml_edit` while preserving comments and untouched lines. `parse_error` keeps the whole-file error because the CLI refuses the
 project's own file whole with that text, line number included; the WASM never shows it. The binary
 loads files and maps errors to its own type; the TOML shape, the validations and the unknown-key
 notes live here. Do not use `#[serde(flatten)]` in `Config` or anything it nests: `serde_ignored`

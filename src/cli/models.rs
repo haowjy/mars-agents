@@ -234,6 +234,7 @@ struct OutputResolvedInput<'a> {
     cache_outcome: &'a CachedProbeOutcome<Listing>,
     probe_refresh: ProbeRefreshMode,
     routing_diagnostics: &'a [String],
+    disabled_message: Option<String>,
     json: bool,
 }
 
@@ -247,7 +248,27 @@ struct OutputPassthroughInput<'a> {
     routing_settings: &'a ResolvedRoutingSettings,
     cache_error: Option<&'a str>,
     routing_diagnostics: &'a [String],
+    disabled_message: Option<String>,
     json: bool,
+}
+
+fn disabled_model_error(
+    project_config: Option<&crate::config::LoadedProjectConfig>,
+    catalog: Option<&crate::models::catalog::Catalog>,
+    model_id: &str,
+    provider: Option<&str>,
+) -> Option<String> {
+    let effective = &project_config?.effective;
+    if effective.disabled_model_sources.is_empty() {
+        return None;
+    }
+    let lab = catalog.map_or_else(
+        || mars_schema::disabled_models::LabIndex::default().lab_of(model_id, None),
+        |cat| models::model_family(model_id, cat),
+    );
+    let matches = effective.matching_disabled_models(model_id, lab.as_deref(), provider);
+    (!matches.is_empty())
+        .then(|| crate::config::EffectiveProjectConfig::disabled_model_message(model_id, &matches))
 }
 
 fn routing_settings_evidence<'a>(
@@ -517,6 +538,14 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             .loaded_outcome(mars_schema::HarnessId::OpenCode)
             .cloned()
             .unwrap_or(CachedProbeOutcome::Unavailable);
+        let disabled_message = disabled_model_error(
+            project_config.as_ref(),
+            Some(&cache.catalog),
+            &resolved.model_id,
+            provider_constraint
+                .as_deref()
+                .or(Some(resolved.provider.as_str())),
+        );
         return run_output_resolved(OutputResolvedInput {
             name: &args.name,
             resolved: &resolved,
@@ -527,6 +556,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             cache_outcome: &cache_outcome,
             probe_refresh: refresh.probe_refresh,
             routing_diagnostics: &routing_diagnostics,
+            disabled_message,
             json,
         });
     }
@@ -538,6 +568,14 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let passthrough_catalog_slugs = cache_result
         .as_ref()
         .map(|(cache, _)| models::catalog_model_slugs(cache));
+    let (passthrough_id, passthrough_provider) =
+        models::split_provider_constrained_model_token(&args.name);
+    let disabled_message = disabled_model_error(
+        project_config.as_ref(),
+        cache_result.as_ref().map(|(cache, _)| &cache.catalog),
+        &passthrough_id,
+        passthrough_provider.as_deref(),
+    );
     run_output_passthrough(OutputPassthroughInput {
         auth: &native_auth,
         name: &args.name,
@@ -548,6 +586,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         routing_settings: &routing_settings,
         cache_error: cache_error.as_deref(),
         routing_diagnostics: &routing_diagnostics,
+        disabled_message,
         json,
     })
 }
@@ -612,6 +651,32 @@ fn run_resolve_exact_alias(
     let source = determine_source(name, project_config);
     let mut diag = DiagnosticCollector::new();
     let mut resolved_entry = models::resolve_one_static(name, merged, runtime.cache);
+    if let Some(r) = resolved_entry.as_ref()
+        && let Some(message) = disabled_model_error(
+            project_config,
+            Some(&runtime.cache.catalog),
+            &r.model_id,
+            models::provider_constraint_for_alias(alias)
+                .as_deref()
+                .or(Some(r.provider.as_str())),
+        )
+    {
+        if json {
+            let mut out = serde_json::json!({
+                "name": r.name,
+                "source": source,
+                "model_id": r.model_id,
+                "resolved_model": r.model_id,
+                "disabled": true,
+                "error": {"code": "model_disabled", "message": message},
+            });
+            add_routing_diagnostics_json(&mut out, routing_diagnostics);
+            super::output::print_json_pretty(&out);
+        } else {
+            eprintln!("error: {message}");
+        }
+        return Ok(1);
+    }
     let mut route_trace = None;
     if let Some(r) = resolved_entry.as_mut() {
         let provider_constraint = models::provider_constraint_for_alias(alias);
@@ -846,8 +911,26 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         cache_outcome,
         probe_refresh,
         routing_diagnostics,
+        disabled_message,
         json,
     } = input;
+    if let Some(message) = disabled_message {
+        if json {
+            let mut out = serde_json::json!({
+                "name": name,
+                "source": source,
+                "model_id": resolved.model_id,
+                "resolved_model": resolved.model_id,
+                "disabled": true,
+                "error": {"code": "model_disabled", "message": message},
+            });
+            add_routing_diagnostics_json(&mut out, routing_diagnostics);
+            super::output::print_json_pretty(&out);
+        } else {
+            eprintln!("error: {message}");
+        }
+        return Ok(1);
+    }
     let report = model_report(
         name,
         &resolved.model_id,
@@ -939,8 +1022,27 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         routing_settings,
         cache_error,
         routing_diagnostics,
+        disabled_message,
         json,
     } = input;
+    if let Some(message) = disabled_message {
+        let (passthrough_model_id, _) = models::split_provider_constrained_model_token(name);
+        if json {
+            let mut out = serde_json::json!({
+                "name": name,
+                "source": "passthrough",
+                "model_id": passthrough_model_id,
+                "resolved_model": passthrough_model_id,
+                "disabled": true,
+                "error": {"code": "model_disabled", "message": message},
+            });
+            add_routing_diagnostics_json(&mut out, routing_diagnostics);
+            super::output::print_json_pretty(&out);
+        } else {
+            eprintln!("error: {message}");
+        }
+        return Ok(1);
+    }
     if name.trim().is_empty() {
         if json {
             let mut out = serde_json::json!({

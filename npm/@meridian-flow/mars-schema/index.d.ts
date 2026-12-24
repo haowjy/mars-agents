@@ -290,6 +290,12 @@ export interface SkillOverlay {
   "user-invocable"?: boolean;
 }
 
+/** One entry in `[settings] disabled-models`. */
+export type DisabledModelEntry =
+  | { lab: string }
+  | { provider: string }
+  | { "model-glob": string };
+
 /** `[settings]`, in the spellings Mars writes back; omitted when the file has none. Keys unset in the file are omitted. */
 export interface Settings {
   targets?: string[];
@@ -313,6 +319,8 @@ export interface Settings {
   "model-policies"?: ModelPolicyRule[];
   /** Categories (`lab`) for every agent, replacing each profile's list. `[]` turns it off. */
   "cross-family"?: string[];
+  /** Disabled models (`lab`, `provider`, or `model-glob`); additive across config files. */
+  "disabled-models"?: DisabledModelEntry[];
 }
 
 /**
@@ -356,10 +364,10 @@ export type Reading =
 
 /**
  * Read one file; the package-relative `path` picks the reader. Any path other than
- * `mars.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md` throws `read.unrecognized-path`, and
- * an argument that is not a string throws `input.invalid`.
+ * `mars.toml`, `config.toml`, `mars.local.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`
+ * throws `read.unrecognized-path`, and an argument that is not a string throws `input.invalid`.
  */
-export function read(path: "mars.toml", text: string): ManifestRead;
+export function read(path: "mars.toml" | "config.toml" | "mars.local.toml", text: string): ManifestRead;
 export function read(path: `agents/${string}.md`, text: string): DefinitionRead<AgentFields>;
 export function read(path: `skills/${string}/SKILL.md`, text: string): DefinitionRead<SkillFields>;
 export function read(path: string, text: string): Reading;
@@ -1229,3 +1237,53 @@ export function resolveAliases(
   manifest: { models?: { [alias: string]: ModelAlias } },
   rows: ModelRow[],
 ): { [alias: string]: string | null };
+
+// ---- Disabled models, lab rule, and TOML editing ------------------------------------------
+
+/** Mars's model-glob matcher: only `*` is a wildcard; every other character is literal. */
+export function matchModelGlob(pattern: string, text: string): boolean;
+
+/** Minimal catalog row read by `modelLab` and `modelLabs`. */
+export interface LabRow {
+  id: string;
+  canonical_model_id?: string | null;
+}
+
+/**
+ * Resolve the lab that made `model` using the shared rule: `canonical_model_id` prefix, else
+ * unanimous catalog row by bare id, else the lab of sibling models with the same `/` prefix,
+ * else the `/` prefix without a leading `~`, else Mars's bare model-id prefix fallback.
+ */
+export function modelLab(model: LabRow, rows?: LabRow[]): string | null;
+
+/** Resolve the lab for each row in `rows` in one pass, returning a parallel array. */
+export function modelLabs(rows: LabRow[]): (string | null)[];
+
+/** Model facts checked by `matchDisabledModels`. */
+export interface DisabledModelTarget {
+  /** Model id (bare or prefixed); `model-glob` matches the bare name after the last `/`. */
+  id: string;
+  /** Lab that made the model (from `modelLab`/`modelLabs`). */
+  lab?: string | null;
+  /** Provider the call connects to. */
+  provider?: string | null;
+}
+
+/** Return every entry in `entries` that disables `model`, in the order given. */
+export function matchDisabledModels(
+  model: DisabledModelTarget,
+  entries: DisabledModelEntry[],
+): DisabledModelEntry[];
+
+/** One comment-preserving edit applied by `editToml`. */
+export type TomlEditOp =
+  | { op: "set"; path: string[]; value: JsonValue }
+  | { op: "remove"; path: string[] }
+  | { op: "append"; path: string[]; value: JsonValue };
+
+/**
+ * Apply `set`, `remove` and `append` edits to TOML text, preserving comments and every
+ * untouched line. Throws `toml.invalid`, `toml.invalid-path`, `toml.null-value`,
+ * `toml.integer-too-large`, `toml.non-finite-float`, `toml.type-mismatch`, or `input.*`.
+ */
+export function editToml(text: string, ops: TomlEditOp[]): string;

@@ -341,8 +341,33 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                 )
             })
             .flatten();
-        let (eligibility, reason) =
-            assessment.map_or((None, None), |(state, reason)| (Some(state), reason));
+        let disabled_matches = config
+            .as_ref()
+            .filter(|c| !c.effective.disabled_model_sources.is_empty())
+            .map(|c| {
+                let lab = models::model_family(&row.key.model_id, &cache.catalog)
+                    .or_else(|| models::model_family(&row.key.harness_model_id, &cache.catalog));
+                c.effective.matching_disabled_models(
+                    &row.key.model_id,
+                    lab.as_deref(),
+                    row.key.provider.as_deref(),
+                )
+            })
+            .unwrap_or_default();
+        let disabled = !disabled_matches.is_empty();
+        let disabled_reason = disabled.then(|| {
+            crate::config::EffectiveProjectConfig::disabled_model_message(
+                &row.key.model_id,
+                &disabled_matches,
+            )
+        });
+        let (eligibility, reason) = if disabled {
+            (Some("disabled".to_owned()), disabled_reason.clone())
+        } else {
+            assessment.map_or((None, None), |(state, reason)| {
+                (Some(state), reason.map(str::to_owned))
+            })
+        };
         let (decision, tier) = match row.decision {
             Decision::Shown { tier } if hidden => ("hidden", tier),
             Decision::Shown { tier } => ("shown", tier),
@@ -366,6 +391,8 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
             "via": via(row),
             "aliases": alias_names,
             "curated": {"decision": decision, "tier": tier},
+            "disabled": disabled,
+            "disabled_reason": disabled_reason,
             "eligibility": eligibility,
             "reason": reason,
             "reasoning": reasoning,

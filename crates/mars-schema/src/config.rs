@@ -13,6 +13,7 @@ use serde_ignored::Path as IgnoredPath;
 use crate::alias::ModelAlias;
 use crate::dependency::RawEntry;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, unknown_field};
+use crate::disabled_models::DisabledModel;
 use crate::keys;
 use crate::model_policy::{ModelPolicyRule, ModelsItem};
 use crate::names::SourceName;
@@ -368,6 +369,14 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub cross_family: Option<Vec<String>>,
+    /// Models disabled for this project or user (`{ lab }`, `{ provider }`, or `{ model-glob }`).
+    /// Additive across user, project and local config files.
+    #[serde(
+        default,
+        rename = "disabled-models",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub disabled_models: Vec<DisabledModel>,
 }
 
 /// Controls which harnesses receive native agent files and whether every agent is written.
@@ -626,16 +635,34 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
     unknown.extend(crate::retired::config_notes(&table));
     unknown.extend(cross_family_bool_notes(&table));
     if let Some(value) = table.get("settings") {
-        match read_value::<Settings>(value, key_path(&["settings"]), &mut unknown) {
-            Ok(settings) => {
+        let mut disabled_models = Vec::new();
+        let settings_without_disabled = match value {
+            toml::Value::Table(settings_table) => {
+                if let Some(raw_disabled) = settings_table.get("disabled-models") {
+                    disabled_models = read_disabled_models(raw_disabled, &mut issues);
+                }
+                let mut rest = settings_table.clone();
+                rest.remove("disabled-models");
+                Some(toml::Value::Table(rest))
+            }
+            _ => None,
+        };
+        let target = settings_without_disabled.as_ref().unwrap_or(value);
+        match read_value::<Settings>(target, key_path(&["settings"]), &mut unknown) {
+            Ok(mut settings) => {
                 issues.extend(settings_refusals(
                     Some(&settings.tools),
                     settings.min_mars_version.as_deref(),
                     settings.cross_family.as_deref(),
                 ));
+                settings.disabled_models = disabled_models;
                 config.settings = settings;
             }
-            Err(issue) => issues.push(issue),
+            Err(issue) => {
+                issues.push(issue);
+                // Keep valid `disabled-models` entries even when another `[settings]` key fails.
+                config.settings.disabled_models = disabled_models;
+            }
         }
     }
     config.models = read_entries(&table, "models", &mut unknown, &mut issues);
@@ -651,6 +678,31 @@ fn read_tables(content: &str, whole: &toml::de::Error) -> (Config, Vec<ConfigIss
         &config.agents,
     ));
     (config, issues)
+}
+
+fn read_disabled_models(value: &toml::Value, issues: &mut Vec<ConfigIssue>) -> Vec<DisabledModel> {
+    let Some(items) = value.as_array() else {
+        issues.push(ConfigIssue {
+            path: key_path(&["settings", "disabled-models"]),
+            message: "`settings.disabled-models` must be a list of `{ lab }`, `{ provider }`, or `{ model-glob }` tables".to_owned(),
+        });
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item.clone().try_into::<DisabledModel>() {
+            Ok(entry) => out.push(entry),
+            Err(error) => {
+                let mut path = key_path(&["settings", "disabled-models"]);
+                path.push(PathSegment::Index(index));
+                issues.push(ConfigIssue {
+                    path,
+                    message: error.to_string().trim_end().to_owned(),
+                });
+            }
+        }
+    }
+    out
 }
 
 fn read_value<T: DeserializeOwned>(

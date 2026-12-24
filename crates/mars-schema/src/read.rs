@@ -32,7 +32,7 @@ impl Reading {
 /// `read` was given a path that is not a schema-owned file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "`{0}` is not a schema file: expected `mars.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`"
+    "`{0}` is not a schema file: expected `mars.toml`, `config.toml`, `mars.local.toml`, `agents/<slug>.md` or `skills/<slug>/SKILL.md`"
 )]
 pub struct UnrecognizedPath(pub String);
 
@@ -48,7 +48,9 @@ impl UnrecognizedPath {
 pub fn read(path: &str, text: &str) -> Result<Reading, UnrecognizedPath> {
     let parts: Vec<&str> = path.split('/').collect();
     match parts.as_slice() {
-        ["mars.toml"] => Ok(Reading::Manifest(Box::new(crate::manifest::read_all(text)))),
+        ["mars.toml"] | ["config.toml"] | ["mars.local.toml"] => {
+            Ok(Reading::Manifest(Box::new(crate::manifest::read_all(text))))
+        }
         ["agents", file]
             if file
                 .strip_suffix(".md")

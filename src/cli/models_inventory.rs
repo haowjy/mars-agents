@@ -132,6 +132,22 @@ pub(super) fn run_aliases(
             if count == 1 { "its" } else { "their" },
         )
     });
+    let disabled_entries = config
+        .as_ref()
+        .map(|config| config.effective.disabled_model_sources.as_slice())
+        .unwrap_or_default();
+    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    // A disabled model never runs, so its alias's text reaches nothing.
+    let instructions_for = |alias: &models::ResolvedAlias| {
+        if disabled
+            .of_model(&alias.model_id, Some(&alias.provider))
+            .is_empty()
+        {
+            alias_instructions_for(&alias.name, &lock.dependency_model_aliases, config.as_ref())
+        } else {
+            Default::default()
+        }
+    };
     if json {
         let rows = resolved
             .values()
@@ -144,11 +160,7 @@ pub(super) fn run_aliases(
                 value["resolved_model"] = serde_json::json!(alias.model_id);
                 value["description"] = serde_json::json!(alias.description);
                 value["mode"] = serde_json::json!(alias_mode(aliases.get(&alias.name)));
-                let (pieces, replaced) = alias_instructions_for(
-                    &alias.name,
-                    &lock.dependency_model_aliases,
-                    config.as_ref(),
-                );
+                let (pieces, replaced) = instructions_for(alias);
                 if !pieces.is_empty() {
                     value["append_instructions"] = serde_json::json!(pieces);
                 }
@@ -187,11 +199,7 @@ pub(super) fn run_aliases(
                     alias.note.as_deref()
                 )
             );
-            let (pieces, replaced) = alias_instructions_for(
-                &alias.name,
-                &lock.dependency_model_aliases,
-                config.as_ref(),
-            );
+            let (pieces, replaced) = instructions_for(alias);
             if !pieces.is_empty() || !replaced.is_empty() {
                 extra_instructions.push((pieces, replaced));
             }
@@ -316,6 +324,16 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         }
         routing_diagnostics.extend(unknown);
     }
+    let disabled_entries = config
+        .as_ref()
+        .map(|config| config.effective.disabled_model_sources.as_slice())
+        .unwrap_or_default();
+    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    let unknown_disabled = disabled.unknown_entries();
+    if !json {
+        print_warnings(&unknown_disabled);
+    }
+    routing_diagnostics.extend(unknown_disabled);
     let view = rules.project(&possible, scope);
     let diagnostics = view
         .diagnostics
@@ -329,6 +347,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let outside = outside_catalog_providers(config.as_ref());
     let mut rows = Vec::new();
     let mut effort_texts = Vec::new();
+    let mut disabled_rows = 0;
     for row in &view.rows {
         // A provider `catalog_providers` leaves out is hidden, like a curated hide: `--all` shows it.
         let hidden = outside(row.key.provider.as_deref());
@@ -344,6 +363,15 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                 &row.key.harness_model_id.to_lowercase(),
             )
         }) {
+            continue;
+        }
+        let disabled_by = disabled.of_route(
+            row.key.harness,
+            row.key.provider.as_deref(),
+            &row.key.model_id,
+        );
+        if !args.all && !disabled_by.is_empty() {
+            disabled_rows += 1;
             continue;
         }
         let alias_names = resolved
@@ -374,8 +402,16 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                 )
             })
             .flatten();
-        let (eligibility, reason) =
-            assessment.map_or((None, None), |(state, reason)| (Some(state), reason));
+        let disabled_reason = (!disabled_by.is_empty()).then(|| {
+            models::disabled::message(&format!("model `{}`", row.key.model_id), &disabled_by)
+        });
+        let (eligibility, reason) = if disabled_reason.is_some() {
+            (Some("disabled".to_owned()), disabled_reason.clone())
+        } else {
+            assessment.map_or((None, None), |(state, reason)| {
+                (Some(state), reason.map(str::to_owned))
+            })
+        };
         let (decision, tier) = match row.decision {
             Decision::Shown { tier } if hidden => ("hidden", tier),
             Decision::Shown { tier } => ("shown", tier),
@@ -399,20 +435,33 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
             "via": via(row),
             "aliases": alias_names,
             "curated": {"decision": decision, "tier": tier},
+            "disabled": disabled_reason.is_some(),
+            "disabled_reason": disabled_reason,
             "eligibility": eligibility,
             "reason": reason,
             "reasoning": reasoning,
         });
         rows.push(entry);
     }
+    let left_out = (disabled_rows > 0).then(|| {
+        format!(
+            "{disabled_rows} {} left out by disabled-models: `mars models list --all` shows {}",
+            if disabled_rows == 1 { "row" } else { "rows" },
+            if disabled_rows == 1 { "it" } else { "them" },
+        )
+    });
     if json {
-        super::output::print_json_pretty(&serde_json::json!({
+        let mut out = serde_json::json!({
             "models": rows,
             "diagnostics": diagnostics,
             "routing_diagnostics": routing_diagnostics,
             "cache_warning": warning(&outcome),
             "cache_refresh": outcome,
-        }));
+        });
+        if let Some(left_out) = &left_out {
+            out["left_out"] = serde_json::json!(left_out);
+        }
+        super::output::print_json_pretty(&out);
     } else {
         print_cache_warning(&outcome);
         print_warnings(&diagnostics);
@@ -427,7 +476,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
             "HARNESS", "MODEL", "PROVIDER", "ORIGIN", "VIA", "CURATION", "ELIGIBILITY", "EFFORT"
         );
         for (row, effort) in rows.iter().zip(&effort_texts) {
-            println!(
+            let mut line = format!(
                 "{:<10} {:<36} {:<16} {:<10} {:<via_width$} {:<18} {:<12} {:<32} {}",
                 row["harness"].as_str().unwrap_or(""),
                 row["harness_model_id"].as_str().unwrap_or(""),
@@ -446,6 +495,13 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
                         .join(","))
                     .unwrap_or_default()
             );
+            if let Some(reason) = row["disabled_reason"].as_str() {
+                line.push_str(&format!("  [{reason}]"));
+            }
+            println!("{line}");
+        }
+        if let Some(left_out) = &left_out {
+            println!("{left_out}");
         }
     }
     Ok(0)
@@ -499,6 +555,8 @@ fn assess(
         row.key.provider.as_deref(),
         installed,
         Some(catalog_slugs),
+        // The listing marks a disabled row itself.
+        None,
         settings,
     );
     let input: RoutingInput<'_> = evidence.routing_input();
@@ -625,6 +683,7 @@ mod tests {
             chosen_model: Some("gpt-5".into()),
             match_evidence: Some(MatchEvidence::Confirmed),
             skip_reason: None,
+            disabled_by: vec![],
         };
         assert!(associated_verdict(&row, &assessment).is_none());
         assessment.chosen_slug = Some("openai/gpt-6".into());

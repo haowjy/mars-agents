@@ -422,4 +422,68 @@ check(wasm.effortLevels(), json("effort-levels", "expected.json"), "effortLevels
 assert.equal(attempt(() => wasm.resolveEffort("loud", null, "claude")).error?.code, "input.invalid", "unknown effort");
 assert.equal(attempt(() => wasm.resolveEffort("high", null, "gemini")).error?.code, "input.invalid", "unknown host");
 
+// read accepts config.toml and mars.local.toml, and reads disabled-models on its own
+{
+  for (const name of ["config.toml", "mars.local.toml"]) {
+    const reading = wasm.read(name, '[settings]\ndefault_model = "sonnet"\ndisabled-models = [{ lab = "openai" }]\n');
+    assert.deepStrictEqual(reading.diagnostics, [], `${name} clean diagnostics`);
+    assert.deepStrictEqual(reading.settings, { default_model: "sonnet", "disabled-models": [{ lab: "openai" }] });
+    checked++;
+  }
+  // A mistake elsewhere in [settings] cannot drop disabled-models.
+  const brokenBeside = wasm.read("mars.toml", '[settings]\nmodels_cache_ttl_hours = "bad"\ndisabled-models = [{ lab = "openai" }]\n');
+  assert.deepStrictEqual(brokenBeside.settings, { "disabled-models": [{ lab: "openai" }] });
+  assert.ok(brokenBeside.diagnostics.some(d => d.severity === "error" && d.code === "config.invalid"));
+  // A bad entry in disabled-models is an error while valid sibling entries remain.
+  const badEntry = wasm.read("config.toml", '[settings]\ndisabled-models = [{ lab = "openai" }, { bad = "x" }]\n');
+  assert.deepStrictEqual(badEntry.settings, { "disabled-models": [{ lab: "openai" }] });
+  assert.ok(badEntry.diagnostics.some(d => d.severity === "error" && d.path.join(".") === "settings.disabled-models.1"));
+  checked++;
+}
+
+// matchModelGlob, modelLab, modelLabs, matchDisabledModels, editToml
+{
+  assert.equal(wasm.matchModelGlob("grok-*", "grok-3"), true);
+  assert.equal(wasm.matchModelGlob("grok-?", "grok-3"), false);
+  assert.equal(wasm.matchModelGlob("grok-3", "grok-3"), true);
+  const rows = [
+    { id: "qwen/qwen-2.5-72b", canonical_model_id: "alibaba/qwen-2.5-72b" },
+    { id: "qwen/qwen3-new", canonical_model_id: null },
+    { id: "z-ai/glm-5.3", canonical_model_id: "zhipuai/glm-5.3" },
+    { id: "z-ai/glm-5.4" },
+    { id: "~custom/model-1" },
+  ];
+  assert.deepStrictEqual(wasm.modelLabs(rows), ["alibaba", "alibaba", "zhipuai", "zhipuai", "custom"]);
+  assert.equal(wasm.modelLab({ id: "qwen/qwen3-new" }, rows), "alibaba");
+  const matched = wasm.matchDisabledModels(
+    { id: "qwen/qwen3-new", lab: "alibaba", provider: "openrouter" },
+    [{ lab: "alibaba" }, { provider: "deepinfra" }, { "model-glob": "qwen3-*" }],
+  );
+  assert.deepStrictEqual(matched, [{ lab: "alibaba" }, { "model-glob": "qwen3-*" }]);
+  assert.deepStrictEqual(
+    wasm.matchDisabledModels({ id: "x-ai/Grok-4.1:free" }, [{ "model-glob": "grok-4-1" }]),
+    [{ "model-glob": "grok-4-1" }],
+  );
+  assert.equal(
+    wasm.editToml("a = [\n  1, # one\n  2, # two\n]\n", [{ op: "remove", path: ["a"], index: 0 }]),
+    "a = [\n  2, # two\n]\n",
+  );
+  const edited = wasm.editToml(
+    '# header\n[settings]\n# note\ndefault_model = "opus" # inline\ndisabled-models = [{ lab = "openai" }]\n',
+    [
+      { op: "set", path: ["settings", "default_model"], value: "sonnet" },
+      { op: "append", path: ["settings", "disabled-models"], value: { "model-glob": "grok-*" } },
+      { op: "remove", path: ["settings", "missing"] },
+    ],
+  );
+  assert.ok(edited.includes("# header"));
+  assert.ok(edited.includes("# note"));
+  assert.ok(edited.includes('default_model = "sonnet" # inline'));
+  assert.deepStrictEqual(wasm.read("config.toml", edited).settings, {
+    default_model: "sonnet",
+    "disabled-models": [{ lab: "openai" }, { "model-glob": "grok-*" }],
+  });
+  checked++;
+}
+
 console.log(`mars-schema-wasm fixtures passed (${checked} checks)`);

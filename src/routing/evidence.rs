@@ -3,6 +3,7 @@ use mars_schema::HarnessId;
 use std::collections::HashSet;
 
 use crate::config::routing_settings::ResolvedRoutingSettings;
+use crate::models::disabled::DisabledModels;
 
 use super::RoutingInput;
 
@@ -18,6 +19,7 @@ pub struct RoutingEvidence<'a> {
     pub harness_scope: HarnessScope,
     pub excluded_harnesses: &'a [HarnessId],
     pub catalog_model_slugs: Option<&'a [String]>,
+    pub disabled: Option<DisabledModels<'a>>,
 }
 
 impl<'a> RoutingEvidence<'a> {
@@ -37,6 +39,7 @@ impl<'a> RoutingEvidence<'a> {
             harness_scope: self.harness_scope.clone(),
             excluded_harnesses: self.excluded_harnesses,
             catalog_model_slugs: self.catalog_model_slugs,
+            disabled: self.disabled,
         }
     }
 }
@@ -47,6 +50,7 @@ pub struct RoutingSettingsEvidence<'a> {
     pub provider_constraint: Option<&'a str>,
     pub installed_harnesses: &'a HashSet<String>,
     pub catalog_model_slugs: Option<&'a [String]>,
+    pub disabled: Option<DisabledModels<'a>>,
     provider_order: Option<Vec<String>>,
     harness_order: Option<Vec<String>>,
     default_harness: Option<String>,
@@ -61,6 +65,7 @@ impl<'a> RoutingSettingsEvidence<'a> {
         provider_constraint: Option<&'a str>,
         installed_harnesses: &'a HashSet<String>,
         catalog_model_slugs: Option<&'a [String]>,
+        disabled: Option<DisabledModels<'a>>,
         routing_settings: &ResolvedRoutingSettings,
     ) -> Self {
         Self {
@@ -69,6 +74,7 @@ impl<'a> RoutingSettingsEvidence<'a> {
             provider_constraint,
             installed_harnesses,
             catalog_model_slugs,
+            disabled,
             provider_order: routing_settings.provider_order_names(),
             harness_order: routing_settings.harness_order_names(),
             default_harness: routing_settings.default_harness_name(),
@@ -89,6 +95,7 @@ impl<'a> RoutingSettingsEvidence<'a> {
             harness_scope: self.harness_scope.clone(),
             excluded_harnesses: &[],
             catalog_model_slugs: self.catalog_model_slugs,
+            disabled: self.disabled,
         }
     }
 }

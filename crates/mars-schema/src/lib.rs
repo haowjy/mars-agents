@@ -58,6 +58,7 @@ pub mod ordered;
 pub mod permission_set;
 
 pub mod diagnostic;
+pub mod disabled_models;
 pub mod edit;
 pub mod effort;
 pub mod package;
@@ -66,5 +67,6 @@ pub mod plugin_metadata;
 pub mod prepare;
 pub mod retired;
 mod set_aside;
+pub mod toml_patch;
 pub mod version;
 pub mod visibility;

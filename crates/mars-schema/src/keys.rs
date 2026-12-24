@@ -203,6 +203,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 50, 0),
         gate: Gate::Present,
     },
+    // `[settings] disabled-models`. Mars before 0.52.0 ignores it as `field.unknown`, so models
+    // the file disabled would still run.
+    Gated {
+        key: "disabled-models",
+        surfaces: &[Settings],
+        since: Release(0, 52, 0),
+        gate: Gate::Present,
+    },
     // A `models` entry's `drop`. Mars 0.42.0 to 0.45.3 ignores the key and adds the model to the
     // list where the entry stands, as the default when it is the line's first.
     Gated {

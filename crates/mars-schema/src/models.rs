@@ -96,6 +96,16 @@ pub fn catalog_provider_canonical(key: &str) -> String {
     }
 }
 
+/// The provider `key` is a route of: a harness lists a subscription as its own provider
+/// (`openai-codex`), and the call still goes to the lab. Any other key is its own.
+pub fn provider_family(key: &str) -> String {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "openai-codex" => "openai".to_string(),
+        "anthropic-claude" => "anthropic".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// The providers a project reads when it sets no `catalog_providers`.
 pub const DEFAULT_CATALOG_PROVIDERS: &[&str] = &[
     "anthropic",

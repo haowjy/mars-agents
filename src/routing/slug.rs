@@ -26,20 +26,7 @@ pub fn model_ids_match(a: &str, b: &str) -> bool {
     normalize_model_id(a) == normalize_model_id(b)
 }
 
-pub fn normalize_provider(provider: &str) -> String {
-    let normalized = provider.trim().to_ascii_lowercase();
-    if let Some(base) = normalized.strip_suffix("-codex")
-        && base == "openai"
-    {
-        return base.to_string();
-    }
-    if let Some(base) = normalized.strip_suffix("-claude")
-        && base == "anthropic"
-    {
-        return base.to_string();
-    }
-    normalized
-}
+pub use mars_schema::models::provider_family as normalize_provider;
 
 pub fn providers_match(a: &str, b: &str) -> bool {
     normalize_provider(a) == normalize_provider(b)

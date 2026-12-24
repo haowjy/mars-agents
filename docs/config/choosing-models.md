@@ -306,6 +306,50 @@ A `[models.<alias>]` that sets none of `model`, `harness`, `match`, `exclude` or
 `note`, say) adds to the alias below it instead of defining one; that is how you note a package's
 alias without copying it.
 
+## Disable models, labs, or providers
+
+When you don't want a particular lab, provider, or model family to see your work — even if an agent's package lists it or another host serves it — disable it under `[settings]`:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+disabled-models = [
+  { lab = "openai" },
+  { provider = "deepinfra" },
+  { model-glob = "grok-*" },
+]
+```
+
+Each entry names one thing:
+
+- `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it as models.dev names it. That is not always the prefix in a model's ID: `qwen/` models are made by `alibaba`, `z-ai/` models by `zhipuai` and `x-ai/` models by `xai`. Mars warns about a lab it doesn't know, and says which name to write when you used the prefix. A model Mars has never heard of counts as made by the lab whose models start with the same word (`grok-99` is `xai`'s); when that says nothing either, the launch goes ahead with a warning that the `lab` entries could not be checked.
+- `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.
+- `{ model-glob = "grok-*" }` matches the model's name after its last `/`, with `*` as the only wildcard; without a `*`, it disables that one model. Hosts spell names differently, so case and `.` against `-` don't count, and `grok-4` also covers `grok-4:free`. A dated name such as `gpt-4o-2024-08-06` is another name: write `gpt-4o*` to cover it.
+
+With `{ model-glob = "gemini-4-neon*" }` in `~/.mars/config.toml`, an agent whose list is `neon, opus, sol` runs on `opus`, and `mars agents show` says why:
+
+```text
+runs on:     opus (claude-opus-5-6) · claude · medium   [profile: .../.mars/agents/solo-dev.md]
+             replaces default `neon`: model `gemini-4-neon` is disabled by { model-glob = "gemini-4-neon*" } in /home/you/.mars/config.toml
+  opus         backup     claude    medium  Careful, with strong taste
+  sol          backup     codex     medium  Long, hard technical work
+```
+
+A disabled model that isn't the default gets a line under the list instead: ``left out `neon`: model `gemini-4-neon` is disabled by ...``.
+
+How disabling behaves:
+
+- **Files add up.** Entries in `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` combine. There is no order and no exception entry: a project cannot re-enable a lab you disabled in your user config. A dependency package's `[settings]` is ignored and cannot disable models for the project that installs it.
+- **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one; it never falls back to the harness's default.
+- **Names resolve before disabling.** An auto-resolving alias such as `opus` resolves to the newest matching version first and never slides back to an older version because the newest is disabled.
+- **Asking for a disabled model fails.** Passing `-m <model>` or running `mars models resolve <model>` on a disabled model fails and names the config file that disabled it.
+- **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model-glob`, would meet there, so the launch warns instead.
+- **Synced agent files never name a disabled model.** `mars sync` writes the first enabled model of the list, or no model when the harness runs none of them, in which case the agent uses the session's model. A harness whose provider or lab is disabled gets no agent files, and the sync says so.
+- **`harness-overrides` isn't checked.** Mars passes those keys to the harness as written, so a model named there can still run.
+- **Listings leave disabled models out**, so nobody picks one. `mars agents list` and `mars agents show` print, below the models an agent can run, which model was left out and the entry and file that did it. `mars models list` ends with a count of the rows it left out; `mars models list --all` shows them, marked `disabled` with the entry and file. A model with a route through another provider stays listed.
+- **`mars models aliases` still lists a disabled alias.** It shows what each alias names, not what runs; `mars models resolve` says whether one is disabled.
+- **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
+
 ## Hide models from `mars models list`
 
 `mars models list` shows every model each harness can run, preview and dated duplicates included.
@@ -339,7 +383,7 @@ follows.
 | `mars models aliases` | Every alias, what it resolves to, its description and `note` |
 | `meridian spawn subagents reviewer` | What a lead agent sees when it picks a model for this agent: the same list and notes (Meridian's command) |
 
-A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find.
+A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find. A model you [disabled](#disable-models-labs-or-providers) has no row, only a `left out` line.
 
 ## The one-command path
 

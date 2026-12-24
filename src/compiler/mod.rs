@@ -121,8 +121,6 @@ fn compile_inner(
     // Scan native agent surfaces once; reconcile and compile after target sync.
     let effective_project = &applied.planned.targeted.resolved.loaded.effective.project;
     let effective_settings = &effective_project.settings;
-    let configured_emit_harnesses =
-        crate::config::targets::configured_emit_harnesses(effective_settings);
     let mars_dir = ctx.layout.store();
     let catalog_providers = effective_settings
         .catalog_providers
@@ -149,6 +147,13 @@ fn compile_inner(
             diag,
         )
     };
+    let disabled = crate::models::disabled::DisabledModels::new(
+        &effective_project.disabled_model_sources,
+        &models_cache.catalog,
+    );
+    for warning in disabled.unknown_entries() {
+        diag.warn("disabled-models-unknown", warning);
+    }
     let (model_aliases, dependency_model_aliases) =
         native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
@@ -158,6 +163,24 @@ fn compile_inner(
         effective_project.clone(),
     );
     let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    // A harness whose one provider is disabled runs a disabled model whatever the file says.
+    let mut configured_emit_harnesses =
+        crate::config::targets::configured_emit_harnesses(effective_settings);
+    configured_emit_harnesses.retain(|harness| {
+        let by = disabled.of_route(*harness, None, "");
+        let (every, routed) = native_agents_policy.partition_harnesses(&[*harness]);
+        if !by.is_empty() && mars_agent_scan.has_agents() && every.len() + routed.len() > 0 {
+            diag.warn(
+                "native-agents-disabled",
+                format!(
+                    "no agents written to {}: {}",
+                    harness.target_dir(),
+                    crate::models::disabled::message(harness.display_name(), &by)
+                ),
+            );
+        }
+        by.is_empty()
+    });
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
     for (agent, list) in &agent_lists {
         warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);

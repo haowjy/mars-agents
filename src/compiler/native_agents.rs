@@ -225,6 +225,17 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         crate::build::policy::resolve_policy_in(&mut self.env, &self.config, input, list)
     }
 
+    /// Whether `disabled-models` covers a token the catalog does not know.
+    fn disabled(&self, token: &str) -> bool {
+        let (model, provider) = crate::models::split_provider_constrained_model_token(token);
+        !crate::models::disabled::DisabledModels::new(
+            &self.config.disabled_model_sources,
+            &self.env.cache().catalog,
+        )
+        .of_model(&model, provider.as_deref())
+        .is_empty()
+    }
+
     /// Shared tail turning a resolved launch into a native emission:
     /// - When `copy_model` names a model (or `Clear` for an unset default), emit it with the
     ///   launch's resolved profile.
@@ -286,6 +297,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                         })
                     })
                     .map(|entry| entry.token.as_str())
+                    .filter(|token| !self.disabled(token))
                     .filter(|token| {
                         harness != HarnessId::OpenCode
                             || crate::models::split_provider_constrained_model_token(token)

@@ -12,19 +12,17 @@ use super::{
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
 use mars_schema::alias::overlay_aliases;
-use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
-/// An agent's overlay composed across the config files: every field but the model lines, which
-/// stay with their file ([`super::ListLayer`]) so nothing can read a merged copy of them.
+/// An agent's overlay composed across the config files: every field but the model lines and
+/// `append_instructions`, which stay with their file ([`super::ListLayer`],
+/// `EffectiveProjectConfig::layers`) so nothing can read a merged copy of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComposedOverlay {
     pub description: Option<String>,
-    /// Per-file `append_instructions` layers for this agent, lowest layer first.
-    pub append_instructions_layers: Vec<(Option<PathBuf>, AppendInstructions)>,
     pub harness: Option<String>,
     pub effort: Option<mars_schema::agent::EffortRequest>,
     pub approval: Option<String>,
@@ -45,16 +43,11 @@ impl ComposedOverlay {
     /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
     /// `file` is the higher layer's.
     fn under(&self, higher: &AgentOverlay, file: Option<&PathBuf>) -> Self {
-        let mut append_instructions_layers = self.append_instructions_layers.clone();
-        if let Some(ai) = &higher.append_instructions {
-            append_instructions_layers.push((file.cloned(), ai.clone()));
-        }
         Self {
             description: higher
                 .description
                 .clone()
                 .or_else(|| self.description.clone()),
-            append_instructions_layers,
             harness: higher.harness.clone().or_else(|| self.harness.clone()),
             effort: higher.effort.or(self.effort),
             approval: higher.approval.clone().or_else(|| self.approval.clone()),
@@ -148,9 +141,13 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         if layer.settings.cross_family.is_some() && layer.file.is_some() {
             composed.cross_family_file = layer.file.clone();
         }
-        if layer.settings.model_policies.is_some() && layer.file.is_some() {
-            composed.model_policies_file = layer.file.clone();
-        }
+        composed.layers.push(
+            layer.file.as_ref().map(|file| file.display().to_string()),
+            layer.settings.append_instructions.as_ref(),
+            layer.settings.model_policies.as_deref(),
+            layer.models,
+            layer.agents,
+        );
         for entry in &layer.settings.disabled_models {
             composed.disabled_model_sources.push(DisabledModelSource {
                 entry: entry.clone(),
@@ -169,15 +166,6 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
                 .push((layer.tier, layer.file.clone()));
         }
         composed.models = overlay_aliases(&composed.models, layer.models);
-        for (name, alias) in layer.models {
-            if let Some(ai) = &alias.append_instructions {
-                composed
-                    .alias_instruction_layers
-                    .entry(name.clone())
-                    .or_default()
-                    .push((layer.file.clone(), ai.clone()));
-            }
-        }
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
             *entry = entry.under(overlay, layer.file.as_ref());
@@ -220,6 +208,7 @@ impl From<&Settings> for LocalSettings {
             model_policies,
             cross_family,
             disabled_models,
+            append_instructions,
         } = project.clone();
         LocalSettings {
             managed_root,
@@ -241,6 +230,7 @@ impl From<&Settings> for LocalSettings {
             model_policies,
             cross_family,
             disabled_models,
+            append_instructions,
         }
     }
 }
@@ -266,6 +256,7 @@ impl LocalSettings {
             && self.model_policies.is_none()
             && self.cross_family.is_none()
             && self.disabled_models.is_empty()
+            && self.append_instructions.is_none()
     }
 
     pub(crate) fn overlay_settings(&self, base: &Settings) -> (Settings, TargetSource) {

@@ -1,0 +1,2 @@
+[models.opus]
+append_instructions = "Opus, whichever is newest in the catalog providers."

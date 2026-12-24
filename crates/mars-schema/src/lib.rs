@@ -8,6 +8,7 @@ pub mod alias;
 pub mod append_instructions;
 pub mod check;
 pub mod config;
+pub mod config_layers;
 pub mod dependency;
 pub mod dialect;
 pub mod discover;
@@ -51,6 +52,7 @@ pub mod tool_project;
 pub mod tool_rule_map;
 
 pub mod model_policy;
+pub mod model_rules;
 pub mod models;
 pub mod names;
 pub mod network;

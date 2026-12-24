@@ -206,6 +206,12 @@ pub struct LocalSettings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub disabled_models: Vec<mars_schema::disabled_models::DisabledModel>,
+    #[serde(
+        default,
+        alias = "append-instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<mars_schema::append_instructions::AppendInstructions>,
 }
 
 /// Dev override — local path swap for a git source.
@@ -265,16 +271,8 @@ pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    /// Per-alias `append_instructions` layers across config files, lowest layer first, with each
-    /// file path, so bundle provenance and `mars models` / `mars agents show` can report each
-    /// piece's file and any piece a higher layer replaced.
-    pub alias_instruction_layers: IndexMap<
-        String,
-        Vec<(
-            Option<PathBuf>,
-            mars_schema::append_instructions::AppendInstructions,
-        )>,
-    >,
+    /// Each file's rules and `append_instructions`, for what a launch on a model runs with.
+    pub layers: mars_schema::config_layers::ConfigLayers,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.
     pub agents: IndexMap<String, ComposedOverlay>,
     pub agent_list_layers: AgentListLayers,
@@ -284,8 +282,6 @@ pub struct EffectiveProjectConfig {
     pub default_model_file: Option<PathBuf>,
     /// The config file that sets `[settings] cross-family`: the highest layer that does.
     pub cross_family_file: Option<PathBuf>,
-    /// The config file that sets `[settings] model-policies`: the highest layer that does.
-    pub model_policies_file: Option<PathBuf>,
     /// Every `[settings] disabled-models` entry across user, project and local files, lowest first.
     pub disabled_model_sources: Vec<DisabledModelSource>,
     /// Config layers (lowest first) that set deprecated `settings.agent_emission`.

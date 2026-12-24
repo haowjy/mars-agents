@@ -1,0 +1,22 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "mars.toml",
+      "text": "Project settings."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "mars.toml",
+      "text": "Project terra."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "mars.toml",
+      "text": "Second text."
+    }
+  ],
+  "errors": []
+}

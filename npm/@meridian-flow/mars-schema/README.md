@@ -48,6 +48,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `effortOptions(host)` | The authored effort choices for this host before applying model constraints. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
+| `resolveAppendInstructions(rows, launch)` | The extra prompt text a launch gets from the config files, in order. See Append instructions. |
 | `emitValue(value, indent)` | YAML for one value, to splice after a key. |
 | `rewriteBlock(frontmatter)` | The whole frontmatter block between the `---` fences for ordered `[key, value]` pairs. |
 | `vocabulary()` | The tool capabilities, their aliases, and the native tools of each host. |
@@ -301,6 +302,28 @@ A package cycle resolves when its constraints agree, as in `mars sync`; each pac
 
 **Narrow the rows first.** `mars models resolve` resolves over the providers the project's `catalog_providers` names (`anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai` and `openrouter` when it sets none), not over all of models.dev. Handed every row, `resolveAlias` can pick a different model, because a provider the project does not read has a newer or shorter id. `narrowRows(rows, providers)` is that rule: pass the project's `settings.catalog_providers` (`["*"]` keeps every provider, `undefined` the default list) and resolve over what it returns.
 
+### Append instructions
+
+A person can attach extra prompt text to every launch, a model, an agent, or an agent on one model. `resolveAppendInstructions(rows, launch)` returns the texts that apply, in the order they are appended, from the config files lowest first:
+
+```ts
+const layers = [
+  { file: "config.toml", ...read("config.toml", userText) },
+  { file: "mars.toml", ...read("mars.toml", projectText) },
+];
+const pieces = resolveAppendInstructions(modelsDevRows, {
+  layers,
+  model: "claude-opus-5-5",
+  agent: { name: "reviewer", file: "agents/reviewer.md", fields: read("agents/reviewer.md", agentText).fields },
+});
+const extra = pieces.map((piece) => piece.text).join("\n\n");
+// pieces: [{ source: "settings", file: "config.toml", text: "..." }, { source: "alias", name: "opus", ... }]
+```
+
+It is the code that fills a launch bundle's `append_instructions`, so Flow and the CLI add the same text. Pass every models.dev row: unlike `resolveAlias`, it narrows them by the layers' `catalog_providers` itself, because it also needs the full catalog to tell which lab made a model. A model that `disabled-models` covers by lab or name gets no text. Check the diagnostics of each `read`: a table with a bad value is left out of the layer, and its text with it.
+
+To set or remove one, use `editToml` with the spelling the file already has (`append_instructions` or `append-instructions`); a table that holds both is refused.
+
 ### Versions and selection
 
 The version functions are the rules `mars sync` applies, so a caller that resolves its own dependencies agrees with it. `selectVersion` is the whole decision for one package: it settles the constraints first (one pin wins; two pins, or a pin beside a range, throw), ignores tags that are not versions (`latest`, `nightly-2024`), treats `latest` and `null` constraints as any version (a locked package stays), and with no version tag left answers `{untagged: true}`. Tags are strings (`v1.2.3` or `1.2.3`).
@@ -328,6 +351,7 @@ Each package's edges and `uses-providers` are read from `prepared.selection`, so
 |---|---|---|
 | `read` | the file, `expected.json` | the reading of one definition or manifest |
 | `emit` | `value.json`, `expected.txt` | the YAML for one value |
+| `append-instructions` | `config.toml`, `mars.toml`, `mars.local.toml`, `agent.md` (those a case needs), `request.json`, `expected.json` | `resolveAppendInstructions` over the files as `read` reads them, and the errors reading them gave |
 | `prepare` | `input/`, `request.json`, `expected.json` | classifying and reading one root |
 | `normalize` | `input/`, `request.json`, `inspection.json`, `normalized.json`, `expected/` | reading a foreign repository |
 | `vocabulary` | `expected.json` | the capabilities, aliases and native tools |

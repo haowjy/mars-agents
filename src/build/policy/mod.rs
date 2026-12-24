@@ -1,5 +1,9 @@
 use mars_schema::agent::CrossFamilyCategory;
-use mars_schema::model_policy::ModelPolicyRule;
+use mars_schema::config_layers::{AgentRules, AliasView, ConfigLayers};
+use mars_schema::model_rules::{
+    MatchedModelPolicy, MatchedPolicies, MatchedPolicyRuleRef, ModelName,
+};
+pub(crate) use mars_schema::model_rules::{Matcher, PolicyLayer};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -13,6 +17,7 @@ use crate::models::disabled::DisabledModels;
 use crate::models::{self, ModelAlias};
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
+use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece, joined};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
 
@@ -24,8 +29,7 @@ pub(crate) use model::{RoutedModel, model_id_of_token};
 mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
-use list::MatchedPolicies;
-pub(crate) use list::{ListEntry, LostDefault, Matcher, ModelList, Role};
+pub(crate) use list::{ListEntry, LostDefault, ModelList, Role};
 use walk::Evaluation;
 
 /// Where inherited defaults rank relative to the agent's profile and `[agents.NAME]` overlay.
@@ -63,7 +67,8 @@ pub struct PolicyInput<'a> {
     pub dependency_aliases: Option<&'a IndexMap<String, ModelAlias>>,
     pub agent: Option<&'a str>,
     pub profile: &'a AgentProfile,
-    pub profile_file: Option<&'a std::path::Path>,
+    /// The profile's file, to say where its `append-instructions` came from.
+    pub profile_file: Option<&'a str>,
     pub model_override: Option<&'a str>,
     pub literal_model: bool,
     pub harness_override: Option<&'a str>,
@@ -183,10 +188,10 @@ pub struct ResolvedPolicy {
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<reasoning::EffortWarning>,
     pub execution_policy: ExecutionPolicy,
-    /// Ordered `append_instructions` pieces from alias, agent, and agent's model entry/policy.
-    pub append_instructions: Vec<crate::build::bundle::AppendInstructionPiece>,
+    /// Ordered `append_instructions` pieces from settings, aliases, the agent, and its model entry or policy.
+    pub append_instructions: Vec<AppendInstructionPiece>,
     /// Pieces replaced by a higher config layer, for `mars agents show`.
-    pub replaced_append_instructions: Vec<crate::build::bundle::ReplacedInstructionPiece>,
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
 }
@@ -236,11 +241,11 @@ impl PolicySource {
         match self {
             Self::Cli => "cli",
             Self::Overlay => "overlay",
-            Self::OverlayModelPolicy => "overlay-model-policy",
+            Self::OverlayModelPolicy => PolicyLayer::Overlay.rule_source(),
             Self::Profile => "profile",
-            Self::ProfileModelPolicy => "profile-model-policy",
+            Self::ProfileModelPolicy => PolicyLayer::Profile.rule_source(),
             Self::Inherited => "inherited",
-            Self::SettingsModelPolicy => "settings-model-policy",
+            Self::SettingsModelPolicy => PolicyLayer::Settings.rule_source(),
             Self::Alias => "alias",
             Self::Project => "project",
             Self::ConfigOrder => "config-order",
@@ -269,42 +274,13 @@ impl From<crate::routing::RouteSource> for PolicySource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PolicyLayer {
-    Overlay,
-    Profile,
-    Settings,
-}
-
-impl PolicyLayer {
-    /// `overlay`, `profile` or `settings`: how `matched_policy_rule`, `cross_family_source` and
-    /// `mars agents show` name the layer.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Overlay => "overlay",
-            Self::Profile => "profile",
-            Self::Settings => "settings",
+impl From<PolicyLayer> for PolicySource {
+    fn from(layer: PolicyLayer) -> Self {
+        match layer {
+            PolicyLayer::Overlay => Self::OverlayModelPolicy,
+            PolicyLayer::Profile => Self::ProfileModelPolicy,
+            PolicyLayer::Settings => Self::SettingsModelPolicy,
         }
-    }
-
-    pub(super) fn field_source(self) -> PolicySource {
-        match self {
-            Self::Overlay => PolicySource::OverlayModelPolicy,
-            Self::Profile => PolicySource::ProfileModelPolicy,
-            Self::Settings => PolicySource::SettingsModelPolicy,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MatchedPolicyRuleRef {
-    pub(super) layer: PolicyLayer,
-    pub(super) index: usize,
-}
-
-impl MatchedPolicyRuleRef {
-    pub(super) fn label(self) -> String {
-        format!("{}:{}", self.layer.label(), self.index)
     }
 }
 
@@ -313,49 +289,6 @@ pub(super) struct ResolvedField<T> {
     pub(super) value: T,
     pub(super) source: PolicySource,
     pub(super) matched_rule: Option<MatchedPolicyRuleRef>,
-}
-
-/// One matched entry or `model-policies` rule, with its originating name and config file.
-#[derive(Debug, Clone)]
-pub(super) struct MatchedRule {
-    pub(super) index: usize,
-    pub(super) name: String,
-    pub(super) file: Option<std::path::PathBuf>,
-    pub(super) overrides: mars_schema::model_policy::ModelPolicyOverride,
-}
-
-/// The rules of one layer that are about the chosen model, in precedence order.
-#[derive(Debug, Clone)]
-pub(super) struct MatchedModelPolicy {
-    pub(super) layer: PolicyLayer,
-    pub(super) rules: Vec<MatchedRule>,
-}
-
-impl MatchedModelPolicy {
-    /// The first rule that sets `key`, and its value.
-    pub(super) fn setting(&self, key: &str) -> Option<(MatchedPolicyRuleRef, &str)> {
-        self.rules.iter().find_map(|matched| {
-            let rule = MatchedPolicyRuleRef {
-                layer: self.layer,
-                index: matched.index,
-            };
-            Some((rule, matched.overrides.get(key)?))
-        })
-    }
-
-    /// What names the match when no single setting decides: the first rule that sets anything,
-    /// else the first rule.
-    pub(super) fn matched_rule_ref(&self) -> MatchedPolicyRuleRef {
-        let matched = self
-            .rules
-            .iter()
-            .find(|matched| !matched.overrides.is_empty())
-            .unwrap_or(&self.rules[0]);
-        MatchedPolicyRuleRef {
-            layer: self.layer,
-            index: matched.index,
-        }
-    }
 }
 
 /// What the evaluator keeps about an entry that cannot run: its row of the route report, and
@@ -410,11 +343,11 @@ fn unrouted<T>(
     }
 }
 
-fn selected_alias_token<'a, 'm>(resolved_model: &'a model::ResolvedModel<'m>) -> Option<&'a str> {
-    resolved_model
-        .alias
-        .is_some()
-        .then_some(resolved_model.model_token.as_str())
+fn model_name<'a>(model: &'a model::ResolvedModel<'_>) -> ModelName<'a> {
+    ModelName {
+        id: &model.model,
+        alias: model.alias.is_some().then_some(model.model_token.as_str()),
+    }
 }
 
 /// What went wrong with one entry, without the error's category prefix.
@@ -600,6 +533,14 @@ impl<'a> Routes<'a> {
         }
     }
 
+    fn agent_rules(&self) -> AgentRules<'a> {
+        agent_rules(
+            self.input.agent,
+            self.input.profile,
+            self.input.profile_file,
+        )
+    }
+
     /// The harness the launch asks for and why it is out of reach for this view of the project,
     /// if it is.
     fn preference(&self, asked: Option<(&str, routing::RouteSource)>) -> Option<Preference> {
@@ -719,12 +660,10 @@ impl<'a> Routes<'a> {
                 return self.disabled(named, message, row, candidate.warnings);
             }
         }
-        let matched = self.list.match_policies(
-            self.config.settings.model_policies(),
-            self.config.model_policies_file.as_deref(),
-            &candidate.model,
-            selected_alias_token(&candidate),
-        );
+        let matched = self
+            .config
+            .layers
+            .match_policies(&self.agent_rules(), model_name(&candidate));
         let default_harness_order = crate::harness::registry::default_harness_order_names();
         let harness_order = self
             .config
@@ -1133,8 +1072,8 @@ pub(crate) struct EntryRoute {
     pub harness: String,
     pub effort: Option<String>,
     pub note: Option<walk::Reason>,
-    pub append_instructions: Vec<crate::build::bundle::AppendInstructionPiece>,
-    pub replaced_append_instructions: Vec<crate::build::bundle::ReplacedInstructionPiece>,
+    pub append_instructions: Vec<AppendInstructionPiece>,
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
 }
 
 impl Routes<'_> {
@@ -1389,21 +1328,15 @@ impl Routes<'_> {
                 PolicySource::Profile.label().to_string(),
             );
         }
-        let resolving_aliases = execution::resolving_alias_names(
-            input.runtime_aliases,
-            &resolved_model.model,
-            cache,
-            selected_alias_token(&resolved_model),
-        );
-        let profile_file = input.profile_file.map(|p| p.display().to_string());
-        let empty_aliases = IndexMap::new();
-        let append_instructions = execution::resolve_append_instructions(
-            input.dependency_aliases.unwrap_or(&empty_aliases),
-            &effective_config.alias_instruction_layers,
-            &resolving_aliases,
-            input.agent,
-            profile_file.as_deref(),
-            overlay,
+        let no_aliases = IndexMap::new();
+        let append_instructions = effective_config.layers.instructions(
+            &self.agent_rules(),
+            model_name(&resolved_model),
+            &AliasView {
+                dependency: input.dependency_aliases.unwrap_or(&no_aliases),
+                merged: input.runtime_aliases,
+                rows: &cache.models,
+            },
             &matched_policy,
         );
         if !append_instructions.pieces.is_empty() {
@@ -1507,12 +1440,35 @@ impl Routes<'_> {
     }
 }
 
+/// The rules `profile` holds for the agent `name`.
+pub(crate) fn agent_rules<'a>(
+    name: Option<&'a str>,
+    profile: &'a AgentProfile,
+    file: Option<&'a str>,
+) -> AgentRules<'a> {
+    AgentRules {
+        name,
+        file,
+        entries: profile.models.as_deref().unwrap_or_default(),
+        policies: &profile.model_policies,
+    }
+}
+
 /// The model an artifact is lowered for: the token the agent selected, what it resolves to,
 /// and the alias behind it, if any.
 pub(crate) struct ModelRef<'a> {
     pub token: &'a str,
     pub canonical_id: &'a str,
     pub alias: Option<&'a ModelAlias>,
+}
+
+impl ModelRef<'_> {
+    fn name(&self) -> ModelName<'_> {
+        ModelName {
+            id: self.canonical_id,
+            alias: self.alias.map(|_| self.token),
+        }
+    }
 }
 
 /// Where a profile is lowered, for the effort the model and harness take.
@@ -1547,50 +1503,19 @@ pub(crate) struct ModelProfile {
 /// The project's `[settings]` network is not the Agent's: a package build never receives it, and
 /// sync reports it once per target instead of once per Agent.
 ///
-/// `list` is the agent's [`ModelList`], whose rules are matched here ahead of the settings policies.
-#[allow(clippy::too_many_arguments)]
+/// `agent` is `profile`'s rules under the name its `[agents.<name>]` tables go by in `layers`.
 pub(crate) fn profile_for_model(
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
-    list: &ModelList,
-    aliases: &IndexMap<String, ModelAlias>,
-    dependency_aliases: &IndexMap<String, ModelAlias>,
-    alias_instruction_layers: &IndexMap<
-        String,
-        Vec<(
-            Option<std::path::PathBuf>,
-            mars_schema::append_instructions::AppendInstructions,
-        )>,
-    >,
-    settings_policies: &[ModelPolicyRule],
-    settings_policies_file: Option<&std::path::Path>,
+    layers: &ConfigLayers,
+    agent: &AgentRules<'_>,
+    aliases: &AliasView<'_>,
     model: Option<ModelRef<'_>>,
-    cache: &models::ModelsCache,
     route: &EffortRoute<'_>,
 ) -> ModelProfile {
     use mars_schema::agent::{ApprovalMode, SandboxMode};
-    let resolving_aliases = model
-        .as_ref()
-        .map(|model| {
-            execution::resolving_alias_names(
-                aliases,
-                model.canonical_id,
-                cache,
-                model.alias.map(|_| model.token),
-            )
-        })
-        .unwrap_or_default();
-    let matched = model
-        .as_ref()
-        .map(|model| {
-            list.match_policies(
-                settings_policies,
-                settings_policies_file,
-                model.canonical_id,
-                model.alias.map(|_| model.token),
-            )
-        })
-        .unwrap_or_default();
+    let name = model.as_ref().map(ModelRef::name).unwrap_or_default();
+    let matched = layers.match_policies(agent, name);
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
@@ -1654,18 +1579,9 @@ pub(crate) fn profile_for_model(
     resolved.network = network.mode;
     resolved.network_allow = PermissionSet::Add(network.allow);
     resolved.network_deny = PermissionSet::Add(network.deny);
-    let resolved_ai = execution::resolve_append_instructions(
-        dependency_aliases,
-        alias_instruction_layers,
-        &resolving_aliases,
-        profile.name.as_deref(),
-        None,
-        overlay,
-        &matched,
-    );
     ModelProfile {
         profile: resolved,
-        append_instructions: execution::join_instruction_pieces(&resolved_ai.pieces),
+        append_instructions: layers.instructions(agent, name, aliases, &matched).text(),
         effort_moved,
     }
 }
@@ -1684,15 +1600,10 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
     resolved.network_deny = PermissionSet::Add(execution.network.deny.clone());
     ModelProfile {
         profile: resolved,
-        append_instructions: execution::join_instruction_pieces(&launch.append_instructions),
+        append_instructions: joined(&launch.append_instructions),
         effort_moved: launch.effort_moved.clone(),
     }
 }
-
-pub(crate) use execution::{
-    collect_alias_instructions, fold_alias_instructions, join_instruction_pieces,
-    resolving_alias_names,
-};
 
 pub(super) fn matched_policy_string_override(
     matched: &MatchedPolicies,
@@ -1702,7 +1613,7 @@ pub(super) fn matched_policy_string_override(
     let (rule, value) = matched.layer(layer)?.setting(key)?;
     Some(ResolvedField {
         value: value.to_string(),
-        source: layer.field_source(),
+        source: layer.into(),
         matched_rule: Some(rule),
     })
 }

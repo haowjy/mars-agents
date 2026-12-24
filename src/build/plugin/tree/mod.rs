@@ -527,9 +527,9 @@ fn lower_agent(
     let source = mars_schema::frontmatter::parse(&content)
         .map_err(|error| invalid_item("agent", item, error.to_string()))?;
 
-    let raw_overlay = (item.source_name == *input.root_source)
-        .then(|| agent_overlay_name(item, input.collision_renames))
-        .and_then(|name| input.agent_overlays.get(name));
+    let overlay_name = (item.source_name == *input.root_source)
+        .then(|| agent_overlay_name(item, input.collision_renames));
+    let raw_overlay = overlay_name.and_then(|name| input.agent_overlays.get(name));
     let composed = raw_overlay.map(crate::config::ComposedOverlay::from);
     let overlay = composed.as_ref();
     let body_refs = body_reference_map(item, input, installed_skills);
@@ -580,18 +580,27 @@ fn lower_agent(
         // A package build has no catalog: only the harness's own levels apply, which is also right
         // for a plugin other people install.
         let empty_cache = crate::models::ModelsCache::default();
-        let empty_alias_layers = IndexMap::new();
+        // The manifest's agents and rules; its `[settings]` text is for the author's own launches.
+        let mut layers = mars_schema::config_layers::ConfigLayers::default();
+        layers.push(
+            None,
+            None,
+            Some(input.settings_policies),
+            &IndexMap::new(),
+            input.agent_overlays,
+        );
+        let agent = crate::build::policy::agent_rules(overlay_name, &profile, None);
         let resolved = crate::build::policy::profile_for_model(
             &effective,
             overlay,
-            &list,
-            input.aliases,
-            input.aliases,
-            &empty_alias_layers,
-            input.settings_policies,
-            None,
+            &layers,
+            &agent,
+            &mars_schema::config_layers::AliasView {
+                dependency: input.aliases,
+                merged: input.aliases,
+                rows: &empty_cache.models,
+            },
             model_ref,
-            &empty_cache,
             &crate::build::policy::EffortRoute {
                 harness: tree_profile.harness,
                 catalog: &empty_cache.catalog,

@@ -1,0 +1,24 @@
+[settings]
+append_instructions = "1 Settings."
+
+[models.terra]
+model = "gpt-6.1-terra"
+append_instructions = "3 Alias terra."
+
+[models.earth]
+model = "openai/gpt-6.1-terra"
+append_instructions = "2 Alias earth."
+
+[models.opus]
+model = "claude-opus-5-5"
+append_instructions = "Another model's alias."
+
+[agents.prober]
+append_instructions = "4 Agent."
+
+[[agents.prober.model-policies]]
+match = { model-glob = "gpt-*" }
+override = { append-instructions = ["...", "6 Agent on this model."] }
+
+[agents.other]
+append_instructions = "Another agent."

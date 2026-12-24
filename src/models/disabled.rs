@@ -64,9 +64,7 @@ impl<'a> DisabledModels<'a> {
         if model.is_empty() {
             return maker.map(str::to_string);
         }
-        self.catalog
-            .lab_of(model)
-            .or_else(|| maker.and_then(|maker| self.catalog.lab_of(&format!("{maker}/{model}"))))
+        self.catalog.labs().lab_of_made_by(model, maker)
     }
 
     fn matching(

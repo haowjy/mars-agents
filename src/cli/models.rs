@@ -17,6 +17,8 @@ use crate::models::probes::ProbeRefreshMode;
 use crate::models::probes::cache::CachedProbeOutcome;
 use crate::models::{self, HarnessSource, ModelAlias, ModelSpec};
 use crate::types::MarsContext;
+use mars_schema::append_instructions::ResolvedInstructions;
+use mars_schema::model_rules::ModelName;
 
 use super::output;
 
@@ -767,9 +769,14 @@ fn run_resolve_exact_alias(
         .as_ref()
         .map(|r| r.model_id.as_str())
         .unwrap_or("");
-    let (append_instructions, replaced_append_instructions) = model_instructions_for(
-        canonical_id,
-        Some(name),
+    let ResolvedInstructions {
+        pieces: append_instructions,
+        replaced: replaced_append_instructions,
+    } = model_instructions_for(
+        ModelName {
+            id: canonical_id,
+            alias: Some(name),
+        },
         merged,
         dependency_aliases,
         project_config,
@@ -1188,9 +1195,14 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let harness_candidates = models::harness::harness_candidates_for_provider(provider_for_order);
 
     let warning = passthrough_catalog_warning(name, &trace);
-    let (append_instructions, replaced_append_instructions) = model_instructions_for(
-        &passthrough_model_id,
-        None,
+    let ResolvedInstructions {
+        pieces: append_instructions,
+        replaced: replaced_append_instructions,
+    } = model_instructions_for(
+        ModelName {
+            id: &passthrough_model_id,
+            alias: None,
+        },
         merged,
         dependency_aliases,
         project_config,

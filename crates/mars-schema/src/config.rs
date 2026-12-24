@@ -388,6 +388,15 @@ pub struct Settings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub disabled_models: Vec<DisabledModel>,
+    /// Extra instructions appended to every launch's prompt, with or without an agent. Layers as
+    /// an alias's and an agent's do. Read from a person's own config files only: a package's
+    /// `[settings]` never reaches its dependents.
+    #[serde(
+        default,
+        alias = "append-instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<AppendInstructions>,
 }
 
 /// Controls which harnesses receive native agent files and whether every agent is written.

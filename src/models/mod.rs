@@ -36,7 +36,12 @@ pub use catalog_cache::{
     read_cache, refresh_diagnostic, run_background_refresh,
 };
 pub(crate) use dependencies::{declaration_ordered_dep_models, merged_model_aliases};
-pub use mars_schema::alias::{ModelAlias, ModelSpec, overlay_aliases};
+pub(crate) use mars_schema::alias::builtin_floor;
+pub use mars_schema::alias::{
+    ModelAlias, ModelSpec, alias_has_no_model, builtin_aliases, merged_runtime_aliases,
+    overlay_aliases, provider_constraint_for_alias, resolve_provider_for_alias,
+    split_provider_constrained_model_token,
+};
 pub use mars_schema::models::{
     CachedModel, auto_resolve_all, catalog_provider_canonical, glob_match,
     infer_provider_from_model_id, sort_best_first,
@@ -171,50 +176,6 @@ pub fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String,
     merged
 }
 
-/// The aliases a project resolves against: built-ins when no layer sets routing, else the layers
-/// alone. A consumer entry with no routing still has the built-in of its name below it.
-pub fn merged_runtime_aliases(
-    dependency_aliases: &IndexMap<String, ModelAlias>,
-    project_aliases: Option<&IndexMap<String, ModelAlias>>,
-) -> IndexMap<String, ModelAlias> {
-    let project = project_aliases.cloned().unwrap_or_default();
-    let merged = overlay_aliases(
-        &builtin_floor(dependency_aliases, &project),
-        dependency_aliases,
-    );
-    overlay_aliases(&merged, &project)
-}
-
-/// What sits below the layers: every built-in when no layer sets routing, else only the
-/// Why an alias that sets no `model` or `match`, with nothing below it, resolves nothing.
-pub(crate) fn alias_has_no_model(name: &str) -> String {
-    format!("alias `{name}` has no model: it sets none and no layer below defines `{name}`")
-}
-
-/// built-ins a routing-less consumer entry names, so its note or effort lands on something.
-fn builtin_floor(
-    dependency_aliases: &IndexMap<String, ModelAlias>,
-    consumer: &IndexMap<String, ModelAlias>,
-) -> IndexMap<String, ModelAlias> {
-    let routes = |aliases: &IndexMap<String, ModelAlias>| {
-        aliases
-            .values()
-            .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
-    };
-    let builtins = builtin_aliases();
-    if !routes(dependency_aliases) && !routes(consumer) {
-        return builtins;
-    }
-    builtins
-        .into_iter()
-        .filter(|(name, _)| {
-            consumer
-                .get(name)
-                .is_some_and(|alias| matches!(alias.spec, ModelSpec::Inherit))
-        })
-        .collect()
-}
-
 pub fn resolve_with_alias_prefix_static(
     input: &str,
     aliases: &IndexMap<String, ModelAlias>,
@@ -312,59 +273,6 @@ pub(crate) fn alias_prefix_base<'a>(
         })
         .max_by_key(|(name, _)| name.len())
         .map(|(_, alias)| alias)
-}
-
-pub fn builtin_aliases() -> IndexMap<String, ModelAlias> {
-    let mut m = IndexMap::new();
-    let add = |m: &mut IndexMap<String, ModelAlias>,
-               name: &str,
-               provider: &str,
-               match_patterns: &[&str],
-               exclude: &[&str]| {
-        m.insert(
-            name.to_string(),
-            ModelAlias {
-                harness: None,
-                description: None,
-                prompting: None,
-                note: None,
-                append_instructions: None,
-                default_effort: None,
-                autocompact: None,
-                autocompact_pct: None,
-                spec: ModelSpec::AutoResolve {
-                    provider: Some(provider.to_string()),
-                    match_patterns: match_patterns.iter().map(|s| s.to_string()).collect(),
-                    exclude_patterns: exclude.iter().map(|s| s.to_string()).collect(),
-                },
-            },
-        );
-    };
-    add(&mut m, "opus", "anthropic", &["*opus*"], &[]);
-    add(&mut m, "sonnet", "anthropic", &["*sonnet*"], &[]);
-    add(&mut m, "haiku", "anthropic", &["*haiku*"], &[]);
-    add(
-        &mut m,
-        "codex",
-        "openai",
-        &["*codex*"],
-        &["*-mini", "*-spark", "*-max"],
-    );
-    add(
-        &mut m,
-        "gpt",
-        "openai",
-        &["gpt-5*"],
-        &["*codex*", "*-mini", "*-nano", "*-chat", "*-turbo"],
-    );
-    add(
-        &mut m,
-        "gemini",
-        "google",
-        &["gemini*", "*pro*"],
-        &["*-customtools"],
-    );
-    m
 }
 
 pub struct ResolvedDepModels {
@@ -467,7 +375,8 @@ pub fn resolve_one_static(
     cache: &ModelsCache,
 ) -> Option<ResolvedAlias> {
     let alias = aliases.get(name)?;
-    let (model_id, provider) = resolve_model_and_provider(alias, cache)?;
+    let (model_id, provider) =
+        mars_schema::alias::resolve_model_and_provider(alias, &cache.models)?;
     Some(ResolvedAlias {
         name: name.to_string(),
         model_id,
@@ -483,66 +392,6 @@ pub fn resolve_one_static(
         autocompact_pct: alias.autocompact_pct,
         availability: None,
     })
-}
-
-pub fn resolve_model_id_for_alias(alias: &ModelAlias, cache: &ModelsCache) -> Option<String> {
-    resolve_model_and_provider(alias, cache).map(|(model_id, _provider)| model_id)
-}
-
-pub fn resolve_provider_for_alias(alias: &ModelAlias, cache: &ModelsCache) -> Option<String> {
-    let provider = resolve_model_and_provider(alias, cache)
-        .map(|(_model_id, provider)| provider)
-        .or_else(|| provider_from_alias_spec(alias));
-
-    provider.filter(|value| crate::routing::slug::provider_is_resolved(value))
-}
-
-fn resolve_model_and_provider(alias: &ModelAlias, cache: &ModelsCache) -> Option<(String, String)> {
-    let model_id = alias.resolve(&cache.models)?;
-    let spec_provider = provider_from_alias_spec(alias);
-    // An auto alias with no `provider` takes the resolved row's.
-    let provider = if alias.pinned_model_id().is_some() {
-        spec_provider
-    } else {
-        spec_provider.or_else(|| {
-            cache
-                .models
-                .iter()
-                .find(|m| m.id == model_id)
-                .map(|m| m.provider.clone())
-        })
-    };
-    Some((model_id, provider.unwrap_or_else(|| "unknown".to_string())))
-}
-
-/// Authored provider restriction, never inferred from a preferred harness.
-/// A provider-qualified pinned model supplies a restriction when the field is absent.
-pub(crate) fn provider_constraint_for_alias(alias: &ModelAlias) -> Option<String> {
-    let (provider, model) = match &alias.spec {
-        ModelSpec::Pinned { model, provider }
-        | ModelSpec::PinnedWithMatch {
-            model, provider, ..
-        } => (provider.as_deref(), Some(model.as_str())),
-        ModelSpec::AutoResolve { provider, .. } => (provider.as_deref(), None),
-        ModelSpec::Inherit => (None, None),
-    };
-    provider
-        .map(|provider| provider.trim().to_ascii_lowercase())
-        .or_else(|| model.and_then(|model| split_provider_constrained_model_token(model).1))
-}
-
-fn provider_from_alias_spec(alias: &ModelAlias) -> Option<String> {
-    match &alias.spec {
-        ModelSpec::Pinned { model, provider }
-        | ModelSpec::PinnedWithMatch {
-            model, provider, ..
-        } => provider
-            .clone()
-            .or_else(|| provider_constraint_for_alias(alias))
-            .or_else(|| infer_provider_from_model_id(model).map(str::to_string)),
-        ModelSpec::AutoResolve { provider, .. } => provider.clone(),
-        ModelSpec::Inherit => None,
-    }
 }
 
 fn format_alias_resolution_for_diag(
@@ -565,19 +414,6 @@ fn format_alias_resolution_for_diag(
             None => (format!("{source_name} → <unresolvable>"), None),
         },
     }
-}
-
-pub fn split_provider_constrained_model_token(token: &str) -> (String, Option<String>) {
-    let trimmed = token.trim();
-    let Some((provider, model_name)) = trimmed.split_once('/') else {
-        return (trimmed.to_string(), None);
-    };
-    let provider = provider.trim();
-    let model_name = model_name.trim();
-    if provider.is_empty() || model_name.is_empty() {
-        return (trimmed.to_string(), None);
-    }
-    (model_name.to_string(), Some(provider.to_ascii_lowercase()))
 }
 
 // ---------------------------------------------------------------------------

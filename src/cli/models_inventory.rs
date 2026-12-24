@@ -121,7 +121,7 @@ pub(super) fn run_aliases(
     let before = resolved.len();
     resolved.retain(|name, _| {
         aliases.get(name).is_none_or(|alias| {
-            !outside(models::resolve_provider_for_alias(alias, &cache).as_deref())
+            !outside(models::resolve_provider_for_alias(alias, &cache.models).as_deref())
         })
     });
     let left_out = (before > resolved.len()).then(|| {
@@ -160,7 +160,8 @@ pub(super) fn run_aliases(
                 value["resolved_model"] = serde_json::json!(alias.model_id);
                 value["description"] = serde_json::json!(alias.description);
                 value["mode"] = serde_json::json!(alias_mode(aliases.get(&alias.name)));
-                let (pieces, replaced) = instructions_for(alias);
+                let mars_schema::append_instructions::ResolvedInstructions { pieces, replaced } =
+                    instructions_for(alias);
                 if !pieces.is_empty() {
                     value["append_instructions"] = serde_json::json!(pieces);
                 }
@@ -199,7 +200,8 @@ pub(super) fn run_aliases(
                     alias.note.as_deref()
                 )
             );
-            let (pieces, replaced) = instructions_for(alias);
+            let mars_schema::append_instructions::ResolvedInstructions { pieces, replaced } =
+                instructions_for(alias);
             if !pieces.is_empty() || !replaced.is_empty() {
                 extra_instructions.push((pieces, replaced));
             }

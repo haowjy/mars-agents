@@ -1,0 +1,11 @@
+{
+  "pieces": [
+    {
+      "source": "alias",
+      "name": "opus",
+      "file": "config.toml",
+      "text": "Opus, whichever is newest in the catalog providers."
+    }
+  ],
+  "errors": []
+}

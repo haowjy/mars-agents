@@ -96,9 +96,24 @@ export interface ToolRule {
   origin: "profile" | "package" | "overlay" | "project";
 }
 
+/**
+ * Text appended to a launch's prompt. A string or a list without `"..."` replaces the text of the
+ * layer below (`""` or `[]` clears it); a text that is only `"..."`, once, stands for the text
+ * below. A profile has no layer below, so it takes no `"..."`. Mars reads the key as
+ * `append_instructions` or `append-instructions`, never both in one table; each type here has the
+ * spelling `read` returns, whichever the file uses. `read` returns one text as a string.
+ */
+export type AppendInstructions = string | string[];
+
 export interface ModelPolicyRule {
   match: { model: string } | { alias: string } | { "model-glob": string };
-  override?: { effort?: Effort | "auto"; sandbox?: Sandbox; approval?: Approval; network?: Network };
+  override?: {
+    effort?: Effort | "auto";
+    sandbox?: Sandbox;
+    approval?: Approval;
+    network?: Network;
+    "append-instructions"?: AppendInstructions;
+  };
   "no-fallback"?: boolean;
   /** One non-empty line. */
   when?: string;
@@ -116,6 +131,7 @@ export interface ModelEntry {
   sandbox?: Sandbox;
   approval?: Approval;
   network?: Network;
+  "append-instructions"?: AppendInstructions;
 }
 
 /** In a config file's `models` line, takes `model` out of what `"..."` brings in; a model the
@@ -255,6 +271,8 @@ export interface ModelAlias {
   prompting?: string;
   /** One line of local rules for using the model. */
   note?: string;
+  /** For every launch on the model the alias resolves to, however the launch names it. */
+  append_instructions?: AppendInstructions;
   default_effort?: Effort | "auto";
   autocompact?: number;
   autocompact_pct?: number;
@@ -263,6 +281,8 @@ export interface ModelAlias {
 /** Launch overrides for one agent, `[agents.<name>]`. Omitted keys are unset. */
 export interface AgentOverlay {
   description?: string;
+  /** For the agent on every model. */
+  "append-instructions"?: AppendInstructions;
   /** Replaces the default (the first entry) of the list below and keeps the rest; beside
    * `models` it applies first, then `models` edits the list. */
   model?: string;
@@ -321,6 +341,9 @@ export interface Settings {
   "cross-family"?: string[];
   /** Disabled models (`lab`, `provider`, or `model-glob`); additive across config files. */
   "disabled-models"?: DisabledModelEntry[];
+  /** For every launch, with or without an agent. A package's own `[settings]` never reaches its
+   * dependents, so take this from the person's config files only. */
+  append_instructions?: AppendInstructions;
 }
 
 /**
@@ -1198,6 +1221,8 @@ export interface ModelRow {
   /** A row from Mars's own snapshot: `provider` is the display name, so this key is used instead. */
   provider_key?: string | null;
   release_date?: string | null;
+  /** Read by `resolveAppendInstructions` alone, to tell which lab made a model. */
+  canonical_model_id?: string | null;
 }
 
 /**
@@ -1237,6 +1262,69 @@ export function resolveAliases(
   manifest: { models?: { [alias: string]: ModelAlias } },
   rows: ModelRow[],
 ): { [alias: string]: string | null };
+
+/** A config file: what to call it in a piece's `file`, and the tables `read` returned for it. */
+export interface ConfigLayer {
+  file?: string;
+  settings?: Settings;
+  models?: { [alias: string]: ModelAlias };
+  agents?: { [name: string]: AgentOverlay };
+  /** Any other key of the reading; not read. */
+  [other: string]: unknown;
+}
+
+export interface AppendInstructionsLaunch {
+  /** Lowest first: user, project, local. `{ file, ...read("mars.toml", text) }` is one. */
+  layers: ConfigLayer[];
+  /** An alias or a model ID, as `mars build launch-bundle --model` takes it. Left out, the
+   * harness picks the model: only the texts that don't depend on it apply. */
+  model?: string | null;
+  /** `model` is an ID even where an alias has the same name (`--literal-model`). */
+  literalModel?: boolean;
+  agent?: {
+    /** The name `[agents.<name>]` goes by. */
+    name: string;
+    /** What to call the profile in a piece's `file`. */
+    file?: string;
+    /** The `fields` that `read` returned for the profile. */
+    fields?: Partial<AgentFields> | null;
+  } | null;
+  /** The `[models]` of the installed packages, the first package to define an alias winning.
+   * Their texts are reported as from `mars.lock`. */
+  dependencyAliases?: { [alias: string]: ModelAlias };
+}
+
+/** One text a launch appends, as the launch bundle's `append_instructions` holds it. */
+export interface AppendInstructionPiece {
+  /** `settings` is `[settings] append_instructions`; `settings-model-policy` is a rule in
+   * `[[settings.model-policies]]`. `overlay` is `[agents.<name>]`. */
+  source:
+    | "settings"
+    | "alias"
+    | "overlay"
+    | "settings-model-policy"
+    | "profile-model-policy"
+    | "overlay-model-policy";
+  /** The alias, the agent, or the model or pattern the entry or rule names; `settings` has none. */
+  name?: string;
+  file?: string;
+  text: string;
+}
+
+/**
+ * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to
+ * the model, the agent, then the agent on that model. Join them with a blank line. The code that
+ * fills the launch bundle.
+ *
+ * `rows` is every models.dev row, not narrowed: the layers' `catalog_providers` is applied here.
+ * A model the layers' `disabled-models` covers gets `[]`; an entry for a `provider` is about a
+ * route, so check that one with `matchDisabledModels`. Throws `model.unnamed` for an alias that
+ * sets no `model` or `match` at any layer.
+ */
+export function resolveAppendInstructions(
+  rows: ModelRow[],
+  launch: AppendInstructionsLaunch,
+): AppendInstructionPiece[];
 
 // ---- Disabled models, lab rule, and TOML editing ------------------------------------------
 

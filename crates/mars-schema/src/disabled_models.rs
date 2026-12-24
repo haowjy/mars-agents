@@ -320,6 +320,13 @@ impl LabIndex {
             .map(String::as_str)
     }
 
+    /// The lab that made `id`: when the name doesn't tell, the one of `maker`, the provider the
+    /// model's alias or token names.
+    pub fn lab_of_made_by(&self, id: &str, maker: Option<&str>) -> Option<String> {
+        self.lab_of(id, None)
+            .or_else(|| maker.and_then(|maker| self.lab_of(&format!("{maker}/{id}"), None)))
+    }
+
     /// Resolve the lab for a model with `id` and optional `canonical_model_id`.
     pub fn lab_of(&self, id: &str, canonical_model_id: Option<&str>) -> Option<String> {
         if let Some(canonical) = canonical_model_id

@@ -26,16 +26,10 @@ pub fn model_ids_match(a: &str, b: &str) -> bool {
     normalize_model_id(a) == normalize_model_id(b)
 }
 
-pub use mars_schema::models::provider_family as normalize_provider;
+pub use mars_schema::models::{provider_family as normalize_provider, provider_is_resolved};
 
 pub fn providers_match(a: &str, b: &str) -> bool {
     normalize_provider(a) == normalize_provider(b)
-}
-
-/// `unknown` (any case) and blank are resolution sentinels, not providers.
-pub fn provider_is_resolved(provider: &str) -> bool {
-    let trimmed = provider.trim();
-    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")
 }
 
 pub fn providers_exact_match(a: &str, b: &str) -> bool {

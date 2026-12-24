@@ -1,0 +1,9 @@
+[settings]
+append_instructions = "Settings."
+
+[models.terra]
+model = "gpt-6.1-terra"
+append_instructions = "Terra."
+
+[agents.prober]
+append_instructions = "Agent."

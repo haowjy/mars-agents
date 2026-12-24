@@ -245,7 +245,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     fn emission_from_launch(
         &mut self,
         agent: AgentRef<'_>,
-        list: &ModelList,
         harness: HarnessId,
         launch: &ResolvedPolicy,
         clear_fallback: bool,
@@ -260,7 +259,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             Some(NativeEmission::new(
                 harness,
                 NativeModel::Clear,
-                self.profile_for_token(agent, list, None, harness),
+                self.profile_for_token(agent, None, harness),
             ))
         } else {
             None
@@ -276,7 +275,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     ) -> (NativeEmission, Option<RouteWarning>) {
         match self.resolve_policy(agent, list, Some(harness)) {
             Ok(launch) => (
-                self.emission_from_launch(agent, list, harness, &launch, true)
+                self.emission_from_launch(agent, harness, &launch, true)
                     .expect("clear_fallback = true always yields an emission"),
                 None,
             ),
@@ -308,13 +307,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     NativeEmission::new(
                         harness,
                         NativeModel::Unchecked(token.to_string()),
-                        self.profile_for_token(agent, list, Some(token), harness),
+                        self.profile_for_token(agent, Some(token), harness),
                     )
                 } else {
                     NativeEmission::new(
                         harness,
                         NativeModel::Clear,
-                        self.profile_for_token(agent, list, None, harness),
+                        self.profile_for_token(agent, None, harness),
                     )
                 };
                 (emission, None)
@@ -330,7 +329,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     NativeEmission::new(
                         harness,
                         NativeModel::Clear,
-                        self.profile_for_token(agent, list, None, harness),
+                        self.profile_for_token(agent, None, harness),
                     ),
                     Some(RouteWarning {
                         agent: agent.name.to_string(),
@@ -357,9 +356,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             Ok(launch) => (
                 mars_schema::harness::parse(&launch.routing.harness)
                     .filter(|harness| selected.contains(harness))
-                    .and_then(|harness| {
-                        self.emission_from_launch(agent, list, harness, &launch, false)
-                    }),
+                    .and_then(|harness| self.emission_from_launch(agent, harness, &launch, false)),
                 None,
             ),
             Err(MarsError::Selection {
@@ -389,7 +386,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     pub(crate) fn profile_for_token(
         &mut self,
         agent: AgentRef<'_>,
-        list: &ModelList,
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
@@ -398,12 +394,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
-            list,
-            self.aliases,
-            self.dependency_aliases,
-            &self.config.alias_instruction_layers,
-            self.config.settings.model_policies(),
-            self.config.model_policies_file.as_deref(),
+            &self.config.layers,
+            &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
+            &mars_schema::config_layers::AliasView {
+                dependency: self.dependency_aliases,
+                merged: self.aliases,
+                rows: &self.env.cache().models,
+            },
             resolved
                 .as_ref()
                 .map(|resolved| crate::build::policy::ModelRef {
@@ -411,7 +408,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     canonical_id: &resolved.model_id,
                     alias: self.aliases.get(&resolved.token),
                 }),
-            self.env.cache(),
             &crate::build::policy::EffortRoute {
                 harness,
                 catalog: &self.env.cache().catalog,

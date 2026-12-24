@@ -241,18 +241,30 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 42, 0),
         gate: Gate::Present,
     },
-    // `append_instructions` / `append-instructions` on a model alias, an agent overlay, a `models`
-    // entry, or a `model-policies` override. Mars before 0.52.0 ignores the key on aliases,
-    // overlays, and `models` entries and rejects unknown `override` keys.
+    // `append_instructions` / `append-instructions` in `[settings]`, on a model alias, an agent
+    // overlay, a `models` entry, or a `model-policies` override. Mars before 0.52.0 ignores the key
+    // in settings, on aliases, overlays, and `models` entries and rejects unknown `override` keys.
     Gated {
         key: "append_instructions",
-        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, PolicyOverride],
+        surfaces: &[
+            Settings,
+            ModelAlias,
+            AgentOverlay,
+            ModelsEntry,
+            PolicyOverride,
+        ],
         since: Release(0, 52, 0),
         gate: Gate::Present,
     },
     Gated {
         key: "append-instructions",
-        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, PolicyOverride],
+        surfaces: &[
+            Settings,
+            ModelAlias,
+            AgentOverlay,
+            ModelsEntry,
+            PolicyOverride,
+        ],
         since: Release(0, 52, 0),
         gate: Gate::Present,
     },

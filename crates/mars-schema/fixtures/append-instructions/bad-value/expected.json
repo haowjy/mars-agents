@@ -1,0 +1,32 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "config.toml",
+      "text": "User settings."
+    },
+    {
+      "source": "overlay",
+      "name": "prober",
+      "file": "mars.toml",
+      "text": "Still read."
+    }
+  ],
+  "errors": [
+    {
+      "file": "mars.toml",
+      "code": "config.invalid",
+      "path": [
+        "settings"
+      ]
+    },
+    {
+      "file": "mars.toml",
+      "code": "config.invalid",
+      "path": [
+        "models",
+        "terra"
+      ]
+    }
+  ]
+}

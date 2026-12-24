@@ -37,7 +37,7 @@ group core "Mars Core"
 end
 group outputs "Targets & Runtime"
   targets["Harness Targets\n.claude .codex .opencode .pi .agy"]:::accent file="src/target/table.rs:28"
-  routing["Models, Probes &\nLaunch Routing"]:::rose file="src/build/policy/mod.rs:892"
+  routing["Models, Probes &\nLaunch Routing"]:::rose file="src/build/policy/mod.rs:897"
 end
 
 caller -> cfg : "configures"
@@ -86,7 +86,7 @@ Managed targets declared in `src/target/table.rs`: `.claude`, `.codex`, `.openco
 
 ## routing
 Combines the machine-shared model catalog, per-harness probe caches, live native auth checks, and two-loop launch policy to select a concrete `(harness, model, effort)` for every launch or native agent copy.
-- File: src/build/policy/mod.rs:892
+- File: src/build/policy/mod.rs:897
 - Opens: models-and-routing.html
 :::
 

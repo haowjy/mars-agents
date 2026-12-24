@@ -75,6 +75,17 @@ Providers compare by `catalog_provider_canonical` of the raw models.dev key (`pr
 by display name: `meta` and `meta-llama` both display as "Meta". Fetching, the snapshot file and the
 per-project provider filter are the binary's.
 
+`alias.rs` also holds what a model token names (`name_model`, the provider split, the built-in aliases
+below a project's own) and which aliases resolve to a model.
+
+`config_layers.rs` keeps what each config file says about rules and `append_instructions` (`ConfigLayers`):
+`match_policies` finds the entries and rules about a model (`model_rules.rs`), and `instructions` orders
+the text. The binary's config fold pushes each file into one, and the launch bundle, native files, the
+`mars models` views and the WASM `resolveAppendInstructions` all ask it. The binary keeps what it does
+with a match (approval, sandbox, effort, network precedence) and the model list. A new place for
+`append_instructions` is a step of `instructions`, a `source` in `index.d.ts` and a case under
+`fixtures/append-instructions/`.
+
 `effort.rs` is the one effort rule (`resolve_effort`, `harness_levels`): a request moves to the nearest level on the ladder (a tie goes up, set by `TIES_GO_UP`)
 the model's row and the host both take, and the move is reported. Both the CLI and the WASM
 `resolveEffort` call it; a host's accepted levels come from its `HostSpec`, not from an adapter. A model's

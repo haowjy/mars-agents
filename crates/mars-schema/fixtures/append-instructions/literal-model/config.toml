@@ -1,0 +1,7 @@
+[models."gpt-6.1-terra"]
+model = "claude-opus-5-5"
+append_instructions = "The alias points elsewhere."
+
+[models.terra]
+model = "gpt-6.1-terra"
+append_instructions = "Terra."

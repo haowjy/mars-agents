@@ -14,7 +14,7 @@ use super::policy::{
     EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
     assess_entries, model_id_of_token,
 };
-use crate::build::bundle::{AppendInstructionPiece, ExecutionPolicy, ReplacedInstructionPiece};
+use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
@@ -22,6 +22,7 @@ use crate::models::{self, ModelAlias, ModelsRefreshControl};
 use crate::routing::report::RouteDecisionReport;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
+use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece};
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
 #[derive(Debug, Default, Serialize)]
@@ -167,7 +168,8 @@ impl<'a> AgentViews<'a> {
     ) -> Result<AgentModels, MarsError> {
         let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         input.dependency_aliases = Some(&self.dependency_aliases);
-        input.profile_file = Some(source_path);
+        let profile_file = source_path.display().to_string();
+        input.profile_file = Some(&profile_file);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;
         let mut selected = self.selected_of(assessed.launch, list, source_path, detailed)?;
         if selected.fell_back_from.is_some() {

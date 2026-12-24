@@ -382,6 +382,41 @@ for (const name of cases("alias-resolve-all")) {
   const { rows, manifest } = json("alias-resolve-all", name, "request.json");
   check(wasm.resolveAliases(manifest, rows), json("alias-resolve-all", name, "expected.json"), `alias-resolve-all/${name}`);
 }
+for (const name of cases("append-instructions")) {
+  const { rows, ...launch } = json("append-instructions", name, "request.json");
+  const errors = [];
+  const read = (file, path = file) => {
+    if (!existsSync(join(fixtures, "append-instructions", name, file))) return undefined;
+    const reading = wasm.read(path, text("append-instructions", name, file));
+    for (const { severity, code, path } of reading.diagnostics) if (severity === "error") errors.push({ file, code, path });
+    return { file, ...reading };
+  };
+  launch.layers = ["config.toml", "mars.toml", "mars.local.toml"].map(file => read(file)).filter(Boolean);
+  const profile = read("agent.md", "agents/agent.md");
+  if (profile) launch.agent = { ...launch.agent, file: profile.file, fields: profile.fields };
+  const pieces = wasm.resolveAppendInstructions(rows, launch);
+  check(pieces, json("append-instructions", name, "expected.json").pieces, `append-instructions/${name}`);
+  check(errors, json("append-instructions", name, "expected.json").errors, `append-instructions/${name} errors`);
+}
+assert.equal(attempt(() => wasm.resolveAppendInstructions([], { layers: [], modle: "x" })).error?.code, "input.invalid", "resolveAppendInstructions: a misspelled key");
+assert.equal(attempt(() => wasm.resolveAppendInstructions([], { layers: [{ models: { x: { note: "n" } } }], model: "x" })).error?.code, "model.unnamed", "an alias that names no model");
+// both spellings read, set and remove
+for (const [spelled, returned, table] of [
+  ["append_instructions", "append_instructions", "settings"],
+  ["append-instructions", "append_instructions", "settings"],
+  ["append_instructions", "append_instructions", "models"],
+  ["append-instructions", "append_instructions", "models"],
+  ["append_instructions", "append-instructions", "agents"],
+  ["append-instructions", "append-instructions", "agents"],
+]) {
+  const at = table === "settings" ? ["settings"] : [table, "x"];
+  const before = `# mine\n[${at.join(".")}]\n${table === "models" ? 'model = "m"\n' : ""}`;
+  const set = wasm.editToml(before, [{ op: "set", path: [...at, spelled], value: ["...", "Text."] }]);
+  const value = at.reduce((from, key) => from[key], wasm.read("config.toml", set));
+  assert.deepStrictEqual(value[returned], ["...", "Text."], `${table} ${spelled}`);
+  assert.equal(wasm.editToml(set, [{ op: "remove", path: [...at, spelled] }]), before, `remove ${table} ${spelled}`);
+  checked++;
+}
 assert.equal(attempt(() => wasm.resolveAlias([], { match: ["a"], typo: 1 })).error?.code, "input.invalid", "an alias key Mars does not read");
 // an argument that is not a string is `input.invalid`, never a memory error
 for (const bad of [5, {}, true, null, undefined, [], new Uint8Array(2)]) {

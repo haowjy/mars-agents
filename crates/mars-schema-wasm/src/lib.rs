@@ -736,6 +736,7 @@ struct AliasRow {
     provider: String,
     provider_key: Option<String>,
     release_date: Option<String>,
+    canonical_model_id: Option<String>,
 }
 
 impl AliasRow {
@@ -753,6 +754,7 @@ fn alias_rows(rows: JsValue) -> Result<Vec<mars_schema::models::CachedModel>, Js
             provider: row.provider,
             id: row.id,
             release_date: row.release_date,
+            canonical_model_id: row.canonical_model_id,
             ..Default::default()
         })
         .collect())
@@ -842,6 +844,18 @@ pub fn resolve_aliases(manifest: JsValue, rows: JsValue) -> Result<JsValue, JsVa
             .map(|(name, alias)| (name, alias.resolve(&rows)))
             .collect::<indexmap::IndexMap<_, _>>(),
     )
+}
+
+/// The `append_instructions` a launch appends, in order: `{source, name?, file?, text}[]`, from
+/// `{layers, model?, literalModel?, agent?, dependencyAliases?}` and every models.dev row. The code
+/// that fills the launch bundle's `append_instructions`.
+#[wasm_bindgen(js_name = resolveAppendInstructions)]
+pub fn resolve_append_instructions(rows: JsValue, launch: JsValue) -> Result<JsValue, JsValue> {
+    let launch: mars_schema::config_layers::Launch = parse_fields(launch)?;
+    let pieces =
+        mars_schema::config_layers::resolve_append_instructions(&launch, alias_rows(rows)?)
+            .map_err(|message| fail("model.unnamed", message))?;
+    to_js(&pieces)
 }
 
 // ---- Disabled models, lab rule, and TOML editing ------------------------------------------

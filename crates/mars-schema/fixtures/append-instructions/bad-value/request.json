@@ -1,0 +1,26 @@
+{
+  "rows": [
+    {
+      "id": "gpt-6.1-terra",
+      "provider": "openai",
+      "release_date": "2026-05-01",
+      "canonical_model_id": "openai/gpt-6.1-terra"
+    },
+    {
+      "id": "claude-opus-5-5",
+      "provider": "anthropic",
+      "release_date": "2026-06-01",
+      "canonical_model_id": "anthropic/claude-opus-5-5"
+    },
+    {
+      "id": "claude-opus-9-host",
+      "provider": "somehost",
+      "release_date": "2026-09-01",
+      "canonical_model_id": "anthropic/claude-opus-9"
+    }
+  ],
+  "model": "gpt-6.1-terra",
+  "agent": {
+    "name": "prober"
+  }
+}

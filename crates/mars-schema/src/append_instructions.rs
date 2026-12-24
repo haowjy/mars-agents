@@ -1,7 +1,8 @@
 //! `append_instructions` value: a string or list of strings, where a text that is only `...`
 //! stands for the text from the layer below.
 //!
-//! Shared across `[models.<alias>]`, `[agents.<name>]`, `models` entries, and agent profiles.
+//! Shared across `[settings]`, `[models.<alias>]`, `[agents.<name>]`, `models` entries, and agent
+//! profiles. [`ResolvedInstructions`] is what the layers of one of them come to.
 
 use serde::{Deserialize, Serialize};
 
@@ -158,6 +159,102 @@ impl AppendInstructions {
             (None, None) => None,
         }
     }
+}
+
+/// One `append_instructions` text a launch appends, and where it was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppendInstructionPiece {
+    /// `settings`, `alias`, `overlay` (`[agents.<name>]`), or, for a `models` entry or a
+    /// `model-policies` rule, `overlay-model-policy`, `profile-model-policy` or
+    /// `settings-model-policy`.
+    pub source: String,
+    /// The alias, the agent, or the model or pattern the rule names; `[settings]` has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The config file or profile, or `mars.lock` for a package's alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub text: String,
+}
+
+/// A piece of a lower layer that a higher layer replaced or cleared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplacedInstructionPiece {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
+    pub text: String,
+}
+
+/// One layer's value and where it was written.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layer<'a> {
+    pub source: &'static str,
+    pub name: Option<&'a str>,
+    pub file: Option<&'a str>,
+    pub value: &'a AppendInstructions,
+}
+
+/// The pieces that apply, in the order they are appended, and the ones a higher layer replaced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedInstructions {
+    pub pieces: Vec<AppendInstructionPiece>,
+    pub replaced: Vec<ReplacedInstructionPiece>,
+}
+
+impl ResolvedInstructions {
+    /// [`AppendInstructions::over`] across `layers`, lowest first, keeping each text's origin.
+    pub(crate) fn fold<'a>(layers: impl IntoIterator<Item = Layer<'a>>) -> Self {
+        let mut resolved = Self::default();
+        for layer in layers {
+            let make = |text: &String| AppendInstructionPiece {
+                source: layer.source.to_owned(),
+                name: layer.name.map(str::to_owned),
+                file: layer.file.map(str::to_owned),
+                text: text.clone(),
+            };
+            match layer.value {
+                AppendInstructions::Replace(items) => {
+                    let below =
+                        std::mem::replace(&mut resolved.pieces, items.iter().map(make).collect());
+                    resolved.replaced.extend(below.into_iter().map(|old| {
+                        ReplacedInstructionPiece {
+                            source: old.source,
+                            name: old.name,
+                            file: old.file,
+                            replaced_by: layer.file.map(str::to_owned),
+                            text: old.text,
+                        }
+                    }));
+                }
+                AppendInstructions::Splice { before, after } => {
+                    resolved.pieces.splice(0..0, before.iter().map(make));
+                    resolved.pieces.extend(after.iter().map(make));
+                }
+            }
+        }
+        resolved
+    }
+
+    pub(crate) fn extend(&mut self, next: Self) {
+        self.pieces.extend(next.pieces);
+        self.replaced.extend(next.replaced);
+    }
+
+    /// The text a prompt or an agent file appends: the pieces with a blank line between them.
+    pub fn text(&self) -> Option<String> {
+        joined(&self.pieces)
+    }
+}
+
+/// `pieces` with a blank line between them; `None` when there are none.
+pub fn joined(pieces: &[AppendInstructionPiece]) -> Option<String> {
+    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
 impl Serialize for AppendInstructions {

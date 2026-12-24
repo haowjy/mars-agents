@@ -1,0 +1,11 @@
+{
+  "pieces": [
+    {
+      "source": "overlay",
+      "name": "prober",
+      "file": "config.toml",
+      "text": "User prober."
+    }
+  ],
+  "errors": []
+}

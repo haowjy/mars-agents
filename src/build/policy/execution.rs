@@ -147,8 +147,8 @@ pub(crate) fn fold_instruction_layers(
     (active, replaced)
 }
 
-/// Every alias in `aliases` (in config order) that currently resolves to `canonical_id`, plus
-/// `direct_alias` when the user named an alias whose catalog cache is cold/empty.
+/// Every alias in `aliases` that currently resolves to `canonical_id`, in alphabetical order of
+/// alias name, plus `direct_alias` when the user named an alias whose catalog cache is cold/empty.
 pub(crate) fn resolving_alias_names<'a>(
     aliases: &'a indexmap::IndexMap<String, ModelAlias>,
     canonical_id: &str,
@@ -178,6 +178,7 @@ pub(crate) fn resolving_alias_names<'a>(
             out.push(name.as_str());
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -209,28 +210,19 @@ pub(crate) fn fold_alias_instructions(
     fold_instruction_layers(&layers)
 }
 
-/// Resolve `append_instructions` from all three places in order:
-/// 1. Every model alias (`[models.<alias>]`) that currently resolves to the chosen model, in
-///    config order with duplicate texts dropped.
-/// 2. Agent (`[agents.<name>]` overlay across config layers).
-/// 3. The already-matched `models` entries and `model-policies` rules (`matched_policy`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_append_instructions(
+/// Collect active and replaced `append_instructions` across `resolving_aliases` (expected in
+/// alphabetical order), deduplicating active texts. Shared by launch-bundle resolution, native
+/// lowering, and `mars models` views.
+pub(crate) fn collect_alias_instructions(
     dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
     alias_instruction_layers: &indexmap::IndexMap<
         String,
         Vec<(Option<std::path::PathBuf>, AppendInstructions)>,
     >,
     resolving_aliases: &[&str],
-    agent_name: Option<&str>,
-    profile_file: Option<&str>,
-    overlay: Option<&ComposedOverlay>,
-    matched_policy: &MatchedPolicies,
-) -> ResolvedAppendInstructions {
-    let mut pieces: Vec<AppendInstructionPiece> = Vec::new();
-    let mut replaced: Vec<ReplacedInstructionPiece> = Vec::new();
-
-    // 1. Model aliases resolving to this model, in config order, deduplicated by text.
+) -> (Vec<AppendInstructionPiece>, Vec<ReplacedInstructionPiece>) {
+    let mut pieces = Vec::new();
+    let mut replaced = Vec::new();
     let mut seen_alias_texts: std::collections::HashSet<String> = std::collections::HashSet::new();
     for &alias_name in resolving_aliases {
         let config_layers = alias_instruction_layers
@@ -249,6 +241,33 @@ pub(crate) fn resolve_append_instructions(
         }
         replaced.extend(alias_replaced);
     }
+    (pieces, replaced)
+}
+
+/// Resolve `append_instructions` from all three places in order:
+/// 1. Every model alias (`[models.<alias>]`) that currently resolves to the chosen model, in
+///    alphabetical order of alias name with duplicate texts dropped.
+/// 2. Agent (`[agents.<name>]` overlay across config layers).
+/// 3. The already-matched `models` entries and `model-policies` rules (`matched_policy`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_append_instructions(
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    alias_instruction_layers: &indexmap::IndexMap<
+        String,
+        Vec<(Option<std::path::PathBuf>, AppendInstructions)>,
+    >,
+    resolving_aliases: &[&str],
+    agent_name: Option<&str>,
+    profile_file: Option<&str>,
+    overlay: Option<&ComposedOverlay>,
+    matched_policy: &MatchedPolicies,
+) -> ResolvedAppendInstructions {
+    // 1. Model aliases resolving to this model, in alphabetical order, deduplicated by text.
+    let (mut pieces, mut replaced) = collect_alias_instructions(
+        dependency_aliases,
+        alias_instruction_layers,
+        resolving_aliases,
+    );
 
     // 2. Agent (`[agents.<name>]` overlay layers; profiles do not set top-level append_instructions)
     if let Some(overlay) = overlay {

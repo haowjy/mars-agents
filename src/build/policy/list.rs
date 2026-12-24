@@ -37,12 +37,11 @@ impl From<ModelPolicyMatchType> for Matcher {
 }
 
 impl Matcher {
-    /// Whether a policy rule with this matcher and `value` matches `canonical_id`, given the
-    /// single winning alias name (if any) allowed for `Matcher::Alias` rules in this file.
-    fn matches_policy(self, value: &str, canonical_id: &str, winning_alias: Option<&str>) -> bool {
+    /// Whether a rule with this matcher and `value` applies to `canonical_id`, given the single
+    /// `winning_name` chosen for the run across every file.
+    fn matches(self, value: &str, canonical_id: &str, winning_name: Option<&str>) -> bool {
         match self {
-            Self::Name => false,
-            Self::Alias => winning_alias == Some(value),
+            Self::Name | Self::Alias => winning_name == Some(value),
             Self::Model => canonical_id == value,
             Self::Glob => crate::models::glob_match(value, canonical_id),
         }
@@ -85,98 +84,30 @@ struct Rule {
     matcher: Matcher,
     value: String,
     overrides: ModelPolicyOverride,
+    file: Option<PathBuf>,
 }
 
 impl Rule {
-    fn of(rule: &ModelPolicyRule) -> Self {
+    fn of(rule: &ModelPolicyRule, file: Option<PathBuf>) -> Self {
         Self {
             matcher: rule.match_type.into(),
             value: rule.match_value.clone(),
             overrides: rule.overrides.clone(),
+            file,
         }
     }
 
-    fn of_entry(entry: &ModelEntry) -> Self {
+    fn of_entry(entry: &ModelEntry, file: Option<PathBuf>) -> Self {
         Self {
             matcher: Matcher::Name,
             value: entry.model.clone(),
             overrides: entry.overrides.clone(),
+            file,
         }
     }
-}
 
-/// One file's `models` entries and `model-policies` rules, kept together so matching picks at
-/// most one entry per file and always ranks a higher file ahead of a lower file.
-#[derive(Debug, Clone, Default)]
-struct FileRules {
-    file: Option<PathBuf>,
-    entries: Vec<Rule>,
-    policies: Vec<Rule>,
-}
-
-impl FileRules {
-    fn match_into(
-        &self,
-        canonical_id: &str,
-        alias_token: Option<&str>,
-        resolving_aliases: &[&str],
-        next_index: &mut usize,
-        out: &mut Vec<MatchedRule>,
-    ) {
-        // One entry per file speaks for the model, never mixed: exact name typed first, else
-        // the first entry whose name resolves to `canonical_id`.
-        let chosen_entry = self
-            .entries
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| {
-                alias_token == Some(entry.value.as_str()) || canonical_id == entry.value
-            })
-            .or_else(|| {
-                self.entries
-                    .iter()
-                    .enumerate()
-                    .find(|(_, entry)| resolving_aliases.contains(&entry.value.as_str()))
-            });
-        if let Some((offset, entry)) = chosen_entry {
-            out.push(MatchedRule {
-                index: *next_index + offset,
-                name: entry.value.clone(),
-                file: self.file.clone(),
-                overrides: entry.overrides.clone(),
-            });
-        }
-        *next_index += self.entries.len();
-
-        // Among `match: { alias = ... }` rules in this file, the same choice applies: exact alias
-        // typed if any rule names it, else the first alias rule whose name resolves to the model.
-        let winning_alias = alias_token
-            .filter(|typed| {
-                self.policies
-                    .iter()
-                    .any(|rule| rule.matcher == Matcher::Alias && rule.value == *typed)
-            })
-            .or_else(|| {
-                self.policies.iter().find_map(|rule| {
-                    (rule.matcher == Matcher::Alias
-                        && resolving_aliases.contains(&rule.value.as_str()))
-                    .then_some(rule.value.as_str())
-                })
-            });
-        for (offset, rule) in self.policies.iter().enumerate() {
-            if rule
-                .matcher
-                .matches_policy(&rule.value, canonical_id, winning_alias)
-            {
-                out.push(MatchedRule {
-                    index: *next_index + offset,
-                    name: rule.value.clone(),
-                    file: self.file.clone(),
-                    overrides: rule.overrides.clone(),
-                });
-            }
-        }
-        *next_index += self.policies.len();
+    fn is_named(&self) -> bool {
+        matches!(self.matcher, Matcher::Name | Matcher::Alias)
     }
 }
 
@@ -208,10 +139,10 @@ pub(crate) struct ModelList {
     entries: Vec<ListEntry>,
     /// How the layers left a list that had a default without one, `None` when they did not.
     lost_default: Option<LostDefault>,
-    /// Each config file's entries and `model-policies`, highest file first.
-    overlay_files: Vec<FileRules>,
-    /// The profile's `models` entries and `model-policies`.
-    profile_rules: FileRules,
+    /// Each config file's entries, then its `model-policies`, highest file first.
+    overlay_rules: Vec<Rule>,
+    /// The profile's `models` entries, then its `model-policies`.
+    profile_rules: Vec<Rule>,
     /// The models the config files' lines drop, each once.
     dropped: Vec<String>,
 }
@@ -250,32 +181,32 @@ impl ModelList {
         config_default: Option<&str>,
     ) -> Self {
         let mut drafts = drafts_through(profile, layers);
-        let profile_rules = FileRules {
-            file: None,
-            entries: profile
-                .models
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .map(Rule::of_entry)
-                .collect(),
-            policies: profile.model_policies.iter().map(Rule::of).collect(),
-        };
+        let mut profile_rules: Vec<Rule> = profile
+            .models
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|e| Rule::of_entry(e, None))
+            .collect();
+        profile_rules.extend(profile.model_policies.iter().map(|r| Rule::of(r, None)));
 
-        // Highest config file first: a higher file's rule for a model decides what it sets; a
-        // lower file's sets the rest.
-        let overlay_files = layers
+        // Highest config file first; within each file, entries before `model-policies`.
+        let overlay_rules = layers
             .iter()
             .rev()
-            .map(|layer| FileRules {
-                file: layer.file.clone(),
-                entries: layer
-                    .models
-                    .iter()
-                    .flatten()
-                    .filter_map(|item| item.entry().map(Rule::of_entry))
-                    .collect(),
-                policies: layer.model_policies.iter().map(Rule::of).collect(),
+            .flat_map(|layer| {
+                let file = layer.file.clone();
+                let entries =
+                    layer.models.iter().flatten().filter_map(move |item| {
+                        item.entry().map(|e| Rule::of_entry(e, file.clone()))
+                    });
+                let file2 = layer.file.clone();
+                entries.chain(
+                    layer
+                        .model_policies
+                        .iter()
+                        .map(move |r| Rule::of(r, file2.clone())),
+                )
             })
             .collect();
 
@@ -325,7 +256,7 @@ impl ModelList {
         Self {
             entries,
             lost_default,
-            overlay_files,
+            overlay_rules,
             profile_rules,
             dropped,
         }
@@ -461,8 +392,11 @@ impl ModelList {
     }
 
     /// The rules of each layer that apply to `canonical_id`, ordered by precedence: higher file
-    /// first, and within each file its one chosen entry before its matching `model-policies`
-    /// rules. `settings` are the project's `[[settings.model-policies]]` from `settings_file`.
+    /// first, and within each file its entries before its `model-policies` rules.
+    ///
+    /// One name speaks for the whole run across every file: the name typed if any layer has an
+    /// entry or alias rule for it, otherwise the first such name in precedence order that resolves
+    /// to `canonical_id`. Model-ID and glob rules apply regardless of that name.
     pub(crate) fn match_policies(
         &self,
         settings: &[ModelPolicyRule],
@@ -474,32 +408,52 @@ impl ModelList {
         if canonical_id.is_empty() {
             return MatchedPolicies::default();
         }
-        let match_groups = |layer: PolicyLayer, groups: &[FileRules]| {
-            let mut rules = Vec::new();
-            let mut next_index = 0;
-            for group in groups {
-                group.match_into(
-                    canonical_id,
-                    alias_token,
-                    resolving_aliases,
-                    &mut next_index,
-                    &mut rules,
-                );
-            }
-            (!rules.is_empty()).then_some(MatchedModelPolicy { layer, rules })
+        let settings_rules: Vec<Rule> = settings
+            .iter()
+            .map(|r| Rule::of(r, settings_file.map(Path::to_path_buf)))
+            .collect();
+        let all_rules = || {
+            self.overlay_rules
+                .iter()
+                .chain(&self.profile_rules)
+                .chain(&settings_rules)
         };
-        let settings_group = FileRules {
-            file: settings_file.map(Path::to_path_buf),
-            entries: Vec::new(),
-            policies: settings.iter().map(Rule::of).collect(),
+        let typed = alias_token.unwrap_or(canonical_id);
+        let winning_name = if all_rules().any(|rule| {
+            (rule.is_named() && alias_token == Some(rule.value.as_str()))
+                || (rule.matcher == Matcher::Name && rule.value == canonical_id)
+        }) {
+            Some(typed)
+        } else {
+            all_rules().find_map(|rule| {
+                (rule.is_named() && resolving_aliases.contains(&rule.value.as_str()))
+                    .then_some(rule.value.as_str())
+            })
+        };
+        let matching = |layer: PolicyLayer, rules: &[Rule]| {
+            let matched: Vec<MatchedRule> = rules
+                .iter()
+                .enumerate()
+                .filter(|(_, rule)| {
+                    rule.matcher
+                        .matches(&rule.value, canonical_id, winning_name)
+                })
+                .map(|(index, rule)| MatchedRule {
+                    index,
+                    name: rule.value.clone(),
+                    file: rule.file.clone(),
+                    overrides: rule.overrides.clone(),
+                })
+                .collect();
+            (!matched.is_empty()).then_some(MatchedModelPolicy {
+                layer,
+                rules: matched,
+            })
         };
         MatchedPolicies {
-            overlay: match_groups(PolicyLayer::Overlay, &self.overlay_files),
-            profile: match_groups(
-                PolicyLayer::Profile,
-                std::slice::from_ref(&self.profile_rules),
-            ),
-            settings: match_groups(PolicyLayer::Settings, std::slice::from_ref(&settings_group)),
+            overlay: matching(PolicyLayer::Overlay, &self.overlay_rules),
+            profile: matching(PolicyLayer::Profile, &self.profile_rules),
+            settings: matching(PolicyLayer::Settings, &settings_rules),
         }
     }
 }
@@ -1256,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn one_entry_per_file_never_mixes_aliases_and_entry_beats_glob_for_effort_and_text() {
+    fn one_name_per_run_never_mixes_aliases_and_entry_beats_glob_for_effort_and_text() {
         // Finding 1: two aliases pinned to the same model never mix settings.
         let p1 = profile(
             "models:\n  - sonnet\n  - {model: terra, effort: high}\n  - {model: earth, approval: never, sandbox: danger-full-access}",
@@ -1293,13 +1247,52 @@ mod tests {
             assert_eq!(replaced[0].text, "PROFILE-GLOB");
         }
 
-        // Finding 3b: a higher config file beats a lower config file even when the lower file
-        // matches the exact alias and the higher file matches via another resolving alias.
+        // Cross-file one-name-per-run (entries): profile has `terra` (read-only), `mars.toml` has
+        // `earth` (full access), both pinned to `gpt-6.1-terra`. Typing `terra` keeps only
+        // `terra` across every file; typing the full ID picks the first resolving name in
+        // precedence order (`earth` in `mars.toml`) and never mixes `terra` into it.
+        let p_cross = profile("models:\n  - {model: terra, effort: high, sandbox: read-only}");
+        let proj_entries = ListLayer::of(
+            crate::config::ConfigFile::Project,
+            Some(PathBuf::from("mars.toml")),
+            &toml::from_str::<crate::config::AgentOverlay>(
+                r#"models = ["...", { model = "earth", approval = "never", sandbox = "danger-full-access" }]"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let list_cross = ModelList::build(&p_cross, &[proj_entries], None);
+        let m_terra = list_cross.match_policies(
+            &[],
+            None,
+            "gpt-6.1-terra",
+            Some("terra"),
+            &["earth", "terra"],
+        );
+        assert!(m_terra.layer(PolicyLayer::Overlay).is_none());
+        let prof = m_terra.layer(PolicyLayer::Profile).expect("profile match");
+        assert_eq!(prof.setting("effort").map(|(_, v)| v), Some("high"));
+        assert_eq!(prof.setting("sandbox").map(|(_, v)| v), Some("read-only"));
+        assert_eq!(prof.setting("approval"), None);
+
+        let m_full =
+            list_cross.match_policies(&[], None, "gpt-6.1-terra", None, &["earth", "terra"]);
+        let over = m_full.layer(PolicyLayer::Overlay).expect("overlay match");
+        assert_eq!(over.setting("approval").map(|(_, v)| v), Some("never"));
+        assert_eq!(
+            over.setting("sandbox").map(|(_, v)| v),
+            Some("danger-full-access")
+        );
+        assert!(m_full.layer(PolicyLayer::Profile).is_none());
+
+        // Cross-file one-name-per-run (alias rules): user config has `alias = "terra"`, project
+        // has `alias = "earth"`. Typing `terra` uses only `terra` (user); typing full ID uses
+        // only `earth` (project, higher precedence).
         let user = ListLayer::of(
             crate::config::ConfigFile::User,
             Some(PathBuf::from("user.toml")),
             &toml::from_str::<crate::config::AgentOverlay>(
-                "[[model-policies]]\nmatch = { alias = \"terra\" }\noverride = { effort = \"medium\", append-instructions = \"USER\" }",
+                "[[model-policies]]\nmatch = { alias = \"terra\" }\noverride = { effort = \"medium\", sandbox = \"read-only\", append-instructions = \"USER\" }",
             )
             .unwrap(),
         )
@@ -1308,30 +1301,51 @@ mod tests {
             crate::config::ConfigFile::Project,
             Some(PathBuf::from("mars.toml")),
             &toml::from_str::<crate::config::AgentOverlay>(
-                "[[model-policies]]\nmatch = { alias = \"earth\" }\noverride = { effort = \"max\", append-instructions = \"PROJECT\" }",
+                "[[model-policies]]\nmatch = { alias = \"earth\" }\noverride = { effort = \"max\", approval = \"never\", sandbox = \"danger-full-access\", append-instructions = \"PROJECT\" }",
             )
             .unwrap(),
         )
         .unwrap();
         let list3 = ModelList::build(&profile("models: [terra]"), &[user, project], None);
-        let m = list3.match_policies(
+        let m_alias_terra = list3.match_policies(
             &[],
             None,
             "gpt-6.1-terra",
             Some("terra"),
-            &["terra", "earth"],
+            &["earth", "terra"],
         );
-        let over = m.layer(PolicyLayer::Overlay).expect("overlay match");
-        assert_eq!(over.setting("effort").map(|(_, v)| v), Some("max"));
-        let (pieces, replaced) =
-            crate::build::policy::execution::fold_instruction_layers(&m.instruction_layers(None));
+        let over_t = m_alias_terra
+            .layer(PolicyLayer::Overlay)
+            .expect("overlay match");
+        assert_eq!(over_t.setting("effort").map(|(_, v)| v), Some("medium"));
+        assert_eq!(over_t.setting("sandbox").map(|(_, v)| v), Some("read-only"));
+        assert_eq!(over_t.setting("approval"), None);
+        let (pieces_t, _) = crate::build::policy::execution::fold_instruction_layers(
+            &m_alias_terra.instruction_layers(None),
+        );
         assert_eq!(
-            pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            pieces_t.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            ["USER"]
+        );
+
+        let m_alias_full =
+            list3.match_policies(&[], None, "gpt-6.1-terra", None, &["earth", "terra"]);
+        let over_f = m_alias_full
+            .layer(PolicyLayer::Overlay)
+            .expect("overlay match");
+        assert_eq!(over_f.setting("effort").map(|(_, v)| v), Some("max"));
+        assert_eq!(over_f.setting("approval").map(|(_, v)| v), Some("never"));
+        assert_eq!(
+            over_f.setting("sandbox").map(|(_, v)| v),
+            Some("danger-full-access")
+        );
+        let (pieces_f, _) = crate::build::policy::execution::fold_instruction_layers(
+            &m_alias_full.instruction_layers(None),
+        );
+        assert_eq!(
+            pieces_f.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
             ["PROJECT"]
         );
-        assert_eq!(replaced.len(), 1);
-        assert_eq!(replaced[0].file.as_deref(), Some("user.toml"));
-        assert_eq!(replaced[0].replaced_by.as_deref(), Some("mars.toml"));
     }
 
     #[test]
@@ -1456,7 +1470,7 @@ mod tests {
         );
         assert_eq!(
             resolved_native.append_instructions.as_deref(),
-            Some("TERRA-FIRST\n\nEARTH-SECOND\n\nENTRY")
+            Some("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY")
         );
 
         let codex = String::from_utf8(
@@ -1470,7 +1484,7 @@ mod tests {
             .bytes,
         )
         .unwrap();
-        assert!(codex.contains("TERRA-FIRST\n\nEARTH-SECOND\n\nENTRY"));
+        assert!(codex.contains("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY"));
 
         let agy = String::from_utf8(
             lower_for_harness_with_instructions(

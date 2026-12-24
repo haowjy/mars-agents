@@ -1628,7 +1628,8 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
 }
 
 pub(crate) use execution::{
-    fold_alias_instructions, join_instruction_pieces, resolving_alias_names,
+    collect_alias_instructions, fold_alias_instructions, join_instruction_pieces,
+    resolving_alias_names,
 };
 
 pub(super) fn matched_policy_string_override(

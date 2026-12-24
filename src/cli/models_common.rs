@@ -59,7 +59,8 @@ pub(super) fn alias_instructions_for(
 }
 
 /// Resolve every alias's active and replaced `append_instructions` pieces that currently resolve
-/// to `canonical_id` (in config order, deduplicating active texts), matching a launch on that model.
+/// to `canonical_id` (in alphabetical order of alias name, deduplicating active texts), matching a
+/// launch on that model.
 pub(super) fn model_instructions_for(
     canonical_id: &str,
     direct_alias: Option<&str>,
@@ -73,20 +74,11 @@ pub(super) fn model_instructions_for(
 ) {
     let resolving =
         crate::build::policy::resolving_alias_names(merged, canonical_id, cache, direct_alias);
-    let mut pieces = Vec::new();
-    let mut replaced = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for alias_name in resolving {
-        let (alias_pieces, alias_replaced) =
-            alias_instructions_for(alias_name, dependency_aliases, project_config);
-        for piece in alias_pieces {
-            if seen.insert(piece.text.clone()) {
-                pieces.push(piece);
-            }
-        }
-        replaced.extend(alias_replaced);
-    }
-    (pieces, replaced)
+    let empty_layers = indexmap::IndexMap::new();
+    let alias_layers = project_config
+        .map(|loaded| &loaded.effective.alias_instruction_layers)
+        .unwrap_or(&empty_layers);
+    crate::build::policy::collect_alias_instructions(dependency_aliases, alias_layers, &resolving)
 }
 
 /// Print active and replaced `append_instructions` pieces for a model or alias.

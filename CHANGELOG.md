@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.52.1] - 2026-12-24
+
+### Added
+- `[settings] disabled-models` accepts `{ model = "..." }`. An alias such as `neon` disables every model its `match` takes (minus `exclude`) plus its pinned `model`, older versions and other hosts included; any other value disables the model of that name. A file with one needs `min_mars_version = "0.52.1"`; Mars 0.52.0 refuses it. See [Disable models, labs, or providers](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#disable-models-labs-or-providers).
+- `@meridian-flow/mars-schema`: `matchDisabledModels` takes the aliases as a third argument, and throws for a `{ model }` entry without them (`{}` for none).
+
+### Fixed
+- 0.52.0 is installable from PyPI: the release job no longer fails while packing the source archive.
+
 ## [0.52.0] - 2026-12-24
 
 ### Added

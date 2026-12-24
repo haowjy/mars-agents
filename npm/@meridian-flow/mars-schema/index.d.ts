@@ -1342,9 +1342,9 @@ export interface LabRow {
 
 /**
  * Resolve the lab that made `model` using the shared rule: `canonical_model_id` prefix, else
- * unanimous catalog row by bare id, else the lab of the models with the same `/` prefix, else of
- * those with the same first word (`grok`), else Mars's own list of first words, else the `/`
- * prefix without a leading `~`.
+ * unanimous catalog row by bare id, else the lab of the models with the same first word (`grok`),
+ * else Mars's own list of first words, else the lab of the models with the same `/` prefix, else
+ * the `/` prefix without a leading `~`.
  */
 export function modelLab(model: LabRow, rows?: LabRow[]): string | null;
 

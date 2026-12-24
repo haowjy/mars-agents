@@ -24,6 +24,10 @@ const TOPICS: &[(&str, &str)] = &[
     ("every command and flag", "cli/commands.md"),
     ("mars.toml reference", "config/mars-toml.md"),
     ("agent and skill files", "config/schema-v1.md"),
+    ("every agent field", "config/agent-profiles.md"),
+    ("every skill field", "config/skill-compilation.md"),
+    ("what each harness gets", "config/agent-compilation.md"),
+    ("JSON output", "cli/json-output.md"),
     ("MCP servers and hooks", "config/mcp-and-hooks.md"),
     ("retired keys and warnings", "config/retired-keys.md"),
 ];
@@ -34,7 +38,10 @@ const TOPICS: &[(&str, &str)] = &[
 const COMMAND_PAGES: &[(&str, &str, &str)] = &[
     ("init", "README.md", "Install and set up a project"),
     ("add", "packages.md", "Add a package"),
-    ("remove", "packages.md", "Pin, update and bump versions"),
+    ("remove", "packages.md", "Remove a package"),
+    ("list", "packages.md", "See what you installed"),
+    ("why", "packages.md", "See what you installed"),
+    ("validate", "troubleshooting.md", "`mars validate`"),
     ("upgrade", "packages.md", "Pin, update and bump versions"),
     ("outdated", "packages.md", "Pin, update and bump versions"),
     (

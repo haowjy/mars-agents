@@ -222,11 +222,11 @@ resolve to `[plugin].dir`; omit `--out` for that build.
 
 Each key is the dependency name (the identifier Mars commands use). Each value specifies the source and optional filters.
 
-`mars add` derives the dependency name from the source specifier by default. Example: `mars add meridian-flow/meridian-base` creates `[dependencies.meridian-base]`.
+`mars add` derives the dependency name from the source specifier by default. Example: `mars add haowjy/meridian-base` creates `[dependencies.meridian-base]`.
 
 ```toml
 [dependencies.base]
-url = "https://github.com/meridian-flow/meridian-base"
+url = "https://github.com/haowjy/meridian-base"
 version = "^1.0"
 
 [dependencies.dev]
@@ -847,7 +847,7 @@ Mars uses [semver](https://semver.org/) for version resolution. Sources tag rele
 | `v1.2.3` | Exact version (v-prefix) | `version = "v1.2.3"` |
 | *(omitted)* | Any version: the newest (HEAD for untagged repos) when the dependency is first locked, then the locked version | |
 
-`mars.lock` is the truth: `mars sync` installs what it records for every dependency, with or without a `version`, and moves a locked version only when the constraint no longer allows it or the source changed. A dependency locked at a bare commit (its repository had no tag then) stays there when the repository gains its first tag, unless a `version` range now asks for a tag. `version = "latest"` means the same as no `version`. `mars outdated` and the sync summary report newer releases, for dependencies a package requires as well; `mars upgrade [names]` moves the lock to them. Two exceptions: `mars sync` also moves a locked version that the running Mars's `requires-*` check excludes, to the newest one the engines accept; and a marketplace plugin's selection is refreshed as a whole by `mars upgrade`, not versioned, so `mars outdated` and the sync hint do not list it.
+`mars.lock` is the truth: `mars sync` installs what it records for every dependency, with or without a `version`, and moves a locked version only when the constraint no longer allows it or the source changed. A dependency locked at a bare commit (its repository had no tag then) stays there when the repository gains its first tag, unless a `version` range now asks for a tag. `version = "latest"` means the same as no `version`. `mars outdated` lists newer releases, for marketplace plugins and the dependencies a package requires as well; `mars sync` doesn't look for them. `mars upgrade [names]` moves the lock to them. One exception: `mars sync` also moves a locked version that the running Mars's `requires-*` check excludes, to the newest one the engines accept.
 
 Branch or commit pins (non-semver strings) bypass version resolution entirely and fetch the specified ref directly.
 
@@ -879,7 +879,7 @@ Renames are set via `mars rename` (which updates the dependency's `rename` field
 
 ```toml
 [dependencies.base]
-url = "https://github.com/meridian-flow/meridian-base"
+url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
@@ -1046,7 +1046,7 @@ what is allowed.
 
 ```text
 $ mars sync
-warning: mars.local.toml: unknown key `setting` is not read by Mars v0.42.1 (a typo, or a key from a newer Mars); it stays in the file. Did you mean `settings`?
+warning: mars.local.toml: unknown key `setting` is not read by Mars v0.52.1 (a typo, or a key from a newer Mars); it stays in the file. Did you mean `settings`?
 ```
 
 A typo of a key that restricts (`network-dney`, `default_netwrok`) is reported the same way:

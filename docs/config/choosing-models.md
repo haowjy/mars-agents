@@ -384,6 +384,42 @@ A `[models.<alias>]` that sets none of `model`, `harness`, `match`, `exclude` or
 `note`, say) adds to the alias below it instead of defining one; that is how you note a package's
 alias without copying it.
 
+## Set a model's effort, compaction and prompting guidance
+
+Put on the alias what is true of the model whichever agent runs on it, so it follows the model
+when you point an agent somewhere else:
+
+```toml
+[models.deep]
+model = "claude-opus-4-5"
+harness = "claude"
+default_effort = "high"      # used when no agent, rule or flag sets an effort
+autocompact = 150000         # compact at this many tokens
+autocompact_pct = 70         # or at this share of the context window
+prompting = "Give it the goal and the constraints, not the steps."
+```
+
+`prompting` is advice for whoever writes the task, not part of the system prompt. A person or a
+lead agent reads it before delegating:
+
+```text
+$ mars models prompting deep
+Give it the goal and the constraints, not the steps.
+```
+
+`mars build launch-bundle --model deep --json` shows what a launch gets from the rest, under
+`execution_policy`:
+
+```json
+"autocompact": 150000,
+"autocompact_pct": 70,
+"effort": "high",
+```
+
+`default_effort` is also written into the native file of an agent on this model, unless something
+above it sets an effort. The two compaction keys reach launches through Meridian only, and an agent
+has no keys of its own for them.
+
 ## Disable models, labs, or providers
 
 When you don't want a particular lab, provider, or model family to see your work — even if an agent's package lists it or another host serves it — disable it under `[settings]`:

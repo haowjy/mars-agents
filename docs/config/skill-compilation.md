@@ -149,6 +149,35 @@ license: MIT
 
 ---
 
+### `compatibility`
+
+| | |
+|---|---|
+| Type | string |
+| Default | none |
+
+What the skill needs to run, such as a system package or network access. Mars reads it and keeps it
+in `.mars/skills/`, but writes it to no harness folder and no plugin tree, and no `--verbose` or
+`mars validate` line says so. A requirement the model must know belongs in the skill's body.
+
+To put the field in one harness's copy, write it under that harness in
+[`harness-overrides`](#harness-overrides):
+
+```yaml
+---
+name: review
+description: Review checklist
+harness-overrides:
+  opencode:
+    compatibility: needs git
+---
+```
+
+`.opencode/skills/review/SKILL.md` then carries `compatibility: needs git`; the other harnesses'
+copies don't.
+
+---
+
 ### `metadata`
 
 | | |
@@ -216,6 +245,7 @@ Mars compiles universal frontmatter fields to each target's native field names d
 | `user-invocable: false` | preserved | `user-invocable: false` | dropped | dropped | dropped | `disable-slash-command: true` |
 | `user-invocable: true` | preserved | (omit) | (omit) | (omit) | (omit) | (omit) |
 | `license` | preserved | `license` | `license` | `license` | `license` | `license` |
+| [`compatibility`](#compatibility) | preserved | not written | not written | not written | not written | not written |
 | `metadata` | preserved | `metadata` | `metadata` | `metadata` | `metadata` | `metadata` |
 | unknown fields | preserved | dropped | dropped | dropped | dropped | dropped |
 | `harness-overrides.<target>` | preserved | extra keys | extra keys | extra keys | extra keys | extra keys |
@@ -226,7 +256,7 @@ Mars compiles universal frontmatter fields to each target's native field names d
 
 ³ An Agent needs the skill in that harness's folder as [`model-invocable`](#model-invocable) describes.
 
-`skill-field-dropped` entries follow the same lossiness metadata model as agent compilation. Apart from that one restriction, a skill loses none, so nothing else prints by default. `--verbose` on `mars sync`, `mars upgrade` or `mars check` lists each dropped field per skill, and `Approximate` entries too.
+`skill-field-dropped` entries follow the same lossiness metadata model as agent compilation. Apart from that one restriction, a skill loses none, so nothing else prints by default. `--verbose` on `mars sync`, `mars upgrade` or `mars check` lists each dropped field per skill, and `Approximate` entries too. `compatibility` is the exception: it is [never listed](#compatibility).
 
 ---
 

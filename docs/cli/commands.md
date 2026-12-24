@@ -24,7 +24,7 @@ that write fail and name `--user`. See [The user level](user-level.md).
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | `check` and `validate`: validation errors found; `models prompting`: unknown reference; `resolve` (deprecated): unresolved conflict markers remain |
+| `1` | `check` and `validate`: validation errors found; `models prompting`: unknown reference; `models resolve`: no harness can run the name, or there is no model catalog; `resolve` (deprecated): unresolved conflict markers remain |
 | `2` | Config, resolution, validation, lock, request, collision, or frozen-violation errors, including a definition that breaks [schema v1](../config/schema-v1.md) |
 | `3` | I/O, source fetch, HTTP, or git CLI errors |
 
@@ -82,6 +82,8 @@ mars add <source...> [filter flags]
 | `--exclude NAME,...` | Exclude named items |
 | `--only-skills` | Install only skills from this source |
 | `--only-agents` | Install only agents + transitive skill dependencies (skills those agents declare in frontmatter) |
+| `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
+| `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
 **Rules:**
 - `--subpath` and `--plugin` require exactly one source.
@@ -97,15 +99,15 @@ mars add <source...> [filter flags]
 - Archive-download and direct file-download URLs are rejected in v1.
 
 Dependency naming model:
-- `mars add` uses the source specifier to derive a dependency name (for example, `meridian-flow/meridian-base` -> `meridian-base`).
+- `mars add` uses the source specifier to derive a dependency name (for example, `haowjy/meridian-base` -> `meridian-base`).
 - That dependency name is the key stored in `mars.toml` under `[dependencies.<NAME>]`.
 - A marketplace plugin is named `<repo>/<plugin>` (`anthropics/skills` with `--plugin document-skills` -> `skills/document-skills`), as a subpath package is named `<repo>/<subpath>`.
 - Subsequent commands use that dependency name, not the source URL.
 
 ```bash
-mars add meridian-flow/meridian-base
-mars add meridian-flow/meridian-base@^1.0
-mars add meridian-flow/meridian-base/plugins/foo
+mars add haowjy/meridian-base
+mars add haowjy/meridian-base@^0.35
+mars add haowjy/meridian-base/plugins/foo
 mars add gitlab:group/subgroup/repo --subpath plugins/foo
 mars add ../my-local-agents
 mars add ../monorepo --subpath packages/agents
@@ -217,7 +219,7 @@ The summary also lists each MCP config file a run wrote or deleted (`.mcp.json`,
 Upgrade dependencies to newest versions within their constraints.
 
 ```bash
-mars upgrade [names...] [--bump] [--diff]
+mars upgrade [names...] [--bump] [--diff] [--verbose]
 ```
 
 | Argument | Description |
@@ -225,6 +227,9 @@ mars upgrade [names...] [--bump] [--diff]
 | `names` | Specific dependency names to upgrade (default: all). Any dependency in the resolved graph, one a package requires as well as one `mars.toml` names |
 | `--bump` | Also rewrite each direct dependency's `version` constraint in `mars.toml` to the latest tag it resolved to |
 | `--diff` | Dry run: show what would change without applying |
+| `--verbose` | List every lossy field per item and target, as [`mars sync --verbose`](#mars-sync) does |
+| `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
+| `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
 Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`). It moves dependency versions and never edits definitions.
 
@@ -435,16 +440,17 @@ mars unlink .agy --local     # Stop syncing .agy on this machine; the project's 
 
 ## `mars validate`
 
-Run the sync without writing anything and report what it found.
+Run the sync without writing anything and report what it found. Example output and CI use: [Fixing problems](../troubleshooting.md#mars-validate).
 
 ```bash
-mars validate [--strict] [--provided-root HOST@VERSION=DIR]
+mars validate [--strict] [--provided-root HOST@VERSION=DIR [--exclude-provided NAME]]
 ```
 
 | Flag | Description |
 |---|---|
 | `--strict` | Treat warnings as errors |
 | `--provided-root HOST@VERSION=DIR` | The host bundle `mars sync` would get (see [`mars sync`](#mars-sync)), so a ref to one of its skills is judged as the sync judges it |
+| `--exclude-provided NAME` | Repeatable, with `--provided-root`: judge the bundle without this item, as the sync with the same flag would |
 
 It reports what `mars sync` would, from the same inputs: an Agent's skill references among them (`missing-skill`, `user-only-skill`, `provided-skill-unavailable`, `provided-skill-undeclared`), plus the tool-rule notes only validate prints. Exit code 0 = no errors, 1 = an error, or with `--strict` a warning; 2 = it could not run (a config error, such as a `--provided-root` that is not a directory). `--json` prints `clean`, `diagnostics`, `error_count` and `warning_count`. `--user` validates the user level.
 
@@ -557,8 +563,10 @@ Exit code 0 = healthy, 2 = an error was found. Doctor checks what is on disk aga
 Rebuild managed state from config + dependencies.
 
 ```bash
-mars repair
+mars repair [--ignore-requires-mars] [--ignore-requires-meridian]
 ```
+
+It also takes `--provided-root` and `--exclude-provided`, as [`mars sync`](#mars-sync) does.
 
 Runs one forced sync. If the lock file is corrupt, repair treats it as empty in
 memory and rebuilds from config plus dependencies. The corrupt on-disk bytes

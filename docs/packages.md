@@ -1,15 +1,15 @@
 # Installing and updating packages
 
 A package is a git repository or folder that holds agents, skills, MCP servers or hooks. This page
-covers adding one, installing only part of it, pinning and updating versions, keeping CI exact, and
-what happens when two packages ship the same name. Start with [Getting started](README.md) if
+covers adding one, installing only part of it, seeing what you got, pinning and updating versions,
+keeping CI exact, removing one, and what happens when two packages ship the same name. Start with [Getting started](README.md) if
 `mars init` is new to you.
 
 ## Add a package
 
 ```bash
-mars add meridian-flow/meridian-base          # GitHub owner/repo
-mars add meridian-flow/meridian-base@^1.0     # with a version constraint
+mars add haowjy/meridian-base          # GitHub owner/repo
+mars add haowjy/meridian-base@^0.35     # with a version constraint
 mars add gitlab:group/subgroup/repo           # GitLab, subgroups included
 mars add git@example.com:org/repo.git         # any git URL
 mars add ../my-team-agents                    # a local folder
@@ -48,6 +48,21 @@ $ mars add ../team-agents --agents reviewer
   filters changed: only_skills=true → agents=[reviewer]
 ```
 
+Or take named skills, or everything but a few items. Here `team-agents` also has a `tester` agent
+and a `style-guide` skill:
+
+```text
+$ mars add ../team-agents --skills style-guide
+  added dependency `team-agents`
+  + skills/style-guide (skill)
+
+$ mars add ../team-agents --exclude tester
+  dependency `team-agents` already exists — updated
+  filters changed: skills=[style-guide] → exclude=[tester]
+  + agents/reviewer.md (agent)
+  + skills/review-notes (skill)
+```
+
 | Flag | Installs |
 |---|---|
 | `--agents a,b` / `--skills a,b` | Only the named agents and skills, plus the skills those agents declare |
@@ -59,6 +74,71 @@ Filters need exactly one source, and `--only-skills` can't be combined with `--a
 and the full rules are in [Filter mode rules](config/mars-toml.md#filter-mode-rules). Filter
 because Mars installs a package whole by default, so an unwanted agent shows up in every harness
 you link.
+
+## Install from a repository that isn't a Mars package
+
+A repository needs no `mars.toml`: Mars reads the `agents/` and `skills/` folders at its root, and
+Claude plugins and marketplaces. When the files sit elsewhere, such as under a hidden folder, which
+Mars skips, name the folder with `--subpath`:
+
+```text
+$ mars add ../toolbox
+  added dependency `toolbox`
+  warning: `toolbox` has no agents, skills, hooks or MCP servers at its root, so nothing is installed from it; ...
+$ mars remove toolbox
+$ mars add ../toolbox --subpath .opencode
+  added dependency `toolbox/.opencode`
+  + agents/auditor.md (agent)
+```
+
+Each harness gives some keys its own meaning, so Mars guesses which one the files were written for
+(their **dialect**) and translates them. Check the guess:
+
+```text
+$ mars validate
+  info[package-translated]: package `toolbox/.opencode` is read as opencode: 1 file translated
+```
+
+If it is wrong, name the dialect on the dependency, then run `mars sync`:
+
+```toml
+[dependencies."toolbox/.opencode"]
+path = "../toolbox"
+subpath = ".opencode"
+dialect = "opencode"
+```
+
+What only one harness can read stays with that harness. An OpenCode agent's `permission` map, for
+one, reaches `.opencode` alone; to restrict it elsewhere, [add a tool rule](agent-settings.md) under
+`[agents.<name>.tools]`. The accepted dialects and what each translates are in
+[Dialect](config/mars-toml.md#dialect).
+
+## See what you installed
+
+```bash
+mars list                                        # names and descriptions
+mars list --status                               # source, version, and ok / modified / missing
+mars list --source team-agents --kind skills     # one package's skills (or --kind agents)
+mars why review-notes                            # which package ships it, and who requires it
+mars agents list                                 # where each agent runs; --source, --mode
+mars skills list --type reference                # skills by metadata.type; --source
+```
+
+```text
+$ mars list --status
+SOURCE       ITEM                 VERSION  STATUS
+team-agents  agents/reviewer.md   -        ok
+team-agents  skills/review-notes  -        ok
+
+$ mars why review-notes
+review-notes (skill)
+  provided by: team-agents@-
+  installed at: skills/review-notes
+  required by:
+    agents/reviewer.md
+```
+
+A `-` version is a local folder, which has none.
 
 ## Pin, update and bump versions
 
@@ -93,15 +173,41 @@ want patch updates later. `mars upgrade team-agents` upgrades one dependency; wi
 upgrades all. Path sources have no version and are never upgraded. All constraint forms and how
 the lock moves are in [Version Constraints](config/mars-toml.md#version-constraints).
 
-In CI, install exactly what the lock says and fail if it would change:
+To see what a command would change before it writes anything, add `--diff`:
+
+```text
+$ mars upgrade --diff
+  ~ agents/reviewer.md (agent)
+
+  would update  1 items
+  would move team-agents v0.1.0 → v0.1.1
+```
+
+`mars sync --diff` does the same for a sync, such as after you edit `mars.toml`.
+
+In CI, install exactly what the lock says, fail if it would change, and fail on warnings:
 
 ```bash
 mars sync --frozen
+mars validate --strict
 ```
 
-It still installs on a fresh clone with no `.mars/`, because that changes nothing in the lock.
+`--frozen` still installs on a fresh clone with no `.mars/`, because that changes nothing in the
+lock. Without `--strict`, [`mars validate`](troubleshooting.md#mars-validate) exits 0 on warnings,
+such as an agent naming a skill that nothing ships.
 
-`mars remove team-agents` deletes the dependency and what it installed.
+## Remove a package
+
+```text
+$ mars remove team-agents
+  removed dependency `team-agents`
+  - agents/reviewer.md (agent)
+  - skills/review-notes (skill)
+  - .claude/agents/reviewer.md (native agent)
+```
+
+It drops the `[dependencies.team-agents]` entry and deletes what Mars installed from it, leaving
+your own files alone. The name is the dependency's key in `mars.toml`, not its URL.
 
 ## When two packages ship the same name
 
@@ -122,7 +228,18 @@ one by its path inside its package:
 ```
 
 After a sync, `team-agents` keeps `reviewer` (no clash is left) and the other installs as
-`strict-reviewer`. In a clash, write that table by hand: `mars rename` works only on a name with
+`strict-reviewer`.
+
+To give an item another name when nothing clashes, `mars rename` writes the table and syncs:
+
+```text
+$ mars rename agents/tester.md agents/test-writer.md
+  renamed agents/tester.md → agents/test-writer.md
+  + agents/test-writer.md (agent)
+  - agents/tester.md (agent)
+```
+
+In a clash, write that table by hand: `mars rename` works only on a name with
 no clash, and refuses `agents/reviewer.md` here (`not a managed item`). Don't run it on the
 suffixed name (`agents/reviewer__strict.md`) either: it exits 0 and writes an entry that does
 nothing, and a later `[dependencies.strict.rename]` table then fails to load with `duplicate key
@@ -159,7 +276,5 @@ Use it when you use a harness your teammates don't.
 
 ## Reference
 
-- [CLI: add, remove, sync, upgrade, outdated, rename, link](cli/commands.md)
+- [CLI: add, remove, sync, upgrade, outdated, list, why, rename, link](cli/commands.md)
 - [`mars.toml`: `[dependencies]`, filters, marketplace plugins, version constraints](config/mars-toml.md#dependencies)
-- A package with a different layout (a Claude plugin, a `.claude/` folder): `dialect` and
-  `subpath` in [Source fields](config/mars-toml.md#source-fields)

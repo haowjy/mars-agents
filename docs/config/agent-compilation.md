@@ -633,7 +633,8 @@ Every field lowering is classified as one of four categories:
 | **meridian-only** | Consumed exclusively by Meridian; never lowered to any harness-native format |
 
 A lost restriction that changes what an agent can do is shown by default. Every other lost
-field is available under `--verbose`. Nothing is dropped without a record.
+field is available under `--verbose`. The exception is a skill's
+[`compatibility`](skill-compilation.md#compatibility): no native file gets it, and no command says so.
 
 A plain `mars sync`, `mars upgrade` or `mars add` prints one line for the project (code
 `agent-restriction-dropped`) when a target cannot carry a restriction, **for the items whose native

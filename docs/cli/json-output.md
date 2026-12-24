@@ -66,6 +66,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 ```jsonc
 {
   "version": 4,
+  "root": { "kind": "project|user", "path": "/abs/path" },
   "agent": "agent-name-or-null",
   "agent_source_path": "...",
   "agent_body": "raw-agent-markdown-body",
@@ -74,12 +75,15 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
   ],
   "routing": {
     "model": "...",
+    "model_token": "...",
+    "provider_constraint": "anthropic-or-null",
     "harness": "...",
     "selection_kind": "auto|fixed",
     "match_evidence": "confirmed|constrained|passthrough|none",
     "harness_model": "...",
     "harness_model_source": "provider-match|cached-probe|passthrough|synthesized",
     "harness_model_confidence": "confirmed|likely|unknown",
+    "candidate_slugs": ["..."],
     "catalog_row": { "provider_key": "anthropic", "id": "claude-opus-4-8", "cost_input": 5.0, "cost_output": 25.0, "cost_cache_read": 0.5, "cost_cache_write": 6.25 },
     "route_trace": { "version": 3, "model_attempts": [{ "selected_by_preference": false }], "..." }
   },
@@ -91,7 +95,8 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "network": { "mode": "allow", "allow": [], "deny": ["blocked.example"] },
     "autocompact": null,
     "autocompact_pct": null,
-    "timeout": null
+    "timeout": null,
+    "native_config": { "...": "..." }
   },
   "prompt_surface": { "..." },
   "scaffold_slots": { "..." },
@@ -128,6 +133,8 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "network_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|settings-model-policy|config|unset",
     "autocompact_source": "...",
     "autocompact_pct_source": "...",
+    "native_config_source": "profile",
+    "model_fallback_applied": "true|false",
     "append_instructions_sources": "alias:terra,overlay,overlay-model-policy",
     "matched_policy_rule": "profile:0",
     "selection_kind": "...",
@@ -138,6 +145,10 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 }
 ```
 
+- `root` is the project or [user level](user-level.md) the bundle was built from, as every object `--json` prints does.
+- `routing.model_token` is the model as it was asked for (an alias such as `opus`, or `openai/gpt-5.4-mini`), and `routing.model` the model it names. `routing.provider_constraint` is the provider that the token or its alias limits the route to, or `null`. `routing.candidate_slugs` lists the selected harness's matching model slugs, for debugging only: run `routing.harness_model`.
+- `execution_policy.native_config` is the agent's [`harness-overrides`](../config/schema-v1.md#harness-overrides-and-the-consumer-namespaces) block for the selected harness, keys as written, for the launcher to apply. It and `provenance.native_config_source` (`profile`) are omitted when the agent has no block for that harness.
+- `prompt_surface.system_instruction` is the composed system prompt, and `prompt_surface.supplemental_documents` lists the loaded skills as `{kind, name, content, skill_type}`. Each `scaffold_slots` value is the placeholder `###SLOT###`, for the launcher to fill.
 - `agent_body` is the raw post-frontmatter markdown body of the agent's file in agent/profile mode, and `agent_source_path` is that file, wherever the lookup found it.
 - `agent_body` is omitted in ad-hoc mode (no `--agent`).
 - `append_instructions` (top-level array of `{source, name, file, text}`, omitted when empty) holds the ordered pieces from `[settings] append_instructions` (`source: "settings"`, no `name`), every resolving model alias (`source: "alias"`, `name: "<alias>"`), the agent overlay (`source: "overlay"`, `name: "<agent>"`), and the matching `models` entry or `model-policies` rule (`source: "overlay-model-policy" | "profile-model-policy" | "settings-model-policy"`, `name: "<model-or-pattern>"`). `file` names the config file, `mars.lock`, or agent profile path that contributed the piece (omitted when unavailable). `prompt_surface.system_instruction` also includes the pieces joined by `\n\n`. `settings-model-policy` is a `[[settings.model-policies]]` rule, not `[settings] append_instructions`. `provenance.append_instructions_sources` lists each contributing piece's `source:name` (`settings` alone for `[settings]`) in order, comma-separated, and is omitted when empty. `mars agents show --json` exposes the same array on `selected.append_instructions` along with `selected.replaced_append_instructions` (`{source, name, file, replaced_by, text}`) for pieces replaced by a higher layer; `mars models resolve --json` exposes both for a launch on the model with no agent, and `mars models aliases --json` for each alias's own text, omitted for an alias of a disabled model.
@@ -148,7 +159,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
   from the sandbox. Mars removes inert sets (`deny` removes both; `allow` removes `allow`) and
   turns an empty allowlist into `deny` with a warning. The field governs shell connections
   only; `tools: web` separately governs built-in web tools. See [Network](../config/schema-v1.md#network).
-- Each `provenance.*_source` names the step of the precedence chain that supplied the value (`"inherited"` sits below the profile and overlay by default, or immediately below `"cli"` when `--inherited-rank above-profile` is passed), and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. When fallback picks a backup, or anything after a skipped `--inherited-model` (at either rank), `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"` or `"cross_family_lab"`) record the switch. `provenance.cross_family_source` (`overlay`, `settings` or `profile`) names the layer that set the agent's `cross-family`, and `provenance.cross_family_file` the config file for `overlay` and `settings`; both are absent when nothing sets it.
+- Each `provenance.*_source` names the step of the precedence chain that supplied the value (`"inherited"` sits below the profile and overlay by default, or immediately below `"cli"` when `--inherited-rank above-profile` is passed), and `matched_policy_rule` names the one `model-policies` rule that matched the chosen model (`profile:<index>`, `overlay:<index>` or `settings:<index>`), even when a higher step then set the field; it is absent when no rule matched. `provenance.model_fallback_applied` is the string `"true"` when fallback picks a backup, or anything after a skipped `--inherited-model` (at either rank), and `"false"` otherwise. When it is `"true"`, `provenance.model_fallback_from`, `provenance.model_fallback_to`, and `provenance.model_fallback_reason` (`"no_route"`, `"model_disabled"` or `"cross_family_lab"`) record the switch. `provenance.cross_family_source` (`overlay`, `settings` or `profile`) names the layer that set the agent's `cross-family`, and `provenance.cross_family_file` the config file for `overlay` and `settings`; both are absent when nothing sets it.
 
 **`tools.capability_natives`** is always present, independent of the profile's tool policy. It
 maps the `agent` (sub-agent) and `task` (task-list) capabilities to the resolved harness's

@@ -62,7 +62,7 @@ TOML format with deterministically sorted keys for clean git diffs.
 version = 3
 
 [dependencies.base]
-url = "https://github.com/meridian-flow/meridian-base"
+url = "https://github.com/haowjy/meridian-base"
 version = "v1.2.0"
 commit = "abc123def456"
 

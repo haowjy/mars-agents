@@ -161,6 +161,15 @@ pub fn cross_family_value<'de, D: serde::Deserializer<'de>>(
 pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Extra instructions appended to the agent's prompt on every model. Setting this in a higher
+    /// config layer replaces the lower layer's text; an empty string clears it.
+    #[serde(
+        default,
+        rename = "append-instructions",
+        alias = "append_instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<String>,
     /// Puts this model first (making it the default and demoting any previous default to a
     /// backup, the same list as `models = [x, "..."]`). Beside `models` in one table it applies
     /// first, then `models` edits the list.

@@ -122,6 +122,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "network_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|settings-model-policy|config|unset",
     "autocompact_source": "...",
     "autocompact_pct_source": "...",
+    "append_instructions_sources": "alias:terra,overlay,overlay-model-policy",
     "matched_policy_rule": "profile:0",
     "selection_kind": "...",
     "match_evidence": "...",
@@ -133,6 +134,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 
 - `agent_body` is the raw post-frontmatter markdown body of the agent's file in agent/profile mode, and `agent_source_path` is that file, wherever the lookup found it.
 - `agent_body` is omitted in ad-hoc mode (no `--agent`).
+- `append_instructions` (top-level string, omitted when empty) is the combined text from the matching model alias (`[models.<alias>]`), agent (`[agents.<name>]` or profile frontmatter), and agent's `models` entry, joined by `\n\n` in that order. `prompt_surface.system_instruction` also includes it. `provenance.append_instructions_sources` lists each contributing piece's source in the same order, comma-separated (`alias:<name>`, `overlay` or `profile`, `overlay-model-policy` or `profile-model-policy`), and is omitted when nothing contributed.
 - `skills.*.skill_type` is the skill's `metadata.type`, or `reference` when it sets none.
 - `execution_policy` holds `effort`, `approval`, `sandbox`, `network`, `autocompact`, `autocompact_pct` and `timeout`. Compaction comes only from the model alias; an Agent has no compaction setting. `effort` is the resolved level, or `null` when none is sent (`auto`, a model that does not reason, or Antigravity, which folds the level into `harness_model`); a request the model or harness does not take moves to the nearest level they share, with a `launch.warning`. `routing.catalog_row` is the models.dev row of the model the harness runs, `{provider_key, id, cost_input, cost_output, cost_cache_read, cost_cache_write}`, or `null` when there is none; read prices from it instead of joining the catalog yourself.
 - `execution_policy.network` is one resolved `{mode, allow, deny}` object. `mode` is

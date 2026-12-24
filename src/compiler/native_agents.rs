@@ -381,6 +381,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             agent.profile,
             agent.overlay,
             list,
+            self.aliases,
             self.config.settings.model_policies(),
             resolved
                 .as_ref()

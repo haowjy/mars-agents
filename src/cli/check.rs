@@ -299,6 +299,24 @@ pub(crate) fn package_floor(
         if agent.models.is_some() {
             uses.push(keys::Used::profile_models(&definition.slug));
         }
+        if agent.append_instructions.is_some() {
+            uses.push(keys::Used::profile_append_instructions(
+                &definition.slug,
+                "append-instructions",
+            ));
+        }
+        if agent
+            .models
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|entry| entry.append_instructions.is_some())
+        {
+            uses.push(keys::Used::profile_append_instructions(
+                &definition.slug,
+                "models[].append-instructions",
+            ));
+        }
         // Each `effort` as its author wrote it: the reading holds only the parsed request, and a
         // floor message quotes the file.
         let written = |value: &OrderedValue| match value {

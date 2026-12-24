@@ -103,6 +103,10 @@ pub enum ModelPolicyRuleParseError {
     WhenInvalid {
         found: String,
     },
+    AppendInstructionsInvalid {
+        found: String,
+    },
+    AppendInstructionsDuplicate,
     /// An entry of a `models` list is neither a model name nor a mapping.
     EntryMustBeNameOrMapping {
         found: String,
@@ -155,6 +159,13 @@ impl ModelPolicyRuleParseError {
             }
             Self::WhenInvalid { .. } => {
                 "model policy `when` must be a non-empty one-line string".to_string()
+            }
+            Self::AppendInstructionsInvalid { .. } => {
+                "model entry `append-instructions` must be a string".to_string()
+            }
+            Self::AppendInstructionsDuplicate => {
+                "model entry cannot set both `append-instructions` and `append_instructions`"
+                    .to_string()
             }
             Self::RuleMustBeMapping { .. } => "model policy rule must be a mapping".to_string(),
             Self::EntryMustBeNameOrMapping { .. } => {
@@ -412,6 +423,9 @@ pub struct ModelEntry {
     /// same model has in the layer below, else false.
     pub no_fallback: Option<bool>,
     pub overrides: ModelPolicyOverride,
+    /// Extra instructions appended when this agent runs on this model. An empty string in a
+    /// higher config layer clears the lower layer's text.
+    pub append_instructions: Option<String>,
 }
 
 /// The line of a config layer's `models` that stands for the list the layer below produced.
@@ -533,6 +547,8 @@ const ENTRY_KEYS: &[&str] = &[
     "sandbox",
     "approval",
     "network",
+    "append-instructions",
+    "append_instructions",
 ];
 
 pub(crate) struct EntryReading {
@@ -601,16 +617,40 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value) -> EntryReading {
     let overrides = read_overrides(&settings, &mut errors);
     let no_fallback = read_no_fallback(mapping, &mut errors);
     let when = read_when(mapping, &mut errors);
+    let append_instructions = read_append_instructions(mapping, &mut errors);
     let entry = match model {
         Some(model) if errors.is_empty() => Ok(ModelEntry {
             model,
             when,
             no_fallback,
             overrides,
+            append_instructions,
         }),
         _ => Err(errors),
     };
     EntryReading { entry, unknown }
+}
+
+fn read_append_instructions(
+    mapping: &serde_yaml::Mapping,
+    errors: &mut Vec<ModelPolicyRuleParseError>,
+) -> Option<String> {
+    let kebab = mapping.get(serde_yaml::Value::String("append-instructions".to_string()));
+    let snake = mapping.get(serde_yaml::Value::String("append_instructions".to_string()));
+    if kebab.is_some() && snake.is_some() {
+        errors.push(ModelPolicyRuleParseError::AppendInstructionsDuplicate);
+        return None;
+    }
+    match kebab.or(snake) {
+        None | Some(serde_yaml::Value::Null) => None,
+        Some(serde_yaml::Value::String(value)) => Some(value.clone()),
+        Some(value) => {
+            errors.push(ModelPolicyRuleParseError::AppendInstructionsInvalid {
+                found: crate::ordered::plain(value),
+            });
+            None
+        }
+    }
 }
 
 /// The key that turns a config file's `models` entry into a drop. A profile has no list below
@@ -708,7 +748,11 @@ impl<'de> Deserialize<'de> for ModelsItem {
 
 impl Serialize for ModelEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.when.is_none() && self.no_fallback.is_none() && self.overrides.is_empty() {
+        if self.when.is_none()
+            && self.no_fallback.is_none()
+            && self.overrides.is_empty()
+            && self.append_instructions.is_none()
+        {
             return serializer.serialize_str(&self.model);
         }
         let mut map = serializer.serialize_map(None)?;
@@ -723,6 +767,9 @@ impl Serialize for ModelEntry {
             if let Some(value) = self.overrides.get(key) {
                 map.serialize_entry(key, value)?;
             }
+        }
+        if let Some(append_instructions) = &self.append_instructions {
+            map.serialize_entry("append-instructions", append_instructions)?;
         }
         map.end()
     }

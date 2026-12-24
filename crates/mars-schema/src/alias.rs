@@ -23,6 +23,8 @@ pub struct ModelAlias {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<EffortRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autocompact: Option<u32>,
@@ -56,10 +58,16 @@ impl ModelAlias {
         self.note.as_deref().filter(|text| !text.is_empty())
     }
 
+    pub fn append_instructions(&self) -> Option<&str> {
+        self.append_instructions
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+    }
+
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
-    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`
-    /// or `prompting` clears the lower one (see the accessors).
+    /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`,
+    /// `prompting` or `append_instructions` clears the lower one (see the accessors).
     pub fn over(&self, lower: &ModelAlias) -> ModelAlias {
         let (harness, spec) = if matches!(self.spec, ModelSpec::Inherit) {
             (lower.harness.clone(), lower.spec.clone())
@@ -74,6 +82,10 @@ impl ModelAlias {
                 .or_else(|| lower.description.clone()),
             prompting: self.prompting.clone().or_else(|| lower.prompting.clone()),
             note: self.note.clone().or_else(|| lower.note.clone()),
+            append_instructions: self
+                .append_instructions
+                .clone()
+                .or_else(|| lower.append_instructions.clone()),
             default_effort: self.default_effort.or(lower.default_effort),
             autocompact: self.autocompact.or(lower.autocompact),
             autocompact_pct: self.autocompact_pct.or(lower.autocompact_pct),
@@ -197,6 +209,8 @@ struct RawModelAlias {
     prompting: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default, alias = "append-instructions")]
+    append_instructions: Option<String>,
     #[serde(default)]
     native: Option<toml::Value>,
     #[serde(default)]
@@ -322,6 +336,7 @@ impl<'de> Deserialize<'de> for ModelAlias {
             description: raw.description,
             prompting: raw.prompting,
             note: raw.note,
+            append_instructions: raw.append_instructions,
             default_effort,
             autocompact,
             autocompact_pct,
@@ -381,6 +396,123 @@ impl ModelAlias {
             } => auto_resolve_all(provider.as_deref(), match_patterns, exclude_patterns, rows),
         }
     }
+
+    /// Whether this alias matches `model_id` (optionally constrained to `model_provider`), and
+    /// how specifically. Used to carry alias-level settings such as `append_instructions` to runs
+    /// chosen by full model ID.
+    pub fn matches_model_id(
+        &self,
+        model_id: &str,
+        model_provider: Option<&str>,
+    ) -> Option<ModelIdMatch> {
+        if model_id.is_empty() {
+            return None;
+        }
+        let provider_ok = |alias_provider: Option<&str>| -> bool {
+            let Some(alias_provider) = alias_provider else {
+                return true;
+            };
+            let Some(model_provider) =
+                model_provider.or_else(|| infer_provider_from_model_id(model_id))
+            else {
+                return false;
+            };
+            crate::models::catalog_provider_canonical(alias_provider)
+                == crate::models::catalog_provider_canonical(model_provider)
+        };
+        let pinned_matches = |pinned: &str, pinned_provider: Option<&str>| -> bool {
+            if pinned == model_id {
+                return provider_ok(pinned_provider);
+            }
+            if let Some((prefix, bare)) = pinned.split_once('/') {
+                return bare == model_id && provider_ok(pinned_provider.or(Some(prefix)));
+            }
+            false
+        };
+        let best_glob = |patterns: &[String], excludes: &[String]| -> Option<ModelIdMatch> {
+            if excludes
+                .iter()
+                .any(|p| crate::models::glob_match(p, model_id))
+            {
+                return None;
+            }
+            patterns
+                .iter()
+                .filter(|p| crate::models::glob_match(p, model_id))
+                .map(|p| p.bytes().filter(|&b| b != b'*').count())
+                .max()
+                .map(ModelIdMatch::Glob)
+        };
+        match &self.spec {
+            ModelSpec::Inherit => None,
+            ModelSpec::Pinned { model, provider } => {
+                pinned_matches(model, provider.as_deref()).then_some(ModelIdMatch::Pinned)
+            }
+            ModelSpec::PinnedWithMatch {
+                model,
+                provider,
+                match_patterns,
+                exclude_patterns,
+            } => {
+                if pinned_matches(model, provider.as_deref()) {
+                    return Some(ModelIdMatch::Pinned);
+                }
+                let effective_provider = provider
+                    .as_deref()
+                    .or_else(|| infer_provider_from_model_id(model));
+                if !provider_ok(effective_provider) {
+                    return None;
+                }
+                best_glob(match_patterns, exclude_patterns)
+            }
+            ModelSpec::AutoResolve {
+                provider,
+                match_patterns,
+                exclude_patterns,
+            } => {
+                if !provider_ok(provider.as_deref()) {
+                    return None;
+                }
+                best_glob(match_patterns, exclude_patterns)
+            }
+        }
+    }
+}
+
+/// How specifically an alias matches a full model ID (higher is more specific).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModelIdMatch {
+    /// Matched via a `match` glob pattern; value is the number of non-`*` characters in the
+    /// most specific matching pattern.
+    Glob(usize),
+    /// Matched the alias's pinned `model` ID exactly.
+    Pinned,
+}
+
+/// Find the alias that supplies `append_instructions` for `model_id` when the run was not chosen
+/// by alias name.
+///
+/// Considers aliases that match `model_id` (and `model_provider`, if known) and have non-empty
+/// `append_instructions`. When several aliases match, a pinned match beats a `match` glob, a
+/// more specific glob (more non-`*` characters) beats a broader one, and ties break
+/// alphabetically by alias name.
+pub fn match_alias_for_append_instructions<'a>(
+    aliases: &'a IndexMap<String, ModelAlias>,
+    model_id: &str,
+    model_provider: Option<&str>,
+) -> Option<(&'a str, &'a ModelAlias)> {
+    aliases
+        .iter()
+        .filter(|(_, alias)| alias.append_instructions().is_some())
+        .filter_map(|(name, alias)| {
+            alias
+                .matches_model_id(model_id, model_provider)
+                .map(|specificity| (specificity, name.as_str(), alias))
+        })
+        .max_by(|(spec_a, name_a, _), (spec_b, name_b, _)| {
+            spec_a.cmp(spec_b).then_with(|| name_b.cmp(name_a))
+        })
+        .map(|(_, name, alias)| (name, alias))
 }
 
 #[cfg(test)]

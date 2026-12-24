@@ -190,6 +190,7 @@ pub fn build_launch_bundle(
     let prompt = compile_prompt_surface(
         &content_roots,
         agent_body.as_deref().unwrap_or(""),
+        policy.append_instructions.as_deref(),
         &profile.skills,
         &request.extra_skills,
         &policy.routing.harness,
@@ -205,6 +206,7 @@ pub fn build_launch_bundle(
         agent: request.agent,
         agent_source_path,
         agent_body,
+        append_instructions: policy.append_instructions,
         routing: policy.routing,
         execution_policy: policy.execution_policy,
         prompt_surface: bundle::PromptSurface {
@@ -231,6 +233,7 @@ pub(crate) fn empty_agent_profile() -> AgentProfile {
     AgentProfile {
         name: None,
         description: None,
+        append_instructions: None,
         harness: None,
         model: None,
         mode: None,

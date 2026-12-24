@@ -211,7 +211,11 @@ fn catalogs_match_readers() {
         // harness-overrides is reader-only and intentionally skipped by the wire format.
         let populated = match kind {
             DefinitionKind::Agent => {
-                json!({"models": [{"model": "sample"}], "cross-family": ["lab"]})
+                json!({
+                    "models": [{"model": "sample"}],
+                    "cross-family": ["lab"],
+                    "append-instructions": "sample"
+                })
             }
             DefinitionKind::Skill => json!({"harness-overrides": {"claude": {"sample": true}}}),
         };

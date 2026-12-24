@@ -107,6 +107,22 @@ description: Implementation agent for code changes
 
 ---
 
+### `append-instructions`
+
+| | |
+|---|---|
+| Type | string |
+| Required | no |
+| Default | none |
+
+Extra instructions appended to this agent's prompt on every model. Both `append-instructions` and `append_instructions` are read (setting both in one file is an error). An `[agents.<name>]` overlay replaces this text, and an empty string (`""`) clears it. Appended after any matching model alias's `append_instructions` and before any matching `models` entry's `append-instructions`. A package that uses it sets `requires-mars` to `>=0.52.0`; `mars check` says so.
+
+```yaml
+append-instructions: Report every skipped check with the reason it was skipped.
+```
+
+---
+
 ### `models`
 
 | | |
@@ -117,7 +133,7 @@ description: Implementation agent for code changes
 
 The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
 
-An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it).
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it), and `append-instructions` is appended to the prompt after any alias and agent `append-instructions` (requires Mars `>=0.52.0`).
 
 ```yaml
 models:

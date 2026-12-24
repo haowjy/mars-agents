@@ -583,6 +583,7 @@ fn lower_agent(
             &effective,
             overlay,
             &list,
+            input.aliases,
             input.settings_policies,
             model_ref,
             &crate::build::policy::EffortRoute {
@@ -601,6 +602,8 @@ fn lower_agent(
         }
         Some(model)
     } else {
+        effective.append_instructions =
+            crate::build::policy::resolve_agent_append_instructions(&effective, overlay);
         None
     };
     let native_model = model

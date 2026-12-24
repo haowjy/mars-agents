@@ -22,6 +22,17 @@
     "summary": "What this agent does and when to use it."
   },
   {
+    "key": "append-instructions",
+    "shape": {
+      "type": "string",
+      "nonEmpty": false,
+      "multiline": true
+    },
+    "default": null,
+    "status": "current",
+    "summary": "Extra instructions appended to this agent's prompt on every model."
+  },
+  {
     "key": "harness",
     "shape": {
       "type": "enum",
@@ -141,6 +152,17 @@
             "default": null,
             "status": "current",
             "summary": "Pick this model only when it is asked for."
+          },
+          {
+            "key": "append-instructions",
+            "shape": {
+              "type": "string",
+              "nonEmpty": false,
+              "multiline": true
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Extra instructions appended to the prompt when this model runs."
           },
           {
             "key": "effort",

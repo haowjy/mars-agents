@@ -361,13 +361,17 @@ impl<'a> AgentLoweringCtx<'a> {
     ) -> Self {
         let eff = Effective::new(profile);
         let lowered_skills = lower_agent_skills(eff.skills(), policy.skills, body);
+        let body = append_optional_instructions(
+            &lowered_skills.body,
+            profile.append_instructions.as_deref(),
+        );
         Self {
             harness,
             policy,
             profile,
             model_field,
             eff,
-            body: lowered_skills.body,
+            body,
             native_skills: lowered_skills.native_preload,
             yaml: serde_yaml::Mapping::new(),
             lossy: Vec::new(),
@@ -695,6 +699,13 @@ fn dedupe_skill_names(skills: &[String]) -> Vec<String> {
     deduped
 }
 
+fn append_optional_instructions(body: &str, instructions: Option<&str>) -> String {
+    let Some(instructions) = instructions.map(str::trim).filter(|text| !text.is_empty()) else {
+        return body.to_string();
+    };
+    append_guidance(body, instructions)
+}
+
 fn append_guidance(body: &str, guidance: &str) -> String {
     let line_ending = body_line_ending(body);
     let mut lowered = body.to_string();
@@ -798,6 +809,8 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
     let eff = Effective::new(profile);
     let target = "Codex";
     let lowered_skills = lower_agent_skills(eff.skills(), AgentSkillsPolicy::BodyGuidance, body);
+    let lowered_body =
+        append_optional_instructions(&lowered_skills.body, profile.append_instructions.as_deref());
     let mut lossy = Vec::new();
 
     // Effort — exact (lowered to model_reasoning_effort); Codex takes every level.
@@ -918,8 +931,8 @@ fn lower_to_codex(profile: &AgentProfile, body: &str, model_field: &NativeModel)
         model_reasoning_effort: effort_str,
         sandbox_mode: sandbox_str,
         approval_policy,
-        developer_instructions: (!lowered_skills.body.trim().is_empty())
-            .then_some(lowered_skills.body.trim_end()),
+        developer_instructions: (!lowered_body.trim().is_empty())
+            .then_some(lowered_body.trim_end()),
     };
 
     let mut out = toml::to_string_pretty(&doc).unwrap_or_default();

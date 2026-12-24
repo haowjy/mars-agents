@@ -159,6 +159,7 @@ fn pinned_alias_with_harness(
         description: None,
         prompting: None,
         note: None,
+        append_instructions: None,
         default_effort: default_effort.map(|effort| EffortRequest::parse(effort).unwrap()),
         autocompact: None,
         autocompact_pct: None,

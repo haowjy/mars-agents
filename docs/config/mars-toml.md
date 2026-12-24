@@ -678,6 +678,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
+| `append-instructions` | string | Extra instructions appended to this agent's prompt on every model (also accepts `append_instructions`). Replaces a lower layer's or profile's text; `""` clears it. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 | `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
 | `cross-family` | string \| string[] | Respects in which a spawned model should differ from its spawner's (known: `lab`; `"lab"` is shorthand for `["lab"]`). Replaces the lower layer's list and `[settings] cross-family`; set `[]` to turn off a profile's setting. Unknown categories warn once and are ignored. Needs Mars 0.46.0 (an older one ignores it) |
@@ -695,7 +696,7 @@ agent = "deny"
 
 An overlay's `effort`, `approval`, `sandbox` and `network` take the same values as an Agent file, and the file fails to load on any other, at the line of the value: ``mars.toml: TOML parse error at line 5 ... `approval` has invalid value `yolo`; allowed: default, auto, confirm, never``.
 
-An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow`, `network_deny` and `cross_family` are read.
+An overlay's keys follow [the rules for keys Mars does not read](#keys-mars-does-not-read). The underscore spellings `model_invocable`, `user_invocable`, `network_allow`, `network_deny`, `cross_family` and `append_instructions` are read.
 
 Each `model-policies` rule has a `match` table with exactly one of `alias`, `model`,
 or `model-glob`, plus optional `override`, `when` and `no-fallback` fields. Overlay and
@@ -713,7 +714,7 @@ To do one of the common things with an agent's models (change its default, add a
 `models` is the agent's whole ordered list for this layer; the first entry is the default, and
 the rest are backups, or on-request choices with `no-fallback`. An on-request entry is never the
 default: the default is the first entry without `no-fallback`, wherever the layers put it. An entry is a string, or a table
-with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`, or a
+with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`, or a
 drop: `{ model = "x", drop = true }` and no other key.
 An entry is this layer's rule for its model, ahead of the layer's `model-policies`: its `effort`
 beats the overlay's top-level `effort`, and a setting it leaves out falls to the profile's rule
@@ -907,7 +908,8 @@ exclude = ["*thinking*"]
 | `autocompact` | u32 | no | Token count threshold that triggers context compaction (0–4294967295) |
 | `autocompact_pct` | u8 | no | Context fill percentage (1–100) that triggers compaction; launchers may combine it with `autocompact` when the harness exposes both controls |
 | `default_effort` | string | no | Effort used when nothing above the alias sets one: any value an Agent's `effort` takes, case-insensitive: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. `none` and `minimal` need `requires-mars >= 0.35.0` |
-| `prompting` | string | no | Guidance text that `mars models prompting <alias>` prints |
+| `prompting` | string | no | Guidance text that `mars models prompting <alias>` prints (for the caller, not the run's system prompt) |
+| `append_instructions` | string | no | Extra instructions appended to the system prompt of every run on this model (also accepts `append-instructions`). An empty string clears the text a lower layer set. Needs Mars 0.52.0. See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 
 Compaction settings come only from the alias. An Agent has no compaction keys in schema 1, and an `[agents.<name>]` overlay has none, so a threshold moves with the model rather than with the Agent. `default_effort` is the last step of the [precedence chain](schema-v1.md#model-policies).
 
@@ -963,7 +965,7 @@ Conflicts never block sync — they warn and continue.
 An alias a higher layer sets over a lower one merges **field by field**, the same way between a dependency's alias and the consumer's and between config layers (`~/.mars/config.toml` < `mars.toml` < `mars.local.toml`):
 
 - `model`, `match`, `exclude`, `provider` and `harness` move as one group. A higher layer that sets any of them replaces all of the lower layer's, so a pin inherits neither the package's globs nor the harness chosen for them, and routes as it did before.
-- `description`, `prompting`, `note`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting` or `note` clears the text below it and shows as none.
+- `description`, `prompting`, `note`, `append_instructions`, `default_effort`, `autocompact` and `autocompact_pct` come from the lower layer when the higher one leaves them out. An empty `description`, `prompting`, `note` or `append_instructions` clears the text below it and shows as none.
 
 An entry that sets none of the routing fields (for example `[models.opus]` with only `note`) is valid in a project, user or local file and adds to the alias below it; the built-in aliases are below it even when other entries replace them. With nothing below it, `mars validate` warns and a launch naming it fails with "alias `x` has no model". A package manifest may not ship one: `mars check` and a dependent's sync refuse it. `note` and such an entry need Mars 0.42.0.
 

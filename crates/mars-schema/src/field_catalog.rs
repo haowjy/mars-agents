@@ -106,6 +106,7 @@ type ReadField<P> = fn(&'static str, &Value, &mut P, &mut Vec<SchemaDiagnostic>)
 
 pub(crate) struct Field<P> {
     pub def: FieldDef,
+    pub aliases: &'static [&'static str],
     pub read: ReadField<P>,
 }
 
@@ -119,8 +120,14 @@ impl<P> Field<P> {
     ) -> Self {
         Self {
             def: FieldDef::new(key, shape, default, summary),
+            aliases: &[],
             read,
         }
+    }
+
+    pub(crate) const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
     }
 }
 

@@ -231,6 +231,21 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 42, 0),
         gate: Gate::Present,
     },
+    // `append_instructions` / `append-instructions` on a model alias, an agent overlay, a `models`
+    // entry, or an agent profile. Mars before 0.52.0 ignores the key as `field.unknown` and drops
+    // the instructions.
+    Gated {
+        key: "append_instructions",
+        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, AgentProfile],
+        since: Release(0, 52, 0),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "append-instructions",
+        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, AgentProfile],
+        since: Release(0, 52, 0),
+        gate: Gate::Present,
+    },
 ];
 
 /// The marker `scan_aliases` reports for a `[models.<alias>]` with no routing field.
@@ -279,6 +294,16 @@ impl Used {
             key: "models".into(),
             value: None,
             at: format!("agent `{agent}` `models`"),
+        }
+    }
+
+    /// `append-instructions` / `append_instructions` in an agent's frontmatter or `models` entry.
+    pub fn profile_append_instructions(agent: &str, label: &str) -> Self {
+        Self {
+            surface: AgentProfile,
+            key: "append-instructions".into(),
+            value: None,
+            at: format!("agent `{agent}` `{label}`"),
         }
     }
 

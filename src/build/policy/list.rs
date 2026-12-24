@@ -90,6 +90,7 @@ struct Rule {
     matcher: Matcher,
     value: String,
     overrides: ModelPolicyOverride,
+    append_instructions: Option<String>,
 }
 
 impl Rule {
@@ -98,6 +99,7 @@ impl Rule {
             matcher: rule.match_type.into(),
             value: rule.match_value.clone(),
             overrides: rule.overrides.clone(),
+            append_instructions: None,
         }
     }
 
@@ -106,6 +108,7 @@ impl Rule {
             matcher: Matcher::Name,
             value: entry.model.clone(),
             overrides: entry.overrides.clone(),
+            append_instructions: entry.append_instructions.clone(),
         }
     }
 }
@@ -325,6 +328,7 @@ impl ModelList {
                 when: own.and_then(|own| own.when.clone()),
                 no_fallback,
                 overrides: own.map(|own| own.overrides.clone()).unwrap_or_default(),
+                append_instructions: own.and_then(|own| own.append_instructions.clone()),
             }));
         }
         if follows && !items.contains(&ModelsItem::Rest) {
@@ -408,6 +412,65 @@ impl ModelList {
             ),
             settings: matching(PolicyLayer::Settings, &mut settings.iter().map(Rule::of)),
         }
+    }
+
+    /// The `append_instructions` of the highest-precedence `models` entry matching `canonical_id`
+    /// (or `alias_token`). Overlay layers are searched highest file first, then the profile.
+    /// An explicit empty string at a higher layer clears lower layers and returns `None`.
+    pub(super) fn append_instructions_for_model(
+        &self,
+        canonical_id: &str,
+        alias_token: Option<&str>,
+        aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
+        model_provider: Option<&str>,
+    ) -> Option<(super::PolicySource, String)> {
+        if canonical_id.is_empty() && alias_token.is_none() {
+            return None;
+        }
+        let matches = |entry_model: &str| -> bool {
+            if alias_token == Some(entry_model) {
+                return true;
+            }
+            if !canonical_id.is_empty() && canonical_id == entry_model {
+                return true;
+            }
+            if alias_token.is_none()
+                && !canonical_id.is_empty()
+                && let Some(alias) = aliases.get(entry_model)
+                && alias
+                    .matches_model_id(canonical_id, model_provider)
+                    .is_some()
+            {
+                return true;
+            }
+            false
+        };
+        let search = |rules: &[Rule],
+                      source: super::PolicySource|
+         -> Option<Option<(super::PolicySource, String)>> {
+            let rule = rules.iter().find(|rule| {
+                rule.matcher == Matcher::Name
+                    && rule.append_instructions.is_some()
+                    && matches(&rule.value)
+            })?;
+            let text = rule
+                .append_instructions
+                .as_deref()
+                .unwrap_or_default()
+                .trim();
+            if text.is_empty() {
+                Some(None)
+            } else {
+                Some(Some((source, text.to_string())))
+            }
+        };
+        if let Some(found) = search(&self.overlay_rules, super::PolicySource::OverlayModelPolicy) {
+            return found;
+        }
+        if let Some(found) = search(&self.profile_rules, super::PolicySource::ProfileModelPolicy) {
+            return found;
+        }
+        None
     }
 }
 

@@ -82,6 +82,93 @@ pub(super) fn resolve_execution_policy(
     }
 }
 
+/// The resolved `append_instructions` text and the source label of each contributing piece,
+/// in append order: alias, agent (overlay or profile), agent's model entry (overlay or profile).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ResolvedAppendInstructions {
+    pub text: Option<String>,
+    pub sources: Vec<String>,
+}
+
+/// Resolve `append_instructions` from all three places in order:
+/// 1. Model alias (`[models.<alias>]`): direct alias when chosen by alias name, or the best
+///    matching alias (pinned > most-specific `match` glob > alphabetical) when chosen by full
+///    model ID.
+/// 2. Agent (`[agents.<name>]` overlay over profile frontmatter; empty string clears).
+/// 3. Agent's `models` entry (highest config layer over lower layers and profile; empty string
+///    clears).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_append_instructions(
+    aliases: &indexmap::IndexMap<String, ModelAlias>,
+    model_id: &str,
+    model_provider: Option<&str>,
+    direct_alias: Option<(&str, &ModelAlias)>,
+    profile: &AgentProfile,
+    overlay: Option<&ComposedOverlay>,
+    list: &crate::build::policy::ModelList,
+) -> ResolvedAppendInstructions {
+    let mut pieces: Vec<String> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
+
+    // 1. Model alias
+    let resolved_alias = direct_alias.or_else(|| {
+        mars_schema::alias::match_alias_for_append_instructions(aliases, model_id, model_provider)
+    });
+    if let Some((alias_name, alias)) = resolved_alias
+        && let Some(text) = alias.append_instructions()
+    {
+        pieces.push(text.trim().to_string());
+        sources.push(format!("alias:{alias_name}"));
+    }
+
+    // 2. Agent (overlay replaces profile; empty string clears)
+    if let Some(overlay_text) = overlay.and_then(|entry| entry.append_instructions.as_deref()) {
+        let trimmed = overlay_text.trim();
+        if !trimmed.is_empty() {
+            pieces.push(trimmed.to_string());
+            sources.push(Overlay.label().to_string());
+        }
+    } else if let Some(profile_text) = profile.append_instructions.as_deref() {
+        let trimmed = profile_text.trim();
+        if !trimmed.is_empty() {
+            pieces.push(trimmed.to_string());
+            sources.push(Profile.label().to_string());
+        }
+    }
+
+    // 3. Agent's model entry
+    let alias_token = direct_alias.map(|(name, _)| name);
+    if let Some((source, text)) =
+        list.append_instructions_for_model(model_id, alias_token, aliases, model_provider)
+    {
+        pieces.push(text);
+        sources.push(source.label().to_string());
+    }
+
+    ResolvedAppendInstructions {
+        text: (!pieces.is_empty()).then(|| pieces.join("\n\n")),
+        sources,
+    }
+}
+
+/// Resolve only the agent-level `append_instructions` (overlay over profile; empty string clears),
+/// for targets that have no model field.
+pub(crate) fn resolve_agent_append_instructions(
+    profile: &AgentProfile,
+    overlay: Option<&ComposedOverlay>,
+) -> Option<String> {
+    if let Some(overlay_text) = overlay.and_then(|entry| entry.append_instructions.as_deref()) {
+        let trimmed = overlay_text.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    profile
+        .append_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
 fn resolved_field<T>(value: Option<T>, source: PolicySource) -> ResolvedField<Option<T>> {
     ResolvedField {
         value,

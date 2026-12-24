@@ -316,6 +316,9 @@ pub struct AgentProfile {
     // --- Identity fields ---
     pub name: Option<String>,
     pub description: Option<String>,
+    /// Extra instructions appended to this agent's prompt on every model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<String>,
 
     // --- Routing fields ---
     pub harness: Option<HarnessId>,
@@ -499,6 +502,17 @@ fn push_model_policy_parse_error(
         }
         crate::model_policy::ModelPolicyRuleParseError::WhenInvalid { found } => {
             push_agent_invalid(diags, child("when"), found, "non-empty one-line string");
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsInvalid { found } => {
+            push_agent_invalid(diags, child("append-instructions"), found, "string");
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsDuplicate => {
+            diags.push(SchemaDiagnostic::new(
+                "field.duplicate",
+                Severity::Error,
+                child("append-instructions"),
+                "`append-instructions` and `append_instructions` cannot both be set",
+            ));
         }
         crate::model_policy::ModelPolicyRuleParseError::EntryMustBeNameOrMapping { found } => {
             push_agent_invalid(
@@ -845,7 +859,7 @@ fn model_overrides() -> Vec<FieldDef> {
     .collect()
 }
 
-pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::new(|| {
+pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::new(|| {
     use FieldShape as Shape;
     let mut model = Field::new(
         "model",
@@ -876,6 +890,12 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
             json!(null),
             "Pick this model only when it is asked for.",
         ),
+        FieldDef::new(
+            "append-instructions",
+            Shape::string(false, true),
+            json!(null),
+            "Extra instructions appended to the prompt when this model runs.",
+        ),
     ];
     model_entry.extend(model_overrides());
     [
@@ -895,6 +915,25 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
                 profile.description = read_string(value, key, false, diags);
             },
         ),
+        Field::new(
+            "append-instructions",
+            Shape::string(false, true),
+            json!(null),
+            "Extra instructions appended to this agent's prompt on every model.",
+            |key, value, profile: &mut AgentProfile, diags| {
+                if profile.append_instructions.is_some() {
+                    diags.push(SchemaDiagnostic::new(
+                        "field.duplicate",
+                        Severity::Error,
+                        key_path(key),
+                        "`append-instructions` and `append_instructions` cannot both be set",
+                    ));
+                    return;
+                }
+                profile.append_instructions = read_string(value, key, false, diags);
+            },
+        )
+        .with_aliases(&["append_instructions"]),
         Field::new(
             "harness",
             Shape::choices(crate::harness::CHOICES),
@@ -1191,6 +1230,7 @@ pub(crate) fn read_fields(
     let mut profile = AgentProfile {
         name: None,
         description: None,
+        append_instructions: None,
         harness: None,
         model: None,
         models: None,
@@ -1215,7 +1255,10 @@ pub(crate) fn read_fields(
 
     for key in fm.keys() {
         let value = fm.get(&key).expect("frontmatter key came from mapping");
-        if let Some(field) = AGENT_FIELDS.iter().find(|field| field.def.key == key) {
+        if let Some(field) = AGENT_FIELDS
+            .iter()
+            .find(|field| field.def.key == key || field.aliases.contains(&key.as_str()))
+        {
             (field.read)(field.def.key, value, &mut profile, diags);
         } else {
             diags.push(unrecognized_field(DefinitionKind::Agent, &key));

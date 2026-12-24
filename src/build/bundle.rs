@@ -17,6 +17,10 @@ pub struct LaunchBundle {
     pub agent_source_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_body: Option<String>,
+    /// Extra instructions appended to the system prompt from the matching model alias, agent, and
+    /// agent's model entry, joined by blank lines in that order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<String>,
     pub routing: Routing,
     pub execution_policy: ExecutionPolicy,
     pub prompt_surface: PromptSurface,

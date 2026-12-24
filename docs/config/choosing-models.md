@@ -119,6 +119,37 @@ min_mars_version = "0.42.0"
 models = ["sol", "sonnet"]
 ```
 
+## Append instructions to a model or agent
+
+Some models need extra system instructions on every run (for example, to keep working until every case is finished), and sometimes you want to add instructions to a package's agent without forking its profile. Put `append_instructions` (or `append-instructions`; both spellings work in every place) on any of three places:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+
+# 1. Every run on this model (with or without an agent)
+[models.terra]
+append_instructions = "Do not end your turn while any case in the list has no result."
+
+# 2. Every run of this agent, on any model
+[agents.prober]
+append_instructions = "Include exact reproduction commands in every failure note."
+# 3. This agent on one model
+models = [
+  { model = "terra", append_instructions = "Run the full table before writing the summary." },
+  "...",
+]
+```
+
+An agent profile's frontmatter takes the same field at the top level (`append-instructions:`) and on entries of its `models:` list.
+
+- **All matching texts are appended, separated by blank lines, in order:** model alias, agent, agent's model entry.
+- **Within one place, a higher config layer replaces a lower one** (`package` < `~/.mars/config.toml` < `mars.toml` < `mars.local.toml`), and an empty string (`append_instructions = ""`) clears the lower layer's text.
+- **Full model IDs match aliases too.** A run chosen by full model ID (such as `-m gpt-6.1-terra`) gets the same alias text as `-m terra`, whether `terra` is a pinned alias or a `match` alias. If several aliases with non-empty `append_instructions` match the same model ID, Mars picks one predictably: a pinned `model` match beats a `match` glob, a more specific glob (more non-`*` characters) beats a broader one, and ties break alphabetically by alias name.
+- **Where the text goes:** `mars build launch-bundle` returns the combined text in top-level `append_instructions` (with each piece's source in `provenance.append_instructions_sources`) and also includes it in `prompt_surface.system_instruction`. Native agent files and plugin builds append it to the agent's body (`developer_instructions` on Codex) for the model the file names.
+- **`prompting` is separate:** `prompting` on `[models.<alias>]` is advice for the *caller* briefing a model (`mars models prompting`); `append_instructions` goes into the run's own system prompt.
+- **Older Mars compatibility:** Mars before 0.52.0 ignores `append_instructions` / `append-instructions` as `field.unknown` and drops the text, so files that set it carry `min_mars_version = "0.52.0"` (or `requires-mars = ">=0.52.0"` in a package).
+
 The package's list no longer matters to this agent: it runs on `sol`, backed up by `sonnet`. Choose this when you want to be the only author of the list and not follow what the package adds later. `sol` keeps the package's `when` text for it, because an entry that sets no `when` inherits the lower layer's.
 
 ## Start from the list the agent has

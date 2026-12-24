@@ -178,6 +178,8 @@ pub struct ResolvedPolicy {
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<reasoning::EffortWarning>,
     pub execution_policy: ExecutionPolicy,
+    /// Combined `append_instructions` from alias, agent, and agent's model entry, if any.
+    pub append_instructions: Option<String>,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
 }
@@ -1297,6 +1299,26 @@ impl Routes<'_> {
                 PolicySource::Profile.label().to_string(),
             );
         }
+        let append_instructions = execution::resolve_append_instructions(
+            input.runtime_aliases,
+            &resolved_model.model,
+            resolved_model
+                .provider_constraint
+                .as_deref()
+                .or(resolved_model.provider_for_order.as_deref()),
+            resolved_model
+                .alias
+                .map(|alias| (resolved_model.model_token.as_str(), alias)),
+            input.profile,
+            overlay,
+            self.list,
+        );
+        if !append_instructions.sources.is_empty() {
+            provenance.insert(
+                "append_instructions_sources".to_string(),
+                append_instructions.sources.join(","),
+            );
+        }
         let matched_rule = harness_resolution
             .harness
             .matched_rule
@@ -1378,6 +1400,7 @@ impl Routes<'_> {
                 timeout: None,
                 native_config: execution_resolution.native_config,
             },
+            append_instructions: append_instructions.text,
             provenance,
             warnings,
         }
@@ -1426,6 +1449,7 @@ pub(crate) fn profile_for_model(
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     list: &ModelList,
+    aliases: &IndexMap<String, ModelAlias>,
     settings_policies: &[ModelPolicyRule],
     model: Option<ModelRef<'_>>,
     route: &EffortRoute<'_>,
@@ -1504,6 +1528,21 @@ pub(crate) fn profile_for_model(
     resolved.network = network.mode;
     resolved.network_allow = PermissionSet::Add(network.allow);
     resolved.network_deny = PermissionSet::Add(network.deny);
+    resolved.append_instructions = execution::resolve_append_instructions(
+        aliases,
+        model.as_ref().map_or("", |model| model.canonical_id),
+        model
+            .as_ref()
+            .and_then(|model| models::split_provider_constrained_model_token(model.token).1)
+            .as_deref(),
+        model
+            .as_ref()
+            .and_then(|model| model.alias.map(|alias| (model.token, alias))),
+        profile,
+        overlay,
+        list,
+    )
+    .text;
     ModelProfile {
         profile: resolved,
         effort_moved,
@@ -1522,11 +1561,14 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
     resolved.network = execution.network.mode.clone();
     resolved.network_allow = PermissionSet::Add(execution.network.allow.clone());
     resolved.network_deny = PermissionSet::Add(execution.network.deny.clone());
+    resolved.append_instructions = launch.append_instructions.clone();
     ModelProfile {
         profile: resolved,
         effort_moved: launch.effort_moved.clone(),
     }
 }
+
+pub(crate) use execution::resolve_agent_append_instructions;
 
 pub(super) fn matched_policy_string_override(
     matched: &MatchedPolicies,

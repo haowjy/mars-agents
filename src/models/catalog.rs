@@ -46,7 +46,7 @@ impl Provider {
 #[derive(Debug, Default)]
 struct CatalogInner {
     providers: Vec<Provider>,
-    /// Shared lab index over every provider's rows. Built lazily on the first `lab_of` call so
+    /// Shared lab index over every provider's rows. Built lazily on the first `labs` call so
     /// commands that never compare labs decode no extra providers.
     labs: OnceLock<LabIndex>,
 }
@@ -117,12 +117,6 @@ impl Catalog {
             .providers
             .iter()
             .any(|provider| provider.rows().iter().any(|row| accepts(&row.id)))
-    }
-
-    /// The lab that made `id`, by the shared rule (`canonical_model_id`, sibling prefix lab,
-    /// prefix without `~`, bare model-id fallback).
-    pub fn lab_of(&self, id: &str) -> Option<String> {
-        self.labs().lab_of(id, None)
     }
 
     pub fn labs(&self) -> &LabIndex {

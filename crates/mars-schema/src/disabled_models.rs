@@ -212,9 +212,9 @@ pub fn lab_from_canonical(canonical: &str) -> Option<&str> {
 /// Index built over models.dev rows for resolving a model's lab by the shared rule:
 /// 1. `canonical_model_id`'s lab (from the row itself, or from unanimous catalog rows with the
 ///    same bare model ID);
-/// 2. else the lab of the catalog models with the same `/` prefix ([`dominant_labs`]);
-/// 3. else the lab of the catalog models with the same first word (`grok` is xAI's);
-/// 4. else [`infer_provider_from_model_id`];
+/// 2. else the lab of the catalog models with the same first word (`grok` is xAI's);
+/// 3. else [`infer_provider_from_model_id`];
+/// 4. else the lab of the catalog models with the same `/` prefix ([`dominant_labs`]);
 /// 5. else the `/` prefix without a leading `~`.
 #[derive(Debug, Clone, Default)]
 pub struct LabIndex {
@@ -320,6 +320,26 @@ impl LabIndex {
             .map(String::as_str)
     }
 
+    /// The lab by every step but the last: `None` where [`Self::lab_of`] only repeats the ID's
+    /// prefix, which no catalog row ties to a lab and can be a host's.
+    pub fn known_lab(&self, id: &str) -> Option<&str> {
+        let id = id.trim();
+        let bare = bare_model_id(id);
+        let name = comparable(bare);
+        if let Some(Some(lab)) = [name.as_str(), without_variant(&name)]
+            .iter()
+            .find_map(|name| self.by_bare_id.get(*name))
+        {
+            return Some(lab);
+        }
+        // The model's own name before its prefix, which can be a host's (`azure/codestral-2501`).
+        self.by_first_word
+            .get(first_word(&name))
+            .map(String::as_str)
+            .or_else(|| infer_provider_from_model_id(bare))
+            .or_else(|| self.lab_of_prefix(model_prefix(id)?.trim_start_matches('~')))
+    }
+
     /// The lab that made `id`: when the name doesn't tell, the one of `maker`, the provider the
     /// model's alias or token names.
     pub fn lab_of_made_by(&self, id: &str, maker: Option<&str>) -> Option<String> {
@@ -334,24 +354,10 @@ impl LabIndex {
         {
             return Some(lab.to_ascii_lowercase());
         }
-        let trimmed = id.trim();
-        let bare = bare_model_id(trimmed);
-        let name = comparable(bare);
-        if let Some(Some(lab)) = [name.as_str(), without_variant(&name)]
-            .iter()
-            .find_map(|name| self.by_bare_id.get(*name))
-        {
-            return Some(lab.clone());
-        }
-        let prefix = model_prefix(trimmed)
-            .map(|prefix| prefix.trim_start_matches('~').trim().to_ascii_lowercase());
-        prefix
-            .as_ref()
-            .and_then(|prefix| self.by_prefix.get(prefix))
-            .or_else(|| self.by_first_word.get(first_word(&name)))
-            .cloned()
-            .or_else(|| infer_provider_from_model_id(bare).map(str::to_owned))
-            .or_else(|| prefix.filter(|prefix| !prefix.is_empty()))
+        self.known_lab(id).map(str::to_owned).or_else(|| {
+            let prefix = model_prefix(id.trim())?.trim_start_matches('~').trim();
+            (!prefix.is_empty()).then(|| prefix.to_ascii_lowercase())
+        })
     }
 }
 

@@ -359,7 +359,7 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub native_agents: Option<NativeAgentsConfig>,
-    /// Deprecated in Mars 0.50 (removed in 0.52); replaced by `[settings.native_agents]`.
+    /// Deprecated in Mars 0.50 (removed in 0.53); replaced by `[settings.native_agents]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_emission: Option<AgentEmission>,
     #[serde(default, skip_serializing_if = "MeridianSettings::is_empty")]
@@ -408,7 +408,7 @@ pub struct NativeAgentsConfig {
     pub every_agent: Option<bool>,
 }
 
-/// Deprecated in Mars 0.50 (removed in 0.52); replaced by `[settings.native_agents]`.
+/// Deprecated in Mars 0.50 (removed in 0.53); replaced by `[settings.native_agents]`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AgentCopyConfig {
     #[serde(default)]

@@ -408,7 +408,7 @@ pub fn native_agents_policy(
             diag.warn_advisory(
                 "agent-emission-deprecated",
                 format!(
-                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.52) and \
+                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.53) and \
                      ignored because [settings.native_agents] is set; delete it."
                 ),
             );
@@ -418,7 +418,7 @@ pub fn native_agents_policy(
             diag.warn_advisory(
                 "agent-copy-deprecated",
                 format!(
-                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.52) and \
+                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.53) and \
                      ignored because [settings.native_agents] is set; delete it."
                 ),
             );
@@ -490,7 +490,7 @@ fn warn_shadowed_legacy_sources(
         let prefix = legacy_source_prefix(source);
         diag.warn_advisory(
             code,
-            format!("{prefix}{key} is deprecated and will be removed in Mars 0.52; delete it."),
+            format!("{prefix}{key} is deprecated and will be removed in Mars 0.53; delete it."),
         );
     }
 }
@@ -599,7 +599,7 @@ fn legacy_native_agents_policy(
                 "agent-emission-deprecated",
                 format!(
                     "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                     Mars 0.52; replace it with [settings.native_agents] harnesses = {list} \
+                     Mars 0.53; replace it with [settings.native_agents] harnesses = {list} \
                      and every_agent = true."
                 ),
             );
@@ -616,7 +616,7 @@ fn legacy_native_agents_policy(
                     "agent-copy-deprecated",
                     format!(
                         "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                         removed in Mars 0.52; delete it (ignored while \
+                         removed in Mars 0.53; delete it (ignored while \
                          agent_emission = \"always\")."
                     ),
                 );
@@ -645,7 +645,7 @@ fn legacy_native_agents_policy(
                 diag.warn_advisory(
                     "agent-emission-deprecated",
                     format!(
-                        "{subject} are deprecated and will be removed in Mars 0.52; replace \
+                        "{subject} are deprecated and will be removed in Mars 0.53; replace \
                          them with [settings.native_agents] harnesses = {list} and \
                          every_agent = false."
                     ),
@@ -656,7 +656,7 @@ fn legacy_native_agents_policy(
                     "agent-emission-deprecated",
                     format!(
                         "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.52; replace it with [settings.native_agents] harnesses = [] and \
+                         Mars 0.53; replace it with [settings.native_agents] harnesses = [] and \
                          every_agent = false."
                     ),
                 );
@@ -665,7 +665,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.52; delete it; no native copies under Meridian is \
+                             removed in Mars 0.53; delete it; no native copies under Meridian is \
                              the default."
                         ),
                     );
@@ -679,7 +679,7 @@ fn legacy_native_agents_policy(
                     "agent-emission-deprecated",
                     format!(
                         "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.52; delete it (\"auto\" is the default)."
+                         Mars 0.53; delete it (\"auto\" is the default)."
                     ),
                 );
             }
@@ -689,7 +689,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.52; delete it; no native copies under Meridian is \
+                             removed in Mars 0.53; delete it; no native copies under Meridian is \
                              the default."
                         ),
                     );
@@ -707,7 +707,7 @@ fn legacy_native_agents_policy(
                         "agent-copy-deprecated",
                         format!(
                             "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.52; replace it with [settings.native_agents] \
+                             removed in Mars 0.53; replace it with [settings.native_agents] \
                              harnesses = {list} (note: harnesses applies outside Meridian too)."
                         ),
                     );

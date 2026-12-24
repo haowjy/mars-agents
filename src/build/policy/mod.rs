@@ -453,7 +453,10 @@ impl RouteEnv {
             return None;
         }
         self.spawner_lab
-            .get_or_init(|| models::model_family(model, &self.cache.catalog))
+            .get_or_init(|| {
+                let labs = self.cache.catalog.labs();
+                labs.known_lab(model).map(str::to_string)
+            })
             .as_deref()
     }
 
@@ -789,12 +792,11 @@ impl<'a> Routes<'a> {
                 ) && self.env.spawner_lab().is_some_and(|spawner_lab| {
                     let candidate_lab = (!attempt.model.unresolved_alias)
                         .then(|| {
-                            models::model_family(&attempt.model.model, &self.env.cache.catalog)
+                            let labs = self.env.cache.catalog.labs();
+                            labs.known_lab(&attempt.model.model)
                         })
                         .flatten();
-                    candidate_lab
-                        .as_deref()
-                        .is_none_or(|lab| lab == spawner_lab)
+                    candidate_lab.is_none_or(|lab| lab == spawner_lab)
                 });
                 Ok(if same_spawner_lab {
                     Evaluation::cross_family_lab(attempt)

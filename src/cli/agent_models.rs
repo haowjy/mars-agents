@@ -103,6 +103,21 @@ pub fn set_models(overlay: &mut AgentOverlay, tokens: &[String]) -> Vec<String> 
     kept
 }
 
+/// What the line's entries set beside the model's name, by model, as the file spells it.
+pub fn entry_settings(overlay: &AgentOverlay) -> Vec<(String, toml::Table)> {
+    (overlay.models.iter().flatten())
+        .filter_map(ModelsItem::entry)
+        .filter_map(|entry| match toml::Value::try_from(entry) {
+            // An entry that sets nothing is a plain name.
+            Ok(toml::Value::Table(mut settings)) => {
+                settings.remove("model");
+                Some((entry.model.clone(), settings))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The agent's `[agents.<name>]` table with its model list as `file` sees it: the profile and
 /// the model lines of `file` and the files below it, as one `models` line to put in place of
 /// `file`'s. The list is assessed as `file` sees it, so a model a higher file dropped still gets
@@ -220,7 +235,7 @@ fn toml_key(name: &str) -> String {
 }
 
 /// A comment ends at the line's end, so a reason with a newline would break the TOML.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

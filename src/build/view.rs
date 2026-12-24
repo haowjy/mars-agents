@@ -22,6 +22,7 @@ use crate::models::{self, ModelAlias, ModelsRefreshControl};
 use crate::routing::report::RouteDecisionReport;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
+use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece};
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
 #[derive(Debug, Default, Serialize)]
@@ -54,6 +55,12 @@ pub(crate) struct Selected {
     /// The launch bundle's `routing.route_trace`: every harness tried, and why each lost.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_trace: Option<RouteDecisionReport>,
+    /// Ordered `append_instructions` pieces that apply to the selected model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
+    /// `append_instructions` pieces replaced by a higher layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
     /// What the launch bundle's `execution_policy` says: the profile with the config's
     /// `[agents.NAME]` applied. `None` when no route was found.
     #[serde(skip)]
@@ -95,6 +102,12 @@ pub(crate) struct Row {
     /// `other_harness`, `unverified` (it runs).
     pub runs: bool,
     pub reason: Option<Reason>,
+    /// Ordered `append_instructions` pieces that apply when this row's model runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
+    /// `append_instructions` pieces replaced by a higher layer for this row's model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
 }
 
 /// What an agent runs on, and its list.
@@ -109,6 +122,7 @@ pub(crate) struct AgentModels {
 pub(crate) struct AgentViews<'a> {
     config: &'a EffectiveProjectConfig,
     aliases: IndexMap<String, ModelAlias>,
+    dependency_aliases: IndexMap<String, ModelAlias>,
     env: RouteEnv,
     excluded: &'a [HarnessId],
 }
@@ -128,6 +142,7 @@ impl<'a> AgentViews<'a> {
         Ok(Self {
             config,
             aliases,
+            dependency_aliases: lock.dependency_model_aliases,
             env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth)
                 .with_spawner_model(spawner_model.map(str::to_owned)),
             excluded,
@@ -141,22 +156,22 @@ impl<'a> AgentViews<'a> {
 
     /// What a launch with no `-m` runs on and every entry of the list, from one walk over the
     /// list. `source_path` is the agent's file. An agent with no default has no `model`, and
-    /// still the harness its own default runs on. `with_route` keeps the launch's route report.
+    /// still the harness its own default runs on. `detailed` keeps the launch's route report and
+    /// resolved `append_instructions` pieces (used by `agents show`, omitted from bulk `list`).
     pub(crate) fn assess(
         &mut self,
         name: &str,
         profile: &AgentProfile,
         list: &ModelList,
         source_path: &Path,
-        with_route: bool,
+        detailed: bool,
     ) -> Result<AgentModels, MarsError> {
-        let assessed = assess_entries(
-            &mut self.env,
-            self.config,
-            PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
-            list,
-        )?;
-        let mut selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
+        let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
+        input.dependency_aliases = Some(&self.dependency_aliases);
+        let profile_file = source_path.display().to_string();
+        input.profile_file = Some(&profile_file);
+        let assessed = assess_entries(&mut self.env, self.config, input, list)?;
+        let mut selected = self.selected_of(assessed.launch, list, source_path, detailed)?;
         if selected.fell_back_from.is_some() {
             selected.fell_back_message = assessed
                 .first_reason
@@ -166,7 +181,7 @@ impl<'a> AgentViews<'a> {
         let (disabled, models) = assessed
             .entries
             .into_iter()
-            .map(|(entry, route)| self.row(entry, route))
+            .map(|(entry, route)| self.row(entry, route, detailed))
             .partition(|row| row.reason.as_ref().is_some_and(Reason::is_disabled));
         Ok(AgentModels {
             selected,
@@ -180,7 +195,7 @@ impl<'a> AgentViews<'a> {
         launch: Result<ResolvedPolicy, MarsError>,
         list: &ModelList,
         source_path: &Path,
-        with_route: bool,
+        detailed: bool,
     ) -> Result<Selected, MarsError> {
         match launch {
             Ok(policy) => {
@@ -197,7 +212,17 @@ impl<'a> AgentViews<'a> {
                     fell_back_reason: policy.provenance.get("model_fallback_reason").cloned(),
                     fell_back_message: None,
                     error: None,
-                    route_trace: with_route.then_some(routing.route_trace),
+                    route_trace: detailed.then_some(routing.route_trace),
+                    append_instructions: if detailed {
+                        policy.append_instructions
+                    } else {
+                        Vec::new()
+                    },
+                    replaced_append_instructions: if detailed {
+                        policy.replaced_append_instructions
+                    } else {
+                        Vec::new()
+                    },
                     execution: Some(policy.execution_policy),
                     model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })
@@ -217,7 +242,7 @@ impl<'a> AgentViews<'a> {
                         .and_then(|token| self.decided_by(token, list, source_path)),
                     model: token,
                     error: Some(message),
-                    route_trace: with_route.then_some(*report),
+                    route_trace: detailed.then_some(*report),
                     ..Selected::default()
                 })
             }
@@ -246,12 +271,28 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    fn row(&self, entry: ListEntry, route: EntryOutcome) -> Row {
+    fn row(&self, entry: ListEntry, route: EntryOutcome, detailed: bool) -> Row {
         let alias = self.aliases.get(&entry.token);
-        let (runs, harness, effort, reason) = match route {
-            Ok(route) => (true, Some(route.harness), route.effort, route.note),
-            Err(reason) => (false, None, None, Some(reason)),
-        };
+        let (runs, harness, effort, reason, append_instructions, replaced_append_instructions) =
+            match route {
+                Ok(route) => (
+                    true,
+                    Some(route.harness),
+                    route.effort,
+                    route.note,
+                    if detailed {
+                        route.append_instructions
+                    } else {
+                        Vec::new()
+                    },
+                    if detailed {
+                        route.replaced_append_instructions
+                    } else {
+                        Vec::new()
+                    },
+                ),
+                Err(reason) => (false, None, None, Some(reason), Vec::new(), Vec::new()),
+            };
         Row {
             model_id: self.model_id(&entry.token),
             role: entry.role.label(),
@@ -264,6 +305,8 @@ impl<'a> AgentViews<'a> {
             effort,
             runs,
             reason,
+            append_instructions,
+            replaced_append_instructions,
         }
     }
 }

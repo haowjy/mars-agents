@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::compiler::agents::opencode_permission::PermissionRule;
+use mars_schema::append_instructions::AppendInstructionPiece;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::tool_policy::ToolRule;
 
@@ -17,6 +18,10 @@ pub struct LaunchBundle {
     pub agent_source_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_body: Option<String>,
+    /// Extra instructions appended to the system prompt from `[settings]`, matching model
+    /// aliases, the agent overlay, and the agent's model entry or `model-policies` rule, in append order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
     pub routing: Routing,
     pub execution_policy: ExecutionPolicy,
     pub prompt_surface: PromptSurface,

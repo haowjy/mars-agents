@@ -150,6 +150,9 @@ pub fn build_launch_bundle(
     };
     profile.tools = effective_tools;
     let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let profile_file = agent_source_path
+        .as_ref()
+        .map(|path| path.display().to_string());
     let runtime_aliases = crate::models::merged_runtime_aliases(
         &lock.dependency_model_aliases,
         Some(&effective_project_config.models),
@@ -160,8 +163,10 @@ pub fn build_launch_bundle(
         &ctx.layout,
         PolicyInput {
             runtime_aliases: &runtime_aliases,
+            dependency_aliases: Some(&lock.dependency_model_aliases),
             agent: request.agent.as_deref(),
             profile: &profile,
+            profile_file: profile_file.as_deref(),
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
@@ -187,9 +192,12 @@ pub fn build_launch_bundle(
             .map(|warning| Diagnostic::warning("launch.warning", warning)),
     );
 
+    let joined_append_instructions =
+        mars_schema::append_instructions::joined(&policy.append_instructions);
     let prompt = compile_prompt_surface(
         &content_roots,
         agent_body.as_deref().unwrap_or(""),
+        joined_append_instructions.as_deref(),
         &profile.skills,
         &request.extra_skills,
         &policy.routing.harness,
@@ -205,6 +213,7 @@ pub fn build_launch_bundle(
         agent: request.agent,
         agent_source_path,
         agent_body,
+        append_instructions: policy.append_instructions,
         routing: policy.routing,
         execution_policy: policy.execution_policy,
         prompt_surface: bundle::PromptSurface {

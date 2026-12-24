@@ -165,13 +165,13 @@ An Agent has one ordered list of models, written as `models` or, in the older sp
 ```yaml
 model-policies:
   - match: {alias: opus}            # exactly one of alias, model, model-glob
-    override: {effort: medium}      # optional: effort, sandbox, approval, network
+    override: {effort: medium}      # optional: effort, sandbox, approval, network, append-instructions
     when: Architecture review across module boundaries   # optional, one line
     no-fallback: true               # optional, default false
 ```
 
-- **`match`** holds exactly one of `alias` (the alias the model was chosen through), `model` (the concrete model ID) or `model-glob` (a glob over the concrete model ID).
-- **`override`** may set `effort`, `sandbox`, `approval` and `network`. Any other key, such as `harness`, is an error, and so are the host sets `network-allow` and `network-deny`: a rule picks the mode, and the hosts come from the Agent, the consumer and the command line.
+- **`match`** holds exactly one of `alias` (matches when the chosen model was named by that alias), `model` (the concrete model ID) or `model-glob` (a glob over the concrete model ID).
+- **`override`** may set `effort`, `sandbox`, `approval`, `network`, and `append-instructions` (`append_instructions`, requiring Mars `>=0.52.0`). Any other key, such as `harness`, is an error, and so are the host sets `network-allow` and `network-deny`: a rule picks the mode, and the hosts come from the Agent, the consumer and the command line.
 - **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting NAME` prints each entry's `when`. `mars check` warns when a rule's `alias` is not defined, and when a glob rule has a `when`.
 - **`no-fallback`** keeps a rule from being a backup, at launch and in a plugin build. See [Agent profiles](agent-profiles.md#model-policies).
 

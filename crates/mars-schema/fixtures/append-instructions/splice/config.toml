@@ -1,0 +1,5 @@
+[settings]
+append_instructions = "User settings."
+
+[models.terra]
+model = "gpt-6.1-terra"

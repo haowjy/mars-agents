@@ -31,7 +31,7 @@ end
 group eval "Session, Routing & Policy"
   session["CapabilitySession &\nAuthState"]:::violet file="src/harness/host.rs:50"
   router["Harness Router\nevaluate_candidates"]:::primary file="src/routing/mod.rs:366"
-  policy["Launch Policy\nresolve_policy"]:::primary file="src/build/policy/mod.rs:892"
+  policy["Launch Policy\nresolve_policy"]:::primary file="src/build/policy/mod.rs:897"
   effort["Effort & Slug Tiers\nresolve_routing"]:::accent file="src/build/policy/runnable.rs:55"
   curation["Curation Fold\nDisplay-Only"]:::slate file="src/curation/mod.rs:25"
 end
@@ -66,8 +66,8 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 - File: src/routing/mod.rs:366
 
 ## policy
-`resolve_policy` (`src/build/policy/mod.rs:892`) drives the outer candidate loop (`walk::walk` in `src/build/policy/walk.rs:20`) over `-m` asked model, `Inherited`, profile default, and backups. Prefers the first verified route; falls back to the best unverified rank if none is verified; errors on exhaustion.
-- File: src/build/policy/mod.rs:892
+`resolve_policy` (`src/build/policy/mod.rs:897`) drives the outer candidate loop (`walk::walk` in `src/build/policy/walk.rs:20`) over `-m` asked model, `Inherited`, profile default, and backups. Prefers the first verified route; falls back to the best unverified rank if none is verified; errors on exhaustion.
+- File: src/build/policy/mod.rs:897
 
 ## effort
 `runnable::resolve_routing` (`src/build/policy/runnable.rs:55`) joins the selected harness model to its catalog row and resolves effort levels (`mars_schema::effort::resolve_effort`). For `SlugShape::Bare` harnesses (`agy`), `pick_tier` maps effort onto listed family tier slugs.

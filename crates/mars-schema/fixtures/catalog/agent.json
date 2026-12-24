@@ -261,6 +261,17 @@
             "default": null,
             "status": "current",
             "summary": "Shell network access for this model."
+          },
+          {
+            "key": "append-instructions",
+            "shape": {
+              "type": "string",
+              "nonEmpty": false,
+              "multiline": true
+            },
+            "default": null,
+            "status": "current",
+            "summary": "Extra instructions appended to the prompt when this model runs."
           }
         ]
       }
@@ -444,6 +455,17 @@
                   "default": null,
                   "status": "current",
                   "summary": "Shell network access for this model."
+                },
+                {
+                  "key": "append-instructions",
+                  "shape": {
+                    "type": "string",
+                    "nonEmpty": false,
+                    "multiline": true
+                  },
+                  "default": null,
+                  "status": "current",
+                  "summary": "Extra instructions appended to the prompt when this model runs."
                 }
               ]
             },

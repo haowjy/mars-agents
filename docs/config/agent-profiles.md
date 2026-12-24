@@ -117,7 +117,7 @@ description: Implementation agent for code changes
 
 The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
 
-An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it).
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it), and `append-instructions` is appended to the prompt after any alias and agent `append-instructions` (requires Mars `>=0.52.0`).
 
 ```yaml
 models:
@@ -539,7 +539,7 @@ Use top-level fields for Mars semantics. Use `harness-overrides` for harness-spe
 
 ### `model-policies`
 
-Per-model settings, and, in a profile that has no `models`, declared backups and a per-model guide. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval` and `network`, an optional `when`, and an optional `no-fallback`. In a profile with `models`, write entries there; `model-policies` keeps glob rules.
+Per-model settings, and, in a profile that has no `models`, declared backups and a per-model guide. Each rule has a `match` (exactly one of `alias`, `model`, `model-glob`), an optional `override` of `effort`, `sandbox`, `approval`, `network`, and `append-instructions` (or `append_instructions`, requiring Mars `>=0.52.0`), an optional `when`, and an optional `no-fallback`. In a profile with `models`, write entries there; `model-policies` keeps glob rules.
 
 ```yaml
 model-policies:
@@ -558,11 +558,11 @@ model-policies:
     no-fallback: true
 ```
 
-Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval` and `network` is an error, and the host sets `network-allow` and `network-deny` are not valid there.
+Each setting comes from the highest matching source that sets it: within a layer, the model's `models` entry first, then every matching rule in order, so a bare entry or an earlier rule that leaves a setting unset passes it on. The rule's `override` outranks the profile's top-level `effort`, `sandbox` and `approval`. The full precedence, the consumer overlay and settings layers, and `when` are in [Schema v1](schema-v1.md#model-policies). Any `override` key but `effort`, `sandbox`, `approval`, `network` and `append-instructions` (`append_instructions`) is an error, and the host sets `network-allow` and `network-deny` are not valid there.
 
 **Declared backups.** One function builds the agent's list : the launch bundle, native agent emission, plugin builds, `mars agents` and `mars models prompting` all read it. For an implicit model choice, launch tries the default, then each backup in list order. In the older spelling, the backups are the concrete rules in declaration order. `no-fallback: true` excludes only that entry from the backups; it cannot stop later entries or prevent using the model as default or explicitly. Flagged entries still supply settings when they match the chosen model. Explicit model requests (`-m`) do not use backups.
 
-A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry.
+A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry, and a concrete rule whose `override` only sets `append-instructions` is a backup too: give it `no-fallback: true` to add the text without the backup.
 
 These rules describe automatic fallback, not equivalent explicit overrides:
 `--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.

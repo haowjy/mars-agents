@@ -796,6 +796,67 @@ provider = "anthropic"
 
 #[test]
 #[serial]
+fn sync_writes_package_append_instructions_the_lock_reads_back() {
+    use mars_schema::append_instructions::AppendInstructions;
+
+    let server = MockServer::start();
+    let (temp, project_root) = setup_project(&server);
+    let source_root =
+        write_local_source_with_model_alias(temp.path(), "alias-source", "terra", "gpt-5");
+    let manifest = source_root.join("mars.toml");
+    let routing = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        project_root.join("mars.toml"),
+        format!(
+            "[dependencies]\nalias-source = {{ path = \"{}\" }}\n",
+            portable_path(&source_root)
+        ),
+    )
+    .unwrap();
+    let sync = |value: &str| {
+        fs::write(
+            &manifest,
+            format!("{routing}append_instructions = {value}\n"),
+        )
+        .unwrap();
+        mars_cmd(&project_root, temp.path(), &server.url(API_PATH))
+            .args(["sync", "--no-refresh-models"])
+            .assert()
+    };
+    let splice = |before: &[&str], after: &[&str]| AppendInstructions::Splice {
+        before: before.iter().map(|text| text.to_string()).collect(),
+        after: after.iter().map(|text| text.to_string()).collect(),
+    };
+
+    for (value, expected) in [
+        (r#""...""#, splice(&[], &[])),
+        (r#"" ... ""#, splice(&[], &[])),
+        (r#"[" ... "]"#, splice(&[], &[])),
+        (
+            r#"["First", " ... ", "Keep this"]"#,
+            splice(&["First"], &["Keep this"]),
+        ),
+    ] {
+        sync(value).success();
+        let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
+            .unwrap_or_else(|err| panic!("{value} left an unreadable lock: {err}"));
+        assert_eq!(
+            lock.dependency_model_aliases["terra"].append_instructions,
+            Some(expected),
+            "{value}"
+        );
+    }
+
+    let output = sync(r#"[" ... ", " ... ", "Keep this"]"#)
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("may appear at most once"), "{stderr}");
+}
+
+#[test]
+#[serial]
 fn sync_rejects_dependency_model_alias_with_invalid_harness() {
     let server = MockServer::start();
     let (temp, project_root) = setup_project(&server);

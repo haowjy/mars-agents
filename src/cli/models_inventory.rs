@@ -17,8 +17,8 @@ use mars_schema::effort::Levels;
 
 use super::models::{CatalogViewArgs, ListArgs};
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    alias_instructions_for, catalog_providers, load_merged_aliases,
+    load_project_config_layers_optional, models_cache_ttl_hours, print_alias_instructions_text,
 };
 use super::output;
 
@@ -105,10 +105,11 @@ pub(super) fn run_aliases(
     json: bool,
 ) -> Result<i32, MarsError> {
     let config = load_project_config_layers_optional(&ctx.layout)?;
-    let aliases = load_merged_aliases(
-        &ctx.layout,
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let aliases = models::merged_runtime_aliases(
+        &lock.dependency_model_aliases,
         config.as_ref().map(|loaded| &loaded.effective.models),
-    )?;
+    );
     let (cache, outcome) = catalog(
         ctx,
         config.as_ref(),
@@ -120,7 +121,7 @@ pub(super) fn run_aliases(
     let before = resolved.len();
     resolved.retain(|name, _| {
         aliases.get(name).is_none_or(|alias| {
-            !outside(models::resolve_provider_for_alias(alias, &cache).as_deref())
+            !outside(models::resolve_provider_for_alias(alias, &cache.models).as_deref())
         })
     });
     let left_out = (before > resolved.len()).then(|| {
@@ -131,6 +132,22 @@ pub(super) fn run_aliases(
             if count == 1 { "its" } else { "their" },
         )
     });
+    let disabled_entries = config
+        .as_ref()
+        .map(|config| config.effective.disabled_model_sources.as_slice())
+        .unwrap_or_default();
+    let disabled = models::disabled::DisabledModels::new(disabled_entries, &cache.catalog);
+    // A disabled model never runs, so its alias's text reaches nothing.
+    let instructions_for = |alias: &models::ResolvedAlias| {
+        if disabled
+            .of_model(&alias.model_id, Some(&alias.provider))
+            .is_empty()
+        {
+            alias_instructions_for(&alias.name, &lock.dependency_model_aliases, config.as_ref())
+        } else {
+            Default::default()
+        }
+    };
     if json {
         let rows = resolved
             .values()
@@ -143,6 +160,14 @@ pub(super) fn run_aliases(
                 value["resolved_model"] = serde_json::json!(alias.model_id);
                 value["description"] = serde_json::json!(alias.description);
                 value["mode"] = serde_json::json!(alias_mode(aliases.get(&alias.name)));
+                let mars_schema::append_instructions::ResolvedInstructions { pieces, replaced } =
+                    instructions_for(alias);
+                if !pieces.is_empty() {
+                    value["append_instructions"] = serde_json::json!(pieces);
+                }
+                if !replaced.is_empty() {
+                    value["replaced_append_instructions"] = serde_json::json!(replaced);
+                }
                 value
             })
             .collect::<Vec<_>>();
@@ -162,6 +187,7 @@ pub(super) fn run_aliases(
             "{:<18} {:<14} {:<36} DESCRIPTION [NOTE]",
             "ALIAS", "MODE", "RESOLVED"
         );
+        let mut extra_instructions = Vec::new();
         for alias in resolved.values() {
             let mode = alias_mode(aliases.get(&alias.name));
             println!(
@@ -174,9 +200,26 @@ pub(super) fn run_aliases(
                     alias.note.as_deref()
                 )
             );
+            let mars_schema::append_instructions::ResolvedInstructions { pieces, replaced } =
+                instructions_for(alias);
+            if !pieces.is_empty() || !replaced.is_empty() {
+                extra_instructions.push((pieces, replaced));
+            }
         }
         if let Some(left_out) = &left_out {
             println!("{left_out}");
+        }
+        if !extra_instructions.is_empty() {
+            println!();
+            let all_pieces: Vec<_> = extra_instructions
+                .iter()
+                .flat_map(|(pieces, _)| pieces.iter().cloned())
+                .collect();
+            let all_replaced: Vec<_> = extra_instructions
+                .iter()
+                .flat_map(|(_, replaced)| replaced.iter().cloned())
+                .collect();
+            print_alias_instructions_text(&all_pieces, &all_replaced, "");
         }
     }
     Ok(0)

@@ -83,6 +83,7 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
 struct NativeAgentEmit<'a> {
     harness: &'a mars_schema::HarnessId,
     profile: &'a mars_schema::agent::AgentProfile,
+    append_instructions: Option<&'a str>,
     body: &'a str,
     agent_name: &'a str,
     canonical_dest_path: &'a str,
@@ -158,6 +159,7 @@ impl RouteWarning {
 /// delegate to `crate::build::policy::resolve_policy_in` and `copy_model`.
 pub(crate) struct NativeModelRoutingRuntime<'a> {
     aliases: &'a IndexMap<String, ModelAlias>,
+    dependency_aliases: &'a IndexMap<String, ModelAlias>,
     /// The catalog and capability session, with every harness counted as installed.
     env: RouteEnv,
     /// The project's settings and each agent's config-file model lines.
@@ -167,6 +169,7 @@ pub(crate) struct NativeModelRoutingRuntime<'a> {
 impl<'a> NativeModelRoutingRuntime<'a> {
     pub(crate) fn collect(
         aliases: &'a IndexMap<String, ModelAlias>,
+        dependency_aliases: &'a IndexMap<String, ModelAlias>,
         cache: &ModelsCache,
         config: EffectiveProjectConfig,
     ) -> Self {
@@ -175,7 +178,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             probe_refresh: crate::models::probes::ProbeRefreshMode::Background,
             ..Default::default()
         });
-        Self::with_session(aliases, cache, config, session)
+        Self::with_session(aliases, dependency_aliases, cache, config, session)
     }
 
     /// The agent's model list, with the project's `default_model` as the default when no profile
@@ -190,6 +193,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
     fn with_session(
         aliases: &'a IndexMap<String, ModelAlias>,
+        dependency_aliases: &'a IndexMap<String, ModelAlias>,
         cache: &ModelsCache,
         config: EffectiveProjectConfig,
         session: CapabilitySession,
@@ -203,6 +207,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         config.settings.network_deny = Default::default();
         Self {
             aliases,
+            dependency_aliases,
             env,
             config,
         }
@@ -215,6 +220,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         target_harness: Option<HarnessId>,
     ) -> Result<ResolvedPolicy, MarsError> {
         let mut input = PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]);
+        input.dependency_aliases = Some(self.dependency_aliases);
         input.target_harness = target_harness;
         crate::build::policy::resolve_policy_in(&mut self.env, &self.config, input, list)
     }
@@ -239,7 +245,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     fn emission_from_launch(
         &mut self,
         agent: AgentRef<'_>,
-        list: &ModelList,
         harness: HarnessId,
         launch: &ResolvedPolicy,
         clear_fallback: bool,
@@ -254,7 +259,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             Some(NativeEmission::new(
                 harness,
                 NativeModel::Clear,
-                self.profile_for_token(agent, list, None, harness),
+                self.profile_for_token(agent, None, harness),
             ))
         } else {
             None
@@ -270,7 +275,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     ) -> (NativeEmission, Option<RouteWarning>) {
         match self.resolve_policy(agent, list, Some(harness)) {
             Ok(launch) => (
-                self.emission_from_launch(agent, list, harness, &launch, true)
+                self.emission_from_launch(agent, harness, &launch, true)
                     .expect("clear_fallback = true always yields an emission"),
                 None,
             ),
@@ -302,13 +307,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     NativeEmission::new(
                         harness,
                         NativeModel::Unchecked(token.to_string()),
-                        self.profile_for_token(agent, list, Some(token), harness),
+                        self.profile_for_token(agent, Some(token), harness),
                     )
                 } else {
                     NativeEmission::new(
                         harness,
                         NativeModel::Clear,
-                        self.profile_for_token(agent, list, None, harness),
+                        self.profile_for_token(agent, None, harness),
                     )
                 };
                 (emission, None)
@@ -324,7 +329,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
                     NativeEmission::new(
                         harness,
                         NativeModel::Clear,
-                        self.profile_for_token(agent, list, None, harness),
+                        self.profile_for_token(agent, None, harness),
                     ),
                     Some(RouteWarning {
                         agent: agent.name.to_string(),
@@ -351,9 +356,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             Ok(launch) => (
                 mars_schema::harness::parse(&launch.routing.harness)
                     .filter(|harness| selected.contains(harness))
-                    .and_then(|harness| {
-                        self.emission_from_launch(agent, list, harness, &launch, false)
-                    }),
+                    .and_then(|harness| self.emission_from_launch(agent, harness, &launch, false)),
                 None,
             ),
             Err(MarsError::Selection {
@@ -383,7 +386,6 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     pub(crate) fn profile_for_token(
         &mut self,
         agent: AgentRef<'_>,
-        list: &ModelList,
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
@@ -392,8 +394,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
-            list,
-            self.config.settings.model_policies(),
+            &self.config.layers,
+            &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
+            &mars_schema::config_layers::AliasView {
+                dependency: self.dependency_aliases,
+                merged: self.aliases,
+                rows: &self.env.cache().models,
+            },
             resolved
                 .as_ref()
                 .map(|resolved| crate::build::policy::ModelRef {
@@ -645,6 +652,7 @@ pub(crate) fn compile_native_agents(
                 &NativeAgentEmit {
                     harness: &emission.harness,
                     profile: &emission.profile,
+                    append_instructions: emission.append_instructions.as_deref(),
                     body: &agent.body,
                     agent_name: &agent.agent_name,
                     canonical_dest_path: &agent.canonical_dest_path,
@@ -805,6 +813,7 @@ pub(crate) struct NativeEmission {
     pub harness: mars_schema::HarnessId,
     pub model: crate::compiler::agents::lower::NativeModel,
     pub profile: mars_schema::agent::AgentProfile,
+    pub append_instructions: Option<String>,
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<crate::models::reasoning::EffortWarning>,
 }
@@ -819,6 +828,7 @@ impl NativeEmission {
             harness,
             model,
             profile: resolved.profile,
+            append_instructions: resolved.append_instructions,
             effort_moved: resolved.effort_moved,
         }
     }
@@ -1004,7 +1014,7 @@ fn emit_lowered_native_agent(
     project_losses: &mut ProjectLosses,
     undescribed: &mut BTreeMap<mars_schema::HarnessId, BTreeSet<String>>,
 ) -> Option<Vec<RecordRef>> {
-    use crate::compiler::agents::lower::lower_for_harness_with_model;
+    use crate::compiler::agents::lower::lower_for_harness_with_instructions;
     use crate::compiler::agents::stamp;
     use crate::compiler::lowering::AgentFormat;
     use crate::surface_ownership;
@@ -1031,8 +1041,13 @@ fn emit_lowered_native_agent(
         .old_lock
         .installed_checksum_for_output(target_dir, &dest_rel);
 
-    let mut lowered =
-        lower_for_harness_with_model(*agent.harness, agent.profile, agent.body, agent.model);
+    let mut lowered = lower_for_harness_with_instructions(
+        *agent.harness,
+        agent.profile,
+        agent.body,
+        agent.model,
+        agent.append_instructions,
+    );
     let unstamped = std::mem::take(&mut lowered.bytes);
     lowered.bytes = if is_toml {
         stamp::apply_toml(&unstamped)
@@ -1186,15 +1201,17 @@ fn emit_lowered_native_agent(
     Some(concerns)
 }
 
-pub(crate) fn merged_model_aliases_for_native_agents(
+pub(crate) fn model_aliases_for_native_agents(
     resolved: &crate::sync::ResolvedState,
-) -> IndexMap<String, ModelAlias> {
-    let mut local_diag = DiagnosticCollector::new();
-    crate::models::merged_model_aliases(
-        &resolved.graph,
-        &resolved.loaded.effective,
-        &mut local_diag,
-    )
+) -> (IndexMap<String, ModelAlias>, IndexMap<String, ModelAlias>) {
+    let dep_models =
+        crate::models::declaration_ordered_dep_models(&resolved.graph, &resolved.loaded.effective);
+    let dependency = crate::models::dependency_alias_snapshot(&dep_models);
+    let merged = crate::models::merged_runtime_aliases(
+        &dependency,
+        Some(&resolved.loaded.effective.project.models),
+    );
+    (merged, dependency)
 }
 
 /// The model a copy of the launch carries on `harness`: what the launch runs, or none when the

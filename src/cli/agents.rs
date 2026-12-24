@@ -547,6 +547,7 @@ fn run_show(
                 println!("  left out `{}`: {why}", row.model);
             }
         }
+        print_append_instructions(&selected, &models);
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");
@@ -603,6 +604,29 @@ fn print_selected(selected: &Selected) {
     }
     if let Some(error) = &selected.error {
         println!("             {error}");
+    }
+}
+
+fn print_append_instructions(selected: &Selected, rows: &[Row]) {
+    super::models_common::print_instruction_block(
+        "append-instructions:",
+        &selected.append_instructions,
+        &selected.replaced_append_instructions,
+        "",
+    );
+    for row in rows {
+        if selected.model.as_deref() == Some(row.model.as_str()) {
+            continue;
+        }
+        if row.append_instructions.is_empty() && row.replaced_append_instructions.is_empty() {
+            continue;
+        }
+        super::models_common::print_instruction_block(
+            &format!("append-instructions ({}):", row.model),
+            &row.append_instructions,
+            &row.replaced_append_instructions,
+            "",
+        );
     }
 }
 

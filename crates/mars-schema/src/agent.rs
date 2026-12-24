@@ -500,6 +500,38 @@ fn push_model_policy_parse_error(
         crate::model_policy::ModelPolicyRuleParseError::WhenInvalid { found } => {
             push_agent_invalid(diags, child("when"), found, "non-empty one-line string");
         }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsInvalid { found } => {
+            push_agent_invalid(
+                diags,
+                child("append-instructions"),
+                found,
+                "string or list of strings",
+            );
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsDuplicate => {
+            diags.push(SchemaDiagnostic::new(
+                "field.duplicate",
+                Severity::Error,
+                child("append-instructions"),
+                "`append-instructions` and `append_instructions` cannot both be set",
+            ));
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsSpliceTwice => {
+            diags.push(SchemaDiagnostic::new(
+                "append-instructions.splice-twice",
+                Severity::Error,
+                child("append-instructions"),
+                "`...` may appear at most once in `append-instructions`",
+            ));
+        }
+        crate::model_policy::ModelPolicyRuleParseError::AppendInstructionsSpliceInProfile => {
+            diags.push(SchemaDiagnostic::new(
+                "append-instructions.splice",
+                Severity::Error,
+                child("append-instructions"),
+                "`...` stands for the text from the layer below; a profile has none",
+            ));
+        }
         crate::model_policy::ModelPolicyRuleParseError::EntryMustBeNameOrMapping { found } => {
             push_agent_invalid(
                 diags,
@@ -533,7 +565,7 @@ fn parse_model_policies(
 
     let mut out = Vec::new();
     for (index, entry) in seq.iter().enumerate() {
-        let reading = crate::model_policy::read_model_policy_rule(entry);
+        let reading = crate::model_policy::read_model_policy_rule(entry, false);
         for unknown in reading.unknown {
             let mut path = crate::diagnostic::key_path("model-policies");
             path.push(crate::diagnostic::PathSegment::Index(index));
@@ -603,7 +635,7 @@ fn parse_models(
             ));
             continue;
         }
-        let reading = crate::model_policy::read_model_entry(entry);
+        let reading = crate::model_policy::read_model_entry(entry, false);
         for unknown in reading.unknown {
             let mut path = entry_path();
             path.push(crate::diagnostic::PathSegment::Key(unknown.clone()));
@@ -838,6 +870,11 @@ fn model_overrides() -> Vec<FieldDef> {
             "network",
             Shape::choices(NetworkPolicy::CHOICES),
             "Shell network access for this model.",
+        ),
+        (
+            "append-instructions",
+            Shape::string(false, true),
+            "Extra instructions appended to the prompt when this model runs.",
         ),
     ]
     .into_iter()

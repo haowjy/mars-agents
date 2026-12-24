@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_ignored::Path as IgnoredPath;
 
 use crate::alias::ModelAlias;
+use crate::append_instructions::AppendInstructions;
 use crate::dependency::RawEntry;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, unknown_field};
 use crate::disabled_models::DisabledModel;
@@ -162,6 +163,16 @@ pub fn cross_family_value<'de, D: serde::Deserializer<'de>>(
 pub struct AgentOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Extra instructions appended to the agent's prompt on every model. A string or list
+    /// without `...` replaces the lower layer (`""` or `[]` clears); `...` splices the lower
+    /// layer's text at that point.
+    #[serde(
+        default,
+        rename = "append-instructions",
+        alias = "append_instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<AppendInstructions>,
     /// Puts this model first (making it the default and demoting any previous default to a
     /// backup, the same list as `models = [x, "..."]`). Beside `models` in one table it applies
     /// first, then `models` edits the list.
@@ -377,6 +388,15 @@ pub struct Settings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub disabled_models: Vec<DisabledModel>,
+    /// Extra instructions appended to every launch's prompt, with or without an agent. Layers as
+    /// an alias's and an agent's do. Read from a person's own config files only: a package's
+    /// `[settings]` never reaches its dependents.
+    #[serde(
+        default,
+        alias = "append-instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<AppendInstructions>,
 }
 
 /// Controls which harnesses receive native agent files and whether every agent is written.

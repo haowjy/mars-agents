@@ -17,8 +17,9 @@ use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
-/// An agent's overlay composed across the config files: every field but the model lines, which
-/// stay with their file ([`super::ListLayer`]) so nothing can read a merged copy of them.
+/// An agent's overlay composed across the config files: every field but the model lines and
+/// `append_instructions`, which stay with their file ([`super::ListLayer`],
+/// `EffectiveProjectConfig::layers`) so nothing can read a merged copy of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComposedOverlay {
     pub description: Option<String>,
@@ -140,6 +141,13 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         if layer.settings.cross_family.is_some() && layer.file.is_some() {
             composed.cross_family_file = layer.file.clone();
         }
+        composed.layers.push(
+            layer.file.as_ref().map(|file| file.display().to_string()),
+            layer.settings.append_instructions.as_ref(),
+            layer.settings.model_policies.as_deref(),
+            layer.models,
+            layer.agents,
+        );
         for entry in &layer.settings.disabled_models {
             composed.disabled_model_sources.push(DisabledModelSource {
                 entry: entry.clone(),
@@ -200,6 +208,7 @@ impl From<&Settings> for LocalSettings {
             model_policies,
             cross_family,
             disabled_models,
+            append_instructions,
         } = project.clone();
         LocalSettings {
             managed_root,
@@ -221,6 +230,7 @@ impl From<&Settings> for LocalSettings {
             model_policies,
             cross_family,
             disabled_models,
+            append_instructions,
         }
     }
 }
@@ -246,6 +256,7 @@ impl LocalSettings {
             && self.model_policies.is_none()
             && self.cross_family.is_none()
             && self.disabled_models.is_empty()
+            && self.append_instructions.is_none()
     }
 
     pub(crate) fn overlay_settings(&self, base: &Settings) -> (Settings, TargetSource) {

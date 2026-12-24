@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
-use crate::compiler::agents::lower::lower_for_harness_with_model;
+use crate::compiler::agents::lower::lower_for_harness_with_instructions;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
@@ -527,9 +527,9 @@ fn lower_agent(
     let source = mars_schema::frontmatter::parse(&content)
         .map_err(|error| invalid_item("agent", item, error.to_string()))?;
 
-    let raw_overlay = (item.source_name == *input.root_source)
-        .then(|| agent_overlay_name(item, input.collision_renames))
-        .and_then(|name| input.agent_overlays.get(name));
+    let overlay_name = (item.source_name == *input.root_source)
+        .then(|| agent_overlay_name(item, input.collision_renames));
+    let raw_overlay = overlay_name.and_then(|name| input.agent_overlays.get(name));
     let composed = raw_overlay.map(crate::config::ComposedOverlay::from);
     let overlay = composed.as_ref();
     let body_refs = body_reference_map(item, input, installed_skills);
@@ -557,7 +557,7 @@ fn lower_agent(
     qualify_agent_skills(&mut effective.skills, installed_skills);
     // Policies apply only to a model the file names, as in native lowering; skip model
     // resolution and model policies altogether when the harness's agent file has no model field.
-    let model = if lowering.agent.has_model_field() {
+    let (model, append_instructions) = if lowering.agent.has_model_field() {
         let layer = raw_overlay.and_then(|overlay| {
             crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
         });
@@ -579,15 +579,31 @@ fn lower_agent(
         });
         // A package build has no catalog: only the harness's own levels apply, which is also right
         // for a plugin other people install.
+        let empty_cache = crate::models::ModelsCache::default();
+        // The manifest's agents and rules; its `[settings]` text is for the author's own launches.
+        let mut layers = mars_schema::config_layers::ConfigLayers::default();
+        layers.push(
+            None,
+            None,
+            Some(input.settings_policies),
+            &IndexMap::new(),
+            input.agent_overlays,
+        );
+        let agent = crate::build::policy::agent_rules(overlay_name, &profile, None);
         let resolved = crate::build::policy::profile_for_model(
             &effective,
             overlay,
-            &list,
-            input.settings_policies,
+            &layers,
+            &agent,
+            &mars_schema::config_layers::AliasView {
+                dependency: input.aliases,
+                merged: input.aliases,
+                rows: &empty_cache.models,
+            },
             model_ref,
             &crate::build::policy::EffortRoute {
                 harness: tree_profile.harness,
-                catalog: &crate::models::catalog::Catalog::default(),
+                catalog: &empty_cache.catalog,
             },
         );
         effective = resolved.profile;
@@ -599,17 +615,22 @@ fn lower_agent(
                 &[],
             );
         }
-        Some(model)
+        (Some(model), resolved.append_instructions)
     } else {
-        None
+        (None, None)
     };
     let native_model = model
         .as_ref()
         .map_or(&crate::compiler::agents::lower::NativeModel::Clear, |m| {
             &m.native
         });
-    let lowered =
-        lower_for_harness_with_model(tree_profile.harness, &effective, &body, native_model);
+    let lowered = lower_for_harness_with_instructions(
+        tree_profile.harness,
+        &effective,
+        &body,
+        native_model,
+        append_instructions.as_deref(),
+    );
     diag.record_lossy_fields("agent", item.id.name.as_str(), &lowered.lossy_fields, &[]);
 
     let lowered = String::from_utf8(lowered.bytes).map_err(|error| {

@@ -1,0 +1,5 @@
+[settings]
+append_instructions = "Project settings."
+
+[models.terra]
+append-instructions = ["Project terra.", "Second text."]

@@ -1,0 +1,5 @@
+[settings]
+append_instructions = ["Before.", "...", "After."]
+
+[models.terra]
+append_instructions = ["...", "Project terra."]

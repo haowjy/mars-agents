@@ -121,6 +121,110 @@ models = ["sol", "sonnet"]
 
 The package's list no longer matters to this agent: it runs on `sol`, backed up by `sonnet`. Choose this when you want to be the only author of the list and not follow what the package adds later. `sol` keeps the package's `when` text for it, because an entry that sets no `when` inherits the lower layer's.
 
+## Append instructions to a model or agent
+
+Attach extra system instructions with `append_instructions` (or `append-instructions`; both spellings work). Where you write it decides which launches get the text:
+
+| The text is about | Write it on | Reaches |
+|---|---|---|
+| How you work, whatever runs | `[settings]` | Every launch, with or without an agent |
+| A habit of one model | `[models.<alias>]` | Every launch on that model |
+| One agent's job | `[agents.<name>]` | That agent on every model |
+| How one agent should use one model | a rule in `[[agents.<name>.model-policies]]`, or an entry of its `models` | That agent on that model |
+
+A launch appends the texts in the order of the table, most general first, with a blank line between them. All four together, in one file:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+append_instructions = "Write commit messages in American English."
+
+[models.terra]
+append_instructions = ["...", "Record the exact command line for every failed check."]
+
+[agents.prober]
+append_instructions = ["...", "Include reproduction commands in every failure note."]
+
+[[agents.prober.model-policies]]
+match = { alias = "terra" }
+override = { append-instructions = ["...", "Run the full table before writing the summary."] }
+```
+
+`prober` on `terra` gets all four texts. `prober` on another model gets the first and third, another agent on `terra` the first two, and `mars build launch-bundle --model opus` with no agent only the first.
+
+The levels add up: a text on `[agents.prober]` never replaces the one on `[settings]`. Within one level, your config files layer (`~/.mars/config.toml`, then `mars.toml`, then `mars.local.toml`, over what a package ships). Use `["...", "your text"]` to add to what a package or lower config file already has instead of replacing it (`""` or `[]` clears it).
+
+A text that is only `...` always stands for the lower layer's text, whether it is a list item or the whole string, and with or without spaces around it. So `append_instructions = "..."` keeps the lower text as it is, and with nothing below it adds nothing. It may appear once in a list. A package profile can't use it, because a profile has no layer below. Inside a longer text, `...` is ordinary punctuation.
+
+### Add instructions to every launch
+
+Put `append_instructions` under `[settings]`: in `~/.mars/config.toml` for all your projects, in `mars.toml` for everyone on the project, or in `mars.local.toml` for this checkout.
+
+```toml
+# ~/.mars/config.toml
+[settings]
+min_mars_version = "0.52.0"
+append_instructions = "Write commit messages in American English."
+```
+
+To drop your user text in one project, set `append_instructions = ""` under `[settings]` in its `mars.toml` or `mars.local.toml`; to keep it and add the project's, write `["...", "the project's text"]`. Only your own config files count: a package you install can't set it, and its `[settings]` is ignored as a whole.
+
+To add a text for a model on every launch, prefer `[models.<alias>]`. A `[[settings.model-policies]]` rule can hold one too, and is the way to cover a glob of models; that text belongs to the fourth level, under the agent's own rules, so an agent's entry or rule for the model replaces it unless it has `"..."`.
+
+### Add instructions to a model
+
+Put `append_instructions` on `[models.<alias>]` to apply it to every Meridian launch on that model (with or without an agent). A table with only `append_instructions` assumes the alias is already defined below it (for example in a package or user config); otherwise add `model = "..."` or `match = [...]` too:
+
+```toml
+[settings]
+min_mars_version = "0.52.0"
+
+[models.terra]
+append_instructions = [
+  "...",
+  "Also record the exact command line for every failed check.",
+]
+```
+
+### Add instructions to an agent
+
+Put `append_instructions` on `[agents.<name>]` to apply it on every model that agent runs:
+
+```toml
+[agents.prober]
+append_instructions = ["...", "Include exact reproduction commands in every failure note."]
+```
+
+### Add instructions to an agent on one model
+
+Use a `[[agents.<name>.model-policies]]` rule when you want to add text for one model without changing the agent's default model:
+
+```toml
+[[agents.prober.model-policies]]
+match = { alias = "terra" }
+override = { append-instructions = ["...", "Run the full table before writing the summary."] }
+```
+
+(You can also set `append-instructions` directly on an entry of `models = [...]`, in config or in a package profile, when you are already listing that model there.)
+
+**In a package profile, a new rule can also add a backup.** In a profile with no `models`, each `model-policies` rule that names a model by `alias` or `model` puts that model in the agent's list, even when the rule only adds text: the agent can then run on it when its default can't. Add `no-fallback: true` to the rule if you want the text without the backup. A rule in your own config, like the one above, never adds a backup. See [`model-policies`](agent-profiles.md#model-policies).
+
+### Check it worked
+
+```bash
+mars agents show prober
+mars models resolve terra
+mars build launch-bundle --agent prober --model terra --json
+```
+
+`mars agents show` prints the active `append-instructions` pieces for the default model and any listed backup or on-request model, the file each piece came from, and any piece a higher layer replaced. `mars models resolve` shows what a launch on that model with no agent gets. When a `[[agents.<name>.model-policies]]` rule targets a model that is not in the agent's `models` list (such as `terra` when `prober` lists only `sol`), `mars build launch-bundle --agent prober --model terra --json` shows the exact `append_instructions` array Meridian receives.
+
+- **Several aliases of one model:** each one's text is appended, by alias name, a text two of them share once.
+- **Disabled models:** a model that [`disabled-models`](#disable-models-labs-or-providers) covers never runs, so `mars agents show`, `mars models aliases` and native files leave out its text.
+- **Full model IDs:** alias-level `[models.<alias>]` text follows the model that runs (even when launched by full model ID or `--literal-model`). An agent's `models` entry or `match = { alias = "..." }` rule requires launching by that alias name, just as its `effort`, `approval`, and `sandbox` do; use `match = { model = "..." }` or `match = { model-glob = "..." }` if a per-agent rule should also apply to full-ID launches.
+- **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
+- **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`), which hold every text the same agent gets from `meridian spawn`, `[settings]` included. A native file in a repository therefore holds text from your own `~/.mars/config.toml`: keep private notes out of it if you commit those files. `mars build plugin` leaves out the `[settings]` text. `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
+
 ## Start from the list the agent has
 
 To reorder the list, or drop a model from it, start from the list as it stands:

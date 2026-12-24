@@ -206,6 +206,12 @@ pub struct LocalSettings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub disabled_models: Vec<mars_schema::disabled_models::DisabledModel>,
+    #[serde(
+        default,
+        alias = "append-instructions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append_instructions: Option<mars_schema::append_instructions::AppendInstructions>,
 }
 
 /// Dev override — local path swap for a git source.
@@ -265,6 +271,8 @@ pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
+    /// Each file's rules and `append_instructions`, for what a launch on a model runs with.
+    pub layers: mars_schema::config_layers::ConfigLayers,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.
     pub agents: IndexMap<String, ComposedOverlay>,
     pub agent_list_layers: AgentListLayers,

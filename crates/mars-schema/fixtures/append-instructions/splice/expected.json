@@ -1,0 +1,38 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "mars.toml",
+      "text": "Before."
+    },
+    {
+      "source": "settings",
+      "file": "config.toml",
+      "text": "User settings."
+    },
+    {
+      "source": "settings",
+      "file": "mars.toml",
+      "text": "After."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "mars.lock",
+      "text": "Package terra."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "mars.toml",
+      "text": "Project terra."
+    },
+    {
+      "source": "alias",
+      "name": "terra",
+      "file": "mars.local.toml",
+      "text": "Local terra."
+    }
+  ],
+  "errors": []
+}

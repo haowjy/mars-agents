@@ -79,6 +79,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
         description: args.description.clone(),
         prompting: None,
         note: args.note.clone(),
+        append_instructions: None,
         default_effort: None,
         autocompact: None,
         autocompact_pct: None,

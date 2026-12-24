@@ -1,0 +1,7 @@
+[settings]
+append_instructions = "Settings."
+disabled-models = [{ lab = "openai" }]
+
+[models.terra]
+model = "gpt-6.1-terra"
+append_instructions = "Terra."

@@ -117,6 +117,12 @@ pub const DEFAULT_CATALOG_PROVIDERS: &[&str] = &[
     "openrouter",
 ];
 
+/// `unknown` (any case) and blank are resolution sentinels, not providers.
+pub fn provider_is_resolved(provider: &str) -> bool {
+    let trimmed = provider.trim();
+    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")
+}
+
 /// Whether a provider key is one of the project's `catalog_providers`: the rule that narrows
 /// models.dev to the rows aliases resolve over. `*` allows every provider; a key compares by
 /// [`catalog_provider_canonical`].

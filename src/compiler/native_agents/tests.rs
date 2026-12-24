@@ -38,6 +38,7 @@ fn test_router<'a>(
     );
     NativeModelRoutingRuntime::with_session(
         aliases,
+        aliases,
         cache,
         crate::config::EffectiveProjectConfig::default(),
         session,
@@ -159,6 +160,7 @@ fn pinned_alias_with_harness(
         description: None,
         prompting: None,
         note: None,
+        append_instructions: None,
         default_effort: default_effort.map(|effort| EffortRequest::parse(effort).unwrap()),
         autocompact: None,
         autocompact_pct: None,

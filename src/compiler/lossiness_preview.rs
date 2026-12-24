@@ -64,11 +64,21 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         .as_ref()
         .map(|manifest| &manifest.models)
         .unwrap_or(&empty_model_aliases);
+    let mut layers = mars_schema::config_layers::ConfigLayers::default();
+    layers.push(
+        None,
+        None,
+        settings.model_policies.as_deref(),
+        &indexmap::IndexMap::new(),
+        &indexmap::IndexMap::new(),
+    );
     let mut model_router = NativeModelRoutingRuntime::collect(
+        model_aliases,
         model_aliases,
         &models_cache,
         crate::config::EffectiveProjectConfig {
             settings: settings.clone(),
+            layers,
             ..Default::default()
         },
     );
@@ -176,6 +186,7 @@ fn collect_agent_emissions_lossiness(
         model,
         profile,
         effort_moved,
+        ..
     } in emissions
     {
         codex_emitted |= *harness == HarnessId::Codex;

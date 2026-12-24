@@ -7,6 +7,20 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-24
+
+### Added
+- `[settings] disabled-models` accepts `{ lab = "..." }`, `{ provider = "..." }`, and `{ model-glob = "..." }` entries, which add up across `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml`. Agent model lists skip disabled models, a disabled provider leaves a model its other routes, asking for a disabled model (`--model` / `mars models resolve`) fails naming the file that disabled it, `mars sync` never writes a disabled model into an agent file, and `mars agents list`, `mars agents show` and `mars models list` leave disabled models out, saying what was left out and which file did it (`mars models list --all` still shows them). Mars 0.51 ignores this setting without saying so: set `min_mars_version = "0.52.0"` where it matters. See [Disable models, labs, or providers](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#disable-models-labs-or-providers).
+- `@meridian-flow/mars-schema` now reads `config.toml` and `mars.local.toml` through `read`, reads `[settings] disabled-models` independently of other `[settings]` errors, and exports `matchModelGlob`, `modelLab`, `modelLabs`, `matchDisabledModels`, and `editToml`, which adds or removes one array entry and keeps the file's comments, layout and line endings.
+- `append_instructions` (also `append-instructions`) adds text to the system prompt. Set it under `[settings]` for every launch, on `[models.<alias>]` for a model, on `[agents.<name>]` for an agent, or on an agent's `models` entry or a `model-policies` rule for an agent on one model. Texts are added in that order. It takes a string or a list. A higher config file replaces the lower one's text; a text that is only `...`, as a list item or the whole string, stands for the layer below; `""` or `[]` clears it. A package's `[settings]` text is ignored. Mars 0.51 can't read a file that has it in a rule's `override`. See [Append instructions to a model or agent](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#append-instructions-to-a-model-or-agent).
+- The launch bundle lists each text in `append_instructions` (`{source, name, file, text}`) and includes it in `prompt_surface.system_instruction`. Synced native agent files carry it too, except `.agy`. Plugin builds leave out the `[settings]` text. `mars agents show`, `mars models resolve` and `mars models aliases` show it.
+- `@meridian-flow/mars-schema`: `resolveAppendInstructions(rows, launch)` returns the same texts in the same order as the launch bundle, and the types include the key wherever it is allowed.
+
+### Changed
+- `mars agents set --models` keeps the settings (`when`, `no-fallback`, `effort`, `approval`, `sandbox`, `network`, `append_instructions`) that a model it names already has in the file. 0.51 replaced them with plain names. The command prints each setting it kept and its value, and says when a model stays on request; `--json` has them in `kept_settings` and `on_request`. To remove a setting, edit the file. See [the one-command path](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#the-one-command-path).
+- `cross-family: lab` now works for models that models.dev names no lab for, when it knows the lab of models named like them (`grok-4` is xAI's, `openai/chatgpt-4o-latest` is OpenAI's). 0.51 treated them as unknown: the agent stayed on its default, or skipped such a backup. An agent can now run on a different model in its list, with that model's `approval` and `sandbox`.
+- `settings.agent_emission` and `[settings.meridian.agent_copy]` keep working in 0.52, with their deprecation warning. They are removed in 0.53, not 0.52.
+
 ## [0.51.1] - 2026-12-22
 
 ### Fixed

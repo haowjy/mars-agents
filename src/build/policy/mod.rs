@@ -675,18 +675,11 @@ impl<'a> Routes<'a> {
                 ),
             ));
         }
-        let resolving_aliases = execution::resolving_alias_names(
-            input.runtime_aliases,
-            &candidate.model,
-            &self.env.cache,
-            selected_alias_token(&candidate),
-        );
         let matched = self.list.match_policies(
             self.config.settings.model_policies(),
             self.config.model_policies_file.as_deref(),
             &candidate.model,
             selected_alias_token(&candidate),
-            &resolving_aliases,
         );
         let default_harness_order = crate::harness::registry::default_harness_order_names();
         let harness_order = self
@@ -1525,7 +1518,6 @@ pub(crate) fn profile_for_model(
                 settings_policies_file,
                 model.canonical_id,
                 model.alias.map(|_| model.token),
-                &resolving_aliases,
             )
         })
         .unwrap_or_default();

@@ -576,57 +576,12 @@ fn print_selected(selected: &Selected) {
     }
 }
 
-fn print_instruction_block(
-    header: &str,
-    pieces: &[crate::build::bundle::AppendInstructionPiece],
-    replaced: &[crate::build::bundle::ReplacedInstructionPiece],
-) {
-    if pieces.is_empty() && replaced.is_empty() {
-        return;
-    }
-    println!("{header}");
-    for piece in pieces {
-        let origin = match &piece.name {
-            Some(name) => format!("{}:{name}", piece.source),
-            None => piece.source.clone(),
-        };
-        let file = piece
-            .file
-            .as_deref()
-            .map(|f| format!("  {f}"))
-            .unwrap_or_default();
-        println!("  [{origin}{file}]");
-        for line in piece.text.lines() {
-            println!("    {line}");
-        }
-    }
-    for piece in replaced {
-        let origin = match &piece.name {
-            Some(name) => format!("{}:{name}", piece.source),
-            None => piece.source.clone(),
-        };
-        let file = piece
-            .file
-            .as_deref()
-            .map(|f| format!("  {f}"))
-            .unwrap_or_default();
-        let by = piece
-            .replaced_by
-            .as_deref()
-            .map(|f| format!(" (replaced by {f})"))
-            .unwrap_or_else(|| " (replaced)".to_string());
-        println!("  [replaced {origin}{file}{by}]");
-        for line in piece.text.lines() {
-            println!("    {line}");
-        }
-    }
-}
-
 fn print_append_instructions(selected: &Selected, rows: &[Row]) {
-    print_instruction_block(
+    super::models_common::print_instruction_block(
         "append-instructions:",
         &selected.append_instructions,
         &selected.replaced_append_instructions,
+        "",
     );
     for row in rows {
         if selected.model.as_deref() == Some(row.model.as_str()) {
@@ -635,10 +590,11 @@ fn print_append_instructions(selected: &Selected, rows: &[Row]) {
         if row.append_instructions.is_empty() && row.replaced_append_instructions.is_empty() {
             continue;
         }
-        print_instruction_block(
+        super::models_common::print_instruction_block(
             &format!("append-instructions ({}):", row.model),
             &row.append_instructions,
             &row.replaced_append_instructions,
+            "",
         );
     }
 }

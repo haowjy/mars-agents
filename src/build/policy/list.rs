@@ -37,11 +37,17 @@ impl From<ModelPolicyMatchType> for Matcher {
 }
 
 impl Matcher {
-    /// Whether a rule with this matcher and `value` applies to `canonical_id`, given the single
-    /// `winning_name` chosen for the run across every file.
-    fn matches(self, value: &str, canonical_id: &str, winning_name: Option<&str>) -> bool {
+    /// Whether a rule with this matcher and `value` is about the model that `canonical_id`
+    /// names, chosen as `alias_token` when it came from an alias.
+    pub(crate) fn matches(
+        self,
+        value: &str,
+        canonical_id: &str,
+        alias_token: Option<&str>,
+    ) -> bool {
         match self {
-            Self::Name | Self::Alias => winning_name == Some(value),
+            Self::Name => alias_token == Some(value) || canonical_id == value,
+            Self::Alias => alias_token == Some(value),
             Self::Model => canonical_id == value,
             Self::Glob => crate::models::glob_match(value, canonical_id),
         }
@@ -104,10 +110,6 @@ impl Rule {
             overrides: entry.overrides.clone(),
             file,
         }
-    }
-
-    fn is_named(&self) -> bool {
-        matches!(self.matcher, Matcher::Name | Matcher::Alias)
     }
 }
 
@@ -391,19 +393,15 @@ impl ModelList {
         self.lost_default
     }
 
-    /// The rules of each layer that apply to `canonical_id`, ordered by precedence: higher file
-    /// first, and within each file its entries before its `model-policies` rules.
-    ///
-    /// One name speaks for the whole run across every file: the name typed if any layer has an
-    /// entry or alias rule for it, otherwise the first such name in precedence order that resolves
-    /// to `canonical_id`. Model-ID and glob rules apply regardless of that name.
+    /// The rules of each layer that are about the model `canonical_id` names, ordered by
+    /// precedence: higher file first, and within each file its entries before its `model-policies`
+    /// rules. `settings` are the project's `[[settings.model-policies]]`.
     pub(crate) fn match_policies(
         &self,
         settings: &[ModelPolicyRule],
         settings_file: Option<&Path>,
         canonical_id: &str,
         alias_token: Option<&str>,
-        resolving_aliases: &[&str],
     ) -> MatchedPolicies {
         if canonical_id.is_empty() {
             return MatchedPolicies::default();
@@ -412,32 +410,11 @@ impl ModelList {
             .iter()
             .map(|r| Rule::of(r, settings_file.map(Path::to_path_buf)))
             .collect();
-        let all_rules = || {
-            self.overlay_rules
-                .iter()
-                .chain(&self.profile_rules)
-                .chain(&settings_rules)
-        };
-        let typed = alias_token.unwrap_or(canonical_id);
-        let winning_name = if all_rules().any(|rule| {
-            (rule.is_named() && alias_token == Some(rule.value.as_str()))
-                || (rule.matcher == Matcher::Name && rule.value == canonical_id)
-        }) {
-            Some(typed)
-        } else {
-            all_rules().find_map(|rule| {
-                (rule.is_named() && resolving_aliases.contains(&rule.value.as_str()))
-                    .then_some(rule.value.as_str())
-            })
-        };
         let matching = |layer: PolicyLayer, rules: &[Rule]| {
             let matched: Vec<MatchedRule> = rules
                 .iter()
                 .enumerate()
-                .filter(|(_, rule)| {
-                    rule.matcher
-                        .matches(&rule.value, canonical_id, winning_name)
-                })
+                .filter(|(_, rule)| rule.matcher.matches(&rule.value, canonical_id, alias_token))
                 .map(|(index, rule)| MatchedRule {
                     index,
                     name: rule.value.clone(),
@@ -821,7 +798,7 @@ mod tests {
         let list = ModelList::build(&rich, &overlay(r#"model = "sol""#), None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "opus:backup(review)"]);
         let setting = |alias: &str| {
-            list.match_policies(&[], None, alias, Some(alias), &[alias])
+            list.match_policies(&[], None, alias, Some(alias))
                 .layer(PolicyLayer::Profile)
                 .and_then(|m| m.setting("effort"))
                 .map(|(_, v)| v.to_string())
@@ -952,7 +929,7 @@ mod tests {
         .concat();
         let list = ModelList::build(&plain, &layers, None);
         assert_eq!(shape(&list), ["sol:default(proofs)", "luna:backup"]);
-        let matched = list.match_policies(&[], None, "sol", Some("sol"), &["sol"]);
+        let matched = list.match_policies(&[], None, "sol", Some("sol"));
         let overlay_rule = matched.layer(PolicyLayer::Overlay).expect("overlay rule");
         assert_eq!(overlay_rule.setting("effort").map(|(_, v)| v), Some("low"));
     }
@@ -966,7 +943,7 @@ mod tests {
             "models = [\"sol\", \"terra\"]\n[[model-policies]]\nmatch = { alias = \"sol\" }\noverride = { approval = \"auto\" }",
         );
         let list = ModelList::build(&own, &over, None);
-        let matched = list.match_policies(&[], None, "sol-1", Some("sol"), &["sol"]);
+        let matched = list.match_policies(&[], None, "sol-1", Some("sol"));
         let value = |layer, key| {
             matched
                 .layer(layer)
@@ -1054,7 +1031,7 @@ mod tests {
             ["opus:default", "sonnet:backup", "luna:on-request"]
         );
         let overlay_value = |model_id: &str, alias: &str, key: &str| {
-            list.match_policies(&[], None, model_id, Some(alias), &[alias])
+            list.match_policies(&[], None, model_id, Some(alias))
                 .layer(PolicyLayer::Overlay)
                 .and_then(|m| m.setting(key))
                 .map(|(_, v)| v.to_string())
@@ -1210,141 +1187,37 @@ mod tests {
     }
 
     #[test]
-    fn one_name_per_run_never_mixes_aliases_and_entry_beats_glob_for_effort_and_text() {
-        // Finding 1: two aliases pinned to the same model never mix settings.
-        let p1 = profile(
-            "models:\n  - sonnet\n  - {model: terra, effort: high}\n  - {model: earth, approval: never, sandbox: danger-full-access}",
-        );
-        let list1 = ModelList::build(&p1, &[], None);
-        for alias_token in [Some("terra"), None] {
-            let m =
-                list1.match_policies(&[], None, "gpt-6.1-terra", alias_token, &["terra", "earth"]);
-            let prof = m.layer(PolicyLayer::Profile).expect("profile match");
-            assert_eq!(prof.setting("effort").map(|(_, v)| v), Some("high"));
-            assert_eq!(prof.setting("approval"), None);
-            assert_eq!(prof.setting("sandbox"), None);
-        }
-
-        // Findings 2 & 3a: entry beats glob for both effort and append_instructions, whether run
-        // by alias or by full model ID.
-        let p2 = profile(
+    fn entry_beats_glob_for_effort_and_append_instructions() {
+        let p = profile(
             "models:\n  - {model: terra, effort: high, append-instructions: PROFILE-ENTRY}\nmodel-policies:\n  - match: {model-glob: 'gpt-*'}\n    override: {effort: low, append-instructions: PROFILE-GLOB}",
         );
-        let list2 = ModelList::build(&p2, &[], None);
-        for alias_token in [Some("terra"), None] {
-            let m =
-                list2.match_policies(&[], None, "gpt-6.1-terra", alias_token, &["terra", "earth"]);
-            let prof = m.layer(PolicyLayer::Profile).expect("profile match");
-            assert_eq!(prof.setting("effort").map(|(_, v)| v), Some("high"));
-            let (pieces, replaced) = crate::build::policy::execution::fold_instruction_layers(
-                &m.instruction_layers(Some("prober.md")),
-            );
-            assert_eq!(
-                pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
-                ["PROFILE-ENTRY"]
-            );
-            assert_eq!(replaced.len(), 1);
-            assert_eq!(replaced[0].text, "PROFILE-GLOB");
-        }
-
-        // Cross-file one-name-per-run (entries): profile has `terra` (read-only), `mars.toml` has
-        // `earth` (full access), both pinned to `gpt-6.1-terra`. Typing `terra` keeps only
-        // `terra` across every file; typing the full ID picks the first resolving name in
-        // precedence order (`earth` in `mars.toml`) and never mixes `terra` into it.
-        let p_cross = profile("models:\n  - {model: terra, effort: high, sandbox: read-only}");
-        let proj_entries = ListLayer::of(
-            crate::config::ConfigFile::Project,
-            Some(PathBuf::from("mars.toml")),
-            &toml::from_str::<crate::config::AgentOverlay>(
-                r#"models = ["...", { model = "earth", approval = "never", sandbox = "danger-full-access" }]"#,
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let list_cross = ModelList::build(&p_cross, &[proj_entries], None);
-        let m_terra = list_cross.match_policies(
-            &[],
-            None,
-            "gpt-6.1-terra",
-            Some("terra"),
-            &["earth", "terra"],
-        );
-        assert!(m_terra.layer(PolicyLayer::Overlay).is_none());
-        let prof = m_terra.layer(PolicyLayer::Profile).expect("profile match");
+        let list = ModelList::build(&p, &[], None);
+        let m = list.match_policies(&[], None, "gpt-6.1-terra", Some("terra"));
+        let prof = m.layer(PolicyLayer::Profile).expect("profile match");
         assert_eq!(prof.setting("effort").map(|(_, v)| v), Some("high"));
-        assert_eq!(prof.setting("sandbox").map(|(_, v)| v), Some("read-only"));
-        assert_eq!(prof.setting("approval"), None);
+        let (pieces, replaced) = crate::build::policy::execution::fold_instruction_layers(
+            &m.instruction_layers(Some("prober.md")),
+        );
+        assert_eq!(
+            pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+            ["PROFILE-ENTRY"]
+        );
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].text, "PROFILE-GLOB");
 
-        let m_full =
-            list_cross.match_policies(&[], None, "gpt-6.1-terra", None, &["earth", "terra"]);
-        let over = m_full.layer(PolicyLayer::Overlay).expect("overlay match");
-        assert_eq!(over.setting("approval").map(|(_, v)| v), Some("never"));
-        assert_eq!(
-            over.setting("sandbox").map(|(_, v)| v),
-            Some("danger-full-access")
-        );
-        assert!(m_full.layer(PolicyLayer::Profile).is_none());
-
-        // Cross-file one-name-per-run (alias rules): user config has `alias = "terra"`, project
-        // has `alias = "earth"`. Typing `terra` uses only `terra` (user); typing full ID uses
-        // only `earth` (project, higher precedence).
-        let user = ListLayer::of(
-            crate::config::ConfigFile::User,
-            Some(PathBuf::from("user.toml")),
-            &toml::from_str::<crate::config::AgentOverlay>(
-                "[[model-policies]]\nmatch = { alias = \"terra\" }\noverride = { effort = \"medium\", sandbox = \"read-only\", append-instructions = \"USER\" }",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let project = ListLayer::of(
-            crate::config::ConfigFile::Project,
-            Some(PathBuf::from("mars.toml")),
-            &toml::from_str::<crate::config::AgentOverlay>(
-                "[[model-policies]]\nmatch = { alias = \"earth\" }\noverride = { effort = \"max\", approval = \"never\", sandbox = \"danger-full-access\", append-instructions = \"PROJECT\" }",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let list3 = ModelList::build(&profile("models: [terra]"), &[user, project], None);
-        let m_alias_terra = list3.match_policies(
-            &[],
-            None,
-            "gpt-6.1-terra",
-            Some("terra"),
-            &["earth", "terra"],
-        );
-        let over_t = m_alias_terra
-            .layer(PolicyLayer::Overlay)
-            .expect("overlay match");
-        assert_eq!(over_t.setting("effort").map(|(_, v)| v), Some("medium"));
-        assert_eq!(over_t.setting("sandbox").map(|(_, v)| v), Some("read-only"));
-        assert_eq!(over_t.setting("approval"), None);
-        let (pieces_t, _) = crate::build::policy::execution::fold_instruction_layers(
-            &m_alias_terra.instruction_layers(None),
+        // A full-ID run matches the glob rule, not the alias entry (matching Mars 0.51.1).
+        let m_id = list.match_policies(&[], None, "gpt-6.1-terra", None);
+        let prof_id = m_id.layer(PolicyLayer::Profile).expect("profile match");
+        assert_eq!(prof_id.setting("effort").map(|(_, v)| v), Some("low"));
+        let (pieces_id, _) = crate::build::policy::execution::fold_instruction_layers(
+            &m_id.instruction_layers(Some("prober.md")),
         );
         assert_eq!(
-            pieces_t.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
-            ["USER"]
-        );
-
-        let m_alias_full =
-            list3.match_policies(&[], None, "gpt-6.1-terra", None, &["earth", "terra"]);
-        let over_f = m_alias_full
-            .layer(PolicyLayer::Overlay)
-            .expect("overlay match");
-        assert_eq!(over_f.setting("effort").map(|(_, v)| v), Some("max"));
-        assert_eq!(over_f.setting("approval").map(|(_, v)| v), Some("never"));
-        assert_eq!(
-            over_f.setting("sandbox").map(|(_, v)| v),
-            Some("danger-full-access")
-        );
-        let (pieces_f, _) = crate::build::policy::execution::fold_instruction_layers(
-            &m_alias_full.instruction_layers(None),
-        );
-        assert_eq!(
-            pieces_f.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
-            ["PROJECT"]
+            pieces_id
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>(),
+            ["PROFILE-GLOB"]
         );
     }
 
@@ -1381,7 +1254,6 @@ mod tests {
             Some(Path::new("settings.toml")),
             "gpt-6.1-terra",
             Some("terra"),
-            &["terra"],
         );
         let (pieces, replaced) = crate::build::policy::execution::fold_instruction_layers(
             &m.instruction_layers(Some("prober.md")),
@@ -1454,7 +1326,7 @@ mod tests {
             &cache,
             Some("terra"),
         );
-        let matched = list.match_policies(&[], None, "gpt-6.1-terra", Some("terra"), &resolving);
+        let matched = list.match_policies(&[], None, "gpt-6.1-terra", Some("terra"));
         let launch_ai = crate::build::policy::execution::resolve_append_instructions(
             &dep_aliases,
             &empty_layers,

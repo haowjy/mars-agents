@@ -81,8 +81,9 @@ pub(super) fn model_instructions_for(
     crate::build::policy::collect_alias_instructions(dependency_aliases, alias_layers, &resolving)
 }
 
-/// Print active and replaced `append_instructions` pieces for a model or alias.
-pub(super) fn print_alias_instructions_text(
+/// Print active and replaced `append_instructions` pieces under `header`, indented by `indent`.
+pub(super) fn print_instruction_block(
+    header: &str,
     pieces: &[crate::build::bundle::AppendInstructionPiece],
     replaced: &[crate::build::bundle::ReplacedInstructionPiece],
     indent: &str,
@@ -90,14 +91,18 @@ pub(super) fn print_alias_instructions_text(
     if pieces.is_empty() && replaced.is_empty() {
         return;
     }
-    println!("{indent}Append-instructions:");
+    println!("{indent}{header}");
     for piece in pieces {
         let origin = match &piece.name {
             Some(name) => format!("{}:{name}", piece.source),
             None => piece.source.clone(),
         };
-        let file = piece.file.as_deref().unwrap_or("(config)");
-        println!("{indent}  [{origin}  {file}]");
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
+        println!("{indent}  [{origin}{file}]");
         for line in piece.text.lines() {
             println!("{indent}    {line}");
         }
@@ -107,15 +112,28 @@ pub(super) fn print_alias_instructions_text(
             Some(name) => format!("{}:{name}", piece.source),
             None => piece.source.clone(),
         };
-        let file = piece.file.as_deref().unwrap_or("(config)");
+        let file = piece
+            .file
+            .as_deref()
+            .map(|f| format!("  {f}"))
+            .unwrap_or_default();
         let by = piece
             .replaced_by
             .as_deref()
             .map(|f| format!(" (replaced by {f})"))
             .unwrap_or_else(|| " (replaced)".to_string());
-        println!("{indent}  [replaced {origin}  {file}{by}]");
+        println!("{indent}  [replaced {origin}{file}{by}]");
         for line in piece.text.lines() {
             println!("{indent}    {line}");
         }
     }
+}
+
+/// Print active and replaced `append_instructions` pieces for a model or alias.
+pub(super) fn print_alias_instructions_text(
+    pieces: &[crate::build::bundle::AppendInstructionPiece],
+    replaced: &[crate::build::bundle::ReplacedInstructionPiece],
+    indent: &str,
+) {
+    print_instruction_block("Append-instructions:", pieces, replaced, indent);
 }

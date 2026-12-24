@@ -1196,16 +1196,12 @@ fn emit_lowered_native_agent(
 pub(crate) fn model_aliases_for_native_agents(
     resolved: &crate::sync::ResolvedState,
 ) -> (IndexMap<String, ModelAlias>, IndexMap<String, ModelAlias>) {
-    let mut local_diag = DiagnosticCollector::new();
-    let merged = crate::models::merged_model_aliases(
-        &resolved.graph,
-        &resolved.loaded.effective,
-        &mut local_diag,
-    );
-    let dependency = crate::models::dependency_model_aliases(
-        &resolved.graph,
-        &resolved.loaded.effective,
-        &mut local_diag,
+    let dep_models =
+        crate::models::declaration_ordered_dep_models(&resolved.graph, &resolved.loaded.effective);
+    let dependency = crate::models::dependency_alias_snapshot(&dep_models);
+    let merged = crate::models::merged_runtime_aliases(
+        &dependency,
+        Some(&resolved.loaded.effective.project.models),
     );
     (merged, dependency)
 }

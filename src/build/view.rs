@@ -142,24 +142,25 @@ impl<'a> AgentViews<'a> {
 
     /// What a launch with no `-m` runs on and every entry of the list, from one walk over the
     /// list. `source_path` is the agent's file. An agent with no default has no `model`, and
-    /// still the harness its own default runs on. `with_route` keeps the launch's route report.
+    /// still the harness its own default runs on. `detailed` keeps the launch's route report and
+    /// resolved `append_instructions` pieces (used by `agents show`, omitted from bulk `list`).
     pub(crate) fn assess(
         &mut self,
         name: &str,
         profile: &AgentProfile,
         list: &ModelList,
         source_path: &Path,
-        with_route: bool,
+        detailed: bool,
     ) -> Result<(Selected, Vec<Row>), MarsError> {
         let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         input.dependency_aliases = Some(&self.dependency_aliases);
         input.profile_file = Some(source_path);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;
-        let selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
+        let selected = self.selected_of(assessed.launch, list, source_path, detailed)?;
         let rows = assessed
             .entries
             .into_iter()
-            .map(|(entry, route)| self.row(entry, route))
+            .map(|(entry, route)| self.row(entry, route, detailed))
             .collect();
         Ok((selected, rows))
     }
@@ -169,7 +170,7 @@ impl<'a> AgentViews<'a> {
         launch: Result<ResolvedPolicy, MarsError>,
         list: &ModelList,
         source_path: &Path,
-        with_route: bool,
+        detailed: bool,
     ) -> Result<Selected, MarsError> {
         match launch {
             Ok(policy) => {
@@ -185,9 +186,17 @@ impl<'a> AgentViews<'a> {
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     fell_back_reason: policy.provenance.get("model_fallback_reason").cloned(),
                     error: None,
-                    route_trace: with_route.then_some(routing.route_trace),
-                    append_instructions: policy.append_instructions,
-                    replaced_append_instructions: policy.replaced_append_instructions,
+                    route_trace: detailed.then_some(routing.route_trace),
+                    append_instructions: if detailed {
+                        policy.append_instructions
+                    } else {
+                        Vec::new()
+                    },
+                    replaced_append_instructions: if detailed {
+                        policy.replaced_append_instructions
+                    } else {
+                        Vec::new()
+                    },
                     execution: Some(policy.execution_policy),
                     model: (!routing.model_token.is_empty()).then_some(routing.model_token),
                 })
@@ -207,7 +216,7 @@ impl<'a> AgentViews<'a> {
                         .and_then(|token| self.decided_by(token, list, source_path)),
                     model: token,
                     error: Some(message),
-                    route_trace: with_route.then_some(*report),
+                    route_trace: detailed.then_some(*report),
                     ..Selected::default()
                 })
             }
@@ -236,7 +245,7 @@ impl<'a> AgentViews<'a> {
         })
     }
 
-    fn row(&self, entry: ListEntry, route: EntryOutcome) -> Row {
+    fn row(&self, entry: ListEntry, route: EntryOutcome, detailed: bool) -> Row {
         let alias = self.aliases.get(&entry.token);
         let (runs, harness, effort, reason, append_instructions, replaced_append_instructions) =
             match route {
@@ -245,8 +254,16 @@ impl<'a> AgentViews<'a> {
                     Some(route.harness),
                     route.effort,
                     route.note,
-                    route.append_instructions,
-                    route.replaced_append_instructions,
+                    if detailed {
+                        route.append_instructions
+                    } else {
+                        Vec::new()
+                    },
+                    if detailed {
+                        route.replaced_append_instructions
+                    } else {
+                        Vec::new()
+                    },
                 ),
                 Err(reason) => (false, None, None, Some(reason), Vec::new(), Vec::new()),
             };

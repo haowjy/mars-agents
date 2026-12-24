@@ -127,7 +127,7 @@ Attach extra system instructions to a model, an agent, or an agent on one model 
 
 ### Add instructions to a model
 
-Put `append_instructions` on `[models.<alias>]` to apply it to every Meridian launch on that model (with or without an agent):
+Put `append_instructions` on `[models.<alias>]` to apply it to every Meridian launch on that model (with or without an agent). A table with only `append_instructions` assumes the alias is already defined below it (for example in a package or user config); otherwise add `model = "..."` or `match = [...]` too:
 
 ```toml
 [settings]
@@ -166,11 +166,13 @@ override = { append-instructions = ["...", "Run the full table before writing th
 ```bash
 mars agents show prober
 mars models resolve terra
+mars build launch-bundle --agent prober --model terra --json
 ```
 
-`mars agents show` prints the active `append-instructions` pieces (for the default model and any backup or on-request model that has text), the file each piece came from, and any piece a higher layer replaced. `mars models resolve` shows the pieces from every alias that currently resolves to that model.
+`mars agents show` prints the active `append-instructions` pieces for the default model and any listed backup or on-request model, the file each piece came from, and any piece a higher layer replaced. `mars models resolve` shows the pieces from every alias that currently resolves to that model. When a `[[agents.<name>.model-policies]]` rule targets a model that is not in the agent's `models` list (such as `terra` when `prober` lists only `sol`), `mars build launch-bundle --agent prober --model terra --json` shows the exact `append_instructions` array Meridian receives.
 
-- **Order:** resolving model aliases, then the agent (`[agents.<name>]`), then the agent's matching entry or `model-policies` rule, joined with blank lines.
+- **Order:** resolving model aliases (alphabetically by alias name, duplicates dropped), then the agent (`[agents.<name>]`), then the agent's matching entry or `model-policies` rule, joined with blank lines.
+- **Full model IDs:** alias-level `[models.<alias>]` text follows the model that runs (even when launched by full model ID or `--literal-model`). An agent's `models` entry or `match = { alias = "..." }` rule requires launching by that alias name, just as its `effort`, `approval`, and `sandbox` do; use `match = { model = "..." }` or `match = { model-glob = "..." }` if a per-agent rule should also apply to full-ID launches.
 - **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
 - **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`). `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
 

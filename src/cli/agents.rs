@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::build::policy::{PolicyLayer, Role};
+use crate::build::policy::{ModelList, PolicyLayer, Role};
 use crate::build::view::{AgentModels, AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::compiler::native_agents::is_native_route;
@@ -745,7 +745,7 @@ fn run_set(
 ) -> Result<i32, MarsError> {
     let mut file = crate::config::OverlayFile::open(&ctx.layout, user_config)?;
     let config = file.composed();
-    let [(agent, _)] = installed_agents(ctx, &config, &[name.to_string()])?
+    let [(agent, profile)] = installed_agents(ctx, &config, &[name.to_string()])?
         .try_into()
         .expect("one name");
     refuse_unknown_models(ctx, &config, models)?;
@@ -758,6 +758,15 @@ fn run_set(
         .is_some_and(|items| !items.contains(&mars_schema::model_policy::ModelsItem::Rest))
         .then(|| overlay.model.take())
         .flatten();
+    let settings = super::agent_models::entry_settings(overlay);
+    let below = file.composed_through_here();
+    let list = ModelList::build(&profile, below.list_layers(&agent), None);
+    // The mark can be the line's own or one a file below or the package set.
+    let on_request: Vec<&str> = (list.entries().iter())
+        .filter(|entry| entry.role == Role::OnRequest)
+        .map(|entry| entry.token.as_str())
+        .filter(|token| models.iter().any(|named| named.trim() == *token))
+        .collect();
     file.save(&ctx.layout)?;
     if json {
         output::print_json(&serde_json::json!({
@@ -766,6 +775,11 @@ fn run_set(
             "models": models,
             "removed_model": inert_model,
             "kept_drops": drops,
+            "kept_settings": settings
+                .iter()
+                .map(|(model, settings)| serde_json::json!({"model": model, "settings": settings}))
+                .collect::<Vec<_>>(),
+            "on_request": on_request,
         }));
     } else {
         println!("Set the models of `{agent}` to {}", models.join(", "));
@@ -773,6 +787,23 @@ fn run_set(
             println!(
                 "Kept the line's `drop` of {}: the new line keeps `...`, so the drop still applies",
                 drops.join(", ")
+            );
+        }
+        let path = file.path(&ctx.layout);
+        for (model, settings) in &settings {
+            let settings: Vec<String> = (settings.iter())
+                .map(|(key, value)| format!("{key} = {value}"))
+                .collect();
+            println!(
+                "Kept the settings `{model}` already had: {}. Edit {} to remove them",
+                super::agent_models::one_line(&settings.join(", ")),
+                path.display()
+            );
+        }
+        for model in on_request {
+            println!(
+                "`{model}` stays on request, so it is not a backup: to make it one, set `no-fallback = false` on it in {}",
+                path.display()
             );
         }
         if let Some(model) = inert_model {

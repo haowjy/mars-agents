@@ -117,7 +117,7 @@ description: Implementation agent for code changes
 
 The agent's ordered list of models. The first entry is the default. Each later entry is a **backup**, tried in order when the entries before it cannot run, or, with `no-fallback: true`, an **on-request** choice that only a caller's `-m` runs.
 
-An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it), and `append-instructions` is appended to the prompt after any alias and agent `append-instructions` (requires Mars `>=0.52.0`).
+An entry is a model name (an alias, else a model ID, as `-m` takes it) or a mapping with `model` and any of `when`, `no-fallback`, `append-instructions` (or `append_instructions`), `effort`, `sandbox`, `approval` and `network`. The settings apply when that model runs; `when` is a one-line guide for whoever picks a model (`mars models prompting NAME` prints it), and `append-instructions` is appended to the prompt after any alias and agent `append-instructions` (requires Mars `>=0.52.0`). At the top of the frontmatter `append-instructions` does nothing: text for every model goes in the profile's body.
 
 ```yaml
 models:
@@ -148,7 +148,7 @@ models: [opus, neon, astra, sol]
 cross-family: lab          # shorthand for cross-family: [lab]
 ```
 
-With `lab`, Mars compares the lab that made the spawner's model (passed via `--spawner-model`) against each list entry's resolved model ID, using models.dev's `canonical_model_id` prefix with Mars's model-ID prefix rule as fallback. When the default is from the same lab as the spawner, Mars picks the first runnable backup from another lab. On-request entries (`no-fallback: true`) are never chosen, an explicit `-m` always wins, and if no backup from another lab can run, the default runs.
+With `lab`, Mars compares the lab that made the spawner's model (passed via `--spawner-model`) against each list entry's resolved model ID, using models.dev's `canonical_model_id`, or for a model models.dev names no lab for, the lab of the models named like it. A lab Mars knows only from the ID's prefix (`acme/thing`) counts as unknown. When the default is from the same lab as the spawner, Mars picks the first runnable backup from another lab. On-request entries (`no-fallback: true`) are never chosen, an explicit `-m` always wins, and if no backup from another lab can run, the default runs.
 
 An `[agents.<name>]` overlay in `mars.toml`, `mars.local.toml`, or `~/.mars/config.toml` replaces the list for that agent, and `[settings] cross-family` in any of them replaces it for every agent; set `cross-family = []` to turn it off ([Turn it off for every agent](choosing-models.md#turn-it-off-for-every-agent)). Unknown categories keep the profile loadable so a package written for a newer Mars still installs.
 

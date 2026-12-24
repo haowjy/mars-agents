@@ -95,11 +95,6 @@ pub fn names_no_model(
         && !cache.catalog.lists(&raw)
 }
 
-/// The lab that made `id`, by the shared rule in `mars_schema::disabled_models::LabIndex`.
-pub(crate) fn model_family(id: &str, catalog: &catalog::Catalog) -> Option<String> {
-    catalog.lab_of(id)
-}
-
 /// What to say of a name that is neither an alias nor a model the catalog lists.
 pub fn no_such_model(token: &str) -> String {
     format!(

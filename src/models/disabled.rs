@@ -59,8 +59,19 @@ impl<'a> DisabledModels<'a> {
         found
     }
 
+    /// Whether any entry names a lab. Without one, nothing needs a model's lab, and finding it
+    /// decodes the whole catalog.
+    fn names_a_lab(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|source| matches!(source.entry, DisabledModel::Lab(_)))
+    }
+
     /// The lab that made `model`: `maker`'s own, when the name doesn't tell.
     fn lab(&self, model: &str, maker: Option<&str>) -> Option<String> {
+        if !self.names_a_lab() {
+            return None;
+        }
         if model.is_empty() {
             return maker.map(str::to_string);
         }
@@ -95,23 +106,25 @@ impl<'a> DisabledModels<'a> {
         provider: Option<&str>,
         model: &str,
     ) -> Option<String> {
-        let any = |kind: fn(&DisabledModel) -> bool| self.entries.iter().any(|s| kind(&s.entry));
         if model.is_empty() {
-            let known = registry::native_provider(harness).is_some()
-                && !any(|entry| matches!(entry, DisabledModel::ModelGlob(_)));
+            let globs =
+                |source: &DisabledModelSource| matches!(source.entry, DisabledModel::ModelGlob(_));
+            let known =
+                registry::native_provider(harness).is_some() && !self.entries.iter().any(globs);
             return (!self.entries.is_empty() && !known).then(|| {
                 format!("no model is set, so {harness} runs its own default, which Mars can't check against `disabled-models`")
             });
         }
+        if !self.names_a_lab() {
+            return None;
+        }
+        let labs = self.catalog.labs();
         let maker = registry::native_provider(harness).or(provider);
-        // A lab the catalog never names is only the prefix `lab_of` falls back to.
-        let known = self
-            .lab(model, maker)
-            .is_some_and(|lab| self.catalog.labs().labs().any(|known| known == lab));
-        (any(|entry| matches!(entry, DisabledModel::Lab(_))) && !known)
-            .then(|| {
-                format!("Mars doesn't know which lab made `{model}`, so it can't check the `lab` entries of `disabled-models`")
-            })
+        let known = labs.known_lab(model).is_some()
+            || maker.is_some_and(|maker| labs.known_lab(&format!("{maker}/{model}")).is_some());
+        (!known).then(|| {
+            format!("Mars doesn't know which lab made `{model}`, so it can't check the `lab` entries of `disabled-models`")
+        })
     }
 
     /// A warning for each `lab` and `model-glob` entry that covers nothing in the catalog.

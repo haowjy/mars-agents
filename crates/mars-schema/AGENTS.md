@@ -64,7 +64,7 @@ Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the o
 ## Models catalog
 
 `models.rs` is the models.dev row (`CachedModel`) and the pure selection over rows
-(`auto_resolve_all`, `glob_match`); `disabled_models.rs` is `[settings] disabled-models` (`DisabledModel`), the shared lab rule (`LabIndex`: `canonical_model_id` lab, else the lab of models with the same prefix, else with the same first word, else `infer_provider_from_model_id`, else the prefix), and `matching_entries`, exported to WASM as `matchModelGlob`, `modelLab`, `modelLabs`, and `matchDisabledModels`; `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
+(`auto_resolve_all`, `glob_match`); `disabled_models.rs` is `[settings] disabled-models` (`DisabledModel`), the shared lab rule (`LabIndex`: `canonical_model_id` lab, else the lab of models with the same first word, else `infer_provider_from_model_id`, else the lab of models with the same prefix, else the prefix; `known_lab` stops before that last guess, for whoever must tell two labs apart), and `matching_entries`, exported to WASM as `matchModelGlob`, `modelLab`, `modelLabs`, and `matchDisabledModels`; `alias.rs` is `ModelAlias`, the `[models.<alias>]` table, with `resolve`, `candidates` and `selected`
 over rows: the binary's snapshot and Flow's rows go through the same code, and the WASM
 `resolveAlias`, `aliasCandidates` and `resolveAliases` call them; the CLI's `src/models/` calls the
 same methods and holds no copy of the selection. Keep alias rules there. `provider_filter` and

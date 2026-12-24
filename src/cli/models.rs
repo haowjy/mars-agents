@@ -59,7 +59,7 @@ pub enum ModelsCommand {
 
 #[derive(Debug, Parser)]
 pub struct ListArgs {
-    /// Include hidden curated rows.
+    /// Include rows hidden by curation and rows `disabled-models` leaves out.
     #[arg(long)]
     pub all: bool,
     /// Assess runtime eligibility for each displayed harness model.

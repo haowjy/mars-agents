@@ -55,6 +55,9 @@ impl Rank {
     const BEST: Self = Self::Eligible;
 }
 
+/// The code of a model `[settings] disabled-models` keeps from running.
+pub(crate) const MODEL_DISABLED: &str = "model_disabled";
+
 /// Why an entry cannot run, or what a route that runs still has to say. `code` is stable for
 /// scripts; `message` is for people.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -69,6 +72,10 @@ impl Reason {
             code,
             message: message.into(),
         }
+    }
+
+    pub(crate) fn is_disabled(&self) -> bool {
+        self.code == MODEL_DISABLED
     }
 }
 

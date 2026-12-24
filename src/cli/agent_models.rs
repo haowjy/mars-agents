@@ -106,7 +106,8 @@ pub(crate) fn as_config(
     };
     let items = ModelList::line_for(profile, below, own);
     let seen = ModelList::build(profile, through, None);
-    let (_, rows) = views.assess(name, profile, &seen, source_path, false)?;
+    let assessed = views.assess(name, profile, &seen, source_path, false)?;
+    let rows = || assessed.models.iter().chain(&assessed.disabled);
 
     let label = |each: ConfigFile| match (each, layout.kind(), config.file(each)) {
         (ConfigFile::User, _, Some(path)) | (_, RootKind::User, Some(path)) => {
@@ -154,7 +155,7 @@ pub(crate) fn as_config(
                 // The profile can name a model by alias and by model ID: the line's one entry
                 // can't run only when neither does.
                 ModelsItem::Entry(entry) => {
-                    let named = || rows.iter().filter(|row| row.model == entry.model);
+                    let named = || rows().filter(|row| row.model == entry.model);
                     let failed = (!named().any(|row| row.runs)).then(|| named().next());
                     failed.flatten().map(|row| {
                         let why = row

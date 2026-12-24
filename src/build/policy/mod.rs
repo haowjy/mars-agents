@@ -630,10 +630,10 @@ impl<'a> Routes<'a> {
         warnings: Vec<String>,
     ) -> Result<Evaluation<T, Unrouted>, MarsError> {
         if matches!(named, walk::Candidate::Asked(_)) {
-            return Err(self.failure("model_disabled", message, row));
+            return Err(self.failure(walk::MODEL_DISABLED, message, row));
         }
         Ok(Evaluation::Unroutable {
-            reason: walk::Reason::new("model_disabled", message),
+            reason: walk::Reason::new(walk::MODEL_DISABLED, message),
             detail: Unrouted { row, warnings },
         })
     }
@@ -1000,13 +1000,13 @@ pub(crate) fn resolve_policy_in(
         first_warnings,
         first_was_cross_family_lab,
         inherited_model,
-        first_reason.as_deref(),
+        first_reason.as_ref(),
     ))
 }
 
-fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<String> {
+fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<walk::Reason> {
     match walked.first_evaluated()? {
-        (_, Evaluation::Unroutable { reason, .. }) => Some(reason.message.clone()),
+        (_, Evaluation::Unroutable { reason, .. }) => Some(reason.clone()),
         (_, Evaluation::Routable { .. }) => None,
     }
 }
@@ -1031,6 +1031,8 @@ pub(crate) struct Assessed {
     /// What a launch with no `-m` runs, or why nothing does: the walk's chosen candidate.
     pub launch: Result<ResolvedPolicy, MarsError>,
     pub entries: Vec<(ListEntry, EntryOutcome)>,
+    /// Why the first candidate the launch tried cannot run.
+    pub first_reason: Option<walk::Reason>,
 }
 
 /// How each entry of an agent's list would route, in list order: the harness and effort it runs
@@ -1075,7 +1077,7 @@ pub(crate) fn assess_entries(
                         first_warnings.clone(),
                         first_was_cross_family_lab,
                         None,
-                        first_reason.as_deref(),
+                        first_reason.as_ref(),
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -1099,6 +1101,7 @@ pub(crate) fn assess_entries(
     Ok(Assessed {
         launch: launch.ok_or_else(|| routes.exhausted(report, &reasons, None)),
         entries,
+        first_reason,
     })
 }
 
@@ -1157,7 +1160,7 @@ impl Routes<'_> {
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
         inherited_model: Option<&str>,
-        first_reason: Option<&str>,
+        first_reason: Option<&walk::Reason>,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -1183,13 +1186,16 @@ impl Routes<'_> {
                     format!("model `{from}`")
                 };
                 let why = first_reason
-                    .map(|reason| format!(": {reason}"))
+                    .map(|reason| format!(": {}", reason.message))
                     .unwrap_or_default();
                 warnings.push(format!(
                     "skipped {subject}{why}; fell back to {to_model} on `{}`",
                     attempt.resolution.harness.value
                 ));
-                "no_route"
+                match first_reason {
+                    Some(reason) if reason.is_disabled() => reason.code,
+                    _ => "no_route",
+                }
             };
             provenance.insert("model_fallback_from".to_string(), from);
             provenance.insert(

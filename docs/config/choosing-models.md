@@ -267,6 +267,17 @@ Each entry names one thing:
 - `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.
 - `{ model-glob = "grok-*" }` matches the model's name after its last `/`, with `*` as the only wildcard; without a `*`, it disables that one model. Hosts spell names differently, so case and `.` against `-` don't count, and `grok-4` also covers `grok-4:free`. A dated name such as `gpt-4o-2024-08-06` is another name: write `gpt-4o*` to cover it.
 
+With `{ model-glob = "gemini-4-neon*" }` in `~/.mars/config.toml`, an agent whose list is `neon, opus, sol` runs on `opus`, and `mars agents show` says why:
+
+```text
+runs on:     opus (claude-opus-5-6) · claude · medium   [profile: .../.mars/agents/solo-dev.md]
+             replaces default `neon`: model `gemini-4-neon` is disabled by { model-glob = "gemini-4-neon*" } in /home/you/.mars/config.toml
+  opus         backup     claude    medium  Careful, with strong taste
+  sol          backup     codex     medium  Long, hard technical work
+```
+
+A disabled model that isn't the default gets a line under the list instead: ``left out `neon`: model `gemini-4-neon` is disabled by ...``.
+
 How disabling behaves:
 
 - **Files add up.** Entries in `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml` combine. There is no order and no exception entry: a project cannot re-enable a lab you disabled in your user config. A dependency package's `[settings]` is ignored and cannot disable models for the project that installs it.
@@ -276,7 +287,8 @@ How disabling behaves:
 - **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model-glob`, would meet there, so the launch warns instead.
 - **Synced agent files never name a disabled model.** `mars sync` writes the first enabled model of the list, or no model when the harness runs none of them, in which case the agent uses the session's model. A harness whose provider or lab is disabled gets no agent files, and the sync says so.
 - **`harness-overrides` isn't checked.** Mars passes those keys to the harness as written, so a model named there can still run.
-- **`mars models list` marks disabled rows** in the `ELIGIBILITY` column (and sets `disabled: true` in `--json`).
+- **Listings leave disabled models out**, so nobody picks one. `mars agents list` and `mars agents show` print, below the models an agent can run, which model was left out and the entry and file that did it. `mars models list` ends with a count of the rows it left out; `mars models list --all` shows them, marked `disabled` with the entry and file. A model with a route through another provider stays listed.
+- **`mars models aliases` still lists a disabled alias.** It shows what each alias names, not what runs; `mars models resolve` says whether one is disabled.
 - **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
 
 ## Hide models from `mars models list`
@@ -312,7 +324,7 @@ follows.
 | `mars models aliases` | Every alias, what it resolves to, its description and `note` |
 | `meridian spawn subagents reviewer` | What a lead agent sees when it picks a model for this agent: the same list and notes (Meridian's command) |
 
-A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find.
+A model whose harness isn't installed shows its reason (`no installed, permitted harness offers `opus``) instead of vanishing, so an entry that never runs is easy to find. A model you [disabled](#disable-models-labs-or-providers) has no row, only a `left out` line.
 
 ## The one-command path
 

@@ -2,14 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::build::policy::PolicyLayer;
-use crate::build::view::{AgentViews, DecidedBy, Row, Selected};
+use crate::build::policy::{PolicyLayer, Role};
+use crate::build::view::{AgentModels, AgentViews, DecidedBy, Row, Selected};
 use crate::compiler::native_agent_manifest::read_native_agent_manifest;
 use crate::compiler::native_agents::is_native_route;
 use crate::config::{ConfigFile, EffectiveProjectConfig};
 use crate::content::ContentRoots;
 use crate::diagnostic::Diagnostic;
 use crate::error::MarsError;
+use indexmap::IndexMap;
 use mars_schema::HarnessId;
 use mars_schema::agent::{AgentMode, AgentProfile};
 use mars_schema::frontmatter::SkillsSpec;
@@ -46,6 +47,9 @@ struct ListedAgent<'a> {
     default: Selected,
     /// The agent's list of models in `show`'s row shape, assessed with no harness probe.
     models: Vec<Row>,
+    /// The entries `[settings] disabled-models` keeps out of `models`, in the same shape.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    disabled_models: Vec<Row>,
 }
 
 /// `show --json`: the list entry plus the launch-profile fields only `show` reports.
@@ -62,6 +66,9 @@ struct AgentDetail<'a> {
     selected: Selected,
     /// The agent's list of models with the config's `[agents.<name>]` applied, in order.
     models: Vec<Row>,
+    /// The entries `[settings] disabled-models` keeps out of `models`, in the same shape.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    disabled_models: Vec<Row>,
     /// Effective `cross-family` categories: `[agents.<name>]`, else `[settings]`, else the profile.
     #[serde(rename = "cross-family")]
     cross_family: Vec<String>,
@@ -334,7 +341,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         .iter()
         .map(|agent| {
             let list = views.list(&agent.entry.name, &agent.profile);
-            let (default, models) = views.assess(
+            let assessed = views.assess(
                 &agent.entry.name,
                 &agent.profile,
                 &list,
@@ -343,8 +350,9 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             )?;
             Ok(ListedAgent {
                 entry: &agent.entry,
-                default,
-                models,
+                default: assessed.selected,
+                models: assessed.models,
+                disabled_models: assessed.disabled,
             })
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
@@ -355,7 +363,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }));
     } else {
         output::print_diagnostics(&warnings, false);
-        let runs_on: Vec<String> = listed.iter().map(|agent| runs_on(&agent.default)).collect();
+        let runs_on: Vec<String> = listed.iter().map(runs_on).collect();
         let rows: Vec<_> = listed
             .iter()
             .zip(&runs_on)
@@ -369,6 +377,7 @@ fn run_list(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             })
             .collect();
         output::print_catalog_table(&rows, "MODE", "no agents");
+        print_left_out(&listed);
     }
     Ok(0)
 }
@@ -423,8 +432,11 @@ fn run_show(
     let model = list
         .default_entry()
         .map_or("", |entry| entry.token.as_str());
-    let (selected, models) =
-        views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
+    let AgentModels {
+        selected,
+        models,
+        disabled,
+    } = views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);
@@ -486,6 +498,7 @@ fn run_show(
             model,
             selected,
             models,
+            disabled_models: disabled,
             cross_family,
             cross_family_decided_by,
             skills: profile.skills.all(),
@@ -523,6 +536,17 @@ fn run_show(
         }
         print_selected(&selected);
         print_rows(&models);
+        for row in &disabled {
+            let why = disabled_reason(row);
+            // The lines above already say why a disabled default, or a whole list, can't run.
+            let said = [&selected.fell_back_message, &selected.error]
+                .into_iter()
+                .flatten()
+                .any(|line| line.contains(why));
+            if !said {
+                println!("  left out `{}`: {why}", row.model);
+            }
+        }
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");
@@ -566,6 +590,13 @@ fn print_selected(selected: &Selected) {
     if let Some(from) = &selected.fell_back_from {
         if selected.fell_back_reason.as_deref() == Some("cross_family_lab") {
             println!("             replaces default `{from}` (same lab as the spawner's model)");
+        } else if let Some(why) = &selected.fell_back_message {
+            let default = if from.is_empty() {
+                "the harness's default model".to_string()
+            } else {
+                format!("default `{from}`")
+            };
+            println!("             replaces {default}: {why}");
         } else {
             println!("             the default `{from}` did not route; this backup replaces it");
         }
@@ -576,12 +607,49 @@ fn print_selected(selected: &Selected) {
 }
 
 /// The model and harness an agent runs on, for `list`'s table.
-fn runs_on(selected: &Selected) -> String {
+fn runs_on(agent: &ListedAgent<'_>) -> String {
+    let selected = &agent.default;
     let model = selected.model.as_deref().unwrap_or("(harness default)");
     match &selected.harness {
         Some(harness) => format!("{model} · {harness}"),
+        None if agent.disabled_models.iter().any(|row| row.model == model) => {
+            format!("{model} (disabled) · no harness")
+        }
         None => format!("{model} · no harness"),
     }
+}
+
+/// Under `list`'s table, a line for each disabled model: whose default it is, how many agents
+/// list it, and what disabled it.
+fn print_left_out(listed: &[ListedAgent<'_>]) {
+    let mut left_out: IndexMap<(&str, &str), (usize, Vec<&str>)> = IndexMap::new();
+    for agent in listed {
+        for row in &agent.disabled_models {
+            let (agents, default_of) = left_out
+                .entry((&row.model, disabled_reason(row)))
+                .or_default();
+            *agents += 1;
+            if row.role == Role::Default.label() {
+                default_of.push(&agent.entry.name);
+            }
+        }
+    }
+    for ((model, why), (agents, default_of)) in left_out {
+        let s = if agents == 1 { "" } else { "s" };
+        let default_of = if default_of.is_empty() {
+            String::new()
+        } else {
+            format!(", the default of {}", default_of.join(", "))
+        };
+        println!("left out `{model}` (listed by {agents} agent{s}{default_of}): {why}");
+    }
+}
+
+/// The entries and files that disabled the row's model.
+fn disabled_reason(row: &Row) -> &str {
+    row.reason
+        .as_ref()
+        .map_or("", |reason| reason.message.as_str())
 }
 
 /// A long description's first sentence: a row shows that much, `--json` the rest.

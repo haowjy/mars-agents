@@ -626,7 +626,7 @@ Mars replaces these in every command:
 
 - `${MARS_HOOK_DIR}`: the absolute installed hook directory.
 - `${MARS_HOOK_TARGET}`: the target root the entry is written for: `.claude`,
-  `.codex`, `.opencode` or `.pi`. In a `mars build plugin` Claude tree, which
+  `.codex`, `.opencode`, `.pi` or `.agy`. In a `mars build plugin` Claude tree, which
   several harnesses read, it is `plugin`.
 
 Quote the path in the command (`bash "${MARS_HOOK_DIR}/run.sh"`) so a project

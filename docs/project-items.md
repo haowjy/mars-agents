@@ -59,8 +59,44 @@ only the model, effort or tools, leave the package's file alone and use
 [an overlay](agent-settings.md) instead, so you keep getting its updates.
 
 Frontmatter keys for [agents](config/schema-v1.md#agent-keys) and [skills](config/schema-v1.md#skill-keys)
-are in the file reference. A skill an agent names in `skills:` must exist in this project or a
-dependency, or `mars validate` reports `skill-ref.missing`.
+are in the file reference.
+
+## Give an agent skills and subagents
+
+Name in `skills` what the agent should not have to discover for itself. `load` puts a skill in
+front of the agent from the start, so use it for rules that apply to every task; `available` only
+tells the agent the skill is there, so its text costs nothing until a task needs it. A plain list,
+`skills: [commit-style]`, means `load`.
+
+```markdown
+<!-- .mars-src/agents/reviewer.md -->
+---
+name: reviewer
+description: Our reviewer
+skills:
+  load: [commit-style]
+  available: [review-notes]
+subagents: [explorer]
+---
+Review for our style.
+```
+
+```text
+$ mars sync
+$ mars agents show reviewer
+...
+skills.load:        commit-style
+skills.available:        review-notes
+subagents:        explorer
+```
+
+The named skills and agents are items of this project or a dependency. A skill nothing ships is a
+`missing-skill` warning from the sync that installs or changes the agent, and from `mars validate`
+every time. `subagents` lists the agents this one
+may spawn; [Meridian](with-meridian.md) reads it, and a harness run by hand doesn't.
+
+How each harness's file carries the two lists is in
+[Skill references in native agents](config/agent-compilation.md#skill-references-in-native-agents).
 
 ## Bring a file you already have under Mars
 

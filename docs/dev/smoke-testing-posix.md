@@ -83,7 +83,7 @@ Verifies the most common hosted-source path, including transitive discovery beha
 ```bash
 tmpdir=$(mktemp -d)
 mars init --root "$tmpdir"
-mars add meridian-flow/meridian-dev-workflow --root "$tmpdir"
+mars add haowjy/meridian-dev-workflow --root "$tmpdir"
 mars doctor --root "$tmpdir"
 ```
 

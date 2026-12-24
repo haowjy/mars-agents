@@ -84,7 +84,7 @@ the installed ones, and Mars leaves them alone.
 you install for yourself goes in the [user level](cli/user-level.md).
 
 **A dependency** is named by the key in `mars.toml` (`[dependencies.team-agents]`). `mars add`
-takes the name from the source (`meridian-flow/meridian-base` becomes `meridian-base`), and every
+takes the name from the source (`haowjy/meridian-base` becomes `meridian-base`), and every
 later command (`remove`, `upgrade`, `override`, `why`, `list --source`) uses that name, not the
 URL.
 
@@ -107,5 +107,5 @@ The docs match the installed version and ship with it: `mars -h` ends with the f
 | Add an MCP server or a hook | [Hooks and MCP servers](config/mcp-and-hooks.md) |
 | Find out why something doesn't work | [Fixing problems](troubleshooting.md) |
 | Write and publish a package | [Writing and publishing a package](publishing.md) |
-| Look up a flag, a key or a file format | [CLI](cli/commands.md), [`mars.toml`](config/mars-toml.md), [agent and skill files](config/schema-v1.md), [what each harness gets](config/agent-compilation.md), [JSON output](cli/json-output.md) |
+| Look up a flag, a key or a file format | [CLI](cli/commands.md), [`mars.toml`](config/mars-toml.md), [agent and skill files](config/schema-v1.md), every [agent field](config/agent-profiles.md) and [skill field](config/skill-compilation.md), [what each harness gets](config/agent-compilation.md), [JSON output](cli/json-output.md) |
 | Fix a `field.retired` or deprecation warning | [Retired and deprecated](config/retired-keys.md) |

@@ -80,7 +80,7 @@ The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml`
 | `name` | non-empty string | Required when the file has frontmatter. |
 | `description` | non-empty string | Required when the file has frontmatter. |
 | `license` | string | |
-| `compatibility` | string | |
+| `compatibility` | string | What the skill needs to run. Written to no native file: see [Skill compilation](skill-compilation.md#compatibility). |
 | `metadata` | map | `metadata.type` is the skill's type (`principle`, `guardrail`, `reference`, ...), a string. The rest is yours. |
 | `model-invocable` | boolean, default `true` | |
 | `user-invocable` | boolean, default `true` | |
@@ -224,7 +224,7 @@ harness-overrides:
 
 ### Unknown keys
 
-An unknown key is an `Info` (`field.unknown`) and stays in the authored file, but it reaches **no** native file, in Agents and skills alike. This includes a key of a `model-policies` rule; a key of its `override` is an error (the table takes `effort`, `sandbox`, `approval` and `network`). Harness-specific keys belong under `harness-overrides.<harness>`, where they go to that harness alone.
+An unknown key is an `Info` (`field.unknown`) and stays in the authored file, but it reaches **no** native file, in Agents and skills alike. This includes a key of a `model-policies` rule; a key of its `override` is an error (the table takes `effort`, `sandbox`, `approval`, `network` and `append-instructions`). Harness-specific keys belong under `harness-overrides.<harness>`, where they go to that harness alone.
 
 ## Tool capabilities
 

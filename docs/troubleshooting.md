@@ -41,6 +41,24 @@ dependency and every field a target can't carry, item by item.
 | `MARS_PROBE_CACHE_TTL_SECS` | How long a harness's model listing stands before it is read again (default 60) |
 | `MARS_NATIVE_HARNESS_AUTH_TIMEOUT_SECS` | How long to wait for a harness's sign-in check (default 2) |
 | `MERIDIAN_MANAGED` | Set by Meridian; see [Using Mars with Meridian](with-meridian.md) |
+| `MERIDIAN_VERSION` | The Meridian version a package's [`requires-meridian`](config/mars-toml.md#package-optional) is checked against. Meridian sets it; unset, nothing is checked |
+| `NO_COLOR` | Any value turns off color in Mars's output |
+
+## `mars validate`
+
+Run it after you edit `mars.toml`, an agent or a skill. It runs a sync without writing anything and
+lists what that sync would find, including warnings an unchanged `mars sync` no longer repeats:
+
+```text
+$ mars validate
+  warning[missing-skill]: agent `reviewer` references missing skill `nope`; create it in /home/you/project/.mars-src/skills/nope, or remove it from the agent's `skills`
+
+  ⚠ validate: no errors, 1 warning(s)
+```
+
+Warnings leave the exit code at 0. In CI, `mars validate --strict` turns them into errors and exits
+1. It does not list restrictions a harness's agent file can't carry:
+[`mars sync --verbose`](agent-settings.md#what-each-harness-enforces) does.
 
 ## `mars doctor`
 
@@ -99,7 +117,7 @@ error: config error: no mars.toml found from /tmp/work/x to filesystem root. Run
 - Run `mars init` in the folder to start a project there
 - Use `--root <path>` to start the search elsewhere when it picks the wrong project
 
-### "dependency `X` has both `url` and `path`"
+### "source `X` has both `url` and `path`"
 
 Each dependency must have exactly one source type. Edit `mars.toml` to keep only `url` or `path`.
 
@@ -107,9 +125,9 @@ Each dependency must have exactly one source type. Edit `mars.toml` to keep only
 
 Invalid filter combination. A dependency can restrict to skills-only or agents-only, not both. Pick one or remove both for all items.
 
-### "lock file error" / "failed to parse mars.lock"
+### "lock file corrupt: failed to parse mars.lock"
 
-The lock file is corrupt. Run:
+Run:
 
 ```bash
 mars repair
@@ -119,7 +137,7 @@ Repair rebuilds from config and dependencies. It preserves the corrupt lock
 bytes until a complete run succeeds, so a recovery halt or other failure
 leaves the original evidence on disk.
 
-### "collides with unmanaged path"
+### "source `X` collides with 1 unmanaged path"
 
 A managed item would overwrite a file that Mars doesn't own: your own copy, or a file Mars wrote and lost track of (a reset lock, an older Mars). One line per source lists the paths. Options:
 - Move the unmanaged file out of `.mars/` and sync again; an agent, skill or bootstrap doc you want to keep goes in `.mars-src/`, where it shadows the package's
@@ -158,14 +176,17 @@ mars repair    # Full rebuild if sync doesn't fix it
 
 ### Conflict markers in files
 
-Current sync behavior is source-wins: `mars sync` overwrites local modifications with upstream content rather than producing conflict markers. Conflict markers in managed files would only come from manual edits or legacy state from an older mars version.
-
-If conflict markers are present, run `mars sync` to reinstall the source, or keep a change with an overlay ([`mars resolve`](config/retired-keys.md#mars-resolve) is deprecated). Until `mars resolve` is removed, it still clears the markers after you edit them out:
+A sync never writes conflict markers, so these come from a hand edit or an older Mars. A plain
+`mars sync` keeps them, as it keeps any edit to an installed file. To replace the file with the
+package's copy:
 
 ```bash
-mars resolve                     # Resolve all
-mars resolve agents/coder.md    # Resolve specific file
+mars sync --force     # or: mars repair
 ```
+
+Both reset every edited file in the project, and save each edited copy first
+([Getting an edit back](#getting-an-edit-back)). A package update to that agent or skill replaces
+the file too; an edited hook stays until one of those two commands.
 
 ### Link points to wrong target
 
@@ -180,9 +201,9 @@ If link fails with an unmanaged collision (hand-written file at a path Mars want
 mars link .claude --force    # Adopt collision and record ownership in mars.lock
 ```
 
-### "override `X` references a dependency not in mars.toml"
+### "override `X` references a dependency not in the resolved project graph"
 
-The `mars.local.toml` has an override for a dependency that doesn't exist in config. Either:
+`mars.local.toml` overrides a name that no dependency has, yours or a package's. Either:
 - Add the dependency to `mars.toml`
 - Remove the stale override from `mars.local.toml`
 

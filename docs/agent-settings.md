@@ -111,7 +111,15 @@ can hold and reports the rest; Meridian enforces the whole set itself from the l
 | `ask` | not carried | in the agent file | not carried | not carried |
 | `sandbox`, `approval` | Meridian only | Meridian only | in the agent file | Meridian only |
 
-A restriction an agent file can't carry is a warning on `mars sync`, one line for the project:
+A sync warns about a restriction an agent file can't carry only when it writes or changes that
+file. A new rule the harness can't carry leaves the file as it was, so a plain `mars sync` prints
+`already up to date`, and `mars validate` reports clean. After adding a rule, run:
+
+```bash
+mars sync --verbose
+```
+
+When the sync does write the file, such as the first install, it prints one line for the project:
 
 ```text
   warning: project setting `tools.bash(git push *)` loses what it declares across .claude (shell) that the target does not apply; run `mars sync --verbose` for the rules per item and target

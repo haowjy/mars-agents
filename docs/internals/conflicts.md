@@ -39,7 +39,7 @@ rename in `mars.toml`; explicit renames are applied before collision detection:
 
 ```toml
 [dependencies.base]
-url = "https://github.com/meridian-flow/meridian-base"
+url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 

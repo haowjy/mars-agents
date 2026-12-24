@@ -177,7 +177,7 @@ Verifies hosted source fetch on Windows.
 $tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "mars-smoke-$([guid]::NewGuid())")
 
 mars init --root $tmp
-mars add meridian-flow/meridian-base --root $tmp
+mars add haowjy/meridian-base --root $tmp
 mars doctor --root $tmp
 
 # Cleanup

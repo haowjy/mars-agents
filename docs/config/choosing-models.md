@@ -390,15 +390,28 @@ When you don't want a particular lab, provider, or model family to see your work
 
 ```toml
 [settings]
-min_mars_version = "0.52.0"
+min_mars_version = "0.53.0"
 disabled-models = [
+  { model = "neon" },
   { lab = "openai" },
   { provider = "deepinfra" },
   { model-glob = "grok-*" },
 ]
 ```
 
+To keep one model off, write `{ model = "..." }` with the name you would pass to `-m`. With an alias, it covers every model the alias can name, not only the one it names today. Say `neon` is this alias, from a package you installed:
+
+```toml
+[models.neon]
+match = ["*gemini*neon*"]
+exclude = ["*image*"]
+```
+
+`{ model = "neon" }` then disables `gemini-3-neon` as well as `gemini-4-neon`, on Google and on OpenRouter, and keeps disabling whatever the alias moves on to. `gemini-4-neon-image` still runs.
+
 Each entry names one thing:
+
+- `{ model = "neon" }` takes an alias or a model name. An alias covers its pinned `model` and every model its `match` globs take, minus its `exclude` ones; its `provider` doesn't count, so another host's copy is disabled too. An `exclude` such as `*:*` or `*/*`, which only picks among one model's spellings, leaves the other spellings disabled. The aliases are the ones `-m` uses here, so redefining `neon` in a config file changes what the entry covers. Any other value is one model's name, compared as `model-glob` compares names below. If no installed package or config file defines `neon`, the entry disables only a model called `neon`, and Mars warns that it disables nothing.
 
 - `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it as models.dev names it. That is not always the prefix in a model's ID: `qwen/` models are made by `alibaba`, `z-ai/` models by `zhipuai` and `x-ai/` models by `xai`. Mars warns about a lab it doesn't know, and says which name to write when you used the prefix. A model Mars has never heard of counts as made by the lab whose models start with the same word (`grok-99` is `xai`'s); when that says nothing either, the launch goes ahead with a warning that the `lab` entries could not be checked.
 - `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.
@@ -421,12 +434,12 @@ How disabling behaves:
 - **Agent lists skip disabled models.** When an agent's default model is disabled, Mars moves to the next enabled backup in its `models` list. If every model in the list is disabled, the launch fails and names the file that disabled each one; it never falls back to the harness's default.
 - **Names resolve before disabling.** An auto-resolving alias such as `opus` resolves to the newest matching version first and never slides back to an older version because the newest is disabled.
 - **Asking for a disabled model fails.** Passing `-m <model>` or running `mars models resolve <model>` on a disabled model fails and names the config file that disabled it.
-- **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model-glob`, would meet there, so the launch warns instead.
+- **An agent with no model runs its harness's default.** Mars skips a harness whose provider or lab is disabled. It can't see which model another harness, or a `model` or `model-glob` entry, would meet there, so the launch warns instead.
 - **Synced agent files never name a disabled model.** `mars sync` writes the first enabled model of the list, or no model when the harness runs none of them, in which case the agent uses the session's model. A harness whose provider or lab is disabled gets no agent files, and the sync says so.
 - **`harness-overrides` isn't checked.** Mars passes those keys to the harness as written, so a model named there can still run.
 - **Listings leave disabled models out**, so nobody picks one. `mars agents list` and `mars agents show` print, below the models an agent can run, which model was left out and the entry and file that did it. `mars models list` ends with a count of the rows it left out; `mars models list --all` shows them, marked `disabled` with the entry and file. A model with a route through another provider stays listed.
 - **`mars models aliases` still lists a disabled alias.** It shows what each alias names, not what runs; `mars models resolve` says whether one is disabled.
-- **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`.
+- **Errors are never silent.** An unreadable `disabled-models` entry fails the file load, and a mistake in another `[settings]` key cannot drop `disabled-models`. Mars before 0.52.0 ignores `disabled-models`, so set `min_mars_version = "0.52.0"`; a file with a `model` entry needs `"0.53.0"`, and Mars 0.52 refuses to read it.
 
 ## Hide models from `mars models list`
 

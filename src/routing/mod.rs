@@ -1151,9 +1151,10 @@ mod tests {
                 })
                 .collect();
             let catalog = models::catalog::Catalog::default();
+            let aliases = indexmap::IndexMap::new();
             let installed = installed(&["opencode"]);
             let mut input = routing_input("kimi-k3", None, None, None, &installed, None);
-            input.disabled = Some(DisabledModels::new(&entries, &catalog));
+            input.disabled = Some(DisabledModels::new(&entries, &catalog, &aliases));
             let trace = evaluate_candidates(&input, &mut OpenCode, |_| AuthState::Unchecked);
             let slug = trace
                 .selected_assessment()

@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
+use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
 use crate::model_rules::ModelName;
-use crate::models::{CachedModel, auto_resolve_all, infer_provider_from_model_id};
+use crate::models::{CachedModel, auto_resolve_all, glob_match, infer_provider_from_model_id};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelAlias {
@@ -44,6 +45,45 @@ impl ModelAlias {
             }
             ModelSpec::AutoResolve { .. } | ModelSpec::Inherit => None,
         }
+    }
+
+    /// Whether the model `id` is one this alias names, for a `disabled-models` entry: its pinned
+    /// `model`, or one `match` and `exclude` take, under any spelling of the ID. `provider` is not
+    /// read, so another host's copy is covered too.
+    pub fn covers(&self, id: &str) -> bool {
+        if self
+            .pinned_model_id()
+            .is_some_and(|pinned| name_matches(bare_model_id(pinned), id))
+        {
+            return true;
+        }
+        let (match_patterns, exclude_patterns) = match &self.spec {
+            ModelSpec::Inherit | ModelSpec::Pinned { .. } => return false,
+            ModelSpec::PinnedWithMatch {
+                match_patterns,
+                exclude_patterns,
+                ..
+            }
+            | ModelSpec::AutoResolve {
+                match_patterns,
+                exclude_patterns,
+                ..
+            } => (match_patterns, exclude_patterns),
+        };
+        let id = comparable(id.trim());
+        let model = without_variant(bare_model_id(&id));
+        let hits = |pattern: &String, spelling: &str| glob_match(&comparable(pattern), spelling);
+        let excluded = |spelling: &str| exclude_patterns.iter().any(|p| hits(p, spelling));
+        if model.is_empty() || excluded(model) {
+            return false;
+        }
+        // A pattern may spell a `/` prefix (`qwen/*`), so the ID is read with each of its own.
+        // Exclusions that pick a host's spelling (`*/*`, `*:*`) don't exempt the bare name.
+        std::iter::successors(Some(id.as_str()), |tail| {
+            tail.split_once('/').map(|(_, rest)| rest)
+        })
+        .chain([model])
+        .any(|spelling| match_patterns.iter().all(|p| hits(p, spelling)) && !excluded(spelling))
     }
 
     /// The text fields as shown: an empty one is a layer clearing the text below it, and reads

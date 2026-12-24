@@ -1,6 +1,9 @@
 [settings]
 append_instructions = "Settings."
-disabled-models = [{ lab = "openai" }]
+disabled-models = [{ model = "sol" }]
+
+[models.sol]
+match = ["gpt-*"]
 
 [models.terra]
 model = "gpt-6.1-terra"

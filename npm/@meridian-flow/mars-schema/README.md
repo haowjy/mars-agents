@@ -49,6 +49,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
 | `resolveAppendInstructions(rows, launch)` | The extra prompt text a launch gets from the config files, in order. See Append instructions. |
+| `matchDisabledModels(model, entries, aliases?)` | The `[settings] disabled-models` entries that disable a model. See Disabled models. |
 | `emitValue(value, indent)` | YAML for one value, to splice after a key. |
 | `rewriteBlock(frontmatter)` | The whole frontmatter block between the `---` fences for ordered `[key, value]` pairs. |
 | `vocabulary()` | The tool capabilities, their aliases, and the native tools of each host. |
@@ -320,9 +321,21 @@ const extra = pieces.map((piece) => piece.text).join("\n\n");
 // pieces: [{ source: "settings", file: "config.toml", text: "..." }, { source: "alias", name: "opus", ... }]
 ```
 
-It is the code that fills a launch bundle's `append_instructions`, so Flow and the CLI add the same text. Pass every models.dev row: unlike `resolveAlias`, it narrows them by the layers' `catalog_providers` itself, because it also needs the full catalog to tell which lab made a model. A model that `disabled-models` covers by lab or name gets no text. Check the diagnostics of each `read`: a table with a bad value is left out of the layer, and its text with it.
+It is the code that fills a launch bundle's `append_instructions`, so Flow and the CLI add the same text. Pass every models.dev row: unlike `resolveAlias`, it narrows them by the layers' `catalog_providers` itself, because it also needs the full catalog to tell which lab made a model. A model that `disabled-models` covers by lab, name or alias gets no text. Check the diagnostics of each `read`: a table with a bad value is left out of the layer, and its text with it.
 
 To set or remove one, use `editToml` with the spelling the file already has (`append_instructions` or `append-instructions`); a table that holds both is refused.
+
+### Disabled models
+
+`matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to.
+
+```ts
+const entries = read("config.toml", userText).settings?.["disabled-models"] ?? [];
+const aliases = read("mars.toml", projectText).models ?? {};
+matchDisabledModels({ id: "google/gemini-3-neon" }, entries, aliases); // [{ model: "neon" }]
+```
+
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. Without `aliases` it is the name alone, so a caller that leaves them out lets an alias's models run. Pass what a launch resolves through: the installed packages' aliases under the config files', and Mars's built-in ones where neither routes any. A higher entry that sets no `model` or `match` (a `note`, say) takes them from the entry below it, so spreading one whole table over another can empty an alias.
 
 ### Versions and selection
 

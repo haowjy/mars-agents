@@ -314,6 +314,7 @@ export interface SkillOverlay {
 export type DisabledModelEntry =
   | { lab: string }
   | { provider: string }
+  | { model: string }
   | { "model-glob": string };
 
 /** `[settings]`, in the spellings Mars writes back; omitted when the file has none. Keys unset in the file are omitted. */
@@ -339,7 +340,7 @@ export interface Settings {
   "model-policies"?: ModelPolicyRule[];
   /** Categories (`lab`) for every agent, replacing each profile's list. `[]` turns it off. */
   "cross-family"?: string[];
-  /** Disabled models (`lab`, `provider`, or `model-glob`); additive across config files. */
+  /** Disabled models (`model`, `lab`, `provider`, or `model-glob`); additive across config files. */
   "disabled-models"?: DisabledModelEntry[];
   /** For every launch, with or without an agent. A package's own `[settings]` never reaches its
    * dependents, so take this from the person's config files only. */
@@ -1353,7 +1354,7 @@ export function modelLabs(rows: LabRow[]): (string | null)[];
 
 /** Model facts checked by `matchDisabledModels`. */
 export interface DisabledModelTarget {
-  /** Model id (bare or prefixed); `model-glob` matches the bare name after the last `/`. */
+  /** Model id (bare or prefixed); `model` and `model-glob` match the name after the last `/`. */
   id: string;
   /** Lab that made the model (from `modelLab`/`modelLabs`). */
   lab?: string | null;
@@ -1364,10 +1365,17 @@ export interface DisabledModelTarget {
 /**
  * Return every entry in `entries` that disables `model`, in the order given. Case and `.` against
  * `-` don't count, `grok-4` covers `grok-4:free`, and the provider `openai` covers `openai-codex`.
+ *
+ * A `{ model }` entry disables the model of that name and, when `aliases` has an alias of that
+ * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Pass
+ * the aliases a launch resolves through: the installed packages' under the config files', and
+ * Mars's built-in ones where neither routes any. An alias that sets no `model` or `match` takes
+ * them from the layer below, so merge those keys, not whole entries.
  */
 export function matchDisabledModels(
   model: DisabledModelTarget,
   entries: DisabledModelEntry[],
+  aliases?: { [alias: string]: ModelAlias },
 ): DisabledModelEntry[];
 
 /** One comment-preserving edit applied by `editToml`. */

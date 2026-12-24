@@ -139,12 +139,13 @@ impl<'a> AgentViews<'a> {
         let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
         let aliases =
             models::merged_runtime_aliases(&lock.dependency_model_aliases, Some(&config.models));
+        let env = RouteEnv::load(config, &ctx.layout, refresh, probe_auth, &aliases)
+            .with_spawner_model(spawner_model.map(str::to_owned));
         Ok(Self {
             config,
             aliases,
             dependency_aliases: lock.dependency_model_aliases,
-            env: RouteEnv::load(config, &ctx.layout, refresh, probe_auth)
-                .with_spawner_model(spawner_model.map(str::to_owned)),
+            env,
             excluded,
         })
     }

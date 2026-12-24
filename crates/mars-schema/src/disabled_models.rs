@@ -7,10 +7,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use indexmap::IndexMap;
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::alias::ModelAlias;
 use crate::models::{
     catalog_provider_canonical, glob_match, infer_provider_from_model_id, provider_family,
 };
@@ -20,12 +22,15 @@ use crate::models::{
 /// Each entry names one thing:
 /// - `{ lab = "openai" }` — every model made by that lab, wherever it runs.
 /// - `{ provider = "deepinfra" }` — every call sent to that provider.
+/// - `{ model = "neon" }` — the model of that name, and every model the alias of that name
+///   [covers](ModelAlias::covers).
 /// - `{ model-glob = "grok-*" }` — every model whose bare name (without lab prefix) matches;
 ///   without `*` it names one model.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DisabledModel {
     Lab(String),
     Provider(String),
+    Model(String),
     ModelGlob(String),
 }
 
@@ -34,27 +39,35 @@ impl DisabledModel {
         match self {
             Self::Lab(_) => "lab",
             Self::Provider(_) => "provider",
+            Self::Model(_) => "model",
             Self::ModelGlob(_) => "model-glob",
         }
     }
 
     pub fn value(&self) -> &str {
         match self {
-            Self::Lab(v) | Self::Provider(v) | Self::ModelGlob(v) => v,
+            Self::Lab(v) | Self::Provider(v) | Self::Model(v) | Self::ModelGlob(v) => v,
         }
     }
 
-    /// Whether this entry disables `target`.
-    pub fn matches(&self, target: &DisabledModelTarget<'_>) -> bool {
+    /// Whether this entry disables `target`. `aliases` are the ones a model token resolves
+    /// through, where a `model` entry finds what its name covers.
+    pub fn matches(
+        &self,
+        target: &DisabledModelTarget<'_>,
+        aliases: &IndexMap<String, ModelAlias>,
+    ) -> bool {
         match self {
             Self::Lab(lab) => target.lab.is_some_and(|made_by| names(lab, made_by)),
             Self::Provider(provider) => target.provider.is_some_and(|host| names(provider, host)),
-            Self::ModelGlob(pattern) => {
-                let bare = comparable(bare_model_id(target.id.trim()));
-                let pattern = comparable(pattern);
-                !bare.is_empty()
-                    && (glob_match(&pattern, &bare) || glob_match(&pattern, without_variant(&bare)))
+            // The name counts even when it is an alias: a harness takes `opus` as a model name.
+            Self::Model(name) => {
+                name_matches(name, target.id)
+                    || aliases
+                        .get(name)
+                        .is_some_and(|alias| alias.covers(target.id))
             }
+            Self::ModelGlob(pattern) => name_matches(pattern, target.id),
         }
     }
 
@@ -71,13 +84,22 @@ fn names(value: &str, key: &str) -> bool {
     !value.is_empty() && (value == catalog_provider_canonical(key) || value == provider_family(key))
 }
 
+/// Whether `pattern` (a model's name, or a `*` glob of one) takes the model `id`: compared with
+/// the name after the last `/`, with and without the host's `:variant`.
+pub(crate) fn name_matches(pattern: &str, id: &str) -> bool {
+    let bare = comparable(bare_model_id(id.trim()));
+    let pattern = comparable(pattern);
+    !bare.is_empty()
+        && (glob_match(&pattern, &bare) || glob_match(&pattern, without_variant(&bare)))
+}
+
 /// Hosts spell one model several ways (`GLM-5`, `claude-opus-4.6` and `claude-opus-4-6`).
-fn comparable(name: &str) -> String {
+pub(crate) fn comparable(name: &str) -> String {
     name.to_lowercase().replace('.', "-")
 }
 
 /// A model's name without the variant a host adds after `:` (`grok-4:free` is `grok-4`).
-fn without_variant(name: &str) -> &str {
+pub(crate) fn without_variant(name: &str) -> &str {
     name.split_once(':').map_or(name, |(name, _)| name)
 }
 
@@ -103,7 +125,7 @@ impl<'de> Deserialize<'de> for DisabledModel {
             type Value = DisabledModel;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a table with exactly one of: lab, provider, model-glob")
+                formatter.write_str("a table with exactly one of: lab, provider, model, model-glob")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
@@ -113,11 +135,11 @@ impl<'de> Deserialize<'de> for DisabledModel {
                         // Drain remaining value before erroring so deserializers stay balanced.
                         let _ = map.next_value::<de::IgnoredAny>()?;
                         return Err(de::Error::custom(
-                            "disabled-models entry must set exactly one of: lab, provider, model-glob",
+                            "disabled-models entry must set exactly one of: lab, provider, model, model-glob",
                         ));
                     }
                     match key.as_str() {
-                        "lab" | "provider" | "model-glob" => {
+                        "lab" | "provider" | "model" | "model-glob" => {
                             let raw: String = map.next_value().map_err(|_| {
                                 de::Error::custom(format!(
                                     "disabled-models `{key}` must be a non-empty string"
@@ -135,9 +157,22 @@ impl<'de> Deserialize<'de> for DisabledModel {
                                     bare_model_id(trimmed)
                                 )));
                             }
+                            if key == "model" && trimmed.contains('*') {
+                                return Err(de::Error::custom(format!(
+                                    "disabled-models `model` names one model or alias, not a pattern; write `{{ model-glob = \"{}\" }}`",
+                                    bare_model_id(trimmed)
+                                )));
+                            }
+                            if key == "model" && trimmed.contains('/') {
+                                return Err(de::Error::custom(format!(
+                                    "disabled-models `model` is compared with the name after the last `/`, so `{trimmed}` matches nothing; write `{}`",
+                                    bare_model_id(trimmed)
+                                )));
+                            }
                             let entry = match key.as_str() {
                                 "lab" => DisabledModel::Lab(trimmed.to_owned()),
                                 "provider" => DisabledModel::Provider(trimmed.to_owned()),
+                                "model" => DisabledModel::Model(trimmed.to_owned()),
                                 _ => DisabledModel::ModelGlob(trimmed.to_owned()),
                             };
                             found = Some(entry);
@@ -145,14 +180,14 @@ impl<'de> Deserialize<'de> for DisabledModel {
                         other => {
                             let _ = map.next_value::<de::IgnoredAny>()?;
                             return Err(de::Error::custom(format!(
-                                "unknown disabled-models key `{other}`; expected one of: lab, provider, model-glob"
+                                "unknown disabled-models key `{other}`; expected one of: lab, provider, model, model-glob"
                             )));
                         }
                     }
                 }
                 found.ok_or_else(|| {
                     de::Error::custom(
-                        "disabled-models entry must set exactly one of: lab, provider, model-glob",
+                        "disabled-models entry must set exactly one of: lab, provider, model, model-glob",
                     )
                 })
             }
@@ -177,10 +212,11 @@ pub struct DisabledModelTarget<'a> {
 pub fn matching_entries<'a>(
     target: &DisabledModelTarget<'_>,
     entries: &'a [DisabledModel],
+    aliases: &IndexMap<String, ModelAlias>,
 ) -> Vec<&'a DisabledModel> {
     entries
         .iter()
-        .filter(|entry| entry.matches(target))
+        .filter(|entry| entry.matches(target, aliases))
         .collect()
 }
 
@@ -417,14 +453,17 @@ mod tests {
             DisabledModel::Provider("deepinfra".into()),
             DisabledModel::ModelGlob("grok-*".into()),
             DisabledModel::ModelGlob("qwen3-coder".into()),
+            DisabledModel::Model("neon".into()),
         ];
+        let aliases: IndexMap<String, ModelAlias> =
+            toml::from_str("[neon]\nprovider = \"google\"\nmatch = [\"*gemini*neon*\"]").unwrap();
 
         let target = DisabledModelTarget {
             id: "qwen/qwen3-coder",
             lab: Some("alibaba"),
             provider: Some("openrouter"),
         };
-        let matched = matching_entries(&target, &entries);
+        let matched = matching_entries(&target, &entries, &aliases);
         assert_eq!(
             matched,
             vec![
@@ -439,7 +478,7 @@ mod tests {
             provider: Some("openrouter"),
         };
         assert_eq!(
-            matching_entries(&grok, &entries),
+            matching_entries(&grok, &entries, &aliases),
             vec![&DisabledModel::ModelGlob("grok-*".into())]
         );
 
@@ -449,18 +488,32 @@ mod tests {
             provider: Some("DeepInfra"),
         };
         assert_eq!(
-            matching_entries(&deepinfra, &entries),
+            matching_entries(&deepinfra, &entries, &aliases),
             vec![&DisabledModel::Provider("deepinfra".into())]
+        );
+
+        // An older version, on a host the alias does not name.
+        let neon = DisabledModelTarget {
+            id: "google/gemini-3-neon",
+            provider: Some("openrouter"),
+            ..Default::default()
+        };
+        assert_eq!(
+            matching_entries(&neon, &entries, &aliases),
+            vec![&DisabledModel::Model("neon".into())]
         );
     }
 
     #[test]
     fn an_entry_covers_every_spelling_and_route_of_what_it_names() {
         let glob = |pattern: &str, id: &str| {
-            DisabledModel::ModelGlob(pattern.into()).matches(&DisabledModelTarget {
-                id,
-                ..Default::default()
-            })
+            DisabledModel::ModelGlob(pattern.into()).matches(
+                &DisabledModelTarget {
+                    id,
+                    ..Default::default()
+                },
+                &IndexMap::new(),
+            )
         };
         assert!(glob("glm-*", "zai-org/GLM-5"));
         assert!(glob("claude-opus-4-6", "anthropic/claude-opus-4.6"));
@@ -470,14 +523,64 @@ mod tests {
         assert!(!glob("grok-4", "grok-4-fast"));
 
         let host = |entry: &str, provider: &str| {
-            DisabledModel::Provider(entry.into()).matches(&DisabledModelTarget {
-                id: "gpt-5",
-                provider: Some(provider),
-                ..Default::default()
-            })
+            DisabledModel::Provider(entry.into()).matches(
+                &DisabledModelTarget {
+                    id: "gpt-5",
+                    provider: Some(provider),
+                    ..Default::default()
+                },
+                &IndexMap::new(),
+            )
         };
         assert!(host("OpenAI", "openai-codex"));
         assert!(!host("openai-codex", "openai"));
+
+        let aliases: IndexMap<String, ModelAlias> = toml::from_str(
+            r#"
+            opus = { match = ["claude*opus*"], exclude = ["*:*", "*-mini"] }
+            flash = { match = ["deepseek*flash*"], exclude = ["*/*"] }
+            coder = { provider = "openrouter", match = ["qwen/*"], exclude = ["qwen/qwen3-max"] }
+            glm = { model = "z-ai/GLM-5.3" }
+            kimi = { model = "kimi-k3", match = ["kimi-k2*"], exclude = ["*-preview"] }
+            note = { note = "no model below" }
+            "#,
+        )
+        .unwrap();
+        let named = |value: &str, id: &str| {
+            DisabledModel::Model(value.into()).matches(
+                &DisabledModelTarget {
+                    id,
+                    ..Default::default()
+                },
+                &aliases,
+            )
+        };
+        for (value, id) in [
+            ("claude-opus-4.6", "anthropic/claude-opus-4-6:free"),
+            ("opus", "claude-opus-4-6"),
+            ("opus", "openrouter/anthropic/claude-opus-4.6:free"),
+            ("opus", "opus"),
+            ("flash", "deepseek/deepseek-v4-flash:free"),
+            ("coder", "qwen/qwen3-coder"),
+            ("coder", "openrouter/qwen/qwen3-coder"),
+            ("glm", "glm-5-3"),
+            ("kimi", "kimi-k3"),
+            ("kimi", "kimi-k2.5"),
+        ] {
+            assert!(named(value, id), "{value} {id}");
+        }
+        for (value, id) in [
+            ("claude-opus-4-6", "claude-opus-4-8"),
+            ("opus", "claude-sonnet-5"),
+            ("opus", "claude-opus-5-mini:free"),
+            ("coder", "qwen/qwen3-max"),
+            ("glm", "glm-5"),
+            ("kimi", "kimi-k2-preview"),
+            ("note", "gpt-5"),
+            ("opus", ""),
+        ] {
+            assert!(!named(value, id), "{value} {id}");
+        }
     }
 
     #[test]
@@ -490,6 +593,9 @@ mod tests {
             r#"{ lab = 42 }"#,
             r#"{ lba = "openai" }"#,
             r#"{ model-glob = "openai/gpt-*" }"#,
+            r#"{ model = "openai/gpt-5" }"#,
+            r#"{ model = "gpt-*" }"#,
+            r#"{ model = "" }"#,
         ];
         for raw in bad {
             let doc = format!("entry = {raw}");

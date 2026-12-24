@@ -322,7 +322,7 @@ pub fn resolve_append_instructions(
             lab: lab.as_deref(),
             provider: None,
         };
-        if !matching_entries(&target, &disabled).is_empty() {
+        if !matching_entries(&target, &disabled, &merged).is_empty() {
             return Ok(Vec::new());
         }
     }

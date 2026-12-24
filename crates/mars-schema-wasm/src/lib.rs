@@ -918,17 +918,28 @@ struct DisabledTargetInput {
 }
 
 /// Return every entry in `entries` that disables `model` (`{ id, lab?, provider? }`), in the
-/// order given.
+/// order given. `aliases` (`{ [name]: ModelAlias }`) say what a `model` entry covers; without
+/// them it is a model's name alone.
 #[wasm_bindgen(js_name = matchDisabledModels)]
-pub fn match_disabled_models(model: JsValue, entries: JsValue) -> Result<JsValue, JsValue> {
+pub fn match_disabled_models(
+    model: JsValue,
+    entries: JsValue,
+    aliases: JsValue,
+) -> Result<JsValue, JsValue> {
     let model: DisabledTargetInput = parse_fields(model)?;
     let entries: Vec<mars_schema::disabled_models::DisabledModel> = parse_input(entries)?;
+    let aliases: indexmap::IndexMap<String, mars_schema::alias::ModelAlias> =
+        if aliases.is_undefined() || aliases.is_null() {
+            Default::default()
+        } else {
+            parse_input(aliases)?
+        };
     let target = mars_schema::disabled_models::DisabledModelTarget {
         id: &model.id,
         lab: model.lab.as_deref(),
         provider: model.provider.as_deref(),
     };
-    let matched = mars_schema::disabled_models::matching_entries(&target, &entries);
+    let matched = mars_schema::disabled_models::matching_entries(&target, &entries, &aliases);
     to_js(&matched)
 }
 

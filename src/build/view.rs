@@ -41,9 +41,13 @@ pub(crate) struct Selected {
     /// The list's default, when `model` is a backup that replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fell_back_from: Option<String>,
-    /// Why the list's default was replaced: `no_route` or `cross_family_lab`.
+    /// Why the list's default was replaced: `no_route`, `model_disabled` or `cross_family_lab`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fell_back_reason: Option<String>,
+    /// For `model_disabled`, the entry and file that disabled the default: `models` has no row
+    /// to say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fell_back_message: Option<String>,
     /// Why no route was found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -87,10 +91,19 @@ pub(crate) struct Row {
     pub effort: Option<String>,
     /// `false` when no route exists for the row. A row with a `reason` that still runs, on
     /// another harness, is `true`. `reason.code` is one of `excluded_by_caller`, `disabled_target`,
-    /// `no_model`, `no_route` (it can't run), or
+    /// `no_model`, `no_route`, `model_disabled` (it can't run), or
     /// `other_harness`, `unverified` (it runs).
     pub runs: bool,
     pub reason: Option<Reason>,
+}
+
+/// What an agent runs on, and its list.
+pub(crate) struct AgentModels {
+    pub selected: Selected,
+    pub models: Vec<Row>,
+    /// The entries `[settings] disabled-models` keeps from running, apart from `models` so that
+    /// nobody picks one from there.
+    pub disabled: Vec<Row>,
 }
 
 pub(crate) struct AgentViews<'a> {
@@ -136,20 +149,30 @@ impl<'a> AgentViews<'a> {
         list: &ModelList,
         source_path: &Path,
         with_route: bool,
-    ) -> Result<(Selected, Vec<Row>), MarsError> {
+    ) -> Result<AgentModels, MarsError> {
         let assessed = assess_entries(
             &mut self.env,
             self.config,
             PolicyInput::for_agent(name, profile, &self.aliases, self.excluded),
             list,
         )?;
-        let selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
-        let rows = assessed
+        let mut selected = self.selected_of(assessed.launch, list, source_path, with_route)?;
+        if selected.fell_back_from.is_some() {
+            selected.fell_back_message = assessed
+                .first_reason
+                .filter(Reason::is_disabled)
+                .map(|reason| reason.message);
+        }
+        let (disabled, models) = assessed
             .entries
             .into_iter()
             .map(|(entry, route)| self.row(entry, route))
-            .collect();
-        Ok((selected, rows))
+            .partition(|row| row.reason.as_ref().is_some_and(Reason::is_disabled));
+        Ok(AgentModels {
+            selected,
+            models,
+            disabled,
+        })
     }
 
     fn selected_of(
@@ -172,6 +195,7 @@ impl<'a> AgentViews<'a> {
                     decided_by: self.decided_by(&routing.model_token, list, source_path),
                     fell_back_from: policy.provenance.get("model_fallback_from").cloned(),
                     fell_back_reason: policy.provenance.get("model_fallback_reason").cloned(),
+                    fell_back_message: None,
                     error: None,
                     route_trace: with_route.then_some(routing.route_trace),
                     execution: Some(policy.execution_policy),

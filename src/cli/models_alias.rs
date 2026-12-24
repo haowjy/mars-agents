@@ -109,6 +109,15 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     )
     .map_err(|err| match err {
         MarsError::Selection {
+            code: code @ "model_disabled",
+            message,
+            report,
+        } => MarsError::Selection {
+            code,
+            message: format!("{message}. Nothing was written."),
+            report,
+        },
+        MarsError::Selection {
             code,
             message,
             report,

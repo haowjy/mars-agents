@@ -6,8 +6,8 @@ use indexmap::IndexMap;
 use super::targets::{LinkSource, TargetOrigin, TargetSource};
 
 use super::{
-    AgentOverlay, Config, ConfigFile, EffectiveProjectConfig, ListLayer, LocalConfig,
-    LocalSettings, NativeAgentsConfig, Settings, SkillOverlay, UserConfig,
+    AgentOverlay, Config, ConfigFile, DisabledModelSource, EffectiveProjectConfig, ListLayer,
+    LocalConfig, LocalSettings, NativeAgentsConfig, Settings, SkillOverlay, UserConfig,
 };
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
@@ -140,6 +140,13 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         if layer.settings.cross_family.is_some() && layer.file.is_some() {
             composed.cross_family_file = layer.file.clone();
         }
+        for entry in &layer.settings.disabled_models {
+            composed.disabled_model_sources.push(DisabledModelSource {
+                entry: entry.clone(),
+                tier: layer.tier,
+                file: layer.file.clone(),
+            });
+        }
         if layer.settings.agent_emission.is_some() {
             composed
                 .agent_emission_sources
@@ -192,6 +199,7 @@ impl From<&Settings> for LocalSettings {
             meridian,
             model_policies,
             cross_family,
+            disabled_models,
         } = project.clone();
         LocalSettings {
             managed_root,
@@ -212,6 +220,7 @@ impl From<&Settings> for LocalSettings {
             meridian,
             model_policies,
             cross_family,
+            disabled_models,
         }
     }
 }
@@ -236,6 +245,7 @@ impl LocalSettings {
             && self.meridian.is_empty()
             && self.model_policies.is_none()
             && self.cross_family.is_none()
+            && self.disabled_models.is_empty()
     }
 
     pub(crate) fn overlay_settings(&self, base: &Settings) -> (Settings, TargetSource) {
@@ -327,6 +337,11 @@ impl LocalSettings {
         }
         if let Some(value) = &self.cross_family {
             merged.cross_family = Some(value.clone());
+        }
+        for entry in &self.disabled_models {
+            if !merged.disabled_models.contains(entry) {
+                merged.disabled_models.push(entry.clone());
+            }
         }
 
         (merged, target_source)

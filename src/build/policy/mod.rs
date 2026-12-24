@@ -9,6 +9,7 @@ use crate::build::bundle::ExecutionPolicy;
 use crate::config::{ComposedOverlay, EffectiveProjectConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
+use crate::models::disabled::DisabledModels;
 use crate::models::{self, ModelAlias};
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
@@ -465,6 +466,10 @@ impl RouteEnv {
                 .filter(|diagnostic| diagnostic.shown(false))
                 .map(|diagnostic| diagnostic.message),
         );
+        warnings.extend(
+            DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
+                .unknown_entries(),
+        );
         Self {
             harness_scope,
             catalog_slugs: models::catalog_model_slugs(&cache),
@@ -615,6 +620,24 @@ impl<'a> Routes<'a> {
         self.denial(home.as_str())
     }
 
+    /// A candidate `disabled-models` keeps from running: asked for, it fails the launch; in a
+    /// list, the walk goes on.
+    fn disabled<T>(
+        &self,
+        named: walk::Candidate<'_>,
+        message: String,
+        row: routing::report::ModelAttemptReport,
+        warnings: Vec<String>,
+    ) -> Result<Evaluation<T, Unrouted>, MarsError> {
+        if matches!(named, walk::Candidate::Asked(_)) {
+            return Err(self.failure(walk::MODEL_DISABLED, message, row));
+        }
+        Ok(Evaluation::Unroutable {
+            reason: walk::Reason::new(walk::MODEL_DISABLED, message),
+            detail: Unrouted { row, warnings },
+        })
+    }
+
     fn evaluate<'m>(
         &mut self,
         named: walk::Candidate<'_>,
@@ -658,6 +681,27 @@ impl<'a> Routes<'a> {
                 ),
             ));
         }
+        let disabled =
+            DisabledModels::new(&self.config.disabled_model_sources, &self.env.cache.catalog);
+        if !candidate.model.trim().is_empty() {
+            let by = disabled.of_model(
+                &candidate.model,
+                candidate
+                    .provider_constraint
+                    .as_deref()
+                    .or(candidate.provider_for_order.as_deref()),
+            );
+            if !by.is_empty() {
+                let row = routing::report::ModelAttemptReport::unassessed(
+                    &candidate.model_token,
+                    &candidate.model,
+                    candidate.model_source.label(),
+                );
+                let message =
+                    models::disabled::message(&format!("model `{}`", candidate.model), &by);
+                return self.disabled(named, message, row, candidate.warnings);
+            }
+        }
         let matched = self.list.match_policies(
             self.config.settings.model_policies(),
             &candidate.model,
@@ -687,6 +731,7 @@ impl<'a> Routes<'a> {
                 harness_scope: self.env.harness_scope.clone(),
                 excluded_harnesses: input.excluded_harnesses,
                 catalog_model_slugs: Some(&self.env.catalog_slugs),
+                disabled: Some(disabled),
             },
             &mut self.env.session,
             |harness| native_auth.state(harness),
@@ -807,6 +852,9 @@ impl<'a> Routes<'a> {
                     candidate.model_source.label(),
                     &trace,
                 );
+                if let Some(message) = trace.disabled_message(&candidate.model) {
+                    return self.disabled(named, message, row, candidate.warnings);
+                }
                 if input.harness_override.is_some()
                     && trace.assessments.iter().any(|assessment| {
                         matches!(
@@ -952,13 +1000,13 @@ pub(crate) fn resolve_policy_in(
         first_warnings,
         first_was_cross_family_lab,
         inherited_model,
-        first_reason.as_deref(),
+        first_reason.as_ref(),
     ))
 }
 
-fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<String> {
+fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<walk::Reason> {
     match walked.first_evaluated()? {
-        (_, Evaluation::Unroutable { reason, .. }) => Some(reason.message.clone()),
+        (_, Evaluation::Unroutable { reason, .. }) => Some(reason.clone()),
         (_, Evaluation::Routable { .. }) => None,
     }
 }
@@ -983,6 +1031,8 @@ pub(crate) struct Assessed {
     /// What a launch with no `-m` runs, or why nothing does: the walk's chosen candidate.
     pub launch: Result<ResolvedPolicy, MarsError>,
     pub entries: Vec<(ListEntry, EntryOutcome)>,
+    /// Why the first candidate the launch tried cannot run.
+    pub first_reason: Option<walk::Reason>,
 }
 
 /// How each entry of an agent's list would route, in list order: the harness and effort it runs
@@ -1027,7 +1077,7 @@ pub(crate) fn assess_entries(
                         first_warnings.clone(),
                         first_was_cross_family_lab,
                         None,
-                        first_reason.as_deref(),
+                        first_reason.as_ref(),
                     )
                 } else {
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
@@ -1051,6 +1101,7 @@ pub(crate) fn assess_entries(
     Ok(Assessed {
         launch: launch.ok_or_else(|| routes.exhausted(report, &reasons, None)),
         entries,
+        first_reason,
     })
 }
 
@@ -1109,7 +1160,7 @@ impl Routes<'_> {
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
         inherited_model: Option<&str>,
-        first_reason: Option<&str>,
+        first_reason: Option<&walk::Reason>,
     ) -> ResolvedPolicy {
         let mut warnings = self.env.warnings.to_vec();
         warnings.extend(first_warnings);
@@ -1135,13 +1186,16 @@ impl Routes<'_> {
                     format!("model `{from}`")
                 };
                 let why = first_reason
-                    .map(|reason| format!(": {reason}"))
+                    .map(|reason| format!(": {}", reason.message))
                     .unwrap_or_default();
                 warnings.push(format!(
                     "skipped {subject}{why}; fell back to {to_model} on `{}`",
                     attempt.resolution.harness.value
                 ));
-                "no_route"
+                match first_reason {
+                    Some(reason) if reason.is_disabled() => reason.code,
+                    _ => "no_route",
+                }
             };
             provenance.insert("model_fallback_from".to_string(), from);
             provenance.insert(
@@ -1222,6 +1276,22 @@ impl Routes<'_> {
         }
 
         warnings.extend(harness_resolution.warnings);
+        if let Some(harness) = mars_schema::harness::parse(&harness_resolution.harness.value) {
+            let slug = harness_resolution
+                .route_trace
+                .selected_assessment()
+                .and_then(|assessment| assessment.chosen_slug.as_deref())
+                .and_then(routing::slug::parse);
+            warnings.extend(
+                DisabledModels::new(&effective_config.disabled_model_sources, &cache.catalog)
+                    .unchecked(
+                        harness,
+                        slug.map(|slug| slug.provider)
+                            .or(resolved_model.provider_constraint.as_deref()),
+                        resolved_model.model.trim(),
+                    ),
+            );
+        }
         provenance.insert(
             "harness_source".to_string(),
             harness_resolution.harness.source.label().to_string(),

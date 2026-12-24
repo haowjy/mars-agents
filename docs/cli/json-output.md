@@ -32,8 +32,9 @@ Both agent views run the launch's own evaluation (`build launch-bundle`'s route,
 - `harness`, `effort`: where and how hard it runs; `harness` is `null` when no harness can run it.
 - `note`, `prompting`: the alias's, for a briefing on the model; `null` when it has none.
 - `decided_by`: the file that wrote the entry `model` names, so a backup the route fell back to names its own. `layer` is `overlay` (an `[agents.NAME]` table; `path` is the highest config file that names the model in `model` or `models`: `mars.local.toml`, `mars.toml`, then the user's `config.toml`), `profile` (the agent's own file) or `settings` (the project's `default_model`; `path` is the highest file that sets it).
-- `fell_back_from`: set when `model` is a backup replacing the list's default, either because the default had no eligible route or because `cross-family: lab` moved off the spawner's lab.
-- `fell_back_reason`: present alongside `fell_back_from`; `no_route` (the default had no eligible route) or `cross_family_lab` (`cross-family: lab` picked a backup from a different lab than `--spawner-model`).
+- `fell_back_from`: set when `model` is a backup replacing the list's default, because the default had no eligible route, because `disabled-models` covers it, or because `cross-family: lab` moved off the spawner's lab.
+- `fell_back_reason`: present alongside `fell_back_from`; `no_route` (the default had no eligible route), `model_disabled` ([`disabled-models`](../config/choosing-models.md#disable-models-labs-or-providers) covers it) or `cross_family_lab` (`cross-family: lab` picked a backup from a different lab than `--spawner-model`).
+- `fell_back_message`: only with `model_disabled`; names the entry and the file that disabled the default.
 - `error`: only when no route exists; `harness` is then `null`.
 - `route_trace`: `show` only; the launch bundle's `routing.route_trace`, every harness tried and why each lost.
 
@@ -45,6 +46,8 @@ Each entry of `models` (in `list` and `show`) carries the existing `model`, `rol
 - `description`, `note` and `prompting`: the alias's; each is `null` when the alias has none.
 - `runs`: `false` when no route exists for the entry.
 - `reason`: `null`, or `{code, message}` saying why the entry is not what it looks like. `code` is `excluded_by_caller` (`--exclude-harness`), `disabled_target` (the project's targets leave the harness out), `other_harness` (the agent's `harness:` can't run it, so it runs on `harness` instead: `runs` is `true`), `unverified` (a route exists but authentication or the harness's cached model listing is unconfirmed, such as a failed OpenCode listing refresh; the model still runs with this note rather than swapping to a backup model), `no_model` (the alias names no model), or `no_route` (no installed, permitted harness offers the model). A harness the agent or alias prefers gives the reason; so does the harness the model's provider is made for (`claude` for an Anthropic model, `codex` for an OpenAI one) when the targets or `--exclude-harness` leave it out. Otherwise an entry with no route is `no_route`, and says "no alias or model named" only when no provider of the catalog lists the model, whatever `catalog_providers` leaves in. A launch that finds no route prints the same reason for each entry. `other_harness` and `unverified` are notes on an entry that runs; the rest say it can't.
+
+A model that `disabled-models` keeps from running is not in `models`. It is in `disabled_models` beside it, in the same shape, with `runs: false` and a `reason` whose `code` is `model_disabled` and whose `message` names the entry and file. The field is present only when the agent lists a disabled model.
 
 Each entry is assessed by the same walk a launch makes, so a row's harness and effort are what the launch would use if the walk reached that entry.
 

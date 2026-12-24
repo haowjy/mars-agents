@@ -15,6 +15,7 @@ pub mod slug;
 pub(crate) use probe_match::{SlugSelection, select_probe_slug};
 
 use crate::models;
+use crate::models::disabled::DisabledModels;
 use crate::models::probes::{Listing, UsableListing};
 
 pub use evidence::{RoutingEvidence, RoutingSettingsEvidence};
@@ -102,6 +103,8 @@ pub struct CandidateAssessment {
     pub chosen_model: Option<String>,
     pub match_evidence: Option<MatchEvidence>,
     pub skip_reason: Option<&'static str>,
+    /// The `disabled-models` entries behind a `model_disabled` skip, each with its file.
+    pub disabled_by: Vec<String>,
 }
 
 /// Runtime eligibility is separate from model support evidence.
@@ -134,6 +137,7 @@ impl CandidateAssessment {
             chosen_model: None,
             match_evidence: None,
             skip_reason: Some(reason),
+            disabled_by: Vec::new(),
         }
     }
 
@@ -194,6 +198,7 @@ pub fn reason_text(code: &str, harness: &str) -> String {
         "provider_constraint_unsatisfied" => {
             format!("{harness} can't serve the provider the model needs")
         }
+        "model_disabled" => format!("disabled-models covers it on {harness}"),
         "disabled_target" => format!("`{harness}` is not a target of this project"),
         "excluded_by_caller" => format!("`{harness}` is excluded (--exclude-harness)"),
         other => other.replace('_', " "),
@@ -248,6 +253,36 @@ impl RoutingTrace {
             .iter()
             .find(|assessment| assessment.harness == self.harness)
     }
+
+    /// Why `disabled-models` left `model` no route: every entry that took one away. `None` when
+    /// a route was found or none was lost to an entry.
+    pub(crate) fn disabled_message(&self, model: &str) -> Option<String> {
+        let runs = self
+            .selected_assessment()
+            .is_some_and(|assessment| assessment.eligibility() != Eligibility::Blocked);
+        let mut by: Vec<&str> = Vec::new();
+        let mut harnesses: Vec<&str> = Vec::new();
+        for assessment in &self.assessments {
+            if assessment.disabled_by.is_empty() {
+                continue;
+            }
+            harnesses.push(&assessment.harness);
+            for entry in &assessment.disabled_by {
+                if !by.contains(&entry.as_str()) {
+                    by.push(entry);
+                }
+            }
+        }
+        if runs || by.is_empty() {
+            return None;
+        }
+        let subject = if model.is_empty() {
+            format!("the default model of {}", harnesses.join(", "))
+        } else {
+            format!("model `{model}`")
+        };
+        Some(models::disabled::message(&subject, &by))
+    }
 }
 
 /// Input to the routing engine.
@@ -264,6 +299,7 @@ pub struct RoutingInput<'a> {
     pub excluded_harnesses: &'a [HarnessId],
     /// Cached catalog slugs (`provider/model`) for full model-id matching on native harnesses.
     pub catalog_model_slugs: Option<&'a [String]>,
+    pub disabled: Option<DisabledModels<'a>>,
 }
 
 /// Why a harness cannot be routed to, whoever named it: configured scope or caller exclusion.
@@ -551,6 +587,21 @@ where
     let harness_id = mars_schema::harness::parse(harness);
     let mut assessment =
         candidate_support_evidence(input, harness, harness_id, provider_order, probe_resolver);
+    if assessment.skip_reason.is_none()
+        && let Some(id) = harness_id
+    {
+        let slug = assessment.chosen_slug.as_deref().and_then(slug::parse);
+        let provider = slug
+            .as_ref()
+            .map(|slug| slug.provider)
+            .or(input.provider_constraint)
+            .or(input.provider_for_order);
+        let model = slug.as_ref().map_or(input.model_id, |slug| slug.model_id);
+        assessment.disabled_by = disabled_by(input, id, provider, model);
+        if !assessment.disabled_by.is_empty() {
+            assessment.skip_reason = Some("model_disabled");
+        }
+    }
     if assessment.match_evidence.is_some() && assessment.skip_reason.is_none() {
         let auth = match harness_id.map(|id| registry::descriptor(id).class) {
             Some(HarnessClass::Native { .. }) => auth_check(harness),
@@ -573,6 +624,52 @@ where
         assessment.auth = Some(auth);
     }
     assessment
+}
+
+/// The entries that disable this route, each with its file.
+fn disabled_by(
+    input: &RoutingInput<'_>,
+    harness: HarnessId,
+    provider: Option<&str>,
+    model: &str,
+) -> Vec<String> {
+    input.disabled.map_or_else(Vec::new, |disabled| {
+        disabled
+            .of_route(harness, provider, model.trim())
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    })
+}
+
+/// `find` over the slugs `disabled-models` leaves, else over all of them, so that a model whose
+/// every slug is disabled is told apart from one the harness does not list.
+fn find_enabled<'a, T>(
+    input: &RoutingInput<'_>,
+    harness: &str,
+    slugs: &'a [String],
+    find: impl Fn(Vec<&'a str>) -> Option<T>,
+) -> Option<T> {
+    let all = || slugs.iter().map(String::as_str);
+    if let Some(id) = mars_schema::harness::parse(harness)
+        && input.disabled.is_some()
+        && let Some(found) = find(
+            all()
+                .filter(|slug| {
+                    let (provider, model) = match slug::parse(slug) {
+                        Some(parts) if registry::qualifies_slugs(id) => {
+                            (Some(parts.provider), parts.model_id)
+                        }
+                        _ => (None, *slug),
+                    };
+                    disabled_by(input, id, provider, model).is_empty()
+                })
+                .collect(),
+        )
+    {
+        return Some(found);
+    }
+    find(all().collect())
 }
 
 fn candidate_support_evidence<P>(
@@ -621,6 +718,7 @@ where
                 },
             ),
             skip_reason: None,
+            disabled_by: Vec::new(),
         };
     }
 
@@ -648,6 +746,7 @@ where
                 chosen_model: Some(input.model_id.to_string()),
                 match_evidence: Some(match_evidence_for_match(input.provider_constraint)),
                 skip_reason: None,
+                disabled_by: Vec::new(),
             };
         }
 
@@ -683,7 +782,9 @@ fn bare_listing_assessment(
         Some(UsableListing::NoEvidence) | None => return passthrough_assessment(harness),
     };
 
-    if let Some(found) = slug_tiers::find(input.model_id, slugs) {
+    if let Some(found) = find_enabled(input, harness, slugs, |slugs| {
+        slug_tiers::find(input.model_id, &slugs)
+    }) {
         let candidate_slugs = found.slugs();
         return CandidateAssessment {
             auth: None,
@@ -695,6 +796,7 @@ fn bare_listing_assessment(
             chosen_model: Some(input.model_id.to_string()),
             match_evidence: Some(MatchEvidence::Confirmed),
             skip_reason: None,
+            disabled_by: Vec::new(),
         };
     }
 
@@ -714,6 +816,7 @@ fn bare_listing_assessment(
             chosen_model: None,
             match_evidence: Some(MatchEvidence::Constrained),
             skip_reason: None,
+            disabled_by: Vec::new(),
         };
     }
 
@@ -736,13 +839,19 @@ fn qualified_listing_assessment(
         Some(UsableListing::Slugs(slugs)) => slugs,
         Some(UsableListing::NoEvidence) | None => return passthrough_assessment(harness),
     };
-    let selection = select_probe_slug(
-        input.model_id,
-        input.provider_constraint,
-        input.provider_for_order,
-        provider_order,
-        slugs.iter().map(String::as_str),
-    );
+    let select = |slugs: Vec<&str>| {
+        select_probe_slug(
+            input.model_id,
+            input.provider_constraint,
+            input.provider_for_order,
+            provider_order,
+            slugs,
+        )
+    };
+    let selection = find_enabled(input, harness, slugs, |slugs| {
+        Some(select(slugs)).filter(|selection| selection.chosen_slug.is_some())
+    })
+    .unwrap_or_else(|| select(slugs.iter().map(String::as_str).collect()));
     assessment_from_slug_selection(harness, selection, input.provider_constraint)
 }
 
@@ -757,6 +866,7 @@ fn passthrough_assessment(harness: &str) -> CandidateAssessment {
         chosen_model: None,
         match_evidence: Some(MatchEvidence::Passthrough),
         skip_reason: None,
+        disabled_by: Vec::new(),
     }
 }
 
@@ -840,6 +950,7 @@ fn assessment_from_slug_selection(
             chosen_slug: Some(chosen_slug),
             match_evidence: Some(match_evidence_for_match(provider_constraint)),
             skip_reason: None,
+            disabled_by: Vec::new(),
         };
     }
 
@@ -854,6 +965,7 @@ fn assessment_from_slug_selection(
             chosen_model: None,
             match_evidence: None,
             skip_reason: Some("provider_constraint_unsatisfied"),
+            disabled_by: Vec::new(),
         };
     }
 
@@ -867,6 +979,7 @@ fn assessment_from_slug_selection(
         chosen_model: None,
         match_evidence: None,
         skip_reason: Some("no_model_match"),
+        disabled_by: Vec::new(),
     }
 }
 
@@ -943,6 +1056,7 @@ mod tests {
                 ),
             },
             catalog_model_slugs,
+            disabled: None,
         }
     }
 
@@ -998,5 +1112,62 @@ mod tests {
                 .contains("PRIVATE_AUTH_DETAIL")
             );
         }
+    }
+
+    #[test]
+    fn a_disabled_provider_leaves_the_model_its_other_routes() {
+        use crate::config::{ConfigFile, DisabledModelSource};
+        use mars_schema::disabled_models::DisabledModel;
+
+        struct OpenCode;
+        impl ProbeResolver for OpenCode {
+            fn refresh_stale(&mut self, _: &[HarnessId]) -> bool {
+                false
+            }
+            fn listing(&mut self, _: HarnessId) -> Option<Listing> {
+                Some(Listing {
+                    slugs: [
+                        "deepinfra/kimi-k3",
+                        "openrouter/moonshotai/kimi-k3",
+                        "zed/kimi-k3",
+                    ]
+                    .map(String::from)
+                    .to_vec(),
+                    succeeded: true,
+                    ..Listing::default()
+                })
+            }
+            fn listing_evidence(&mut self, _: HarnessId) -> ListingEvidence {
+                ListingEvidence::default()
+            }
+        }
+        let route = |providers: &[&str]| {
+            let entries: Vec<_> = providers
+                .iter()
+                .map(|provider| DisabledModelSource {
+                    entry: DisabledModel::Provider(provider.to_string()),
+                    tier: ConfigFile::Project,
+                    file: None,
+                })
+                .collect();
+            let catalog = models::catalog::Catalog::default();
+            let installed = installed(&["opencode"]);
+            let mut input = routing_input("kimi-k3", None, None, None, &installed, None);
+            input.disabled = Some(DisabledModels::new(&entries, &catalog));
+            let trace = evaluate_candidates(&input, &mut OpenCode, |_| AuthState::Unchecked);
+            let slug = trace
+                .selected_assessment()
+                .and_then(|assessment| assessment.chosen_slug.clone());
+            (slug, trace.disabled_message("kimi-k3"))
+        };
+        assert_eq!(route(&[]), (Some("deepinfra/kimi-k3".into()), None));
+        assert_eq!(route(&["deepinfra"]), (Some("zed/kimi-k3".into()), None));
+        let (slug, message) = route(&["deepinfra", "zed"]);
+        assert_eq!(slug, None);
+        assert!(
+            message
+                .unwrap()
+                .contains("{ provider = \"deepinfra\" } in mars.toml")
+        );
     }
 }

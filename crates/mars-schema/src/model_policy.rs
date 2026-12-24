@@ -450,10 +450,6 @@ pub struct ModelEntry {
     /// same model has in the layer below, else false.
     pub no_fallback: Option<bool>,
     pub overrides: ModelPolicyOverride,
-    /// Extra instructions appended when this agent runs on this model. A plain string or list
-    /// without `"..."` replaces lower layers (`""` or `[]` clears); a list with `"..."` splices
-    /// the lower layer's entry for the same model.
-    pub append_instructions: Option<AppendInstructions>,
 }
 
 /// The line of a config layer's `models` that stands for the list the layer below produced.
@@ -637,23 +633,18 @@ pub(crate) fn read_model_entry(value: &serde_yaml::Value, allow_splice: bool) ->
     };
     let settings: serde_yaml::Mapping = mapping
         .iter()
-        .filter(|(key, _)| {
-            key.as_str()
-                .is_some_and(|key| matches!(key, "effort" | "sandbox" | "approval" | "network"))
-        })
+        .filter(|(key, _)| key.as_str().is_some_and(|key| OVERRIDE_KEYS.contains(&key)))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let overrides = read_overrides(&settings, allow_splice, &mut errors);
     let no_fallback = read_no_fallback(mapping, &mut errors);
     let when = read_when(mapping, &mut errors);
-    let append_instructions = read_append_instructions(mapping, allow_splice, &mut errors);
     let entry = match model {
         Some(model) if errors.is_empty() => Ok(ModelEntry {
             model,
             when,
             no_fallback,
             overrides,
-            append_instructions,
         }),
         _ => Err(errors),
     };
@@ -784,11 +775,7 @@ impl<'de> Deserialize<'de> for ModelsItem {
 
 impl Serialize for ModelEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.when.is_none()
-            && self.no_fallback.is_none()
-            && self.overrides.is_empty()
-            && self.append_instructions.is_none()
-        {
+        if self.when.is_none() && self.no_fallback.is_none() && self.overrides.is_empty() {
             return serializer.serialize_str(&self.model);
         }
         let mut map = serializer.serialize_map(None)?;
@@ -804,7 +791,7 @@ impl Serialize for ModelEntry {
                 map.serialize_entry(key, value)?;
             }
         }
-        if let Some(append_instructions) = &self.append_instructions {
+        if let Some(append_instructions) = &self.overrides.append_instructions {
             map.serialize_entry("append-instructions", append_instructions)?;
         }
         map.end()

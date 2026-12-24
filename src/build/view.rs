@@ -97,6 +97,12 @@ pub(crate) struct Row {
     /// `other_harness`, `unverified` (it runs).
     pub runs: bool,
     pub reason: Option<Reason>,
+    /// Ordered `append_instructions` pieces that apply when this row's model runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_instructions: Vec<AppendInstructionPiece>,
+    /// `append_instructions` pieces replaced by a higher layer for this row's model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
 }
 
 pub(crate) struct AgentViews<'a> {
@@ -232,10 +238,18 @@ impl<'a> AgentViews<'a> {
 
     fn row(&self, entry: ListEntry, route: EntryOutcome) -> Row {
         let alias = self.aliases.get(&entry.token);
-        let (runs, harness, effort, reason) = match route {
-            Ok(route) => (true, Some(route.harness), route.effort, route.note),
-            Err(reason) => (false, None, None, Some(reason)),
-        };
+        let (runs, harness, effort, reason, append_instructions, replaced_append_instructions) =
+            match route {
+                Ok(route) => (
+                    true,
+                    Some(route.harness),
+                    route.effort,
+                    route.note,
+                    route.append_instructions,
+                    route.replaced_append_instructions,
+                ),
+                Err(reason) => (false, None, None, Some(reason), Vec::new(), Vec::new()),
+            };
         Row {
             model_id: self.model_id(&entry.token),
             role: entry.role.label(),
@@ -248,6 +262,8 @@ impl<'a> AgentViews<'a> {
             effort,
             runs,
             reason,
+            append_instructions,
+            replaced_append_instructions,
         }
     }
 }

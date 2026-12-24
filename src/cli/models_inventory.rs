@@ -148,7 +148,6 @@ pub(super) fn run_aliases(
                     &alias.name,
                     &lock.dependency_model_aliases,
                     config.as_ref(),
-                    aliases.get(&alias.name),
                 );
                 if !pieces.is_empty() {
                     value["append_instructions"] = serde_json::json!(pieces);
@@ -175,6 +174,7 @@ pub(super) fn run_aliases(
             "{:<18} {:<14} {:<36} DESCRIPTION [NOTE]",
             "ALIAS", "MODE", "RESOLVED"
         );
+        let mut extra_instructions = Vec::new();
         for alias in resolved.values() {
             let mode = alias_mode(aliases.get(&alias.name));
             println!(
@@ -191,12 +191,25 @@ pub(super) fn run_aliases(
                 &alias.name,
                 &lock.dependency_model_aliases,
                 config.as_ref(),
-                aliases.get(&alias.name),
             );
-            print_alias_instructions_text(&pieces, &replaced, "  ");
+            if !pieces.is_empty() || !replaced.is_empty() {
+                extra_instructions.push((pieces, replaced));
+            }
         }
         if let Some(left_out) = &left_out {
             println!("{left_out}");
+        }
+        if !extra_instructions.is_empty() {
+            println!();
+            let all_pieces: Vec<_> = extra_instructions
+                .iter()
+                .flat_map(|(pieces, _)| pieces.iter().cloned())
+                .collect();
+            let all_replaced: Vec<_> = extra_instructions
+                .iter()
+                .flat_map(|(_, replaced)| replaced.iter().cloned())
+                .collect();
+            print_alias_instructions_text(&all_pieces, &all_replaced, "");
         }
     }
     Ok(0)

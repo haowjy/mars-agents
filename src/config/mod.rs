@@ -258,6 +258,8 @@ pub struct EffectiveProjectConfig {
     pub default_model_file: Option<PathBuf>,
     /// The config file that sets `[settings] cross-family`: the highest layer that does.
     pub cross_family_file: Option<PathBuf>,
+    /// The config file that sets `[settings] model-policies`: the highest layer that does.
+    pub model_policies_file: Option<PathBuf>,
     /// Config layers (lowest first) that set deprecated `settings.agent_emission`.
     pub agent_emission_sources: Vec<(ConfigFile, Option<PathBuf>)>,
     /// Config layers (lowest first) that set deprecated `settings.meridian.agent_copy`.

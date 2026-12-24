@@ -59,12 +59,6 @@ impl ModelAlias {
         self.note.as_deref().filter(|text| !text.is_empty())
     }
 
-    pub fn append_instructions(&self) -> Option<String> {
-        self.append_instructions
-            .as_ref()
-            .and_then(AppendInstructions::resolve)
-    }
-
     /// This entry as a higher layer over `lower`, field by field. The routing fields (`model`,
     /// `match`, `exclude`, `provider`, `harness`) move as one group: an entry that sets any of
     /// them drops all of `lower`'s. The rest inherit when unset. An empty `description`, `note`,

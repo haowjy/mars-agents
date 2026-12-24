@@ -34,7 +34,9 @@ pub use catalog_cache::{
     ensure_fresh_with_catalog_providers, is_mars_offline, now_unix_secs, now_unix_secs_value,
     read_cache, refresh_diagnostic, run_background_refresh,
 };
-pub(crate) use dependencies::{declaration_ordered_dep_models, merged_model_aliases};
+pub(crate) use dependencies::{
+    declaration_ordered_dep_models, dependency_model_aliases, merged_model_aliases,
+};
 pub use mars_schema::alias::{ModelAlias, ModelSpec, overlay_aliases};
 pub use mars_schema::models::{
     CachedModel, auto_resolve_all, catalog_provider_canonical, glob_match,

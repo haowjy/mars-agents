@@ -59,16 +59,6 @@ impl AppendInstructions {
         }
     }
 
-    /// Wrap an already-resolved single block of text as a `Replace` value.
-    pub fn from_resolved(text: String) -> Self {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            Self::Replace(Vec::new())
-        } else {
-            Self::Replace(vec![trimmed.to_string()])
-        }
-    }
-
     /// Build from a list of string items. A list item equal to `"..."` splices the layer below.
     pub fn from_list(
         items: Vec<String>,
@@ -176,37 +166,6 @@ impl AppendInstructions {
             (lower, Some(higher)) => Some(higher.over(lower)),
             (Some(lower), None) => Some(lower.clone()),
             (None, None) => None,
-        }
-    }
-
-    /// Render the final text with nothing further below this layer, joining non-empty items with
-    /// a blank line. Returns `None` if empty/cleared.
-    pub fn resolve(&self) -> Option<String> {
-        let joined = match self {
-            Self::Replace(items) => {
-                if items.is_empty() {
-                    return None;
-                }
-                items.join("\n\n")
-            }
-            Self::Splice { before, after } => {
-                let mut parts = Vec::with_capacity(before.len() + after.len());
-                parts.extend(before.iter().map(String::as_str));
-                parts.extend(after.iter().map(String::as_str));
-                if parts.is_empty() {
-                    return None;
-                }
-                parts.join("\n\n")
-            }
-        };
-        Some(joined)
-    }
-
-    /// Whether resolving this value produces non-empty text.
-    pub fn is_empty(&self) -> bool {
-        match self {
-            Self::Replace(items) => items.is_empty(),
-            Self::Splice { before, after } => before.is_empty() && after.is_empty(),
         }
     }
 }

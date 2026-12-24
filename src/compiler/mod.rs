@@ -149,10 +149,11 @@ fn compile_inner(
             diag,
         )
     };
-    let model_aliases =
-        native_agents::merged_model_aliases_for_native_agents(&applied.planned.targeted.resolved);
+    let (model_aliases, dependency_model_aliases) =
+        native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
+        &dependency_model_aliases,
         &models_cache,
         effective_project.clone(),
     );

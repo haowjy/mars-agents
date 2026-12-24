@@ -23,7 +23,6 @@ use mars_schema::tool_rule_map::ToolRuleMap;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComposedOverlay {
     pub description: Option<String>,
-    pub append_instructions: Option<AppendInstructions>,
     /// Per-file `append_instructions` layers for this agent, lowest layer first.
     pub append_instructions_layers: Vec<(Option<PathBuf>, AppendInstructions)>,
     pub harness: Option<String>,
@@ -55,10 +54,6 @@ impl ComposedOverlay {
                 .description
                 .clone()
                 .or_else(|| self.description.clone()),
-            append_instructions: AppendInstructions::merge_layers(
-                self.append_instructions.as_ref(),
-                higher.append_instructions.as_ref(),
-            ),
             append_instructions_layers,
             harness: higher.harness.clone().or_else(|| self.harness.clone()),
             effort: higher.effort.or(self.effort),
@@ -152,6 +147,9 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         }
         if layer.settings.cross_family.is_some() && layer.file.is_some() {
             composed.cross_family_file = layer.file.clone();
+        }
+        if layer.settings.model_policies.is_some() && layer.file.is_some() {
+            composed.model_policies_file = layer.file.clone();
         }
         if layer.settings.agent_emission.is_some() {
             composed

@@ -21,7 +21,7 @@ use super::output;
 
 pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
-    alias_instructions_for, catalog_providers, load_project_config_layers_optional,
+    catalog_providers, load_project_config_layers_optional, model_instructions_for,
     models_cache_ttl_hours, print_alias_instructions_text,
 };
 pub use super::models_prompting::PromptingArgs;
@@ -240,6 +240,10 @@ struct OutputResolvedInput<'a> {
 struct OutputPassthroughInput<'a> {
     auth: &'a NativeAuthCache,
     name: &'a str,
+    merged: &'a IndexMap<String, ModelAlias>,
+    dependency_aliases: &'a IndexMap<String, ModelAlias>,
+    project_config: Option<&'a crate::config::LoadedProjectConfig>,
+    cache: &'a models::ModelsCache,
     outcome: &'a models::RefreshOutcome,
     installed: &'a HashSet<String>,
     capability_session: &'a mut CapabilitySession,
@@ -540,9 +544,18 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let passthrough_catalog_slugs = cache_result
         .as_ref()
         .map(|(cache, _)| models::catalog_model_slugs(cache));
+    let fallback_cache = models::ModelsCache::default();
+    let passthrough_cache = cache_result
+        .as_ref()
+        .map(|(cache, _)| cache)
+        .unwrap_or(&fallback_cache);
     run_output_passthrough(OutputPassthroughInput {
         auth: &native_auth,
         name: &args.name,
+        merged: &merged,
+        dependency_aliases: &lock.dependency_model_aliases,
+        project_config: project_config.as_ref(),
+        cache: passthrough_cache,
         outcome: &outcome,
         installed: &installed,
         capability_session: &mut capability_session,
@@ -662,8 +675,18 @@ fn run_resolve_exact_alias(
         .cloned()
         .unwrap_or(CachedProbeOutcome::Unavailable);
 
-    let (append_instructions, replaced_append_instructions) =
-        alias_instructions_for(name, dependency_aliases, project_config, Some(alias));
+    let canonical_id = resolved_entry
+        .as_ref()
+        .map(|r| r.model_id.as_str())
+        .unwrap_or("");
+    let (append_instructions, replaced_append_instructions) = model_instructions_for(
+        canonical_id,
+        Some(name),
+        merged,
+        dependency_aliases,
+        project_config,
+        runtime.cache,
+    );
     if json {
         if let Some(r) = resolved_entry.as_ref() {
             let mut out = serde_json::json!({
@@ -946,6 +969,10 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let OutputPassthroughInput {
         auth,
         name,
+        merged,
+        dependency_aliases,
+        project_config,
+        cache,
         outcome,
         installed,
         capability_session,
@@ -1056,6 +1083,14 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let harness_candidates = models::harness::harness_candidates_for_provider(provider_for_order);
 
     let warning = passthrough_catalog_warning(name, &trace);
+    let (append_instructions, replaced_append_instructions) = model_instructions_for(
+        &passthrough_model_id,
+        None,
+        merged,
+        dependency_aliases,
+        project_config,
+        cache,
+    );
 
     if json {
         let mut out = serde_json::json!({
@@ -1069,6 +1104,12 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
             "harness_candidates": harness_candidates,
             "description": serde_json::Value::Null,
         });
+        if !append_instructions.is_empty() {
+            out["append_instructions"] = serde_json::json!(append_instructions);
+        }
+        if !replaced_append_instructions.is_empty() {
+            out["replaced_append_instructions"] = serde_json::json!(replaced_append_instructions);
+        }
         if let Some(warning) = warning.as_deref() {
             out["warning"] = serde_json::json!(warning);
         }
@@ -1096,6 +1137,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         if !harness_candidates.is_empty() {
             println!("Candidates: {}", harness_candidates.join(", "));
         }
+        print_alias_instructions_text(&append_instructions, &replaced_append_instructions, "");
         print_route_text(&report);
     }
 

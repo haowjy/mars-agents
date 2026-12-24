@@ -304,7 +304,7 @@ pub(crate) fn package_floor(
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .any(|entry| entry.append_instructions.is_some())
+            .any(|entry| entry.overrides.append_instructions.is_some())
         {
             uses.push(keys::Used::profile_append_instructions(
                 &definition.slug,

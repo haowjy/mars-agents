@@ -54,8 +54,7 @@ pub(crate) fn finalize(
             graph,
             &state.applied.planned.targeted.resolved.loaded.effective,
         );
-        let mut dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
-        dep_model_aliases.sort_keys();
+        let dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
 
         let provided_entries = provided_entries(
             &state.applied.planned.targeted.target,

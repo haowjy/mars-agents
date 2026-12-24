@@ -236,7 +236,6 @@ pub(crate) fn empty_agent_profile() -> AgentProfile {
     AgentProfile {
         name: None,
         description: None,
-        append_instructions: None,
         harness: None,
         model: None,
         mode: None,

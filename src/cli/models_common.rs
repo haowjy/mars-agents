@@ -42,12 +42,11 @@ pub(super) fn load_merged_aliases(
     ))
 }
 
-/// Resolve an alias's active and replaced `append_instructions` pieces with file provenance.
+/// Resolve one alias's active and replaced `append_instructions` pieces with file provenance.
 pub(super) fn alias_instructions_for(
     name: &str,
     dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
     project_config: Option<&crate::config::LoadedProjectConfig>,
-    fallback_alias: Option<&ModelAlias>,
 ) -> (
     Vec<crate::build::bundle::AppendInstructionPiece>,
     Vec<crate::build::bundle::ReplacedInstructionPiece>,
@@ -56,16 +55,41 @@ pub(super) fn alias_instructions_for(
         .and_then(|loaded| loaded.effective.alias_instruction_layers.get(name))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    crate::build::policy::fold_alias_instructions(
-        name,
-        dependency_aliases.get(name),
-        true,
-        config_layers,
-        fallback_alias,
-    )
+    crate::build::policy::fold_alias_instructions(name, dependency_aliases.get(name), config_layers)
 }
 
-/// Print active and replaced `append_instructions` pieces for a model alias.
+/// Resolve every alias's active and replaced `append_instructions` pieces that currently resolve
+/// to `canonical_id` (in config order, deduplicating active texts), matching a launch on that model.
+pub(super) fn model_instructions_for(
+    canonical_id: &str,
+    direct_alias: Option<&str>,
+    merged: &indexmap::IndexMap<String, ModelAlias>,
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    project_config: Option<&crate::config::LoadedProjectConfig>,
+    cache: &models::ModelsCache,
+) -> (
+    Vec<crate::build::bundle::AppendInstructionPiece>,
+    Vec<crate::build::bundle::ReplacedInstructionPiece>,
+) {
+    let resolving =
+        crate::build::policy::resolving_alias_names(merged, canonical_id, cache, direct_alias);
+    let mut pieces = Vec::new();
+    let mut replaced = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for alias_name in resolving {
+        let (alias_pieces, alias_replaced) =
+            alias_instructions_for(alias_name, dependency_aliases, project_config);
+        for piece in alias_pieces {
+            if seen.insert(piece.text.clone()) {
+                pieces.push(piece);
+            }
+        }
+        replaced.extend(alias_replaced);
+    }
+    (pieces, replaced)
+}
+
+/// Print active and replaced `append_instructions` pieces for a model or alias.
 pub(super) fn print_alias_instructions_text(
     pieces: &[crate::build::bundle::AppendInstructionPiece],
     replaced: &[crate::build::bundle::ReplacedInstructionPiece],
@@ -76,20 +100,28 @@ pub(super) fn print_alias_instructions_text(
     }
     println!("{indent}Append-instructions:");
     for piece in pieces {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
         let file = piece.file.as_deref().unwrap_or("(config)");
-        println!("{indent}  [{file}]");
+        println!("{indent}  [{origin}  {file}]");
         for line in piece.text.lines() {
             println!("{indent}    {line}");
         }
     }
     for piece in replaced {
+        let origin = match &piece.name {
+            Some(name) => format!("{}:{name}", piece.source),
+            None => piece.source.clone(),
+        };
         let file = piece.file.as_deref().unwrap_or("(config)");
         let by = piece
             .replaced_by
             .as_deref()
             .map(|f| format!(" (replaced by {f})"))
             .unwrap_or_else(|| " (replaced)".to_string());
-        println!("{indent}  [replaced {file}{by}]");
+        println!("{indent}  [replaced {origin}  {file}{by}]");
         for line in piece.text.lines() {
             println!("{indent}    {line}");
         }

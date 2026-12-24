@@ -314,36 +314,45 @@ pub(super) struct ResolvedField<T> {
     pub(super) matched_rule: Option<MatchedPolicyRuleRef>,
 }
 
-/// The rules of one layer that are about the chosen model, as `(index in the layer, settings)`.
+/// One matched entry or `model-policies` rule, with its originating name and config file.
+#[derive(Debug, Clone)]
+pub(super) struct MatchedRule {
+    pub(super) index: usize,
+    pub(super) name: String,
+    pub(super) file: Option<std::path::PathBuf>,
+    pub(super) overrides: mars_schema::model_policy::ModelPolicyOverride,
+}
+
+/// The rules of one layer that are about the chosen model, in precedence order.
 #[derive(Debug, Clone)]
 pub(super) struct MatchedModelPolicy {
     pub(super) layer: PolicyLayer,
-    pub(super) rules: Vec<(usize, mars_schema::model_policy::ModelPolicyOverride)>,
+    pub(super) rules: Vec<MatchedRule>,
 }
 
 impl MatchedModelPolicy {
     /// The first rule that sets `key`, and its value.
     pub(super) fn setting(&self, key: &str) -> Option<(MatchedPolicyRuleRef, &str)> {
-        self.rules.iter().find_map(|(index, overrides)| {
+        self.rules.iter().find_map(|matched| {
             let rule = MatchedPolicyRuleRef {
                 layer: self.layer,
-                index: *index,
+                index: matched.index,
             };
-            Some((rule, overrides.get(key)?))
+            Some((rule, matched.overrides.get(key)?))
         })
     }
 
     /// What names the match when no single setting decides: the first rule that sets anything,
     /// else the first rule.
     pub(super) fn matched_rule_ref(&self) -> MatchedPolicyRuleRef {
-        let (index, _) = self
+        let matched = self
             .rules
             .iter()
-            .find(|(_, overrides)| !overrides.is_empty())
+            .find(|matched| !matched.overrides.is_empty())
             .unwrap_or(&self.rules[0]);
         MatchedPolicyRuleRef {
             layer: self.layer,
-            index: *index,
+            index: matched.index,
         }
     }
 }
@@ -674,6 +683,7 @@ impl<'a> Routes<'a> {
         );
         let matched = self.list.match_policies(
             self.config.settings.model_policies(),
+            self.config.model_policies_file.as_deref(),
             &candidate.model,
             selected_alias_token(&candidate),
             &resolving_aliases,
@@ -1051,6 +1061,8 @@ pub(crate) fn assess_entries(
                     harness: policy.routing.harness.clone(),
                     effort: policy.execution_policy.effort.clone(),
                     note,
+                    append_instructions: policy.append_instructions.clone(),
+                    replaced_append_instructions: policy.replaced_append_instructions.clone(),
                 };
                 if chosen == Some(index) {
                     launch = Some(policy);
@@ -1077,6 +1089,8 @@ pub(crate) struct EntryRoute {
     pub harness: String,
     pub effort: Option<String>,
     pub note: Option<walk::Reason>,
+    pub append_instructions: Vec<crate::build::bundle::AppendInstructionPiece>,
+    pub replaced_append_instructions: Vec<crate::build::bundle::ReplacedInstructionPiece>,
 }
 
 impl Routes<'_> {
@@ -1319,18 +1333,15 @@ impl Routes<'_> {
             selected_alias_token(&resolved_model),
         );
         let profile_file = input.profile_file.map(|p| p.display().to_string());
+        let empty_aliases = IndexMap::new();
         let append_instructions = execution::resolve_append_instructions(
-            input.runtime_aliases,
-            input.dependency_aliases,
+            input.dependency_aliases.unwrap_or(&empty_aliases),
             &effective_config.alias_instruction_layers,
             &resolving_aliases,
-            &resolved_model.model,
-            selected_alias_token(&resolved_model),
             input.agent,
             profile_file.as_deref(),
             overlay,
-            self.list,
-            effective_config.settings.model_policies(),
+            &matched_policy,
         );
         if !append_instructions.pieces.is_empty() {
             let sources = append_instructions
@@ -1448,9 +1459,12 @@ pub(crate) struct EffortRoute<'a> {
     pub catalog: &'a crate::models::catalog::Catalog,
 }
 
-/// A profile resolved for one model and harness, and the warning its effort earned.
+/// A profile resolved for one model and harness, its lowered `append_instructions` text, and
+/// the warning its effort earned.
 pub(crate) struct ModelProfile {
     pub profile: AgentProfile,
+    /// Resolved `append_instructions` text to append during native/plugin lowering.
+    pub append_instructions: Option<String>,
     /// Names the model, both levels and why, when the requested effort moved.
     pub effort_moved: Option<reasoning::EffortWarning>,
 }
@@ -1477,7 +1491,7 @@ pub(crate) fn profile_for_model(
     overlay: Option<&ComposedOverlay>,
     list: &ModelList,
     aliases: &IndexMap<String, ModelAlias>,
-    dependency_aliases: Option<&IndexMap<String, ModelAlias>>,
+    dependency_aliases: &IndexMap<String, ModelAlias>,
     alias_instruction_layers: &IndexMap<
         String,
         Vec<(
@@ -1486,6 +1500,7 @@ pub(crate) fn profile_for_model(
         )>,
     >,
     settings_policies: &[ModelPolicyRule],
+    settings_policies_file: Option<&std::path::Path>,
     model: Option<ModelRef<'_>>,
     cache: &models::ModelsCache,
     route: &EffortRoute<'_>,
@@ -1507,6 +1522,7 @@ pub(crate) fn profile_for_model(
         .map(|model| {
             list.match_policies(
                 settings_policies,
+                settings_policies_file,
                 model.canonical_id,
                 model.alias.map(|_| model.token),
                 &resolving_aliases,
@@ -1576,28 +1592,18 @@ pub(crate) fn profile_for_model(
     resolved.network = network.mode;
     resolved.network_allow = PermissionSet::Add(network.allow);
     resolved.network_deny = PermissionSet::Add(network.deny);
-    resolved.append_instructions = if route.harness == mars_schema::HarnessId::Agy {
-        None
-    } else {
-        let resolved_ai = execution::resolve_append_instructions(
-            aliases,
-            dependency_aliases,
-            alias_instruction_layers,
-            &resolving_aliases,
-            model.as_ref().map_or("", |model| model.canonical_id),
-            model
-                .as_ref()
-                .and_then(|model| model.alias.map(|_| model.token)),
-            profile.name.as_deref(),
-            None,
-            overlay,
-            list,
-            settings_policies,
-        );
-        execution::join_instruction_pieces(&resolved_ai.pieces)
-    };
+    let resolved_ai = execution::resolve_append_instructions(
+        dependency_aliases,
+        alias_instruction_layers,
+        &resolving_aliases,
+        profile.name.as_deref(),
+        None,
+        overlay,
+        &matched,
+    );
     ModelProfile {
         profile: resolved,
+        append_instructions: execution::join_instruction_pieces(&resolved_ai.pieces),
         effort_moved,
     }
 }
@@ -1614,14 +1620,16 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
     resolved.network = execution.network.mode.clone();
     resolved.network_allow = PermissionSet::Add(execution.network.allow.clone());
     resolved.network_deny = PermissionSet::Add(execution.network.deny.clone());
-    resolved.append_instructions = execution::join_instruction_pieces(&launch.append_instructions);
     ModelProfile {
         profile: resolved,
+        append_instructions: execution::join_instruction_pieces(&launch.append_instructions),
         effort_moved: launch.effort_moved.clone(),
     }
 }
 
-pub(crate) use execution::{fold_alias_instructions, join_instruction_pieces};
+pub(crate) use execution::{
+    fold_alias_instructions, join_instruction_pieces, resolving_alias_names,
+};
 
 pub(super) fn matched_policy_string_override(
     matched: &MatchedPolicies,

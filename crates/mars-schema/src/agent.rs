@@ -316,10 +316,6 @@ pub struct AgentProfile {
     // --- Identity fields ---
     pub name: Option<String>,
     pub description: Option<String>,
-    /// Runtime-resolved `append_instructions` lowered into native agent files; never read from
-    /// or serialized as an agent profile frontmatter key.
-    #[serde(skip)]
-    pub append_instructions: Option<String>,
 
     // --- Routing fields ---
     pub harness: Option<HarnessId>,
@@ -1232,7 +1228,6 @@ pub(crate) fn read_fields(
     let mut profile = AgentProfile {
         name: None,
         description: None,
-        append_instructions: None,
         harness: None,
         model: None,
         models: None,

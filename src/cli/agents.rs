@@ -523,7 +523,7 @@ fn run_show(
         }
         print_selected(&selected);
         print_rows(&models);
-        print_append_instructions(&selected);
+        print_append_instructions(&selected, &models);
         println!("approval:    {approval}");
         println!("sandbox:     {sandbox}");
         println!("network:     {network}");
@@ -576,12 +576,16 @@ fn print_selected(selected: &Selected) {
     }
 }
 
-fn print_append_instructions(selected: &Selected) {
-    if selected.append_instructions.is_empty() && selected.replaced_append_instructions.is_empty() {
+fn print_instruction_block(
+    header: &str,
+    pieces: &[crate::build::bundle::AppendInstructionPiece],
+    replaced: &[crate::build::bundle::ReplacedInstructionPiece],
+) {
+    if pieces.is_empty() && replaced.is_empty() {
         return;
     }
-    println!("append-instructions:");
-    for piece in &selected.append_instructions {
+    println!("{header}");
+    for piece in pieces {
         let origin = match &piece.name {
             Some(name) => format!("{}:{name}", piece.source),
             None => piece.source.clone(),
@@ -596,7 +600,7 @@ fn print_append_instructions(selected: &Selected) {
             println!("    {line}");
         }
     }
-    for piece in &selected.replaced_append_instructions {
+    for piece in replaced {
         let origin = match &piece.name {
             Some(name) => format!("{}:{name}", piece.source),
             None => piece.source.clone(),
@@ -615,6 +619,27 @@ fn print_append_instructions(selected: &Selected) {
         for line in piece.text.lines() {
             println!("    {line}");
         }
+    }
+}
+
+fn print_append_instructions(selected: &Selected, rows: &[Row]) {
+    print_instruction_block(
+        "append-instructions:",
+        &selected.append_instructions,
+        &selected.replaced_append_instructions,
+    );
+    for row in rows {
+        if selected.model.as_deref() == Some(row.model.as_str()) {
+            continue;
+        }
+        if row.append_instructions.is_empty() && row.replaced_append_instructions.is_empty() {
+            continue;
+        }
+        print_instruction_block(
+            &format!("append-instructions ({}):", row.model),
+            &row.append_instructions,
+            &row.replaced_append_instructions,
+        );
     }
 }
 

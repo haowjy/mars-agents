@@ -66,6 +66,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         .unwrap_or(&empty_model_aliases);
     let mut model_router = NativeModelRoutingRuntime::collect(
         model_aliases,
+        model_aliases,
         &models_cache,
         crate::config::EffectiveProjectConfig {
             settings: settings.clone(),
@@ -176,6 +177,7 @@ fn collect_agent_emissions_lossiness(
         model,
         profile,
         effort_moved,
+        ..
     } in emissions
     {
         codex_emitted |= *harness == HarnessId::Codex;

@@ -182,63 +182,50 @@ pub(crate) fn resolving_alias_names<'a>(
 }
 
 /// Fold `append_instructions` layers for a single model alias (`mars.lock` dependency alias under
-/// consumer config file layers). Shared by launch-bundle resolution and `mars models` views.
-///
-/// When `dependency_aliases_known` is `false` (callers that only hold the already-merged
-/// `ModelAlias` map, such as native/plugin lowering), `fallback_alias` already contains the merged
-/// result across dependency and consumer layers.
+/// consumer config file layers). Shared by launch-bundle resolution, native lowering, and
+/// `mars models` views.
 pub(crate) fn fold_alias_instructions(
     alias_name: &str,
     dep_alias: Option<&ModelAlias>,
-    dependency_aliases_known: bool,
     config_layers: &[(Option<std::path::PathBuf>, AppendInstructions)],
-    fallback_alias: Option<&ModelAlias>,
 ) -> (Vec<AppendInstructionPiece>, Vec<ReplacedInstructionPiece>) {
     let mut layers: Vec<(&str, Option<String>, Option<String>, AppendInstructions)> = Vec::new();
-    if dependency_aliases_known {
-        if let Some(ai) = dep_alias.and_then(|alias| alias.append_instructions.as_ref()) {
-            layers.push((
-                "alias",
-                Some(alias_name.to_string()),
-                Some("mars.lock".to_string()),
-                ai.clone(),
-            ));
-        }
-        for (file, ai) in config_layers {
-            layers.push((
-                "alias",
-                Some(alias_name.to_string()),
-                file.as_ref().map(|p| p.display().to_string()),
-                ai.clone(),
-            ));
-        }
-    } else if let Some(ai) = fallback_alias.and_then(|alias| alias.append_instructions.as_ref()) {
-        layers.push(("alias", Some(alias_name.to_string()), None, ai.clone()));
+    if let Some(ai) = dep_alias.and_then(|alias| alias.append_instructions.as_ref()) {
+        layers.push((
+            "alias",
+            Some(alias_name.to_string()),
+            Some("mars.lock".to_string()),
+            ai.clone(),
+        ));
+    }
+    for (file, ai) in config_layers {
+        layers.push((
+            "alias",
+            Some(alias_name.to_string()),
+            file.as_ref().map(|p| p.display().to_string()),
+            ai.clone(),
+        ));
     }
     fold_instruction_layers(&layers)
 }
 
 /// Resolve `append_instructions` from all three places in order:
-/// 1. Every model alias (`[models.<alias>]`) that currently resolves to `model_id`, in config
-///    order with duplicate texts dropped.
+/// 1. Every model alias (`[models.<alias>]`) that currently resolves to the chosen model, in
+///    config order with duplicate texts dropped.
 /// 2. Agent (`[agents.<name>]` overlay across config layers).
-/// 3. Agent's `models` entry or `model-policies` rule matching `model_id` (exact name first).
+/// 3. The already-matched `models` entries and `model-policies` rules (`matched_policy`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_append_instructions(
-    aliases: &indexmap::IndexMap<String, ModelAlias>,
-    dependency_aliases: Option<&indexmap::IndexMap<String, ModelAlias>>,
+    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
     alias_instruction_layers: &indexmap::IndexMap<
         String,
         Vec<(Option<std::path::PathBuf>, AppendInstructions)>,
     >,
     resolving_aliases: &[&str],
-    model_id: &str,
-    alias_token: Option<&str>,
     agent_name: Option<&str>,
     profile_file: Option<&str>,
     overlay: Option<&ComposedOverlay>,
-    list: &crate::build::policy::ModelList,
-    settings_policies: &[mars_schema::model_policy::ModelPolicyRule],
+    matched_policy: &MatchedPolicies,
 ) -> ResolvedAppendInstructions {
     let mut pieces: Vec<AppendInstructionPiece> = Vec::new();
     let mut replaced: Vec<ReplacedInstructionPiece> = Vec::new();
@@ -246,17 +233,14 @@ pub(crate) fn resolve_append_instructions(
     // 1. Model aliases resolving to this model, in config order, deduplicated by text.
     let mut seen_alias_texts: std::collections::HashSet<String> = std::collections::HashSet::new();
     for &alias_name in resolving_aliases {
-        let dep_alias = dependency_aliases.and_then(|map| map.get(alias_name));
         let config_layers = alias_instruction_layers
             .get(alias_name)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let (alias_pieces, alias_replaced) = fold_alias_instructions(
             alias_name,
-            dep_alias,
-            dependency_aliases.is_some(),
+            dependency_aliases.get(alias_name),
             config_layers,
-            aliases.get(alias_name),
         );
         for piece in alias_pieces {
             if seen_alias_texts.insert(piece.text.clone()) {
@@ -268,38 +252,26 @@ pub(crate) fn resolve_append_instructions(
 
     // 2. Agent (`[agents.<name>]` overlay layers; profiles do not set top-level append_instructions)
     if let Some(overlay) = overlay {
-        let mut agent_layers: Vec<(&str, Option<String>, Option<String>, AppendInstructions)> =
-            Vec::new();
-        if !overlay.append_instructions_layers.is_empty() {
-            for (file, ai) in &overlay.append_instructions_layers {
-                agent_layers.push((
+        let agent_layers: Vec<(&str, Option<String>, Option<String>, AppendInstructions)> = overlay
+            .append_instructions_layers
+            .iter()
+            .map(|(file, ai)| {
+                (
                     Overlay.label(),
                     agent_name.map(str::to_string),
                     file.as_ref().map(|p| p.display().to_string()),
                     ai.clone(),
-                ));
-            }
-        } else if let Some(ai) = &overlay.append_instructions {
-            agent_layers.push((
-                Overlay.label(),
-                agent_name.map(str::to_string),
-                None,
-                ai.clone(),
-            ));
-        }
+                )
+            })
+            .collect();
         let (agent_pieces, agent_replaced) = fold_instruction_layers(&agent_layers);
         pieces.extend(agent_pieces);
         replaced.extend(agent_replaced);
     }
 
-    // 3. Agent's model entry or `model-policies` rule
-    let (entry_pieces, entry_replaced) = list.append_instructions_for_model(
-        settings_policies,
-        model_id,
-        alias_token,
-        resolving_aliases,
-        profile_file,
-    );
+    // 3. Matched `models` entries and `model-policies` rules (folded in reverse precedence order).
+    let (entry_pieces, entry_replaced) =
+        fold_instruction_layers(&matched_policy.instruction_layers(profile_file));
     pieces.extend(entry_pieces);
     replaced.extend(entry_replaced);
 

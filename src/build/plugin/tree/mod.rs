@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
-use crate::compiler::agents::lower::lower_for_harness_with_model;
+use crate::compiler::agents::lower::lower_for_harness_with_instructions;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
@@ -557,7 +557,7 @@ fn lower_agent(
     qualify_agent_skills(&mut effective.skills, installed_skills);
     // Policies apply only to a model the file names, as in native lowering; skip model
     // resolution and model policies altogether when the harness's agent file has no model field.
-    let model = if lowering.agent.has_model_field() {
+    let (model, append_instructions) = if lowering.agent.has_model_field() {
         let layer = raw_overlay.and_then(|overlay| {
             crate::config::ListLayer::of(crate::config::ConfigFile::Project, None, overlay)
         });
@@ -586,9 +586,10 @@ fn lower_agent(
             overlay,
             &list,
             input.aliases,
-            None,
+            input.aliases,
             &empty_alias_layers,
             input.settings_policies,
+            None,
             model_ref,
             &empty_cache,
             &crate::build::policy::EffortRoute {
@@ -605,19 +606,22 @@ fn lower_agent(
                 &[],
             );
         }
-        Some(model)
+        (Some(model), resolved.append_instructions)
     } else {
-        // Harnesses whose agent files name no model (such as `.agy`) get no `append_instructions`.
-        effective.append_instructions = None;
-        None
+        (None, None)
     };
     let native_model = model
         .as_ref()
         .map_or(&crate::compiler::agents::lower::NativeModel::Clear, |m| {
             &m.native
         });
-    let lowered =
-        lower_for_harness_with_model(tree_profile.harness, &effective, &body, native_model);
+    let lowered = lower_for_harness_with_instructions(
+        tree_profile.harness,
+        &effective,
+        &body,
+        native_model,
+        append_instructions.as_deref(),
+    );
     diag.record_lossy_fields("agent", item.id.name.as_str(), &lowered.lossy_fields, &[]);
 
     let lowered = String::from_utf8(lowered.bytes).map_err(|error| {

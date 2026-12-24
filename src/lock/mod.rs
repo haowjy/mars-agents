@@ -794,7 +794,8 @@ fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), Ma
     normalized.version = LOCK_VERSION;
     normalized.dependencies.sort_keys();
     normalized.items.sort_keys();
-    normalized.dependency_model_aliases.sort_keys();
+    // Preserve declaration order on `dependency_model_aliases` so alias resolution order matches
+    // between launch bundles (reading `mars.lock`) and synced native files.
     normalized.yielded.sort_by(|a, b| {
         (a.kind.to_string(), &a.target, &a.name, &a.source).cmp(&(
             b.kind.to_string(),

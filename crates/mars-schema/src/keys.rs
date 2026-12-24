@@ -26,6 +26,8 @@ pub enum Surface {
     ModelAlias,
     /// An entry table of an `[agents.<name>]` `models` line.
     ModelsEntry,
+    /// A `model-policies` rule's `override` table (in a profile, overlay, or `[settings]`).
+    PolicyOverride,
 }
 
 /// A Mars release.
@@ -146,7 +148,7 @@ pub static GATED: &[Gated] = &[
     // before 0.35.0 refuses `minimal`, `auto` and `null` and fails the whole sync.
     Gated {
         key: "effort",
-        surfaces: &[AgentProfile, AgentOverlay, Settings],
+        surfaces: &[AgentProfile, AgentOverlay, Settings, PolicyOverride],
         since: Release(0, 35, 0),
         gate: Gate::Value(new_effort_request),
     },
@@ -232,29 +234,17 @@ pub static GATED: &[Gated] = &[
         gate: Gate::Present,
     },
     // `append_instructions` / `append-instructions` on a model alias, an agent overlay, a `models`
-    // entry, a `model-policies` override, or an agent profile. Mars before 0.52.0 ignores the key
-    // on aliases, overlays, and `models` entries and rejects unknown `override` keys.
+    // entry, or a `model-policies` override. Mars before 0.52.0 ignores the key on aliases,
+    // overlays, and `models` entries and rejects unknown `override` keys.
     Gated {
         key: "append_instructions",
-        surfaces: &[
-            ModelAlias,
-            AgentOverlay,
-            ModelsEntry,
-            AgentProfile,
-            Settings,
-        ],
+        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, PolicyOverride],
         since: Release(0, 52, 0),
         gate: Gate::Present,
     },
     Gated {
         key: "append-instructions",
-        surfaces: &[
-            ModelAlias,
-            AgentOverlay,
-            ModelsEntry,
-            AgentProfile,
-            Settings,
-        ],
+        surfaces: &[ModelAlias, AgentOverlay, ModelsEntry, PolicyOverride],
         since: Release(0, 52, 0),
         gate: Gate::Present,
     },
@@ -309,10 +299,10 @@ impl Used {
         }
     }
 
-    /// `append-instructions` / `append_instructions` in an agent's frontmatter or `models` entry.
+    /// `append-instructions` / `append_instructions` in an agent's `models` entry or `model-policies` override.
     pub fn profile_append_instructions(agent: &str, label: &str) -> Self {
         Self {
-            surface: AgentProfile,
+            surface: PolicyOverride,
             key: "append-instructions".into(),
             value: None,
             at: format!("agent `{agent}` `{label}`"),
@@ -422,7 +412,7 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
             for (name, agent) in agents.into_iter().flatten() {
                 if let Some(agent) = agent.as_table() {
                     scan(AgentOverlay, format!("agents.{name}"), agent);
-                    scan_policies(AgentOverlay, &format!("agents.{name}"), agent, &mut scan);
+                    scan_policies(&format!("agents.{name}"), agent, &mut scan);
                     let models = agent.get("models").and_then(toml::Value::as_array);
                     for (index, entry) in models.into_iter().flatten().enumerate() {
                         if let Some(entry) = entry.as_table() {
@@ -432,7 +422,7 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                 }
             }
             if let Some(settings) = document.get("settings").and_then(toml::Value::as_table) {
-                scan_policies(Settings, "settings", settings, &mut scan);
+                scan_policies("settings", settings, &mut scan);
             }
             scan_aliases(document, &mut scan);
         }
@@ -500,7 +490,6 @@ fn scan_aliases(document: &toml::Table, scan: &mut impl FnMut(Surface, String, &
 
 /// The `override` table of each `model-policies` rule in `table`.
 fn scan_policies(
-    surface: Surface,
     label: &str,
     table: &toml::Table,
     scan: &mut impl FnMut(Surface, String, &toml::Table),
@@ -509,7 +498,7 @@ fn scan_policies(
     for (index, rule) in rules.into_iter().flatten().enumerate() {
         if let Some(overrides) = rule.get("override").and_then(toml::Value::as_table) {
             scan(
-                surface,
+                PolicyOverride,
                 format!("{label}.model-policies[{index}].override"),
                 overrides,
             );

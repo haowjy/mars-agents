@@ -38,6 +38,7 @@ fn test_router<'a>(
     );
     NativeModelRoutingRuntime::with_session(
         aliases,
+        aliases,
         cache,
         crate::config::EffectiveProjectConfig::default(),
         session,

@@ -109,7 +109,8 @@ version = "1.2.0"
 schema = 1
 description = "Core agents and skills for meridian"  # optional
 authors = ["Example Maintainer <maintainer@example.com>"] # optional; table form also accepted
-homepage = "https://github.com/example/meridian-base" # optional
+homepage = "https://example.com/meridian-base"        # optional
+repository = "https://github.com/example/meridian-base" # optional
 license = "Apache-2.0"                                # optional
 requires-mars = ">=0.20.0"                           # optional
 requires-meridian = ">=0.15.0"                       # optional
@@ -123,6 +124,7 @@ requires-meridian = ">=0.15.0"                       # optional
 | `description` | string | no | Human-readable description |
 | `authors` | string[] or table[] | no | Package authors as `"Name <email>"` strings or `{ name, email }` tables; the first author supplies generated plugin owner metadata |
 | `homepage` | string | no | Package or project homepage used in generated plugin manifests |
+| `repository` | string | no | Source repository, as an `https://` URL. Generated plugin manifests carry it as written, and `.mars-provenance.json` as a web address, so someone who installed the plugin can find where to report or fix a problem. See [Trace an item to its repository](../publishing.md#trace-an-item-to-its-repository) |
 | `license` | string | no | Package license identifier used in generated plugin manifests |
 | `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), and a `deny` or `ask` in `[package.tools]` `>=0.30.0`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
 | `requires-meridian` | semver requirement | no | Meridian versions that can consume this package; skipped when Mars runs standalone |
@@ -204,7 +206,7 @@ kebab-case names (letters, digits, single hyphens) on its own Marketplace; `agy 
 warns about any other name.
 
 Config loading preserves the raw `plugin` value and the plugin-only package fields `authors`,
-`homepage`, and `license` as raw TOML. Defaults and semantic checks run only when building a plugin
+`homepage`, `repository`, and `license` as raw TOML. Defaults and semantic checks run only when building a plugin
 or versioning a package that declares `plugin`: output containment, field types, non-empty author
 names, plugin and marketplace names for every selected harness, and the selected harness list.
 Invalid plugin metadata therefore does not block `sync`, `list`, `add`, `doctor`, or config loading.

@@ -109,7 +109,8 @@ impl RootFile {
 /// How a tree writes its package-root manifest.
 #[derive(Clone, Copy)]
 pub(super) enum Finish {
-    /// The standard plugin manifest: name, version, description, author, homepage, license.
+    /// The standard plugin manifest: name, version, description, author, homepage, repository,
+    /// license.
     StandardManifest {
         path: &'static str,
         description: &'static str,

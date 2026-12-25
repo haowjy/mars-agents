@@ -7,5 +7,6 @@ requires-mars = ">=0.18"
 requires-meridian = ">=0.1"
 authors = ["A"]
 homepage = "https://x"
+repository = "https://y"
 license = "MIT"
 uses-providers = ["meridian"]

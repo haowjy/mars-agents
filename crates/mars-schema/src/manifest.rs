@@ -255,6 +255,7 @@ fn read_package(
         "requires-meridian",
         "authors",
         "homepage",
+        "repository",
         "license",
         "uses-providers",
         "tools",

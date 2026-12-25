@@ -280,7 +280,8 @@ name = "example-agents"
 version = "1.0.0"
 description = "Example agents and skills"
 authors = ["Example Maintainer <maintainer@example.com>"]
-homepage = "https://github.com/example/example-agents"
+homepage = "https://example.com/agents"
+repository = "https://github.com/example/example-agents"
 license = "MIT"
 schema = 1
 requires-mars = ">=0.20.0"
@@ -321,6 +322,9 @@ plugin/
   .mars-plugin.json
 ```
 
+Each tree also holds a `.mars-provenance.json` that says
+[where its items come from](#trace-an-item-to-its-repository).
+
 A configured build also writes the Claude marketplace catalog and the root
 OpenCode `package.json`; Antigravity has no package-root catalog file and installs
 directly from `plugin/agy/` or `https://github.com/<owner>/<repo>/tree/<branch>/plugin/agy`
@@ -330,6 +334,56 @@ refuses to replace an unowned non-empty output or conflicting root file.
 For CI or inspection, `mars build plugin PATH --out <dir>` writes only the owned nested
 tree and sentinel. It does not write package-root catalogs or `package.json`, and it can
 build a package without `[plugin]`.
+
+### Trace an item to its repository
+
+Someone who installs the plugin gets one tree and no `mars.lock`, and a skill in it may come from
+a dependency instead of your package. Set `[package].repository` so they can find your source: the
+build writes it to every plugin manifest, the Claude marketplace entry and both OpenCode
+`package.json` files.
+
+For the items inside, each tree carries a `.mars-provenance.json` at its root:
+
+```json
+{
+  "schema_version": 1,
+  "package": "example-agents",
+  "packages": {
+    "example-agents": {
+      "version": "1.0.0",
+      "repository": "https://github.com/example/example-agents"
+    },
+    "meridian-base": {
+      "version": "0.29.1",
+      "repository": "https://github.com/haowjy/meridian-base",
+      "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    }
+  },
+  "items": {
+    "agents/reviewer": "example-agents",
+    "skills/intent-modeling": "meridian-base"
+  }
+}
+```
+
+To find where a misbehaving skill is maintained, look up `skills/<name>` in `items`, then that name
+in `packages`:
+
+```bash
+jq '.packages[.items["skills/intent-modeling"]]' plugin/claude/.mars-provenance.json
+```
+
+- `package` names the package the plugin was built from. A dependency is named by its key in
+  `[dependencies]`.
+- `items` lists the agents, skills, hooks (`hooks/<name>`) and MCP servers (`mcp/<name>`) in that
+  tree under the names they ship with, after any rename. OpenCode agents are listed too, though that
+  tree holds them in `index.mjs`.
+- A Git dependency's `repository` is the one Mars fetched it from, as an `https://` address without
+  credentials, and `commit` is the exact commit.
+- A dependency read from a folder (`path = ...`) has no commit, and a `repository` only when its own
+  `[package]` sets one. Your package has no `commit` either, because the build runs before the
+  release commit exists; use its `version` to find the release tag.
+- Anything unknown is left out.
 
 ### Skills for some agents only
 

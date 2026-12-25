@@ -83,6 +83,8 @@ fn write_config_entries(
 struct PackageManifest<'a> {
     name: &'a str,
     version: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<&'a str>,
     main: &'static str,
 }
 
@@ -163,6 +165,7 @@ fn write_package(
     let manifest = PackageManifest {
         name: &metadata.name,
         version: &metadata.version,
+        repository: metadata.repository.as_deref(),
         main: "index.mjs",
     };
     super::write_pretty_json(

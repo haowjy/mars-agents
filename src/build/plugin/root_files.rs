@@ -325,6 +325,8 @@ struct CatalogPlugin<'a> {
     source: CatalogSource<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -375,6 +377,7 @@ fn render_root_file(
                         name: &metadata.name,
                         source,
                         description: metadata.description.as_deref(),
+                        repository: metadata.repository.as_deref(),
                     }],
                 },
                 "plugin marketplace",
@@ -386,6 +389,7 @@ fn render_root_file(
                 &RootPackage {
                     name: &metadata.name,
                     version: &metadata.version,
+                    repository: metadata.repository.as_deref(),
                     main: format!("{tree}/index.mjs"),
                     files: [tree],
                 },
@@ -399,6 +403,8 @@ fn render_root_file(
 struct RootPackage<'a> {
     name: &'a str,
     version: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<&'a str>,
     main: String,
     files: [String; 1],
 }

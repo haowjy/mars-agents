@@ -108,9 +108,56 @@ pub fn canonicalize_git_url(url: &str) -> String {
     s
 }
 
+/// The page a browser opens for a git repository, without the credentials, SSH user or `.git` a
+/// fetch URL carries. `None` for a local repository or a transport with no such page.
+pub fn web_url(url: &str) -> Option<String> {
+    let url = with_default_scheme(url);
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme @ ("https" | "http"), rest)) => (scheme, rest),
+        Some(("ssh" | "git", rest)) => ("https", rest),
+        None if is_ssh_shorthand(&url) => ("https", url.as_str()),
+        _ => return None,
+    };
+    let mut address = canonicalize_git_url(rest);
+    // An SSH or git daemon port says nothing about the web server's.
+    if !url.starts_with("http")
+        && let Some((authority, path)) = address.split_once('/')
+        && let Some((host, _port)) = authority.split_once(':')
+    {
+        address = format!("{host}/{path}");
+    }
+    Some(format!("{scheme}://{address}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_url_keeps_only_what_a_browser_opens() {
+        for (url, expected) in [
+            ("https://github.com/o/r.git", Some("https://github.com/o/r")),
+            (
+                "https://user:token@github.com/o/r",
+                Some("https://github.com/o/r"),
+            ),
+            (
+                "http://git.local:3000/o/r",
+                Some("http://git.local:3000/o/r"),
+            ),
+            ("git@github.com:o/r.git", Some("https://github.com/o/r")),
+            (
+                "ssh://git@git.example.com:2222/o/r",
+                Some("https://git.example.com/o/r"),
+            ),
+            ("github.com/o/r", Some("https://github.com/o/r")),
+            ("file:///srv/r.git", None),
+            ("/srv/r", None),
+            ("../r", None),
+        ] {
+            assert_eq!(web_url(url).as_deref(), expected, "{url}");
+        }
+    }
 
     #[test]
     fn https_form() {

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
-use crate::platform::cache::{archive_cache_component, git_cache_component};
+use crate::platform::cache::git_cache_component;
 use crate::platform::process::{display_command, git_has_commit, run_git, run_git_with_index};
 use crate::source::GlobalCache;
 use mars_schema::resolve::Tag;
@@ -108,9 +108,7 @@ pub(crate) fn fetch_git_content(
     not_an_option("URL", url)?;
     tag.map(|tag| not_an_option("tag", tag)).transpose()?;
     not_an_option("commit", commit)?;
-    let content_path = cache
-        .archives_dir()
-        .join(archive_cache_component(url, commit)?);
+    let content_path = cache.content_dir(url, commit)?;
     if content_path.exists() {
         return Ok(content_path);
     }

@@ -7,7 +7,7 @@ pub mod path;
 use std::path::PathBuf;
 
 use crate::error::MarsError;
-use crate::platform::cache::global_cache_root;
+use crate::platform::cache::{archive_cache_component, global_cache_root};
 use crate::types::{CommitHash, SourceName};
 
 #[derive(Debug, Clone)]
@@ -28,6 +28,13 @@ impl GlobalCache {
     /// exported from its clone. Content directories are written whole and never changed.
     pub fn archives_dir(&self) -> PathBuf {
         self.root.join("archives")
+    }
+
+    /// Where the files of `commit` of `url` are, once fetched.
+    pub(crate) fn content_dir(&self, url: &str, commit: &str) -> Result<PathBuf, MarsError> {
+        Ok(self
+            .archives_dir()
+            .join(archive_cache_component(url, commit)?))
     }
 
     pub fn git_dir(&self) -> PathBuf {

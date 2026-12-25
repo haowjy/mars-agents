@@ -164,6 +164,10 @@ impl SourceProvider for MockProvider {
         Ok(format!("ref:{reference}"))
     }
 
+    fn cached_content(&self, _url: &SourceUrl, _commit: &str) -> Option<PathBuf> {
+        None
+    }
+
     fn fetch_content(
         &self,
         url: &SourceUrl,

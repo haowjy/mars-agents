@@ -6,6 +6,7 @@
 //! reports each package's files, finds its hooks and items, and selects what the graph installs.
 
 mod answers;
+mod early;
 mod provider;
 mod publish;
 mod requires;
@@ -83,9 +84,13 @@ impl<'a> Resolver<'a> {
         diag: &mut DiagnosticCollector,
     ) -> Result<ResolvedGraph, MarsError> {
         let request = request(config, locked, options);
+        let mut first = true;
         let resolved = loop {
             match mars_schema::resolve::resolve(&request, &self.answers) {
-                Outcome::Needs(needs) => {
+                Outcome::Needs(mut needs) => {
+                    if std::mem::take(&mut first) {
+                        needs.extend(early::lookups(&request, self.answers.provider()));
+                    }
                     if !self.answers.fulfill_needs(&needs) {
                         return Err(MarsError::Internal(format!(
                             "resolution asked for answers that were already fulfilled: {needs:?}"

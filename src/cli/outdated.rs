@@ -71,6 +71,10 @@ impl SourceProvider for TagCachingProvider<'_> {
         self.inner.resolve_ref(url, reference)
     }
 
+    fn cached_content(&self, url: &SourceUrl, commit: &str) -> Option<PathBuf> {
+        self.inner.cached_content(url, commit)
+    }
+
     fn fetch_content(
         &self,
         url: &SourceUrl,
@@ -353,6 +357,10 @@ mod tests {
                 .get(&(url.as_ref().to_string(), reference.to_string()))
                 .cloned()
                 .unwrap_or_else(|| format!("ref:{reference}")))
+        }
+
+        fn cached_content(&self, _url: &SourceUrl, _commit: &str) -> Option<PathBuf> {
+            None
         }
 
         fn fetch_content(

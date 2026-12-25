@@ -29,7 +29,7 @@ group pure "crates/mars-schema/src/resolve (Pure)"
   engine["Engine Fallback\nrequires-mars / meridian"]:::amber file="crates/mars-schema/src/resolve/package.rs:824"
 end
 group io "src/resolve & src/source (I/O)"
-  answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:61"
+  answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:62"
   outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:120"
   gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:101"
   archive["archive.rs\nShared Agent Tarballs"]:::teal file="src/source/archive.rs:190"
@@ -59,8 +59,8 @@ Checks `requires-mars` and `requires-meridian` in each candidate's `[package]` t
 - File: crates/mars-schema/src/resolve/package.rs:824
 
 ## answers
-Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:61`). Instead of blocking inside individual lookups, `resolve()` loops on `Outcome::Needs(Vec<Need>)` and `CliAnswers::fulfill_needs` dispatches each frontier batch in parallel via `std::thread::scope` (up to `MAX_CONCURRENT_FETCHES = 8` workers), reporting progress through `ProgressSink` (`src/progress.rs:1`) and mapping `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock).
-- File: src/resolve/answers.rs:61
+Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:62`). A path or a commit already in the cache is answered as it is asked; for the rest, `resolve()` loops on `Outcome::Needs(Vec<Need>)` and `CliAnswers::fulfill_needs` dispatches each frontier batch in parallel via `std::thread::scope` (up to `MAX_CONCURRENT_FETCHES = 8` workers), reporting progress through `ProgressSink` (`src/progress.rs:1`) and mapping `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock). In `Mode::Upgrade` the first batch also holds the tag and ref lookups of the whole locked graph (`src/resolve/early.rs`), so an upgrade that changes no dependency makes one round of lookups whatever the graph's depth.
+- File: src/resolve/answers.rs:62
 
 ## outdated
 `src/cli/outdated.rs:120` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.

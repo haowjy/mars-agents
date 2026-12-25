@@ -3,8 +3,9 @@
 Resolution turns a package request into a source at a version and a commit, with a documented
 order of attempts. The machines are in `mars_schema::resolve` (`package.rs` the walk, `version.rs`
 the ladder, `plugin.rs` the marketplace root), which asks an `Answers` for tags, refs and trees and
-never fetches; this crate's `CliAnswers` holds answers in memory and fulfills each `Outcome::Needs`
-frontier concurrently against `SourceProvider`. All
+never fetches; this crate's `CliAnswers` holds answers in memory, answers a path or a cached commit
+as it is asked, and fulfills each `Outcome::Needs` frontier concurrently against `SourceProvider`.
+An upgrade's first frontier also takes the lookups of the locked graph (`src/resolve/early.rs`). All
 three machines are in memory: a killed resolve leaves the locks and caches untouched, and
 `mars.lock` is written later. The index of all machines is
 [state-machines/index.md](../../../.context/state-machines/index.md). The pure choice among tags

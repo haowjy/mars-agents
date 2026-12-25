@@ -7,7 +7,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::RemoteRef;
-use super::parse::extract_hostname;
 use crate::error::MarsError;
 use crate::platform::process::git_config;
 
@@ -17,18 +16,38 @@ pub(crate) struct Repo<'a> {
     name: &'a str,
 }
 
+/// An HTTP failure from a direct GitHub request; cloneable so `LsRemote` can share it across callers.
+#[derive(Clone)]
+pub(crate) struct HttpError {
+    url: String,
+    status: u16,
+    message: String,
+}
+
+impl From<HttpError> for MarsError {
+    fn from(err: HttpError) -> Self {
+        MarsError::Http {
+            url: err.url,
+            status: err.status,
+            message: err.message,
+        }
+    }
+}
+
 /// The repository to ask GitHub about directly, or `None` when only `git` may be asked: another
-/// host, SSH, or a `git` that reaches this URL somewhere else or another way.
+/// host, SSH, credentials/port/query/fragment in the URL, or a `git` that reaches this URL
+/// somewhere else or another way.
 pub(crate) fn repo(url: &str) -> Option<Repo<'_>> {
-    let on_github =
-        extract_hostname(url).is_some_and(|host| host.eq_ignore_ascii_case("github.com"));
-    if !on_github || !url.starts_with("https://") {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    if !host.eq_ignore_ascii_case("github.com") {
         return None;
     }
-    let (_, path) = url.split_once("github.com/")?;
-    let (owner, name) = path.trim_end_matches('/').split_once('/')?;
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
     let name = name.strip_suffix(".git").unwrap_or(name);
-    if owner.is_empty() || name.is_empty() || name.contains('/') || git_differs(url) {
+    let plain = |s: &str| !s.is_empty() && !s.contains(['/', '?', '#']);
+    if !plain(owner) || !plain(name) || git_differs(url) {
         return None;
     }
     Some(Repo { owner, name })
@@ -45,18 +64,77 @@ fn git_differs(url: &str) -> bool {
     config
         .iter()
         .any(|(key, value)| key.starts_with("http.") || url.starts_with(value.as_str()))
-        // Built without SOCKS, `ureq` ignores such a proxy and connects directly.
-        || ureq::Proxy::try_from_env().is_some_and(|proxy| {
-            !matches!(
-                proxy.protocol(),
-                ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
-            )
-        })
+        || matches!(env_proxy(), EnvProxy::LeaveToGit)
+}
+
+enum EnvProxy {
+    Direct,
+    Proxy(ureq::Proxy),
+    LeaveToGit,
+}
+
+/// The proxy `git` (libcurl) uses for `https://github.com`: `https_proxy`, `HTTPS_PROXY`,
+/// `all_proxy`, `ALL_PROXY` (the first set wins, even when empty), `HTTP_PROXY` ignored, and
+/// `no_proxy` / `NO_PROXY` respected. Anything `ureq` cannot match (SOCKS, invalid URI, or a
+/// `NO_PROXY` rule that splits `github.com` from `codeload.github.com`) is left to `git`.
+fn env_proxy() -> &'static EnvProxy {
+    static PROXY: OnceLock<EnvProxy> = OnceLock::new();
+    PROXY.get_or_init(|| {
+        let Some(raw) = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok())
+            .filter(|val| !val.is_empty())
+        else {
+            return EnvProxy::Direct;
+        };
+        let no_proxy = ["no_proxy", "NO_PROXY"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok())
+            .unwrap_or_default();
+        if no_proxy
+            .split(',')
+            .any(|e| no_proxy_matches(e, "github.com"))
+        {
+            return EnvProxy::Direct;
+        }
+        if no_proxy
+            .split(',')
+            .any(|e| no_proxy_matches(e, "codeload.github.com"))
+        {
+            return EnvProxy::LeaveToGit;
+        }
+        match ureq::Proxy::new(&raw) {
+            Ok(proxy)
+                if matches!(
+                    proxy.protocol(),
+                    ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
+                ) =>
+            {
+                EnvProxy::Proxy(proxy)
+            }
+            _ => EnvProxy::LeaveToGit,
+        }
+    })
+}
+
+fn no_proxy_matches(entry: &str, host: &str) -> bool {
+    let entry = entry.trim();
+    if entry == "*" {
+        return true;
+    }
+    let pattern = entry.strip_prefix('.').unwrap_or(entry);
+    if pattern.is_empty() {
+        return false;
+    }
+    host.eq_ignore_ascii_case(pattern)
+        || (host.len() > pattern.len()
+            && host.as_bytes()[host.len() - pattern.len() - 1] == b'.'
+            && host[host.len() - pattern.len()..].eq_ignore_ascii_case(pattern))
 }
 
 impl Repo<'_> {
     /// `HEAD`, the branches and the tags, in the order `git ls-remote` lists them.
-    pub(crate) fn refs(&self) -> Result<Option<Vec<RemoteRef>>, MarsError> {
+    pub(crate) fn refs(&self) -> Result<Option<Vec<RemoteRef>>, HttpError> {
         // Only protocol 2 can leave out `refs/pull/*`, which is megabytes in a large repository.
         const LS_REFS: &str = "0014command=ls-refs\n0001\
             0009peel\n\
@@ -80,7 +158,7 @@ impl Repo<'_> {
     }
 
     /// The `.tar.gz` of `commit`.
-    pub(crate) fn archive(&self, commit: &str) -> Result<Option<Vec<u8>>, MarsError> {
+    pub(crate) fn archive(&self, commit: &str) -> Result<Option<Vec<u8>>, HttpError> {
         let url = format!(
             "https://github.com/{}/{}/archive/{commit}.tar.gz",
             self.owner, self.name
@@ -125,7 +203,12 @@ fn parse_ref(line: &str) -> Option<RemoteRef> {
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
+        let proxy = match env_proxy() {
+            EnvProxy::Proxy(proxy) => Some(proxy.clone()),
+            EnvProxy::Direct | EnvProxy::LeaveToGit => None,
+        };
         ureq::Agent::config_builder()
+            .proxy(proxy)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
             .timeout_recv_body(Some(Duration::from_secs(120)))
@@ -137,12 +220,13 @@ fn agent() -> &'static ureq::Agent {
 /// The body GitHub answers a request with, trying again after a brief failure.
 ///
 /// A brief failure that lasts is the error: `git` would meet it too, and waits with no time limit.
-/// Any other failure is `None`, because `git` may get past it: it has the user's credentials (a
-/// private repository answers 401 or 404 here), their certificates and their proxy login.
+/// Any other failure — including 429 after retries — is `None`, because `git` may get past it: it
+/// has the user's credentials (a private repository answers 401 or 404 here, and authenticated
+/// requests have a higher rate limit), their certificates and their proxy login.
 fn send(
     url: &str,
     request: impl Fn(&ureq::Agent) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-) -> Result<Option<Vec<u8>>, MarsError> {
+) -> Result<Option<Vec<u8>>, HttpError> {
     const MAX_ATTEMPTS: u64 = 3;
 
     let mut attempt = 1;
@@ -161,6 +245,7 @@ fn send(
                 std::thread::sleep(Duration::from_millis(150 * attempt));
                 attempt += 1;
             }
+            Err(ureq::Error::StatusCode(429)) => return Ok(None),
             Err(err) => {
                 let (status, message) = match err {
                     ureq::Error::StatusCode(status) => {
@@ -168,7 +253,7 @@ fn send(
                     }
                     err => (0, err.to_string()),
                 };
-                return Err(MarsError::Http {
+                return Err(HttpError {
                     url: url.to_string(),
                     status,
                     message,

@@ -91,8 +91,9 @@ impl LsRemote {
 /// What remotes have answered so far.
 #[derive(Default)]
 struct Listings {
-    /// `HEAD`, branches and tags by URL; `None` where only `git` can answer.
-    github: AskOnce<Option<Vec<RemoteRef>>>,
+    /// `HEAD`, branches and tags by URL; `None` where only `git` can answer. Kept as a `Result`
+    /// so a failing direct request is shared instead of waiting through its timeout twice.
+    github: AskOnce<Result<Option<Vec<RemoteRef>>, github::HttpError>>,
     /// By command.
     git: AskOnce<Vec<RemoteRef>>,
 }
@@ -116,16 +117,21 @@ impl Listings {
             _ => vec!["ls-remote", "--tags", "--", url],
         };
 
-        if let Some(repo) = github::repo(url)
-            && let Some(refs) = self.github.get(url, || repo.refs())?.as_ref()
-        {
-            let Some(reference) = reference else {
-                let tags = refs.iter().filter(|r| r.name.starts_with("refs/tags/"));
-                return Ok(tags.cloned().collect());
-            };
-            // Not here, it may still be a ref GitHub was not asked for, or a pattern.
-            if let Some(found) = named(refs, reference) {
-                return Ok(vec![found.clone()]);
+        if let Some(repo) = github::repo(url) {
+            let answer = self.github.get(url, || Ok(repo.refs()))?;
+            match answer.as_ref() {
+                Err(err) => return Err(err.clone().into()),
+                Ok(Some(refs)) => {
+                    let Some(reference) = reference else {
+                        let tags = refs.iter().filter(|r| r.name.starts_with("refs/tags/"));
+                        return Ok(tags.cloned().collect());
+                    };
+                    // Not here, it may still be a ref GitHub was not asked for, or a pattern.
+                    if let Some(found) = named(refs, reference) {
+                        return Ok(vec![found.clone()]);
+                    }
+                }
+                Ok(None) => {}
             }
         }
 

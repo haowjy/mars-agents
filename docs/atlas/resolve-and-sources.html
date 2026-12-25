@@ -32,7 +32,7 @@ group io "src/resolve & src/source (I/O)"
   answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:62"
   outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:134"
   lsremote["ls_remote.rs\nTags & refs, some asked early"]:::teal file="src/source/ls_remote.rs:21"
-  github["github.rs\nDirect HTTPS to GitHub"]:::teal file="src/source/github.rs:22"
+  github["github.rs\nDirect HTTPS to GitHub"]:::teal file="src/source/github.rs:40"
   gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:37"
   archive["archive.rs\nExtract & Publish"]:::teal file="src/source/archive.rs:12"
   cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:38"
@@ -68,12 +68,12 @@ Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:
 - File: src/resolve/answers.rs:62
 
 ## lsremote
-The tags and refs of a repository. For public GitHub, one request (`github.rs`) returns `HEAD`, the branches and the tags, and every lookup of that repository reads it; `git ls-remote` answers the rest, and any ref GitHub's answer does not hold. A name is the exact ref, then the branch, then the tag, then the first ref git lists that ends in it. `mars_schema::resolve::lookups_ahead` guesses an upgrade's lookups from the locked graph, and `start_early` runs each on a thread nobody joins, with any `git` in a `BackgroundGroup` (`src/platform/process.rs`) that has no terminal and no askpass program. A lookup the resolver asks for waits for its early one, or runs again when that failed. `stop_early` kills the `git` processes when resolving ends, and the group dies with Mars if Mars is killed first.
+The tags and refs of a repository. For public GitHub, one request (`github.rs`) returns `HEAD`, the branches and the tags, and every lookup of that repository reads it (including a kept timeout or server error, so waiting callers don't retry the same stall); `git ls-remote` answers the rest, and any ref GitHub's answer does not hold. A name is the exact ref, then the branch, then the tag, then the first ref git lists that ends in it. `mars_schema::resolve::lookups_ahead` guesses an upgrade's lookups from the locked graph, and `start_early` runs each on a thread nobody joins, with any `git` in a `BackgroundGroup` (`src/platform/process.rs`) that has no terminal and no askpass program. A lookup the resolver asks for waits for its early one, or runs again when an early `git` lookup failed. `stop_early` kills the `git` processes when resolving ends, and the group dies with Mars if Mars is killed first.
 - File: src/source/ls_remote.rs:21
 
 ## github
-What Mars asks GitHub without `git`, for `https://github.com/<owner>/<repo>`: the refs (a protocol 2 `ls-refs` POST, which leaves out `refs/pull/*`) and a commit's `.tar.gz`. `repo(url)` decides who may be asked: `git` keeps every URL that its `url.<base>.insteadOf`, its `http.proxy` or a SOCKS proxy sends another way. Requests share one `ureq::Agent`, have a time limit and are tried up to 3 times on a timeout, a dropped connection, HTTP 429 or 5xx; if that lasts, it is the error, because `git` has no time limit. Any other failure (401/403/404 for a private repository, an untrusted certificate, a response that is not a whole list) falls back to `git`.
-- File: src/source/github.rs:22
+What Mars asks GitHub without `git`, for a plain `https://github.com/<owner>/<repo>[.git][/]` (no credentials, port, query or fragment): the refs (a protocol 2 `ls-refs` POST, which leaves out `refs/pull/*`) and a commit's `.tar.gz`. `repo(url)` decides who may be asked: `git` keeps every URL that its `url.<base>.insteadOf`, its `http.proxy`, a SOCKS proxy or a split `NO_PROXY` sends another way. Requests share one `ureq::Agent` configured with git's proxy precedence (`https_proxy`/`HTTPS_PROXY`, then `all_proxy`/`ALL_PROXY`, `NO_PROXY` respected, `HTTP_PROXY` ignored), have a time limit and are tried up to 3 times on a timeout, a dropped connection, HTTP 429 or 5xx; a lasting timeout or 5xx is the error, because `git` has no time limit, while 429 after retries falls back to `git` for its credentials. Any other failure (401/403/404 for a private repository, an untrusted certificate, a response that is not a whole list) falls back to `git`.
+- File: src/source/github.rs:40
 
 ## outdated
 `src/cli/outdated.rs:134` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.

@@ -68,8 +68,8 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
 
 A GitHub tarball in the global cache: absent, extracting or published (`archive.rs`). Used as a fast path for
 the `https://github.com/...` sources `github::repo` accepts. The bytes come from `https://github.com/<owner>/<repo>/archive/<sha>.tar.gz`
-(`github.rs`). When GitHub's direct answer is `None` (HTTP `401`, `403` or `404`, which a private repository returns, or
-another failure `git` may get past), `git.rs::fetch_content` falls back to `git_cli::fetch_git_content` so the user's git
+(`github.rs`). When GitHub's direct answer is `None` (HTTP `401`, `403` or `404`, which a private repository returns,
+`429` after retries, or another failure `git` may get past), `git.rs::fetch_content` falls back to `git_cli::fetch_git_content` so the user's git
 credentials are tried and `git_cli` confirms whether the commit truly doesn't exist before returning `CommitUnreachable`
 (which `CliAnswers` answers `Missing` and feeds the [source version ladder](../../resolve/.context/state-machines.md)).
 
@@ -78,7 +78,7 @@ stateDiagram-v2
   [*] --> Published: cache path already present
   [*] --> Missing: cache path absent
   Missing --> Downloaded: GET the tarball via shared Agent, up to 3 tries on a timeout, dropped connection, 429 or 5xx
-  Missing --> [*]: 401/403/404 or another lasting refusal, caller falls back to git_cli
+  Missing --> [*]: 401/403/404, 429 after retries, or another refusal git may get past, caller falls back to git_cli
   Downloaded --> Extracting: extract into unique .tmp-* TempDir (publish_archive_entry)
   Extracting --> Published: rename into place if absent
   Extracting --> [*]: extraction error, TempDir dropped

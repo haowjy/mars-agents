@@ -6,6 +6,7 @@ use cache::{CachedProbe, CachedProbeOutcome};
 
 pub mod agy;
 pub mod cache;
+pub mod claude_auth;
 mod command;
 pub mod opencode;
 pub mod pi;
@@ -14,6 +15,7 @@ pub mod probe_refresh;
 pub use probe_refresh::ProbeRefreshMode;
 
 pub use agy::AgyProbeResult;
+pub use claude_auth::ClaudeAuthProbeResult;
 pub use opencode::OpenCodeProbeResult;
 pub use pi::PiProbeResult;
 

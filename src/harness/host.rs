@@ -324,6 +324,31 @@ pub fn native_auth_state_for_name(harness: &str) -> AuthState {
 
     let resolver = PathExecutableResolver;
     let state = resolver.resolve(id.as_str());
+    if id == HarnessId::Claude {
+        let mut installed = HashSet::new();
+        if matches!(state, ExecutableState::Found { .. }) {
+            installed.insert(id.as_str().to_string());
+        }
+        // Auth status is a local check: run it regardless of MARS_OFFLINE or --no-refresh-models,
+        // and use Background so a fresh positive entry hits and a stale one refreshes detached.
+        let observed = crate::models::probes::cache::probe_cached_observed::<
+            crate::models::probes::ClaudeAuthProbeResult,
+        >(&installed, false, ProbeRefreshMode::Background);
+        return match observed.outcome {
+            CachedProbeOutcome::Hit(r)
+            | CachedProbeOutcome::Stale(r)
+            | CachedProbeOutcome::Miss(r)
+                if r.authenticated =>
+            {
+                AuthState::Authenticated
+            }
+            CachedProbeOutcome::Failed(r) => match r.error {
+                Some(reason) => AuthState::Unknown { reason },
+                None => AuthState::Unauthenticated,
+            },
+            _ => AuthState::Unauthenticated,
+        };
+    }
     native_auth_state(id, &state, &resolver, auth_probe_timeout())
 }
 
@@ -333,12 +358,21 @@ fn native_auth_state(
     resolver: &dyn ExecutableResolver,
     timeout: Duration,
 ) -> AuthState {
+    run_native_auth_probe(id, executable, resolver, timeout).0
+}
+
+pub(crate) fn run_native_auth_probe(
+    id: HarnessId,
+    executable: &ExecutableState,
+    resolver: &dyn ExecutableResolver,
+    timeout: Duration,
+) -> (AuthState, bool) {
     let HarnessClass::Native { auth_status, .. } = registry::descriptor(id).class else {
-        return AuthState::Unchecked;
+        return (AuthState::Unchecked, false);
     };
 
     if !matches!(executable, ExecutableState::Found { .. }) {
-        return AuthState::Unauthenticated;
+        return (AuthState::Unauthenticated, true);
     }
 
     run_status_command(id.as_str(), auth_status, timeout, resolver)
@@ -357,7 +391,7 @@ fn run_status_command(
     args: &[&str],
     timeout: Duration,
     resolver: &dyn ExecutableResolver,
-) -> AuthState {
+) -> (AuthState, bool) {
     let program = resolve_binary_path(command, resolver).unwrap_or_else(|| PathBuf::from(command));
 
     let mut cmd = Command::new(program);
@@ -368,26 +402,38 @@ fn run_status_command(
     let mut tree = match crate::platform::process::ProcessTree::spawn(&mut cmd) {
         Ok(tree) => tree,
         Err(error) => {
-            return AuthState::Unknown {
-                reason: format!("spawn failed: {error}"),
-            };
+            return (
+                AuthState::Unknown {
+                    reason: format!("spawn failed: {error}"),
+                },
+                true,
+            );
         }
     };
 
     match tree.child_mut().wait_timeout(timeout) {
-        Ok(Some(status)) if status.success() => AuthState::Authenticated,
-        Ok(Some(_)) => AuthState::Unauthenticated,
+        Ok(Some(status)) if status.success() => (AuthState::Authenticated, false),
+        Ok(Some(status)) => (
+            AuthState::Unauthenticated,
+            matches!(status.code(), Some(126 | 127)),
+        ),
         Ok(None) => {
             tree.kill_and_reap();
-            AuthState::Unknown {
-                reason: "auth probe timeout".to_string(),
-            }
+            (
+                AuthState::Unknown {
+                    reason: "auth probe timeout".to_string(),
+                },
+                false,
+            )
         }
         Err(error) => {
             tree.kill_and_reap();
-            AuthState::Unknown {
-                reason: format!("auth probe wait failed: {error}"),
-            }
+            (
+                AuthState::Unknown {
+                    reason: format!("auth probe wait failed: {error}"),
+                },
+                false,
+            )
         }
     }
 }

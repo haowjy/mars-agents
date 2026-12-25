@@ -6,9 +6,12 @@ What the module decides is in [CONTEXT.md](CONTEXT.md).
 ## Harness auth evidence
 
 What Mars knows about whether one harness route is usable right now: a six-state `AuthState`
-(`host.rs`), computed per command, cached in memory and never written to disk. The native states
-come from `native_auth_state` and `run_status_command` (2s timeout,
-`MARS_NATIVE_HARNESS_AUTH_TIMEOUT_SECS`). The three listing-derived states are produced in
+(`host.rs`), computed lazily and memoized in memory per command (`NativeAuthCache`). For `claude`,
+the positive result is also cached on disk through the shared probe cache
+(`availability/claude-auth.json`, `.claude-auth.lock`, 60s TTL via `MARS_PROBE_CACHE_TTL_SECS`,
+keyed by a SHA-256 hash of auth-affecting env vars); negative and unknown results are never
+cached on disk. The native states come from `run_native_auth_probe` and `run_status_command` (2s
+timeout, `MARS_NATIVE_HARNESS_AUTH_TIMEOUT_SECS`). The three listing-derived states are produced in
 `routing/mod.rs` from `ListingEvidence`, which pairs `succeeded` with `latest_attempt_ok` so a
 failed refresh does not erase last-good support.
 

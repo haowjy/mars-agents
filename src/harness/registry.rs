@@ -1,4 +1,6 @@
-use crate::models::probes::{AgyProbeResult, OpenCodeProbeResult, PiProbeResult, ProbeDriver};
+use crate::models::probes::{
+    AgyProbeResult, ClaudeAuthProbeResult, OpenCodeProbeResult, PiProbeResult, ProbeDriver,
+};
 use mars_schema::HarnessId;
 
 /// How a harness proves runtime support and authentication.
@@ -126,6 +128,15 @@ pub fn probe_spec(id: HarnessId) -> Option<ProbeSpec> {
         HarnessClass::ProbeBacked(spec) => Some(spec),
         HarnessClass::Native { .. } => None,
     }
+}
+
+/// The detached `__refresh-probe` worker for `id`, covering listing probes and cached native
+/// auth checks.
+pub fn refresh_probe(id: HarnessId) -> Option<ProbeDriver> {
+    probe_spec(id).map(|spec| spec.probe).or_else(|| match id {
+        HarnessId::Claude => Some(ProbeDriver::of::<ClaudeAuthProbeResult>()),
+        _ => None,
+    })
 }
 
 /// Whether the harness spells its models `provider/model`, so a provider constraint joins the

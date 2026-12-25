@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mars_schema::names::SourceSubpath;
 use mars_schema::resolve::{
-    Answer, Answers, FailedFetch, Failure, Identity, Need, Origin, PathRequest, PathSource, Rooted,
-    SubpathDetail, Tag,
+    Answer, Answers, FailedFetch, Failure, Identity, Need, Origin, PathRequest, PathSource,
+    Request, Rooted, SubpathDetail, Tag,
 };
 use mars_schema::tree::TreeSource;
 
@@ -95,8 +95,10 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
-    pub(crate) fn provider(&self) -> &'a dyn SourceProvider {
-        self.provider
+    /// The lookups `request` is likely to make. They are read through answers of their own, so an
+    /// error met on the way cannot reach the resolution itself.
+    pub(crate) fn lookups_ahead(&self, request: &Request) -> Vec<Need> {
+        mars_schema::resolve::lookups_ahead(request, &CliAnswers::new(self.provider, None))
     }
 
     fn failed<T>(&self, lookup: Lookup, error: MarsError) -> Answer<T> {

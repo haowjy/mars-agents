@@ -6,7 +6,6 @@
 //! reports each package's files, finds its hooks and items, and selects what the graph installs.
 
 mod answers;
-mod early;
 mod provider;
 mod publish;
 mod requires;
@@ -148,7 +147,7 @@ impl<'a> Resolver<'a> {
             match mars_schema::resolve::resolve(request, &self.answers) {
                 Outcome::Needs(mut needs) => {
                     if std::mem::take(&mut first) {
-                        needs.extend(early::lookups(request, self.answers.provider()));
+                        needs.extend(self.answers.lookups_ahead(request));
                     }
                     if !self.answers.fulfill_needs(&needs) {
                         let message = format!(

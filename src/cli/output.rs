@@ -482,6 +482,10 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     }
 
     let changed = report.has_changes();
+    if changed && !report.changes_beyond_lock() {
+        let verb = if dry { "would update" } else { "updated    " };
+        let _ = writeln!(stdout, "  {verb} mars.lock");
+    }
     if !changed && kept == 0 && !report.diagnostics.iter().any(Diagnostic::blocks_up_to_date) {
         // `--diff` compares the items and the config entries it previews, not every file a
         // real sync rewrites, so it cannot promise the project is up to date.
@@ -804,6 +808,7 @@ mod tests {
             diagnostics: Vec::new(),
             dependency_changes: Vec::new(),
             dependency_moves: Vec::new(),
+            locked_dependencies_changed: false,
             target_outcomes: Vec::new(),
             dry_run: false,
             dropped_targets: Vec::new(),

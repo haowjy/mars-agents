@@ -48,15 +48,17 @@ pub(crate) fn finalize(
         }
     }
 
+    let dep_models = crate::models::declaration_ordered_dep_models(
+        graph,
+        &state.applied.planned.targeted.resolved.loaded.effective,
+    );
+    let mut dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
+    dep_model_aliases.sort_keys();
+    let locked_dependencies_changed =
+        crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases);
+
     // Write lock file (regardless of target sync outcome).
     if !request.options.dry_run {
-        let dep_models = crate::models::declaration_ordered_dep_models(
-            graph,
-            &state.applied.planned.targeted.resolved.loaded.effective,
-        );
-        let mut dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
-        dep_model_aliases.sort_keys();
-
         let provided_entries = provided_entries(
             &state.applied.planned.targeted.target,
             old_lock,
@@ -180,6 +182,7 @@ pub(crate) fn finalize(
         diagnostics,
         dependency_changes,
         dependency_moves,
+        locked_dependencies_changed,
         target_outcomes: state.target_outcomes,
         dry_run: request.options.dry_run,
         dropped_targets,

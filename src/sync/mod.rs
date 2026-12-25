@@ -44,6 +44,9 @@ pub struct SyncReport {
     pub dependency_changes: Vec<DependencyUpsertChange>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
+    /// This run changed (in a dry run, would change) what `mars.lock` records of the
+    /// dependencies, which a sync can do without installing anything else.
+    pub locked_dependencies_changed: bool,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
     pub dry_run: bool,
     /// The targets no config file names, whose Mars-installed content this run removed (in a
@@ -81,6 +84,11 @@ impl SyncReport {
     /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
     /// not a change.
     pub fn has_changes(&self) -> bool {
+        self.locked_dependencies_changed || self.changes_beyond_lock()
+    }
+
+    /// Whether [`Self::has_changes`] is about more than a row of `mars.lock`.
+    pub(crate) fn changes_beyond_lock(&self) -> bool {
         self.applied.outcomes.iter().any(|outcome| {
             matches!(
                 outcome.action,
@@ -231,6 +239,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
             dependency_moves: Vec::new(),
+            locked_dependencies_changed: false,
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
             dropped_targets: Vec::new(),

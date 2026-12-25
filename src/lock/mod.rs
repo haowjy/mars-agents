@@ -827,6 +827,49 @@ fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), Ma
     crate::fs::atomic_write_if_changed(path, content.as_bytes()).map(|_| ())
 }
 
+/// The row of each dependency in `graph`.
+fn dependency_rows(
+    graph: &crate::resolve::ResolvedGraph,
+    hosts: &BTreeMap<String, crate::provided::HostRecord>,
+) -> IndexMap<SourceName, LockedDependency> {
+    graph
+        .nodes
+        .iter()
+        .map(|(name, node)| {
+            let mut locked = to_locked_source(node);
+            if crate::layer::is_host(name.as_ref()) {
+                // A host's path dependency has no version of its own: the lock records the host's
+                // version and what it is installed without.
+                if let Some(host) = hosts.get(&crate::layer::source_label(name.as_ref())) {
+                    locked.version = Some(host.version.clone());
+                    locked.exclude = host.exclude.clone();
+                }
+            }
+            (name.clone(), locked)
+        })
+        .collect()
+}
+
+/// Whether a sync of `graph` changes what `mars.lock` records of the dependencies themselves:
+/// their rows and their model `aliases`. Which items they install is the plan's to say.
+pub(crate) fn dependencies_change(
+    old: &LockFile,
+    graph: &crate::resolve::ResolvedGraph,
+    aliases: &IndexMap<String, ModelAlias>,
+) -> bool {
+    // A row of another layer is in `machine.lock`, and `_self` follows the items.
+    let shared = |rows: IndexMap<SourceName, LockedDependency>| {
+        rows.into_iter()
+            .filter(|(name, _)| {
+                !crate::layer::is_machine_local(name.as_ref())
+                    && name.as_ref() != SourceOrigin::LocalPackage.to_string()
+            })
+            .collect::<IndexMap<_, _>>()
+    };
+    shared(old.dependencies.clone()) != shared(dependency_rows(graph, &BTreeMap::new()))
+        || old.dependency_model_aliases != *aliases
+}
+
 pub(crate) fn build(
     graph: &crate::resolve::ResolvedGraph,
     applied: &crate::sync::apply::ApplyResult,
@@ -837,7 +880,7 @@ pub(crate) fn build(
 ) -> Result<LockFile, MarsError> {
     use crate::sync::apply::ActionTaken;
 
-    let mut dependencies = IndexMap::new();
+    let mut dependencies = dependency_rows(graph, hosts);
     let mut items: IndexMap<String, LockedItemV2> = IndexMap::new();
     let old_lock_index = LockIndex::new(old_lock);
 
@@ -880,19 +923,6 @@ pub(crate) fn build(
             }
             ActionTaken::Removed | ActionTaken::Skipped | ActionTaken::Kept => {}
         }
-    }
-
-    for (name, node) in &graph.nodes {
-        let mut locked = to_locked_source(node);
-        if crate::layer::is_host(name.as_ref()) {
-            // A host's path dependency has no version of its own: the lock records the host's
-            // version and what it is installed without.
-            if let Some(host) = hosts.get(&crate::layer::source_label(name.as_ref())) {
-                locked.version = Some(host.version.clone());
-                locked.exclude = host.exclude.clone();
-            }
-        }
-        dependencies.insert(name.clone(), locked);
     }
 
     for outcome in &applied.outcomes {

@@ -73,37 +73,27 @@ enum EnvProxy {
     LeaveToGit,
 }
 
-/// The proxy `git` (libcurl) uses for `https://github.com`: `https_proxy`, `HTTPS_PROXY`,
-/// `all_proxy`, `ALL_PROXY` (the first set wins, even when empty), `HTTP_PROXY` ignored, and
-/// `no_proxy` / `NO_PROXY` respected. Anything `ureq` cannot match (SOCKS, invalid URI, or a
-/// `NO_PROXY` rule that splits `github.com` from `codeload.github.com`) is left to `git`.
+/// The proxy `git` uses for `https://github.com`: the first of these variables that is set, even
+/// to nothing, and never `HTTP_PROXY`. `git` keeps what the client does not do the same way: a
+/// SOCKS proxy, and a `NO_PROXY` that may name GitHub.
 fn env_proxy() -> &'static EnvProxy {
     static PROXY: OnceLock<EnvProxy> = OnceLock::new();
     PROXY.get_or_init(|| {
-        let Some(raw) = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
-            .into_iter()
-            .find_map(|name| std::env::var(name).ok())
-            .filter(|val| !val.is_empty())
-        else {
-            return EnvProxy::Direct;
+        let first_set = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| std::env::var(name).ok())
+                .unwrap_or_default()
         };
-        let no_proxy = ["no_proxy", "NO_PROXY"]
-            .into_iter()
-            .find_map(|name| std::env::var(name).ok())
-            .unwrap_or_default();
-        if no_proxy
-            .split(',')
-            .any(|e| no_proxy_matches(e, "github.com"))
-        {
+        let proxy = first_set(&["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]);
+        if proxy.is_empty() {
             return EnvProxy::Direct;
         }
-        if no_proxy
-            .split(',')
-            .any(|e| no_proxy_matches(e, "codeload.github.com"))
-        {
+        let no_proxy = first_set(&["no_proxy", "NO_PROXY"]).to_ascii_lowercase();
+        if no_proxy.contains('*') || no_proxy.contains("github.com") {
             return EnvProxy::LeaveToGit;
         }
-        match ureq::Proxy::new(&raw) {
+        match ureq::Proxy::new(&proxy) {
             Ok(proxy)
                 if matches!(
                     proxy.protocol(),
@@ -115,21 +105,6 @@ fn env_proxy() -> &'static EnvProxy {
             _ => EnvProxy::LeaveToGit,
         }
     })
-}
-
-fn no_proxy_matches(entry: &str, host: &str) -> bool {
-    let entry = entry.trim();
-    if entry == "*" {
-        return true;
-    }
-    let pattern = entry.strip_prefix('.').unwrap_or(entry);
-    if pattern.is_empty() {
-        return false;
-    }
-    host.eq_ignore_ascii_case(pattern)
-        || (host.len() > pattern.len()
-            && host.as_bytes()[host.len() - pattern.len() - 1] == b'.'
-            && host[host.len() - pattern.len()..].eq_ignore_ascii_case(pattern))
 }
 
 impl Repo<'_> {

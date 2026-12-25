@@ -10,6 +10,7 @@
 //! Selection of items, hooks and installation are not here: the caller runs them on the graph
 //! this returns.
 
+mod ahead;
 mod engine;
 mod failure;
 mod lock;
@@ -34,6 +35,7 @@ use crate::prepare::Prepared;
 use crate::tree::TreeSource;
 use crate::version::Constraint;
 
+pub use ahead::lookups_ahead;
 pub use engine::{BadVersion, Engine, EngineFailure};
 pub use failure::{BoundsLimit, Failure, Identity, PluginDetail, Requester, Step, SubpathDetail};
 pub use lock::{LockedContent, LockedDependency, PluginRoot};

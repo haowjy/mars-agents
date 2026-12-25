@@ -83,6 +83,66 @@ fn owned_files(item: &crate::lock::LockedItemV2) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What a sync does with one hook file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileState {
+    /// Mars did not write what is there, or the user edited it.
+    LeftAlone,
+    /// It already holds what Mars would write.
+    Current,
+    Rewritten,
+}
+
+impl FileState {
+    /// Decide for the file at `path`, reporting one left alone.
+    pub(super) fn settle(
+        path: &std::path::Path,
+        content: &str,
+        old_lock: &crate::lock::LockFile,
+        target_root: &str,
+        relative: &str,
+        force: bool,
+        diag: &mut DiagnosticCollector,
+    ) -> Self {
+        let dest_exists = crate::surface_ownership::target_dest_exists(path);
+        let on_disk = std::fs::read(path).ok();
+        let current = on_disk.as_deref() == Some(content.as_bytes());
+        if !crate::surface_ownership::resolve_copy(
+            old_lock,
+            target_root,
+            relative,
+            crate::surface_ownership::DestState::new(dest_exists, current),
+            force,
+            diag,
+        ) {
+            return Self::LeftAlone;
+        }
+        if !force && let Some(on_disk) = on_disk {
+            let previous = old_lock.items.values().find_map(|item| {
+                item.outputs.iter().find(|output| {
+                    output.target_root == target_root
+                        && crate::target::dest_paths_equivalent(output.dest_path.as_str(), relative)
+                })
+            });
+            let actual = crate::hash::hash_bytes(&on_disk);
+            let diverged = previous.is_some_and(|previous| {
+                previous
+                    .installed_checksum()
+                    .is_none_or(|checksum| actual != checksum.as_ref())
+            });
+            if diverged {
+                crate::surface_ownership::warn_diverged(target_root, relative, diag);
+                return Self::LeftAlone;
+            }
+        }
+        if current {
+            Self::Current
+        } else {
+            Self::Rewritten
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_file_hook_outputs(
     write: crate::surface_ownership::retention::FileHookWrite<'_>,
@@ -98,42 +158,17 @@ pub(super) fn write_file_hook_outputs(
     let (target_dir, files) = write.into_parts(&ctx.layout);
     for (owner_canonical_dest_path, relative, content) in files {
         let path = target_dir.join(&relative);
-        let dest_exists = crate::surface_ownership::target_dest_exists(&path);
-        let unchanged =
-            dest_exists && std::fs::read(&path).is_ok_and(|bytes| bytes == content.as_bytes());
-        if !crate::surface_ownership::resolve_copy(
+        let state = FileState::settle(
+            &path,
+            &content,
             old_lock,
             &target_root,
             &relative,
-            crate::surface_ownership::DestState::new(dest_exists, unchanged),
             force,
             diag,
-        ) {
+        );
+        if state == FileState::LeftAlone {
             continue;
-        }
-        if dest_exists && !force {
-            let previous = old_lock.items.values().find_map(|item| {
-                item.outputs.iter().find(|output| {
-                    output.target_root == target_root
-                        && crate::target::dest_paths_equivalent(
-                            output.dest_path.as_str(),
-                            &relative,
-                        )
-                })
-            });
-            let diverged = previous.is_some_and(|previous| {
-                std::fs::read(&path)
-                    .map(|bytes| crate::hash::hash_bytes(&bytes))
-                    .is_ok_and(|actual| {
-                        previous
-                            .installed_checksum()
-                            .is_none_or(|checksum| actual != checksum.as_ref())
-                    })
-            });
-            if diverged {
-                crate::surface_ownership::warn_diverged(&target_root, &relative, diag);
-                continue;
-            }
         }
         let output = crate::lock::CompiledNativeOutput {
             owner_canonical_dest_path,
@@ -157,7 +192,7 @@ pub(super) fn write_file_hook_outputs(
             continue;
         }
         let result = (|| -> Result<(), crate::error::MarsError> {
-            if unchanged {
+            if state == FileState::Current {
                 return Ok(());
             }
             if let Some(parent) = path.parent() {
@@ -172,7 +207,7 @@ pub(super) fn write_file_hook_outputs(
             );
             continue;
         }
-        if !unchanged {
+        if state == FileState::Rewritten {
             rewritten_outputs.push((target_root.clone(), output.dest_path.clone()));
         }
         emitted_outputs.push(output);

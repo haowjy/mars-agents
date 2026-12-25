@@ -256,8 +256,22 @@ pub(crate) fn preview_target_overwrites(
             _ => None,
         })
         .collect();
-    let mut staged: HashMap<String, Option<tempfile::TempDir>> = HashMap::new();
-    for target_name in targets {
+    let staged: HashMap<&str, tempfile::TempDir> = outcomes
+        .iter()
+        .filter(|outcome| {
+            outcome.item_id.kind == ItemKind::Skill
+                && !matches!(outcome.action, ActionTaken::Removed)
+        })
+        .filter_map(|outcome| {
+            let item = planned.get(outcome.dest_path.as_str())?;
+            let stage = crate::sync::apply::stage(item).ok()?;
+            Some((outcome.dest_path.as_str(), stage))
+        })
+        .collect();
+    // Reads and hashes every installed copy, which is most of a dry run that changes nothing.
+    // It only looks: the warnings are given below, in order.
+    let compare = |target_name: &str| {
+        let mut copies = Vec::new();
         for outcome in outcomes {
             let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
                 continue;
@@ -274,15 +288,10 @@ pub(crate) fn preview_target_overwrites(
                 .or_else(|| post_apply_ignore_rules.get(outcome.dest_path.as_str()));
             let state = if outcome.item_id.kind == ItemKind::Skill {
                 let source = match incoming {
-                    Some(item) => {
-                        let stage = staged
-                            .entry(outcome.dest_path.to_string())
-                            .or_insert_with(|| crate::sync::apply::stage(item).ok());
-                        match stage {
-                            Some(stage) => stage.path().join("skill"),
-                            None => continue,
-                        }
-                    }
+                    Some(_) => match staged.get(outcome.dest_path.as_str()) {
+                        Some(stage) => stage.path().join("skill"),
+                        None => continue,
+                    },
                     None => store_copy.clone(),
                 };
                 let kept = keeps_loadable(kept_loadable, outcome, target_name);
@@ -301,20 +310,13 @@ pub(crate) fn preview_target_overwrites(
                     recorded,
                     entry,
                 );
-                let Some(state) = skill::classify_write(
-                    &dest,
-                    target_name,
-                    &dest_rel,
-                    &copy,
-                    &mut shipped,
-                    recorded,
-                    entry,
-                    force,
-                    diag,
-                ) else {
-                    continue;
-                };
-                state
+                match skill::classify_write(&dest, &copy, &mut shipped, recorded, entry, force) {
+                    Ok(state) => state,
+                    Err(path) => {
+                        copies.push((dest_rel, dest, Err(path)));
+                        continue;
+                    }
+                }
             } else {
                 let desired = if outcome.item_id.kind == ItemKind::Agent {
                     let bytes = match incoming {
@@ -368,18 +370,44 @@ pub(crate) fn preview_target_overwrites(
             } else {
                 state.action(classify::package_changed(&outcome.action), force)
             };
-            approve(
-                action,
-                old_lock,
-                target_name,
-                &dest_rel,
-                &dest,
-                force,
-                saves,
-                diag,
-            );
+            copies.push((dest_rel, dest, Ok(action)));
+        }
+        copies
+    };
+    let compared: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = targets
+            .iter()
+            .map(|target_name| scope.spawn(|| compare(target_name)))
+            .collect();
+        running
+            .into_iter()
+            .map(|target| target.join().expect("comparing a target does not panic"))
+            .collect()
+    });
+    for (target_name, copies) in targets.iter().zip(compared) {
+        for (dest_rel, dest, action) in copies {
+            match action {
+                Ok(action) => {
+                    approve(
+                        action,
+                        old_lock,
+                        target_name,
+                        &dest_rel,
+                        &dest,
+                        force,
+                        saves,
+                        diag,
+                    );
+                }
+                Err(path) => warn_collision(target_name, &dest_rel, &path, diag),
+            }
         }
     }
+}
+
+fn warn_collision(target_name: &str, dest_rel: &str, path: &str, diag: &mut DiagnosticCollector) {
+    let rel = format!("{dest_rel}/{path}");
+    surface_ownership::warn_no_installed_claim_collision(target_name, &rel, diag);
 }
 
 /// Whether a sync goes on to write after `action`, saying what it does to the user's copy: the
@@ -564,19 +592,14 @@ fn plan_copy<'a>(
             recorded,
             entry,
         );
-        let Some(state) = skill::classify_write(
-            &dest,
-            target_name,
-            &dest_rel,
-            &copy,
-            &mut shipped,
-            recorded,
-            entry,
-            ctx.force,
-            diag,
-        ) else {
-            return Ok(None);
-        };
+        let state =
+            match skill::classify_write(&dest, &copy, &mut shipped, recorded, entry, ctx.force) {
+                Ok(state) => state,
+                Err(path) => {
+                    warn_collision(target_name, &dest_rel, &path, diag);
+                    return Ok(None);
+                }
+            };
         (
             state,
             Some(PlannedSkill {

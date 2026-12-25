@@ -18,8 +18,7 @@ pub mod types;
 pub(crate) mod upgrades;
 pub(crate) mod validate;
 
-use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::config::{Config, EffectiveConfig, LocalConfig, Settings};
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup, LossinessMode};
@@ -45,6 +44,9 @@ pub struct SyncReport {
     pub dependency_changes: Vec<DependencyUpsertChange>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
+    /// This run changed (in a dry run, would change) what `mars.lock` records of the
+    /// dependencies, which a sync can do without installing anything else.
+    pub locked_dependencies_changed: bool,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
     pub dry_run: bool,
     /// The targets no config file names, whose Mars-installed content this run removed (in a
@@ -76,6 +78,37 @@ pub struct SyncReport {
     pub engine_fallbacks: Vec<crate::resolve::EngineFallback>,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,
+}
+
+impl SyncReport {
+    /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
+    /// not a change.
+    pub fn has_changes(&self) -> bool {
+        self.locked_dependencies_changed || self.changes_beyond_lock()
+    }
+
+    /// Whether [`Self::has_changes`] is about more than a row of `mars.lock`.
+    pub(crate) fn changes_beyond_lock(&self) -> bool {
+        self.applied.outcomes.iter().any(|outcome| {
+            matches!(
+                outcome.action,
+                apply::ActionTaken::Installed
+                    | apply::ActionTaken::Updated
+                    | apply::ActionTaken::Removed
+            )
+        }) || self
+            .target_outcomes
+            .iter()
+            .any(|target| target.items_synced > 0 || target.items_removed > 0)
+            || !self.dropped_targets.is_empty()
+            || !self.pending_targets.is_empty()
+            || !self.native_emitted.is_empty()
+            || !self.native_removed.is_empty()
+            || !self.hook_files_rewritten.is_empty()
+            || !self.config_files_changed.is_empty()
+            || !self.dependency_moves.is_empty()
+            || halt::has_version_changes(&self.dependency_changes)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +183,9 @@ pub(crate) struct LoadedConfig {
 pub(crate) struct ResolvedState {
     pub loaded: LoadedConfig,
     pub graph: ResolvedGraph,
+    /// What `mars upgrade` reports as moved. Empty for any other command, which moves a
+    /// dependency only because its own change asked for it.
+    pub dependency_moves: Vec<upgrades::VersionStep>,
     /// Owns the ephemeral staging directory holding normalized package trees
     /// for this sync run. Dropping it removes the directory automatically.
     pub preparation: tempfile::TempDir,
@@ -203,6 +239,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
             dependency_moves: Vec::new(),
+            locked_dependencies_changed: false,
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
             dropped_targets: Vec::new(),
@@ -399,6 +436,19 @@ pub(crate) fn resolve_graph(
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
+    // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
+    // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
+    let kept = match request.resolution {
+        ResolutionMode::Maximize { .. } if request.options.dry_run => {
+            let moves = upgrades::moved_dependencies(&loaded.old_lock, &graph, &loaded.effective);
+            Some(if moves.is_empty() {
+                BTreeSet::new()
+            } else {
+                resolver.kept_by_sync(&loaded.effective, &loaded.old_lock, &resolve_options)
+            })
+        }
+        _ => None,
+    };
     if let Some(ConfigMutation::SetOverride { source_name, .. }) = &request.mutation
         && !graph.nodes.contains_key(source_name)
     {
@@ -453,9 +503,22 @@ pub(crate) fn resolve_graph(
 
     let _ = crate::models::merged_model_aliases(&graph, &loaded.effective, diag);
 
+    let mut dependency_moves = match request.resolution {
+        ResolutionMode::Normal => Vec::new(),
+        ResolutionMode::Maximize { .. } => {
+            upgrades::moved_dependencies(&loaded.old_lock, &graph, &loaded.effective)
+        }
+    };
+    if let Some(kept) = kept {
+        for step in &mut dependency_moves {
+            step.optional = Some(kept.contains(&step.name));
+        }
+    }
+
     Ok(ResolvedState {
         loaded,
         graph,
+        dependency_moves,
         preparation,
     })
 }

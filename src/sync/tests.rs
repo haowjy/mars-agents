@@ -196,6 +196,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             config: Config::default(),
             local: LocalConfig::default(),
@@ -258,6 +259,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             config: Config::default(),
             local: LocalConfig::default(),

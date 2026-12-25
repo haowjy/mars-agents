@@ -215,7 +215,7 @@ fn persisted_intent_descriptions(resolved: &ResolvedState, request: &SyncRequest
     }
 }
 
-fn has_version_changes(changes: &[DependencyUpsertChange]) -> bool {
+pub(super) fn has_version_changes(changes: &[DependencyUpsertChange]) -> bool {
     changes
         .iter()
         .any(|change| change.old_version != change.new_version)

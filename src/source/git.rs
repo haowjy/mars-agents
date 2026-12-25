@@ -1,9 +1,7 @@
-//! Git source adapter: the repository's tags and refs, and a commit's content directory.
+//! Git source adapter: a commit's content directory.
 //!
 //! Delegates to `git_cli` for git CLI operations and `archive` for GitHub archive
 //! download/extraction.
-
-use mars_schema::resolve::Tag;
 
 use crate::error::MarsError;
 use crate::source::GlobalCache;
@@ -28,17 +26,9 @@ fn should_use_github_archive(url: &str) -> bool {
     trimmed.starts_with("https://") && is_github_host(trimmed)
 }
 
-pub fn ls_remote_ref(url: &str, reference: &str) -> Result<String, MarsError> {
-    git_cli::ls_remote_ref(url, reference)
-}
-
-pub fn ls_remote_tags(url: &str) -> Result<Vec<Tag>, MarsError> {
-    git_cli::ls_remote_tags(url).map_err(|error| with_alias_hint(url, error))
-}
-
 /// `host:path` with no user and a dotless host (`bitbucket:owner/repo`) is git's SSH form, but
 /// reads like an alias Mars doesn't have; when SSH fails, say so.
-fn with_alias_hint(url: &str, error: MarsError) -> MarsError {
+pub(crate) fn with_alias_hint(url: &str, error: MarsError) -> MarsError {
     let MarsError::GitCli { command, message } = error else {
         return error;
     };

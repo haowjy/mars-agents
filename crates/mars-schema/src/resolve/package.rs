@@ -17,6 +17,7 @@ use super::{
     PathSource, PluginRoot, Ref, Request, Resolved, Rooted, SourceId, Spec, Step as Oscillation,
     Tag, TagVersion,
 };
+use crate::dependency::Dependencies;
 use crate::diagnostic::SchemaDiagnostic;
 use crate::inspect::{Hint, Kind, inspect};
 use crate::normalize::{NormalizeRequest, Selection, SourceInfo, normalize};
@@ -414,7 +415,7 @@ impl<'a> Run<'a> {
 
     /// Asks for a path dependency, unless it is the path a fetched package declared: that names
     /// its author's disk, so the answerer is never asked. An override's path is the user's own.
-    fn path_answer(
+    pub(super) fn path_answer(
         &self,
         dep: &Dependency,
         path: &str,
@@ -702,7 +703,12 @@ impl<'a> Run<'a> {
             );
         }
 
-        let requests = self.manifest_requests(dep, &rooted, &prepared);
+        let requests = prepared
+            .manifest
+            .as_ref()
+            .map_or_else(Vec::new, |manifest| {
+                self.requests(dep, &rooted, &manifest.reading.dependencies)
+            });
         self.pass.notes.push(Diagnostic::Registered {
             package: dep.name.clone(),
         });
@@ -993,18 +999,13 @@ impl<'a> Run<'a> {
     }
 
     /// The requests a package's manifest makes, with the local overrides applied by name.
-    fn manifest_requests(
+    pub(super) fn requests(
         &self,
         dep: &Dependency,
         rooted: &Rooted,
-        prepared: &Prepared,
+        declared: &Dependencies,
     ) -> Vec<Dependency> {
-        let Some(manifest) = &prepared.manifest else {
-            return Vec::new();
-        };
-        manifest
-            .reading
-            .dependencies
+        declared
             .dependencies
             .iter()
             .map(|(name, entry)| {

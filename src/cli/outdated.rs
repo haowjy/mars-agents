@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use indexmap::IndexMap;
 
-use mars_schema::resolve::{Tag, sort_tags};
+use mars_schema::resolve::{Need, Tag, sort_tags};
 use serde::Serialize;
 
 use crate::config::EffectiveConfig;
@@ -35,6 +35,8 @@ struct OutdatedEntry {
     latest: String,
 }
 
+/// Keeps the tags the resolver chose from. A lookup started early and never asked for is not one:
+/// LATEST must not name a version of a repository the graph does not take by version.
 struct TagCachingProvider<'a> {
     inner: &'a dyn SourceProvider,
     tags: Mutex<BTreeMap<String, Vec<Tag>>>,
@@ -58,6 +60,14 @@ impl<'a> TagCachingProvider<'a> {
 }
 
 impl SourceProvider for TagCachingProvider<'_> {
+    fn start_early(&self, lookups: &[Need]) {
+        self.inner.start_early(lookups);
+    }
+
+    fn stop_early(&self) {
+        self.inner.stop_early();
+    }
+
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
         let tags = self.inner.list_tags(url)?;
         self.tags
@@ -69,6 +79,10 @@ impl SourceProvider for TagCachingProvider<'_> {
 
     fn resolve_ref(&self, url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
         self.inner.resolve_ref(url, reference)
+    }
+
+    fn cached_content(&self, url: &SourceUrl, commit: &str) -> Option<PathBuf> {
+        self.inner.cached_content(url, commit)
     }
 
     fn fetch_content(
@@ -353,6 +367,10 @@ mod tests {
                 .get(&(url.as_ref().to_string(), reference.to_string()))
                 .cloned()
                 .unwrap_or_else(|| format!("ref:{reference}")))
+        }
+
+        fn cached_content(&self, _url: &SourceUrl, _commit: &str) -> Option<PathBuf> {
+            None
         }
 
         fn fetch_content(

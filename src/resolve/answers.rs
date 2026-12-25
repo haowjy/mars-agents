@@ -95,10 +95,14 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
-    /// Start the lookups `request` is likely to make after `asked`, as many as leave no more than
-    /// [`MAX_CONCURRENT_FETCHES`] at once: a server that limits connections must not refuse one
-    /// of `asked` over a guess.
+    /// Start the lookups `request` is likely to make after `asked`, in the places `asked` leaves
+    /// free of [`MAX_CONCURRENT_FETCHES`]: a server that limits connections must not refuse one
+    /// of `asked` over a guess. A later round does not count the guesses still running.
     pub(crate) fn start_early(&self, request: &Request, asked: &[Need]) {
+        let free = MAX_CONCURRENT_FETCHES.saturating_sub(asked.len());
+        if free == 0 {
+            return;
+        }
         // Read through answers of their own, so an error met on the way cannot reach the
         // resolution itself.
         let guesses =
@@ -106,7 +110,7 @@ impl<'a> CliAnswers<'a> {
         let early: Vec<Need> = guesses
             .into_iter()
             .filter(|need| !asked.contains(need) && !self.has(need))
-            .take(MAX_CONCURRENT_FETCHES.saturating_sub(asked.len()))
+            .take(free)
             .collect();
         self.provider.start_early(&early);
     }

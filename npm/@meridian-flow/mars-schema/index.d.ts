@@ -1320,9 +1320,10 @@ export interface AppendInstructionPiece {
  * fills the launch bundle.
  *
  * `rows` is every models.dev row, not narrowed: the layers' `catalog_providers` is applied here.
- * A model the layers' `disabled-models` covers gets `[]`; an entry for a `provider` is about a
- * route, so check that one with `matchDisabledModels`. Throws `model.unnamed` for an alias that
- * sets no `model` or `match` at any layer.
+ * A model the layers' `disabled-models` covers gets `[]`; an entry reads an alias in
+ * `dependencyAliases`, its own layer's `models` and those of the layers before it. An entry for a
+ * `provider` is about a route, so check that one with `matchDisabledModels`. Throws
+ * `model.unnamed` for an alias that sets no `model` or `match` at any layer.
  */
 export function resolveAppendInstructions(
   rows: ModelRow[],
@@ -1372,9 +1373,10 @@ export interface DisabledModelTarget {
  * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Such
  * an entry needs `aliases` (`{}` for none) and throws `input.invalid` without them.
  *
- * `aliases` is one table. Call this once per table that applies (the installed packages' aliases, a
- * config file's `[models]`) and add up the results. Merged, a pin in one would shrink the entry to
- * one version. Mars's built-in aliases are not added.
+ * `aliases` is one table. Call this once per table that applies and add up the results: for a
+ * config file's entries, the installed packages' aliases, that file's `[models]` and each lower
+ * file's, never a higher one's. Merged, a pin in one would shrink the entry to one version. Mars's
+ * built-in aliases are not added.
  */
 export function matchDisabledModels(
   model: DisabledModelTarget,

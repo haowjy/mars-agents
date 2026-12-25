@@ -50,8 +50,10 @@ impl DisabledModel {
         }
     }
 
-    /// Whether this entry disables `target`. `aliases` is every meaning the entry's value has as
-    /// an alias ([`crate::alias::alias_meanings`]): any one that covers `target` is enough.
+    /// Whether this entry disables `target`. `aliases` is what the entry's value means as an alias
+    /// in the packages ([`crate::alias::package_alias`]), in the entry's own config file and in
+    /// each file below it, never merged (a pin would shrink the entry) and never from a higher
+    /// file: any one that covers `target` is enough.
     pub fn matches<'a>(
         &self,
         target: &DisabledModelTarget<'_>,

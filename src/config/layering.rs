@@ -131,7 +131,7 @@ pub(crate) fn stack<'a>(
 /// the caller, which knows the project.
 pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
     let mut composed = EffectiveProjectConfig::default();
-    for layer in layers {
+    for (index, layer) in layers.iter().enumerate() {
         composed.files[layer.tier as usize] = layer.file.clone();
         (composed.settings, composed.target_source) =
             layer.settings.overlay_settings(&composed.settings);
@@ -151,6 +151,10 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
         for entry in &layer.settings.disabled_models {
             composed.disabled_model_sources.push(DisabledModelSource {
                 entry: entry.clone(),
+                aliases: layers[..=index]
+                    .iter()
+                    .filter_map(|file| file.models.get(entry.value()).cloned())
+                    .collect(),
                 tier: layer.tier,
                 file: layer.file.clone(),
             });
@@ -165,7 +169,6 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
                 .agent_copy_sources
                 .push((layer.tier, layer.file.clone()));
         }
-        composed.file_models.push(layer.models.clone());
         composed.models = overlay_aliases(&composed.models, layer.models);
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();

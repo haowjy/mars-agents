@@ -334,14 +334,15 @@ const { settings, models } = read("config.toml", userText);
 const entries = settings?.["disabled-models"] ?? [];
 const model = { id: "google/gemini-3-neon" };
 // packageAliases: the `[models]` of the installed packages, the first to define an alias winning.
+// `config.toml` is the lowest file, so its entries read only these two tables.
 const disabled = [packageAliases, models ?? {}].some(
   (aliases) => matchDisabledModels(model, entries, aliases).length > 0,
 );
 ```
 
-A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table that applies, and add up the results**; which tables apply is yours to decide. The CLI reads the packages' aliases and the `[models]` of every config file, for an entry in any of them. Don't merge the tables: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. `matchDisabledModels` knows only the aliases you pass, never Mars's built-in ones (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`), which the CLI reads unless a package's alias of that name sets a `model` or `match`.
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table that applies, and add up the results**; which tables apply is yours to decide. For an entry in a config file, the CLI reads the packages' aliases, that file's `[models]` and those of the files below it (`config.toml`, then `mars.toml`, then `mars.local.toml`), never a higher file's; so judge each file's entries in calls of their own. Don't merge the tables: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. `matchDisabledModels` knows only the aliases you pass, never Mars's built-in ones (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`), which the CLI reads unless a package's alias of that name sets a `model` or `match`.
 
-`resolveAppendInstructions` judges `disabled-models` as the CLI does: every layer's entries against `dependencyAliases` (or the built-in alias, unless theirs sets a `model` or `match`) and every layer's `models`. For a model an entry covers it returns `[]`.
+`resolveAppendInstructions` judges `disabled-models` as the CLI does: each layer's entries against `dependencyAliases` (or the built-in alias, unless theirs sets a `model` or `match`), its own `models` and those of the layers before it in `layers`. For a model an entry covers it returns `[]`.
 
 ### Versions and selection
 

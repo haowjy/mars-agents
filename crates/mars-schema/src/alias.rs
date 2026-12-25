@@ -621,22 +621,18 @@ pub fn merged_runtime_aliases(
     overlay_aliases(&merged, &project)
 }
 
-/// Every meaning `name` has as an alias, each table read by itself: the installed packages'
-/// `packages` (or the built-in alias, unless theirs sets a model or match), then each config file's
-/// `[models]` in `files`. A token resolves through the merged tables instead, where a pin
-/// replaces what lies below it.
-pub fn alias_meanings<'a>(
+/// What `name` means below every config file: the installed packages' alias, or the built-in one
+/// unless theirs sets a model or match. Unlike [`builtin_floor`], another alias in `packages`
+/// doesn't hide the built-in.
+pub fn package_alias<'a>(
     name: &str,
     packages: &'a IndexMap<String, ModelAlias>,
-    files: impl IntoIterator<Item = &'a IndexMap<String, ModelAlias>>,
-) -> impl Iterator<Item = &'a ModelAlias> {
+) -> Option<&'a ModelAlias> {
     static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
     packages
         .get(name)
         .filter(|alias| alias.spec != ModelSpec::Inherit)
         .or_else(|| BUILTIN.get(name))
-        .into_iter()
-        .chain(files.into_iter().filter_map(move |file| file.get(name)))
 }
 
 /// What sits below the layers: every built-in when no layer sets routing, else only the

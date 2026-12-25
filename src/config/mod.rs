@@ -245,9 +245,12 @@ pub struct EffectiveConfig {
 }
 
 /// One `[settings] disabled-models` entry together with the config file that declared it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisabledModelSource {
     pub entry: mars_schema::disabled_models::DisabledModel,
+    /// What the entry's value means as an alias in its own file and each one below it. A higher
+    /// file's `[models]` never changes what the entry covers.
+    pub aliases: Vec<crate::models::ModelAlias>,
     pub tier: ConfigFile,
     pub file: Option<PathBuf>,
 }
@@ -271,8 +274,6 @@ pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
-    /// Each file's own `[models]`, lowest first, for what a `disabled-models` entry covers.
-    pub file_models: Vec<IndexMap<String, crate::models::ModelAlias>>,
     /// Each file's rules and `append_instructions`, for what a launch on a model runs with.
     pub layers: mars_schema::config_layers::ConfigLayers,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.

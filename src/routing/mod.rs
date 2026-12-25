@@ -1146,6 +1146,7 @@ mod tests {
                 .iter()
                 .map(|provider| DisabledModelSource {
                     entry: DisabledModel::Provider(provider.to_string()),
+                    aliases: Vec::new(),
                     tier: ConfigFile::Project,
                     file: None,
                 })

@@ -2,7 +2,7 @@
 
 use indexmap::IndexMap;
 use mars_schema::HarnessId;
-use mars_schema::alias::alias_meanings;
+use mars_schema::alias::package_alias;
 use mars_schema::disabled_models::{DisabledModel, DisabledModelTarget};
 
 use super::catalog::Catalog;
@@ -10,12 +10,11 @@ use super::{Aliases, ModelAlias, slug_tiers};
 use crate::config::{DisabledModelSource, EffectiveProjectConfig};
 use crate::harness::registry;
 
-/// Every config file's entries, the catalog that says which lab made a model, and the alias
-/// tables that say what a `model` entry covers ([`alias_meanings`]).
+/// Every config file's entries, the catalog that says which lab made a model, and the
+/// packages' aliases, which a `model` entry covers beside its own [`DisabledModelSource::aliases`].
 #[derive(Debug, Clone, Copy)]
 pub struct DisabledModels<'a> {
     entries: &'a [DisabledModelSource],
-    file_models: &'a [IndexMap<String, ModelAlias>],
     catalog: &'a Catalog,
     dependency_aliases: &'a IndexMap<String, ModelAlias>,
 }
@@ -28,7 +27,6 @@ impl<'a> DisabledModels<'a> {
     ) -> Self {
         Self {
             entries: &config.disabled_model_sources,
-            file_models: &config.file_models,
             catalog,
             dependency_aliases: &aliases.dependency,
         }
@@ -119,12 +117,13 @@ impl<'a> DisabledModels<'a> {
         source.entry.matches(target, self.aliases(source))
     }
 
-    fn aliases(&self, source: &DisabledModelSource) -> impl Iterator<Item = &'a ModelAlias> {
-        alias_meanings(
-            source.entry.value(),
-            self.dependency_aliases,
-            self.file_models,
-        )
+    fn aliases<'s>(&self, source: &'s DisabledModelSource) -> impl Iterator<Item = &'s ModelAlias>
+    where
+        'a: 's,
+    {
+        package_alias(source.entry.value(), self.dependency_aliases)
+            .into_iter()
+            .chain(&source.aliases)
     }
 
     /// What `of_route` could not judge about a route it let through.
@@ -202,7 +201,7 @@ impl<'a> DisabledModels<'a> {
                             format!("alias `{name}` covers no model Mars knows")
                         } else {
                             format!(
-                                "`{name}` is not an alias here, and Mars knows no model of that name"
+                                "`{name}` is not an alias in the packages, that file or a lower one, and Mars knows no model of that name"
                             )
                         }
                     }

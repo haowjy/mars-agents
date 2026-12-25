@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::policy::walk::Reason;
@@ -18,7 +17,7 @@ use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
-use crate::models::{self, ModelAlias, ModelsRefreshControl};
+use crate::models::{Aliases, ModelsRefreshControl};
 use crate::routing::report::RouteDecisionReport;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
@@ -121,8 +120,7 @@ pub(crate) struct AgentModels {
 
 pub(crate) struct AgentViews<'a> {
     config: &'a EffectiveProjectConfig,
-    aliases: IndexMap<String, ModelAlias>,
-    dependency_aliases: IndexMap<String, ModelAlias>,
+    aliases: Aliases,
     env: RouteEnv,
     excluded: &'a [HarnessId],
 }
@@ -136,21 +134,12 @@ impl<'a> AgentViews<'a> {
         refresh: ModelsRefreshControl,
         probe_auth: bool,
     ) -> Result<Self, MarsError> {
-        let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
-        let aliases =
-            models::merged_runtime_aliases(&lock.dependency_model_aliases, Some(&config.models));
-        let env = RouteEnv::load(
-            config,
-            &ctx.layout,
-            refresh,
-            probe_auth,
-            &lock.dependency_model_aliases,
-        )
-        .with_spawner_model(spawner_model.map(str::to_owned));
+        let aliases = Aliases::load(&ctx.layout, Some(&config.models))?;
+        let env = RouteEnv::load(config, &ctx.layout, refresh, probe_auth, &aliases)
+            .with_spawner_model(spawner_model.map(str::to_owned));
         Ok(Self {
             config,
             aliases,
-            dependency_aliases: lock.dependency_model_aliases,
             env,
             excluded,
         })
@@ -173,13 +162,7 @@ impl<'a> AgentViews<'a> {
         source_path: &Path,
         detailed: bool,
     ) -> Result<AgentModels, MarsError> {
-        let mut input = PolicyInput::for_agent(
-            name,
-            profile,
-            &self.aliases,
-            &self.dependency_aliases,
-            self.excluded,
-        );
+        let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         let profile_file = source_path.display().to_string();
         input.profile_file = Some(&profile_file);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;
@@ -212,7 +195,7 @@ impl<'a> AgentViews<'a> {
         match launch {
             Ok(policy) => {
                 let routing = policy.routing;
-                let alias = self.aliases.get(&routing.model_token);
+                let alias = self.aliases.merged.get(&routing.model_token);
                 Ok(Selected {
                     model_id: self.model_id(&routing.model_token),
                     note: alias.and_then(|alias| alias.note().map(str::to_owned)),
@@ -266,7 +249,7 @@ impl<'a> AgentViews<'a> {
         if token.is_empty() {
             return None;
         }
-        model_id_of_token(token, &self.aliases, self.env.cache())
+        model_id_of_token(token, &self.aliases.merged, self.env.cache())
     }
 
     /// The file that wrote the list entry `token`, the model the view names.
@@ -284,7 +267,7 @@ impl<'a> AgentViews<'a> {
     }
 
     fn row(&self, entry: ListEntry, route: EntryOutcome, detailed: bool) -> Row {
-        let alias = self.aliases.get(&entry.token);
+        let alias = self.aliases.merged.get(&entry.token);
         let (runs, harness, effort, reason, append_instructions, replaced_append_instructions) =
             match route {
                 Ok(route) => (

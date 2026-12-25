@@ -449,14 +449,15 @@ You can also pick a version for the alias and keep it disabled. With this in `~/
 
 ```toml
 [settings]
-min_mars_version = "0.52.1"
 disabled-models = [{ model = "neon" }]
 
 [models.neon]
 model = "gemini-4-neon"
 ```
 
-An entry in any of your config files covers everything `neon` is said to mean: what the installed packages say (or Mars's built-in alias, when no package defines that name), plus what the `[models]` of `~/.mars/config.toml`, `mars.toml` and `mars.local.toml` each say. Pinning or redefining the alias in one of them can add to what the entry covers, never take away. So if you disable `neon` and a project points `neon` at `gpt-6`, both the Gemini models and `gpt-6` are off for you in that project, `gpt-6` under its own name too. In Mars 0.53.1 and older, the highest file that redefined the alias decided alone what the entry covered.
+Mars 0.53.1 and older read this the old way: the highest file that redefined the alias decided alone what the entry covered, so here only `gemini-4-neon` was disabled and the other versions ran. If others use the file, set `min_mars_version` to a newer release than that; the `0.52.1` Mars suggests when it is missing is only the oldest that can read the entry.
+
+An entry in any of your config files covers everything `neon` is said to mean: what the installed packages say (or Mars's built-in alias, unless a package's sets a `model` or `match`), plus what the `[models]` of `~/.mars/config.toml`, `mars.toml` and `mars.local.toml` each say. Pinning or redefining the alias in one of them can add to what the entry covers, never take away. So if you disable `neon` and a project points `neon` at `gpt-6`, both the Gemini models and `gpt-6` are off for you in that project, `gpt-6` under its own name too.
 
 Each entry names one thing:
 

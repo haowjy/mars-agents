@@ -6,7 +6,7 @@ use mars_schema::alias::alias_meanings;
 use mars_schema::disabled_models::{DisabledModel, DisabledModelTarget};
 
 use super::catalog::Catalog;
-use super::{ModelAlias, slug_tiers};
+use super::{Aliases, ModelAlias, slug_tiers};
 use crate::config::{DisabledModelSource, EffectiveProjectConfig};
 use crate::harness::registry;
 
@@ -24,13 +24,13 @@ impl<'a> DisabledModels<'a> {
     pub(crate) fn new(
         config: &'a EffectiveProjectConfig,
         catalog: &'a Catalog,
-        dependency_aliases: &'a IndexMap<String, ModelAlias>,
+        aliases: &'a Aliases,
     ) -> Self {
         Self {
             entries: &config.disabled_model_sources,
             file_models: &config.file_models,
             catalog,
-            dependency_aliases,
+            dependency_aliases: &aliases.dependency,
         }
     }
 

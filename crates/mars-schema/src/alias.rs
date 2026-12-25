@@ -622,7 +622,7 @@ pub fn merged_runtime_aliases(
 }
 
 /// Every meaning `name` has as an alias, each table read by itself: the installed packages'
-/// `packages` (or the built-in alias, where no package defines `name`), then each config file's
+/// `packages` (or the built-in alias, unless theirs sets a model or match), then each config file's
 /// `[models]` in `files`. A token resolves through the merged tables instead, where a pin
 /// replaces what lies below it.
 pub fn alias_meanings<'a>(
@@ -633,6 +633,7 @@ pub fn alias_meanings<'a>(
     static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
     packages
         .get(name)
+        .filter(|alias| alias.spec != ModelSpec::Inherit)
         .or_else(|| BUILTIN.get(name))
         .into_iter()
         .chain(files.into_iter().filter_map(move |file| file.get(name)))

@@ -822,7 +822,7 @@ fn refuse_unknown_models(
     config: &EffectiveProjectConfig,
     models: &[String],
 ) -> Result<(), MarsError> {
-    let aliases = super::models_common::load_aliases(&ctx.layout, Some(&config.models))?.merged;
+    let aliases = crate::models::Aliases::load(&ctx.layout, Some(&config.models))?.merged;
     let providers = (config.settings.catalog_providers.clone())
         .unwrap_or_else(crate::models::default_catalog_providers);
     let cache = crate::models::read_cache(ctx.layout.store(), &providers).unwrap_or_default();

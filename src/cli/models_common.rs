@@ -5,7 +5,7 @@ use crate::models::{self, ModelAlias};
 use mars_schema::append_instructions::{
     AppendInstructionPiece, ReplacedInstructionPiece, ResolvedInstructions,
 };
-use mars_schema::config_layers::{AgentRules, AliasView, ConfigLayers};
+use mars_schema::config_layers::{AgentRules, ConfigLayers};
 use mars_schema::model_rules::ModelName;
 
 pub(super) fn load_project_config_layers_optional(
@@ -34,22 +34,6 @@ pub(super) fn catalog_providers(
         .unwrap_or_else(models::default_catalog_providers)
 }
 
-pub(super) struct Aliases {
-    /// What a model token resolves through: the dependencies' under the composed consumer ones.
-    pub merged: indexmap::IndexMap<String, ModelAlias>,
-    /// The lock's, before any config file's.
-    pub dependency: indexmap::IndexMap<String, ModelAlias>,
-}
-
-pub(super) fn load_aliases(
-    layout: &crate::layout::Layout,
-    consumer: Option<&indexmap::IndexMap<String, ModelAlias>>,
-) -> Result<Aliases, MarsError> {
-    let dependency = crate::lock::load_for_runtime_aliases(layout)?.dependency_model_aliases;
-    let merged = models::merged_runtime_aliases(&dependency, consumer);
-    Ok(Aliases { merged, dependency })
-}
-
 fn layers<'a>(
     project_config: Option<&'a crate::config::LoadedProjectConfig>,
     none: &'a ConfigLayers,
@@ -70,8 +54,7 @@ pub(super) fn alias_instructions_for(
 /// The `append_instructions` of a launch on `model` with no agent.
 pub(super) fn model_instructions_for(
     model: ModelName<'_>,
-    merged: &indexmap::IndexMap<String, ModelAlias>,
-    dependency_aliases: &indexmap::IndexMap<String, ModelAlias>,
+    aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     cache: &models::ModelsCache,
 ) -> ResolvedInstructions {
@@ -81,11 +64,7 @@ pub(super) fn model_instructions_for(
     layers.instructions(
         &agent,
         model,
-        &AliasView {
-            dependency: dependency_aliases,
-            merged,
-            rows: &cache.models,
-        },
+        &aliases.view(&cache.models),
         &layers.match_policies(&agent, model),
     )
 }

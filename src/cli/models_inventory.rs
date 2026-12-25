@@ -17,8 +17,8 @@ use mars_schema::effort::Levels;
 
 use super::models::{CatalogViewArgs, ListArgs};
 use super::models_common::{
-    Aliases, alias_instructions_for, catalog_providers, load_aliases,
-    load_project_config_layers_optional, models_cache_ttl_hours, print_alias_instructions_text,
+    alias_instructions_for, catalog_providers, load_project_config_layers_optional,
+    models_cache_ttl_hours, print_alias_instructions_text,
 };
 use super::output;
 
@@ -105,11 +105,10 @@ pub(super) fn run_aliases(
     json: bool,
 ) -> Result<i32, MarsError> {
     let config = load_project_config_layers_optional(&ctx.layout)?;
-    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
-    let aliases = models::merged_runtime_aliases(
-        &lock.dependency_model_aliases,
+    let aliases = models::Aliases::load(
+        &ctx.layout,
         config.as_ref().map(|loaded| &loaded.effective.models),
-    );
+    )?;
     let (cache, outcome) = catalog(
         ctx,
         config.as_ref(),
@@ -117,10 +116,10 @@ pub(super) fn run_aliases(
         args.no_refresh_models,
     )?;
     let outside = outside_catalog_providers(config.as_ref());
-    let mut resolved = models::resolve_all_static(&aliases, &cache);
+    let mut resolved = models::resolve_all_static(&aliases.merged, &cache);
     let before = resolved.len();
     resolved.retain(|name, _| {
-        aliases.get(name).is_none_or(|alias| {
+        aliases.merged.get(name).is_none_or(|alias| {
             !outside(models::resolve_provider_for_alias(alias, &cache.models).as_deref())
         })
     });
@@ -136,18 +135,14 @@ pub(super) fn run_aliases(
     let effective = config
         .as_ref()
         .map_or(&no_config, |config| &config.effective);
-    let disabled = models::disabled::DisabledModels::new(
-        effective,
-        &cache.catalog,
-        &lock.dependency_model_aliases,
-    );
+    let disabled = models::disabled::DisabledModels::new(effective, &cache.catalog, &aliases);
     // A disabled model never runs, so its alias's text reaches nothing.
     let instructions_for = |alias: &models::ResolvedAlias| {
         if disabled
             .of_model(&alias.model_id, Some(&alias.provider))
             .is_empty()
         {
-            alias_instructions_for(&alias.name, &lock.dependency_model_aliases, config.as_ref())
+            alias_instructions_for(&alias.name, &aliases.dependency, config.as_ref())
         } else {
             Default::default()
         }
@@ -163,7 +158,7 @@ pub(super) fn run_aliases(
                 value.as_object_mut().unwrap().remove("harness_source");
                 value["resolved_model"] = serde_json::json!(alias.model_id);
                 value["description"] = serde_json::json!(alias.description);
-                value["mode"] = serde_json::json!(alias_mode(aliases.get(&alias.name)));
+                value["mode"] = serde_json::json!(alias_mode(aliases.merged.get(&alias.name)));
                 let mars_schema::append_instructions::ResolvedInstructions { pieces, replaced } =
                     instructions_for(alias);
                 if !pieces.is_empty() {
@@ -193,7 +188,7 @@ pub(super) fn run_aliases(
         );
         let mut extra_instructions = Vec::new();
         for alias in resolved.values() {
-            let mode = alias_mode(aliases.get(&alias.name));
+            let mode = alias_mode(aliases.merged.get(&alias.name));
             println!(
                 "{:<18} {:<14} {:<36} {}",
                 alias.name,
@@ -261,10 +256,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     }
     let scope = &routing_settings.harness_scope;
     let rules = CuratedRules::load(&ctx.layout)?;
-    let Aliases {
-        merged: aliases,
-        dependency: dependency_aliases,
-    } = load_aliases(
+    let aliases = models::Aliases::load(
         &ctx.layout,
         config.as_ref().map(|loaded| &loaded.effective.models),
     )?;
@@ -337,8 +329,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     let effective = config
         .as_ref()
         .map_or(&no_config, |config| &config.effective);
-    let disabled =
-        models::disabled::DisabledModels::new(effective, &cache.catalog, &dependency_aliases);
+    let disabled = models::disabled::DisabledModels::new(effective, &cache.catalog, &aliases);
     let unknown_disabled = disabled.unknown_entries();
     if !json {
         print_warnings(&unknown_disabled);
@@ -351,7 +342,7 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         .cloned()
         .chain(listing_diagnostics)
         .collect::<Vec<_>>();
-    let resolved = models::resolve_all_static(&aliases, &cache);
+    let resolved = models::resolve_all_static(&aliases.merged, &cache);
     let native_auth = NativeAuthCache::default();
     let catalog_slugs = models::catalog_model_slugs(&cache);
     let outside = outside_catalog_providers(config.as_ref());

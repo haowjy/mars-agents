@@ -1155,7 +1155,7 @@ mod tests {
                 ..Default::default()
             };
             let catalog = models::catalog::Catalog::default();
-            let aliases = indexmap::IndexMap::new();
+            let aliases = models::Aliases::default();
             let installed = installed(&["opencode"]);
             let mut input = routing_input("kimi-k3", None, None, None, &installed, None);
             input.disabled = Some(DisabledModels::new(&config, &catalog, &aliases));

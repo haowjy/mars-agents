@@ -3,7 +3,6 @@
 
 use crate::routing::report::{RouteDecisionReport, SelectionOutcome};
 use clap::{Parser, Subcommand};
-use indexmap::IndexMap;
 use std::collections::HashSet;
 
 use crate::config::routing_settings::ResolvedRoutingSettings;
@@ -245,8 +244,7 @@ struct OutputResolvedInput<'a> {
 struct OutputPassthroughInput<'a> {
     auth: &'a NativeAuthCache,
     name: &'a str,
-    merged: &'a IndexMap<String, ModelAlias>,
-    dependency_aliases: &'a IndexMap<String, ModelAlias>,
+    aliases: &'a models::Aliases,
     project_config: Option<&'a crate::config::LoadedProjectConfig>,
     cache: &'a models::ModelsCache,
     outcome: &'a models::RefreshOutcome,
@@ -445,13 +443,12 @@ pub(super) fn print_route_text(report: &RouteDecisionReport) {
 fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let native_auth = NativeAuthCache::default();
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
-    let merged = models::merged_runtime_aliases(
-        &lock.dependency_model_aliases,
+    let aliases = models::Aliases::load(
+        &ctx.layout,
         project_config
             .as_ref()
             .map(|loaded| &loaded.effective.models),
-    );
+    )?;
     let mars = ctx.layout.store();
     let ttl = models_cache_ttl_hours(project_config.as_ref());
     let refresh =
@@ -462,8 +459,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         .as_ref()
         .map_or(&no_config, |loaded| &loaded.effective);
     let settings = &effective.settings;
-    let disabled_in =
-        |catalog| DisabledModels::new(effective, catalog, &lock.dependency_model_aliases);
+    let disabled_in = |catalog| DisabledModels::new(effective, catalog, &aliases);
     let mut routing_settings = ResolvedRoutingSettings::from_settings(settings);
     routing_settings.target_source = effective.target_source.clone();
     let routing_diagnostics = routing_settings.diagnostic_messages();
@@ -488,7 +484,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     });
     let installed = capability_session.installed_harnesses();
 
-    if let Some(alias) = merged.get(&args.name) {
+    if let Some(alias) = aliases.merged.get(&args.name) {
         if cache_result.is_none() && matches!(alias.spec, ModelSpec::AutoResolve { .. }) {
             return run_auto_resolve_alias_cache_unavailable(
                 AutoResolveAliasCacheUnavailableInput {
@@ -530,8 +526,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             ResolveExactAliasInput {
                 args,
                 alias,
-                merged: &merged,
-                dependency_aliases: &lock.dependency_model_aliases,
+                aliases: &aliases,
                 project_config: project_config.as_ref(),
                 runtime,
                 routing_diagnostics: &routing_diagnostics,
@@ -543,9 +538,9 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
 
     if let Some((cache, outcome)) = &cache_result
         && let Some(mut resolved) =
-            models::resolve_with_alias_prefix_static(&args.name, &merged, cache)
+            models::resolve_with_alias_prefix_static(&args.name, &aliases.merged, cache)
     {
-        let base_alias = models::alias_prefix_base(&args.name, &merged);
+        let base_alias = models::alias_prefix_base(&args.name, &aliases.merged);
         let provider_constraint = base_alias.and_then(models::provider_constraint_for_alias);
         let catalog_slugs = models::catalog_model_slugs(cache);
         let route_input = RouteTraceInput {
@@ -620,8 +615,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     run_output_passthrough(OutputPassthroughInput {
         auth: &native_auth,
         name: &args.name,
-        merged: &merged,
-        dependency_aliases: &lock.dependency_model_aliases,
+        aliases: &aliases,
         project_config: project_config.as_ref(),
         cache: passthrough_cache,
         outcome: &outcome,
@@ -669,8 +663,7 @@ fn ensure_fresh_or_json_error(
 struct ResolveExactAliasInput<'a> {
     args: &'a ResolveAliasArgs,
     alias: &'a ModelAlias,
-    merged: &'a IndexMap<String, ModelAlias>,
-    dependency_aliases: &'a IndexMap<String, ModelAlias>,
+    aliases: &'a models::Aliases,
     project_config: Option<&'a crate::config::LoadedProjectConfig>,
     runtime: ResolveRuntime<'a>,
     routing_diagnostics: &'a [String],
@@ -684,8 +677,7 @@ fn run_resolve_exact_alias(
     let ResolveExactAliasInput {
         args,
         alias,
-        merged,
-        dependency_aliases,
+        aliases,
         project_config,
         runtime,
         routing_diagnostics,
@@ -699,7 +691,7 @@ fn run_resolve_exact_alias(
     let name = &args.name;
     let source = determine_source(name, project_config);
     let mut diag = DiagnosticCollector::new();
-    let mut resolved_entry = models::resolve_one_static(name, merged, runtime.cache);
+    let mut resolved_entry = models::resolve_one_static(name, &aliases.merged, runtime.cache);
     let mut route_trace = None;
     if let Some(r) = resolved_entry.as_mut() {
         let provider_constraint = models::provider_constraint_for_alias(alias);
@@ -774,8 +766,7 @@ fn run_resolve_exact_alias(
             id: canonical_id,
             alias: Some(name),
         },
-        merged,
-        dependency_aliases,
+        aliases,
         project_config,
         runtime.cache,
     );
@@ -1061,8 +1052,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let OutputPassthroughInput {
         auth,
         name,
-        merged,
-        dependency_aliases,
+        aliases,
         project_config,
         cache,
         outcome,
@@ -1200,8 +1190,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
             id: &passthrough_model_id,
             alias: None,
         },
-        merged,
-        dependency_aliases,
+        aliases,
         project_config,
         cache,
     );

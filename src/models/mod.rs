@@ -13,7 +13,9 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::diagnostic::DiagnosticCollector;
+use crate::error::MarsError;
 use mars_schema::agent::EffortRequest;
+use mars_schema::config_layers::AliasView;
 
 pub mod availability;
 pub(crate) mod catalog;
@@ -46,6 +48,45 @@ pub use mars_schema::models::{
     CachedModel, auto_resolve_all, catalog_provider_canonical, glob_match,
     infer_provider_from_model_id, sort_best_first,
 };
+
+/// The aliases a command reads, as one value: both tables have one type, and passing `merged`
+/// for `dependency` would let a pin shrink what `disabled-models` covers.
+#[derive(Debug, Clone, Default)]
+pub struct Aliases {
+    /// What a model token resolves through: the packages' under the composed config files'.
+    pub merged: IndexMap<String, ModelAlias>,
+    /// The packages', before any config file's.
+    pub dependency: IndexMap<String, ModelAlias>,
+}
+
+impl Aliases {
+    pub(crate) fn new(
+        dependency: IndexMap<String, ModelAlias>,
+        consumer: Option<&IndexMap<String, ModelAlias>>,
+    ) -> Self {
+        Self {
+            merged: merged_runtime_aliases(&dependency, consumer),
+            dependency,
+        }
+    }
+
+    /// The packages' from the lock, under `consumer`.
+    pub(crate) fn load(
+        layout: &crate::layout::Layout,
+        consumer: Option<&IndexMap<String, ModelAlias>>,
+    ) -> Result<Self, MarsError> {
+        let lock = crate::lock::load_for_runtime_aliases(layout)?;
+        Ok(Self::new(lock.dependency_model_aliases, consumer))
+    }
+
+    pub(crate) fn view<'a>(&'a self, rows: &'a [CachedModel]) -> AliasView<'a> {
+        AliasView {
+            dependency: &self.dependency,
+            merged: &self.merged,
+            rows,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

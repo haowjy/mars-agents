@@ -75,7 +75,7 @@ Seven typed phases (`LoadedConfig` → `ResolvedState` → `TargetedState` → `
 - Opens: sync-pipeline.html
 
 ## store
-`.mars/` holds canonical installed agents, skills, hooks, MCP directories, and an auto-created `.mars/.gitignore` (prepared package trees stage in an ephemeral `TempDir` dropped at the end of each run). `mars.lock` (schema v3) and `.mars/machine.lock` (machine-local & host-provided entries) form the ownership registry recording dual checksums and exact emitted config entries.
+`.mars/` holds canonical installed agents, skills, hooks, MCP directories, `.mars/ignore-rules.json` (per-item covering ancestor `.gitignore` layers and shipped-file manifests), and an auto-created `.mars/.gitignore` (prepared package trees stage in an ephemeral `TempDir` dropped at the end of each run). `mars.lock` (schema v3) and `.mars/machine.lock` (machine-local & host-provided entries) form the ownership registry recording dual checksums and exact emitted config entries.
 - File: src/lock/mod.rs:18
 - Opens: sync-pipeline.html
 

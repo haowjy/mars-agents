@@ -139,6 +139,9 @@ pub(crate) struct LoadedConfig {
     /// Layers (`_user-`, `_provided-`) to resolve and select separately, then join after selection.
     pub extra_layers: Vec<layers::LayerGraph>,
     pub dependency_changes: Vec<DependencyUpsertChange>,
+    /// Covering ancestor `.gitignore` rules and shipped file lists loaded once from
+    /// `.mars/ignore-rules.json` for this sync run.
+    pub ignore_rules: crate::fs::ignore::InstalledIgnoreRules,
     /// Intentional keepalive — holds the sync file lock for the duration of the pipeline. Dropping this field releases the lock. A dry run holds it only when `.mars/sync.lock` already exists, and never creates it: it mutates nothing the lock guards.
     #[allow(dead_code)]
     pub sync_lock: Option<FileLock>,
@@ -167,6 +170,9 @@ pub(crate) struct PlannedState {
 pub(crate) struct AppliedState {
     pub planned: PlannedState,
     pub applied: ApplyResult,
+    /// Post-apply in-memory ignore rules carried into `target_sync` and published once in
+    /// `finalize` alongside the lock.
+    pub ignore_rules: crate::fs::ignore::InstalledIgnoreRules,
 }
 
 pub(crate) struct SyncedState {
@@ -352,6 +358,7 @@ pub(crate) fn load_config(
     let named = crate::config::targets::named_targets(&config, &local);
     let (carried, dropped) = unmanaged.split_targets(|target| named.contains(target));
     let host_skills = layers::HostSkills::new(layout, &old_lock, request.options.host.as_ref());
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
 
     Ok(LoadedConfig {
         config,
@@ -365,6 +372,7 @@ pub(crate) fn load_config(
         host_skills,
         extra_layers: layers.graphs,
         dependency_changes,
+        ignore_rules,
         sync_lock,
     })
 }
@@ -590,6 +598,7 @@ pub(crate) fn build_target(
         mars_dir,
         &old_lock_index,
         &built.target,
+        &resolved.loaded.ignore_rules,
         request.options.force,
     ) {
         if let Some(item) = built.target.items.get(&collision.path) {
@@ -708,6 +717,7 @@ fn report_unmanaged_collision_path(
 fn describe_unignored_additions(
     dest_path: &str,
     additions: &[crate::fs::ignore::UnignoredAddition],
+    changed_shipped: &[String],
 ) -> String {
     let format_code_list = |items: &[&str]| -> String {
         match items {
@@ -727,14 +737,27 @@ fn describe_unignored_additions(
             lines.push(addition.ignore_line.as_str());
         }
     }
-    format!(
-        "{} appeared in `{dest_path}`; add {} to the package's `.gitignore` to stop this warning. \
-         Local content is preserved; run `{}` or `{}` to reset",
-        format_code_list(&paths),
-        format_code_list(&lines),
-        crate::layout::root_cmd("sync --force"),
-        crate::layout::root_cmd("repair"),
-    )
+    if changed_shipped.is_empty() {
+        format!(
+            "{} appeared in `{dest_path}`; add {} to the package's `.gitignore` to stop this \
+             warning. Local content is preserved; run `{}` or `{}` to reset",
+            format_code_list(&paths),
+            format_code_list(&lines),
+            crate::layout::root_cmd("sync --force"),
+            crate::layout::root_cmd("repair"),
+        )
+    } else {
+        let changed: Vec<&str> = changed_shipped.iter().map(String::as_str).collect();
+        format!(
+            "{} changed and {} appeared in `{dest_path}`; add {} to the package's `.gitignore` \
+             for the new files. Local content is preserved; run `{}` or `{}` to reset",
+            format_code_list(&changed),
+            format_code_list(&paths),
+            format_code_list(&lines),
+            crate::layout::root_cmd("sync --force"),
+            crate::layout::root_cmd("repair"),
+        )
+    }
 }
 
 fn describe_disk_divergence(_: &str, count: usize, names: &str) -> String {
@@ -777,15 +800,25 @@ pub(crate) fn create_plan(
         mars_dir,
         &targeted.resolved.loaded.old_lock,
         &targeted.target,
+        &targeted.resolved.loaded.ignore_rules,
     )?;
 
     if !request.options.force {
         for entry in &sync_diff.items {
-            if let diff::DiffEntry::LocalModified { target, additions } = entry {
+            if let diff::DiffEntry::LocalModified {
+                target,
+                additions,
+                changed_shipped,
+            } = entry
+            {
                 if !additions.is_empty() {
                     diag.warn(
                         "disk-lock-divergent",
-                        describe_unignored_additions(target.dest_path.as_str(), additions),
+                        describe_unignored_additions(
+                            target.dest_path.as_str(),
+                            additions,
+                            changed_shipped,
+                        ),
                     );
                 } else {
                     diag.warn_each(
@@ -905,6 +938,7 @@ pub(crate) fn apply_plan(
             &ctx.layout,
             &planned.plan,
             &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
+            &loaded.ignore_rules,
             &mut pending,
         );
         pending.save(&ctx.layout)?;
@@ -916,37 +950,44 @@ pub(crate) fn apply_plan(
         )?;
     }
     let applied = apply::execute(ctx.layout.store(), &planned.plan, &request.options)?;
-    if !request.options.dry_run {
-        // Record covering `.gitignore` rules and shipped files for installed/updated/unchanged
-        // items before target sync projects them from `.mars/`; `finalize` prunes removed items.
-        let mut ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(ctx.layout.store());
-        let mut changed = false;
-        for outcome in &applied.outcomes {
-            if matches!(
-                outcome.action,
-                apply::ActionTaken::Installed
-                    | apply::ActionTaken::Updated
-                    | apply::ActionTaken::Skipped
-            ) && let Some(meta) = planned
-                .targeted
-                .target
-                .items
-                .get(&outcome.dest_path)
-                .and_then(|item| item.ignore_meta.as_ref())
-            {
-                let key = outcome.dest_path.as_str();
-                if ignore_rules.get(key) != Some(meta) {
-                    ignore_rules.items.insert(key.to_owned(), meta.clone());
-                    changed = true;
-                }
+    // Carry updated ignore rules in memory into `target_sync` (and dry-run previews); `finalize`
+    // is the single writer to `.mars/ignore-rules.json` alongside `recovery::publish`.
+    let mut ignore_rules = planned.targeted.resolved.loaded.ignore_rules.clone();
+    for outcome in &applied.outcomes {
+        let Some(incoming) = planned
+            .targeted
+            .target
+            .items
+            .get(&outcome.dest_path)
+            .and_then(|item| item.ignore_meta.as_ref())
+        else {
+            continue;
+        };
+        let key = outcome.dest_path.as_str();
+        match outcome.action {
+            apply::ActionTaken::Installed
+            | apply::ActionTaken::Updated
+            | apply::ActionTaken::Skipped => {
+                ignore_rules.items.insert(key.to_owned(), incoming.clone());
             }
-        }
-        if changed {
-            ignore_rules.save(ctx.layout.store())?;
+            apply::ActionTaken::Kept => {
+                // Keep the recorded shipped-file manifest describing what sits on disk while
+                // refreshing covering ancestor `.gitignore` layers from the current package.
+                let updated = ignore_rules.get(key).map_or_else(
+                    || incoming.clone(),
+                    |old| old.with_refreshed_rules(incoming),
+                );
+                ignore_rules.items.insert(key.to_owned(), updated);
+            }
+            apply::ActionTaken::Removed => {}
         }
     }
 
-    Ok(AppliedState { planned, applied })
+    Ok(AppliedState {
+        planned,
+        applied,
+        ignore_rules,
+    })
 }
 
 /// Lock is written regardless of target sync outcome.
@@ -968,6 +1009,8 @@ pub(crate) fn sync_targets(
                 &applied.planned.plan,
                 &crate::config::targets::managed_targets(&loaded.effective.project.settings),
                 &applied.applied.outcomes,
+                &loaded.ignore_rules,
+                &applied.ignore_rules,
                 request.options.force,
                 saves,
                 kept_loadable,
@@ -1003,6 +1046,7 @@ pub(crate) fn sync_targets(
         &applied.applied.outcomes,
         &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
+        &applied.ignore_rules,
         request.options.force,
         saves,
         kept_loadable,

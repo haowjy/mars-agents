@@ -189,6 +189,52 @@ pub fn atomic_install_dir_filtered(
     atomic_install_dir_impl(src, dest, excluded_top_level)
 }
 
+/// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
+/// (or every entry when `compiled` is `None`). Used when copying hook/MCP/bootstrap directories
+/// from `.mars/` into a linked target so neither ignored cache files nor unshipped additions leak.
+pub(crate) fn atomic_install_dir_projected(
+    src: &Path,
+    dest: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let tmp_dir = tempfile::TempDir::new_in(parent)?;
+    copy_dir_projected(src, tmp_dir.path(), src, compiled)?;
+    install_prepared_temp_dir(tmp_dir, dest)
+}
+
+fn copy_dir_projected(
+    src: &Path,
+    dest: &Path,
+    root: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dest_path = dest.join(entry.file_name());
+        let rel_posix = ignore::rel_posix(root, &src_path);
+        let dir_hint = ignore::is_dir_hint(&src_path, file_type);
+        if let Some(filter) = compiled
+            && !filter.should_project(&rel_posix, dir_hint)
+        {
+            continue;
+        }
+        if file_type.is_dir() {
+            fs::create_dir_all(&dest_path)?;
+            copy_dir_projected(&src_path, &dest_path, root, compiled)?;
+        } else {
+            fs::copy(&src_path, &dest_path)?;
+            let mode = crate::platform::fs::installed_mode(&fs::metadata(&src_path)?);
+            crate::platform::fs::set_mode(&dest_path, mode)?;
+        }
+    }
+    Ok(())
+}
+
 fn atomic_install_dir_impl(
     src: &Path,
     dest: &Path,
@@ -298,19 +344,12 @@ pub(crate) enum AuthoredSymlinkPolicy<'a> {
 
 /// Generated plugin trees are source-boundary metadata, so this is deliberately
 /// separate from general copy/hash primitives, which remain byte-faithful.
-pub(crate) fn authored_tree_entries(
-    source_root: &Path,
-    symlink_policy: AuthoredSymlinkPolicy<'_>,
-    diag: &mut DiagnosticCollector,
-) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
-    let filter = TreeIgnoreFilter::for_package(source_root);
-    authored_tree_entries_with_filter(source_root, symlink_policy, &filter, diag)
-}
-
 pub(crate) fn authored_tree_entries_with_filter(
     source_root: &Path,
     symlink_policy: AuthoredSymlinkPolicy<'_>,
     filter: &TreeIgnoreFilter,
+    filter_prefix: &str,
+    scope_root: Option<&str>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
     let (walk_root, package_root, mut ancestors) = match symlink_policy {
@@ -345,6 +384,8 @@ pub(crate) fn authored_tree_entries_with_filter(
         &walk_root,
         Path::new(""),
         filter,
+        filter_prefix,
+        scope_root,
         diag,
         ancestors.as_mut(),
         &mut entries,
@@ -378,6 +419,8 @@ fn collect_authored_tree_entries(
     actual_dir: &Path,
     relative_dir: &Path,
     filter: &TreeIgnoreFilter,
+    filter_prefix: &str,
+    scope_root: Option<&str>,
     diag: &mut DiagnosticCollector,
     mut ancestors: Option<&mut std::collections::HashSet<PathBuf>>,
     entries: &mut Vec<AuthoredTreeEntry>,
@@ -387,10 +430,14 @@ fn collect_authored_tree_entries(
     for child in children {
         let relative = relative_dir.join(child.file_name());
         let file_type = child.file_type()?;
-        let is_dir_hint = file_type.is_dir()
-            || (file_type.is_symlink() && fs::metadata(child.path()).is_ok_and(|m| m.is_dir()));
+        let is_dir_hint = ignore::is_dir_hint(&child.path(), file_type);
         let rel_posix = ignore::slash_relative(&relative);
-        if filter.is_excluded(&rel_posix, is_dir_hint, Some("")) {
+        let filter_rel = if filter_prefix.is_empty() {
+            rel_posix
+        } else {
+            format!("{filter_prefix}/{rel_posix}")
+        };
+        if filter.is_excluded(&filter_rel, is_dir_hint, scope_root) {
             continue;
         }
 
@@ -443,6 +490,8 @@ fn collect_authored_tree_entries(
                 &walked_dir,
                 &relative,
                 filter,
+                filter_prefix,
+                scope_root,
                 diag,
                 ancestors.as_deref_mut(),
                 entries,

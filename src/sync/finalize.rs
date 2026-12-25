@@ -104,8 +104,13 @@ pub(crate) fn finalize(
             state.native_removals.dropped_records(),
         );
         crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.compiled_native_outputs)?;
-        confirmed_output_removals
-            .extend(retry_tombstone_removals(layout, old_lock, &new_lock, diag));
+        confirmed_output_removals.extend(retry_tombstone_removals(
+            layout,
+            old_lock,
+            &new_lock,
+            &state.applied.ignore_rules,
+            diag,
+        ));
         crate::lock::retain_unremoved_noncanonical_outputs(
             &mut new_lock,
             old_lock,
@@ -154,12 +159,7 @@ pub(crate) fn finalize(
         for warning in recovery::publish(layout, &new_lock, &project_targets, &completed)? {
             diag.warn("recovery-publish", warning);
         }
-        save_installed_ignore_rules(
-            layout.store(),
-            &new_lock,
-            &state.applied.planned.targeted.target,
-            &state.applied.applied.outcomes,
-        )?;
+        save_installed_ignore_rules(layout.store(), &new_lock, &state.applied.ignore_rules)?;
     }
 
     dropped_outputs.retain(|(root, _)| root != crate::lock::CANONICAL_TARGET_ROOT);
@@ -367,6 +367,7 @@ fn retry_tombstone_removals(
     layout: &crate::layout::Layout,
     old_lock: &crate::lock::LockFile,
     current_lock: &crate::lock::LockFile,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, String)> {
     let mut removed = Vec::new();
@@ -415,6 +416,7 @@ fn retry_tombstone_removals(
                     item.kind,
                     output,
                     &pending,
+                    ignore_rules,
                 );
                 match judged.remove() {
                     Removal::Absent | Removal::Removed => {}
@@ -471,33 +473,17 @@ fn retry_tombstone_removals(
 fn save_installed_ignore_rules(
     mars_dir: &std::path::Path,
     new_lock: &LockFile,
-    target: &crate::sync::target::TargetState,
-    outcomes: &[crate::sync::apply::ActionOutcome],
+    in_memory_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Result<(), MarsError> {
-    let old_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
     let mut new_rules = crate::fs::ignore::InstalledIgnoreRules::default();
-    let kept_paths: std::collections::HashSet<&str> = outcomes
-        .iter()
-        .filter(|o| matches!(o.action, crate::sync::apply::ActionTaken::Kept))
-        .map(|o| o.dest_path.as_str())
-        .collect();
-
     for (dest_path, locked) in new_lock.canonical_flat_items() {
         if locked.kind == ItemKind::Agent {
             continue;
         }
-        let target_meta = target
-            .items
-            .get(&dest_path)
-            .and_then(|item| item.ignore_meta.clone());
-        let old_meta = old_rules.get(dest_path.as_str()).cloned();
-        let entry = if kept_paths.contains(dest_path.as_str()) {
-            old_meta.or(target_meta)
-        } else {
-            target_meta.or(old_meta)
-        };
-        if let Some(meta) = entry {
-            new_rules.items.insert(dest_path.as_str().to_owned(), meta);
+        if let Some(meta) = in_memory_rules.get(dest_path.as_str()) {
+            new_rules
+                .items
+                .insert(dest_path.as_str().to_owned(), meta.clone());
         }
     }
     new_rules.save(mars_dir)

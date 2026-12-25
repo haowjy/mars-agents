@@ -54,6 +54,18 @@ never sees those records, so their sync neither warns about nor removes them.
   does not know the user level: its sync of a project removes the `_user-*` items as orphans
   (only what Mars installed, unedited), and the next sync of this version installs them again.
 
+## `.mars/ignore-rules.json`
+
+A machine-local sidecar under `.mars/` (never committed; covered by `.mars/.gitignore`) that
+records, for each installed directory item (skill, hook, MCP server, or bootstrap doc), the
+covering ancestor `.gitignore` layers from its source tree and its sorted list of shipped files.
+Sync loads it once in `load_config`, carries updates in memory through `target_sync`, and writes it
+once in `finalize` alongside `mars.lock`. Hashing and edit detection (`sync`, `list`, `doctor`,
+`resolve`) use it so unshipped runtime files matched by a covering `.gitignore` do not mark an item
+modified, while shipped files always remain tracked even when matched by a `.gitignore` rule.
+Pre-sidecar installs without `.mars/ignore-rules.json` fall back to `.gitignore` files inside the
+installed directory after checking the plain directory hash against `mars.lock`.
+
 ## Format
 
 TOML format with deterministically sorted keys for clean git diffs.

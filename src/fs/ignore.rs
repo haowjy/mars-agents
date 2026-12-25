@@ -229,47 +229,59 @@ impl TreeIgnoreFilter {
 
                 let mut st = state.borrow_mut();
                 let full_rel = join_rel(&st.root_rel, &rel);
-                let full_scope = scope_root.map(|s| join_rel(&st.root_rel, &normalize_rel(s)));
+                // The package root itself (`root_rel`) is always the minimum scope: if the user
+                // points a dependency at `./vendor/pkg` inside a gitignored `vendor/`, rules
+                // ignoring `vendor/` must not hide the package's own contents.
+                let full_scope = match scope_root {
+                    Some(s) => join_rel(&st.root_rel, &normalize_rel(s)),
+                    None => st.root_rel.clone(),
+                };
                 st.main.is_ignored(
                     &full_rel,
                     is_dir,
-                    full_scope.as_deref().filter(|s| !s.is_empty()),
+                    (!full_scope.is_empty()).then_some(full_scope.as_str()),
                 )
             }
         }
     }
 }
 
-/// Collect covering ancestor `.gitignore` files strictly above `item_dir` up to its repository
-/// root.
+/// Resolve the root directory above `package_root` where covering ancestor `.gitignore`
+/// collection stops.
 ///
-/// When `stop_root` is `Some(root)` (for a fetched git checkout), ancestor traversal stops at
-/// `root`. Otherwise it stops at `git rev-parse --show-toplevel` if inside git, or returns empty
-/// when outside git.
+/// - When `stop_root` is `Some(root)` (a fetched git checkout), stops at `root`.
+/// - Otherwise stops at `git rev-parse --show-toplevel` when inside git.
+/// - Outside git, falls back to `package_root` itself so a non-git package's root `.gitignore`
+///   still covers its skills, hooks, MCP servers, and bootstrap docs.
 ///
-/// Returns `(item_rel, ancestor_ignores)` where `item_rel` is `item_dir` relative to the repo root
-/// and each `IgnoreFile.dir` is relative to that same repo root.
-pub(crate) fn collect_ancestor_ignores(
+/// Call this once per source/package instead of per item to avoid repeated git spawns.
+pub(crate) fn resolve_ignore_base_root(package_root: &Path, stop_root: Option<&Path>) -> PathBuf {
+    let canonical_pkg =
+        dunce::canonicalize(package_root).unwrap_or_else(|_| package_root.to_path_buf());
+    if let Some(stop) = stop_root {
+        let canonical_stop = dunce::canonicalize(stop).unwrap_or_else(|_| stop.to_path_buf());
+        if canonical_pkg.starts_with(&canonical_stop) {
+            return canonical_stop;
+        }
+    } else if let Some(toplevel) = crate::platform::process::git_toplevel(&canonical_pkg)
+        && canonical_pkg.starts_with(&toplevel)
+    {
+        return toplevel;
+    }
+    canonical_pkg
+}
+
+/// Collect covering ancestor `.gitignore` files strictly above `item_dir` up to `base_root`
+/// (resolved once per source via [`resolve_ignore_base_root`]).
+///
+/// Returns `(item_rel, ancestor_ignores)` where `item_rel` is `item_dir` relative to `base_root`
+/// and each `IgnoreFile.dir` is relative to `base_root`.
+pub(crate) fn collect_ancestor_ignores_from_base(
     item_dir: &Path,
-    stop_root: Option<&Path>,
+    base_root: &Path,
 ) -> (String, Vec<IgnoreFile>) {
     let canonical_item = dunce::canonicalize(item_dir).unwrap_or_else(|_| item_dir.to_path_buf());
-    let repo_root = if let Some(stop) = stop_root {
-        let canonical_stop = dunce::canonicalize(stop).unwrap_or_else(|_| stop.to_path_buf());
-        if canonical_item.starts_with(&canonical_stop) {
-            canonical_stop
-        } else {
-            return (String::new(), Vec::new());
-        }
-    } else if let Some(toplevel) = crate::platform::process::git_toplevel(&canonical_item)
-        && canonical_item.starts_with(&toplevel)
-    {
-        toplevel
-    } else {
-        return (String::new(), Vec::new());
-    };
-
-    let Ok(rel) = canonical_item.strip_prefix(&repo_root) else {
+    let Ok(rel) = canonical_item.strip_prefix(base_root) else {
         return (String::new(), Vec::new());
     };
     let item_rel = slash_relative(rel);
@@ -278,10 +290,10 @@ pub(crate) fn collect_ancestor_ignores(
     }
 
     let mut ignores = Vec::new();
-    let mut cur_dir = repo_root.clone();
+    let mut cur_dir = base_root.to_path_buf();
     let mut cur_rel = String::new();
     let parts: Vec<&str> = item_rel.split('/').filter(|p| !p.is_empty()).collect();
-    // Walk strictly above `item_dir`: root, then each parent component except the final one.
+    // Walk strictly above `item_dir`: base_root, then each parent component except the final one.
     for part in parts {
         let gitignore = cur_dir.join(".gitignore");
         if gitignore.is_file()
@@ -347,15 +359,32 @@ impl InstalledIgnoreRules {
     pub(crate) fn get(&self, dest_path: &str) -> Option<&InstalledItemIgnore> {
         self.items.get(dest_path)
     }
+
+    /// Look up the ignore metadata for a target-relative output path (translating per-target
+    /// hook/MCP paths like `hooks/h` in `.claude` back to their canonical `hooks/claude/h` key).
+    pub(crate) fn get_for_target(
+        &self,
+        kind: mars_schema::item::ItemKind,
+        target_name: &str,
+        dest_rel: &str,
+    ) -> Option<&InstalledItemIgnore> {
+        if let Some(dir) =
+            crate::sync::package_dir::PackageDir::from_native(kind, target_name, dest_rel)
+        {
+            self.get(dir.canonical().as_str())
+        } else {
+            self.get(dest_rel)
+        }
+    }
 }
 
 /// Ignore context for one installed directory item (skill, hook, MCP server, or bootstrap doc).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct InstalledItemIgnore {
-    /// Item's directory relative to its source repository root (for anchored ancestor rules).
+    /// Item's directory relative to its source base root (for anchored ancestor rules).
     #[serde(default)]
     pub item_rel: String,
-    /// Covering `.gitignore` files strictly above the item in its source repository.
+    /// Covering `.gitignore` files strictly above the item in its source tree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ancestor_ignores: Vec<IgnoreFile>,
     /// Sorted item-relative POSIX paths of all files shipped by the package for this item.
@@ -378,21 +407,9 @@ impl InstalledItemIgnore {
         }
     }
 
-    /// Fallback for installed directories written before `.mars/ignore-rules.json` existed:
-    /// reads only `.gitignore` files inside `installed_dir` itself with no shipped-file list.
-    pub(crate) fn for_disk_fallback(installed_dir: &Path) -> Self {
-        let mut files = Vec::new();
-        collect_disk_gitignores(installed_dir, installed_dir, &mut files);
-        Self {
-            item_rel: String::new(),
-            ancestor_ignores: files,
-            shipped: Vec::new(),
-        }
-    }
-
     /// Compile all covering `.gitignore` rules: ancestor layers plus every shipped `.gitignore`
-    /// inside `installed_dir`.
-    pub(crate) fn compile_rules(&self, installed_dir: &Path) -> IgnoreRules {
+    /// inside `rules_dir` (either the installed copy or the incoming staged directory).
+    pub(crate) fn compile_rules(&self, rules_dir: &Path) -> IgnoreRules {
         let mut files = self.ancestor_ignores.clone();
         if !self.shipped.is_empty() {
             for rel in &self.shipped {
@@ -400,7 +417,7 @@ impl InstalledItemIgnore {
                 if !is_gitignore {
                     continue;
                 }
-                let path = installed_dir.join(rel);
+                let path = rules_dir.join(rel);
                 if let Ok(content) = fs::read_to_string(&path) {
                     let sub_dir = parent_rel(rel);
                     files.push(IgnoreFile {
@@ -409,20 +426,109 @@ impl InstalledItemIgnore {
                     });
                 }
             }
-        } else if self.ancestor_ignores.is_empty() {
-            collect_disk_gitignores(installed_dir, installed_dir, &mut files);
+        } else {
+            collect_disk_gitignores(rules_dir, rules_dir, &mut files);
         }
         IgnoreRules::compile(&files)
     }
 
-    /// Whether `rel` (item-relative POSIX path) is a shipped file.
+    /// Keep this item's recorded `shipped` list (describing what is on disk) while refreshing its
+    /// covering ancestor `.gitignore` layers from the current package.
+    pub(crate) fn with_refreshed_rules(&self, incoming: &Self) -> Self {
+        let shipped = if self.shipped.is_empty() {
+            incoming.shipped.clone()
+        } else {
+            self.shipped.clone()
+        };
+        Self {
+            item_rel: incoming.item_rel.clone(),
+            ancestor_ignores: incoming.ancestor_ignores.clone(),
+            shipped,
+        }
+    }
+}
+
+/// Compiled ignore rules paired with the installed item's shipped-file manifest.
+///
+/// The single view used for edit detection (`is_ignored`) and target projection (`should_project`)
+/// across skills, hooks, MCP servers, and bootstrap docs.
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledItemIgnore<'a> {
+    item_rel: &'a str,
+    shipped: &'a [String],
+    rules: IgnoreRules,
+}
+
+impl<'a> CompiledItemIgnore<'a> {
+    /// Compile rules for an installed directory using its recorded metadata and `.gitignore` files
+    /// inside `rules_dir`.
+    pub(crate) fn for_installed(item_ignore: &'a InstalledItemIgnore, rules_dir: &Path) -> Self {
+        Self {
+            item_rel: &item_ignore.item_rel,
+            shipped: &item_ignore.shipped,
+            rules: item_ignore.compile_rules(rules_dir),
+        }
+    }
+
+    /// Compile rules for a live sync check:
+    /// - *Rules* come from `incoming` (including `.gitignore` files in `incoming_dir`) when an
+    ///   incoming package item is present, so adding a `.gitignore` line takes effect immediately.
+    /// - *Shipped files* come from `recorded` when present, because they describe what is on disk.
+    pub(crate) fn for_live_check(
+        recorded: Option<&'a InstalledItemIgnore>,
+        incoming: Option<&'a InstalledItemIgnore>,
+        incoming_dir: Option<&Path>,
+        installed_dir: &Path,
+    ) -> Option<Self> {
+        match (recorded, incoming) {
+            (Some(rec), Some(inc)) => {
+                let rules_dir = incoming_dir.filter(|d| d.is_dir()).unwrap_or(installed_dir);
+                let shipped = if rec.shipped.is_empty() {
+                    &inc.shipped
+                } else {
+                    &rec.shipped
+                };
+                Some(Self {
+                    item_rel: &inc.item_rel,
+                    shipped,
+                    rules: inc.compile_rules(rules_dir),
+                })
+            }
+            (None, Some(inc)) => {
+                let rules_dir = incoming_dir.filter(|d| d.is_dir()).unwrap_or(installed_dir);
+                Some(Self::for_installed(inc, rules_dir))
+            }
+            (Some(rec), None) => Some(Self::for_installed(rec, installed_dir)),
+            (None, None) => None,
+        }
+    }
+
+    /// Fallback for pre-sidecar installs with no `.mars/ignore-rules.json` entry: scans only
+    /// `.gitignore` files inside `installed_dir` with no shipped-file list.
+    pub(crate) fn for_disk_fallback(installed_dir: &Path) -> Self {
+        let mut files = Vec::new();
+        collect_disk_gitignores(installed_dir, installed_dir, &mut files);
+        Self {
+            item_rel: "",
+            shipped: &[],
+            rules: IgnoreRules::compile(&files),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    pub(crate) fn shipped(&self) -> &[String] {
+        self.shipped
+    }
+
     pub(crate) fn is_shipped_file(&self, rel: &str) -> bool {
         self.shipped
             .binary_search_by(|s| s.as_str().cmp(rel))
             .is_ok()
     }
 
-    /// Whether `rel` (item-relative POSIX directory path) contains any shipped file.
     pub(crate) fn has_shipped_descendant(&self, rel: &str) -> bool {
         let prefix = format!("{rel}/");
         let idx = self
@@ -433,25 +539,60 @@ impl InstalledItemIgnore {
             .is_some_and(|s| s.starts_with(&prefix))
     }
 
-    /// Whether a directory at item-relative `rel` should be skipped during hashing/projection.
-    pub(crate) fn is_ignored_dir(&self, rules: &IgnoreRules, rel: &str) -> bool {
-        if self.has_shipped_descendant(rel) {
+    /// Whether an entry at item-relative `rel` is ignored (never true for shipped files or
+    /// directories holding shipped files). Used for edit detection in `.mars/` and targets.
+    pub(crate) fn is_ignored(&self, rel: &str, is_dir: bool) -> bool {
+        if is_dir {
+            if self.has_shipped_descendant(rel) {
+                return false;
+            }
+        } else if self.is_shipped_file(rel) {
             return false;
         }
-        let full = join_rel(&self.item_rel, rel);
-        let scope = (!self.item_rel.is_empty()).then_some(self.item_rel.as_str());
-        rules.is_ignored(&full, true, scope)
+        let full = join_rel(self.item_rel, rel);
+        let scope = (!self.item_rel.is_empty()).then_some(self.item_rel);
+        self.rules.is_ignored(&full, is_dir, scope)
     }
 
-    /// Whether a file at item-relative `rel` should be skipped during hashing/projection.
-    pub(crate) fn is_ignored_file(&self, rules: &IgnoreRules, rel: &str) -> bool {
-        if self.is_shipped_file(rel) {
-            return false;
+    /// Whether an entry at item-relative `rel` should be projected from `.mars/` into a linked
+    /// target: only shipped files when the manifest is known, otherwise all non-ignored entries.
+    pub(crate) fn should_project(&self, rel: &str, is_dir: bool) -> bool {
+        if !self.shipped.is_empty() {
+            if is_dir {
+                self.has_shipped_descendant(rel)
+            } else {
+                self.is_shipped_file(rel)
+            }
+        } else {
+            !self.is_ignored(rel, is_dir)
         }
-        let full = join_rel(&self.item_rel, rel);
-        let scope = (!self.item_rel.is_empty()).then_some(self.item_rel.as_str());
-        rules.is_ignored(&full, false, scope)
     }
+}
+
+/// Shared directory-hint check matching symlinks to directories consistently across walkers.
+pub(crate) fn is_dir_hint(path: &Path, file_type: fs::FileType) -> bool {
+    file_type.is_dir() || (file_type.is_symlink() && fs::metadata(path).is_ok_and(|m| m.is_dir()))
+}
+
+/// Shared POSIX `/`-separated relative path formatter for `path` under `root`.
+pub(crate) fn rel_posix(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).expect("path is always under root");
+    slash_relative(rel)
+}
+
+/// Escape a file or directory basename into a literal `.gitignore` pattern (without trailing `/`).
+pub(crate) fn escape_gitignore_pattern(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 2);
+    let len = name.len();
+    for (idx, ch) in name.char_indices() {
+        let is_leading_special = idx == 0 && matches!(ch, '!' | '#');
+        let is_trailing_space = idx + ch.len_utf8() == len && ch == ' ';
+        if is_leading_special || is_trailing_space || matches!(ch, '\\' | '[' | ']' | '*' | '?') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// One unignored new path (file or collapsed unshipped directory) found in an installed item.
@@ -468,24 +609,17 @@ pub struct UnignoredAddition {
 /// -> `__pycache__/`).
 pub(crate) fn find_unignored_additions(
     installed_dir: &Path,
-    item_ignore: &InstalledItemIgnore,
-    rules: &IgnoreRules,
+    compiled: &CompiledItemIgnore<'_>,
 ) -> Result<Vec<UnignoredAddition>, MarsError> {
-    if item_ignore.shipped.is_empty() {
+    if compiled.shipped().is_empty() {
         return Ok(Vec::new());
     }
     let mut disk_files = Vec::new();
-    collect_unignored_rel_files(
-        installed_dir,
-        installed_dir,
-        item_ignore,
-        rules,
-        &mut disk_files,
-    )?;
+    collect_unignored_rel_files(installed_dir, installed_dir, compiled, &mut disk_files)?;
 
     let mut shipped_dirs: HashSet<&str> = HashSet::new();
     shipped_dirs.insert("");
-    for path in &item_ignore.shipped {
+    for path in compiled.shipped() {
         let mut rest = path.as_str();
         while let Some((parent, _)) = rest.rsplit_once('/') {
             if !shipped_dirs.insert(parent) {
@@ -497,7 +631,7 @@ pub(crate) fn find_unignored_additions(
 
     let mut collapsed: BTreeSet<(String, String)> = BTreeSet::new();
     for file in disk_files {
-        if item_ignore.is_shipped_file(&file) {
+        if compiled.is_shipped_file(&file) {
             continue;
         }
         // Walk parent prefixes top-down to find the highest directory holding no shipped files.
@@ -513,10 +647,13 @@ pub(crate) fn find_unignored_additions(
         }
         if let Some(dir) = top_unshipped_dir {
             let base = dir.rsplit('/').next().unwrap_or(dir);
-            collapsed.insert((format!("{dir}/"), format!("{base}/")));
+            collapsed.insert((
+                format!("{dir}/"),
+                format!("{}/", escape_gitignore_pattern(base)),
+            ));
         } else {
             let base = file.rsplit('/').next().unwrap_or(&file);
-            collapsed.insert((file.clone(), base.to_owned()));
+            collapsed.insert((file.clone(), escape_gitignore_pattern(base)));
         }
     }
 
@@ -526,11 +663,40 @@ pub(crate) fn find_unignored_additions(
         .collect())
 }
 
+/// Compare shipped files on disk in `installed_dir` against the pristine staged copy in
+/// `source_dir` (and optional rewritten `SKILL.md` content) to list shipped files that were
+/// modified or deleted locally.
+pub(crate) fn find_changed_shipped_files(
+    installed_dir: &Path,
+    source_dir: &Path,
+    rewritten_skill_md: Option<&str>,
+    shipped: &[String],
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    for rel in shipped {
+        let disk_file = installed_dir.join(rel);
+        let Ok(disk_bytes) = fs::read(&disk_file) else {
+            changed.push(rel.clone());
+            continue;
+        };
+        let expected_matches = if rel == "SKILL.md"
+            && let Some(rewritten) = rewritten_skill_md
+        {
+            disk_bytes == rewritten.as_bytes()
+        } else {
+            fs::read(source_dir.join(rel)).is_ok_and(|src_bytes| disk_bytes == src_bytes)
+        };
+        if !expected_matches {
+            changed.push(rel.clone());
+        }
+    }
+    changed
+}
+
 fn collect_unignored_rel_files(
     root: &Path,
     current: &Path,
-    item_ignore: &InstalledItemIgnore,
-    rules: &IgnoreRules,
+    compiled: &CompiledItemIgnore<'_>,
     out: &mut Vec<String>,
 ) -> Result<(), MarsError> {
     for entry in
@@ -541,18 +707,14 @@ fn collect_unignored_rel_files(
         let file_type = entry
             .file_type()
             .map_err(|error| MarsError::io("inspect", &path, error))?;
-        let rel = path.strip_prefix(root).expect("path is always under root");
-        let rel_str = crate::hash::portable_relative(root, &path)
-            .unwrap_or_else(|| rel.to_string_lossy().replace('\\', "/"));
+        let rel_str = rel_posix(root, &path);
+        let dir_hint = is_dir_hint(&path, file_type);
+        if compiled.is_ignored(&rel_str, dir_hint) {
+            continue;
+        }
         if file_type.is_dir() {
-            if item_ignore.is_ignored_dir(rules, &rel_str) {
-                continue;
-            }
-            collect_unignored_rel_files(root, &path, item_ignore, rules, out)?;
+            collect_unignored_rel_files(root, &path, compiled, out)?;
         } else {
-            if item_ignore.is_ignored_file(rules, &rel_str) {
-                continue;
-            }
             out.push(rel_str);
         }
     }
@@ -594,9 +756,7 @@ fn collect_shipped_files_rec(
         if file_type.is_dir() {
             collect_shipped_files_rec(root, &path, excluded_top_level, out)?;
         } else {
-            let rel_str = crate::hash::portable_relative(root, &path)
-                .unwrap_or_else(|| rel.to_string_lossy().replace('\\', "/"));
-            out.push(rel_str);
+            out.push(rel_posix(root, &path));
         }
     }
     Ok(())
@@ -650,4 +810,37 @@ pub(crate) fn slash_relative(path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn escape_gitignore_pattern_escapes_special_characters() {
+        assert_eq!(escape_gitignore_pattern("__pycache__"), "__pycache__");
+        assert_eq!(escape_gitignore_pattern("!x[1].md"), "\\!x\\[1\\].md");
+        assert_eq!(escape_gitignore_pattern("#notes.txt"), "\\#notes.txt");
+        assert_eq!(escape_gitignore_pattern("a*b?c\\d"), "a\\*b\\?c\\\\d");
+        assert_eq!(escape_gitignore_pattern("trail "), "trail\\ ");
+        // Mid-string `!` and `#` are literal in gitignore and stay clean.
+        assert_eq!(escape_gitignore_pattern("a!b#c"), "a!b#c");
+    }
+
+    #[test]
+    fn outside_git_base_root_falls_back_to_package_root() {
+        let dir = TempDir::new().unwrap();
+        let pkg = dir.path().join("pkg");
+        let skill = pkg.join("skills/s");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(pkg.join(".gitignore"), "__pycache__/\n").unwrap();
+
+        let base = resolve_ignore_base_root(&pkg, None);
+        let (item_rel, ancestors) = collect_ancestor_ignores_from_base(&skill, &base);
+        assert_eq!(item_rel, "skills/s");
+        assert_eq!(ancestors.len(), 1);
+        assert_eq!(ancestors[0].dir, "");
+        assert_eq!(ancestors[0].content, "__pycache__/\n");
+    }
 }

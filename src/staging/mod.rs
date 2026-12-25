@@ -169,12 +169,17 @@ fn materialize_prepared_tree(
         }
         fs::write(output, &server.normalized_bytes)?;
     }
+    let filter = if clean_export {
+        crate::fs::TreeIgnoreFilter::clean_export()
+    } else {
+        crate::fs::TreeIgnoreFilter::for_package(authored_root)
+    };
     for relative in ["hooks", "mcp"] {
         copy_authored_subtree(
             authored_root,
             Path::new(relative),
             destination,
-            clean_export,
+            &filter,
             diag,
         )?;
     }
@@ -184,13 +189,7 @@ fn materialize_prepared_tree(
         clean_export,
         diag,
     )? {
-        copy_authored_subtree(
-            authored_root,
-            &item.source_path,
-            destination,
-            clean_export,
-            diag,
-        )?;
+        copy_authored_subtree(authored_root, &item.source_path, destination, &filter, diag)?;
     }
     for relative in crate::discover::SOURCE_MANIFEST_PATHS {
         let source = authored_root.join(relative);
@@ -210,7 +209,7 @@ fn copy_authored_subtree(
     authored_root: &Path,
     relative: &Path,
     destination: &Path,
-    clean_export: bool,
+    filter: &crate::fs::TreeIgnoreFilter,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     let root = authored_root.join(relative);
@@ -218,15 +217,13 @@ fn copy_authored_subtree(
         return Ok(());
     }
     fs::create_dir_all(destination.join(relative))?;
-    let filter = if clean_export {
-        crate::fs::TreeIgnoreFilter::clean_export()
-    } else {
-        crate::fs::TreeIgnoreFilter::for_package(&root)
-    };
+    let prefix = crate::fs::ignore::slash_relative(relative);
     for entry in crate::fs::authored_tree_entries_with_filter(
         &root,
         crate::fs::AuthoredSymlinkPolicy::Follow,
-        &filter,
+        filter,
+        &prefix,
+        None,
         diag,
     )? {
         let output = destination.join(relative).join(&entry.relative);
@@ -243,42 +240,75 @@ fn copy_authored_subtree(
     Ok(())
 }
 
-pub(crate) fn materialize_local_prepared(
-    item: &crate::local_source::LocalDiscoveredItem,
-    skill_overrides: &IndexMap<String, SkillOverlay>,
+/// Stage a local `.mars-src` hook, MCP server, or bootstrap doc directory into the ephemeral
+/// staging root, filtering with the project's shared `TreeIgnoreFilter`.
+pub(crate) fn materialize_local_dir(
+    project_root: &Path,
+    item_dir: &Path,
     staging_root: &Path,
     item_key: &str,
-    excluded_paths: &[PathBuf],
+    filter: &crate::fs::TreeIgnoreFilter,
 ) -> Result<PathBuf, MarsError> {
     let destination = staging_root.join("_local").join(safe_component(item_key));
     if destination.symlink_metadata().is_ok() {
         crate::platform::fs::safe_remove(&destination)?;
     }
     fs::create_dir_all(&destination)?;
+    let prefix = item_dir
+        .strip_prefix(project_root)
+        .map(crate::fs::ignore::slash_relative)
+        .unwrap_or_default();
+    let scope = (!prefix.is_empty()).then_some(prefix.as_str());
+    for entry in crate::fs::authored_tree_entries_with_filter(
+        item_dir,
+        crate::fs::AuthoredSymlinkPolicy::Follow,
+        filter,
+        &prefix,
+        scope,
+        &mut DiagnosticCollector::new(),
+    )? {
+        let output = destination.join(entry.relative);
+        match entry.kind {
+            crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,
+            crate::fs::AuthoredEntryKind::File => {
+                if let Some(parent) = output.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(entry.source, output)?;
+            }
+        }
+    }
+    Ok(destination)
+}
 
+pub(crate) fn materialize_local_prepared(
+    project_root: &Path,
+    item: &crate::local_source::LocalDiscoveredItem,
+    skill_overrides: &IndexMap<String, SkillOverlay>,
+    staging_root: &Path,
+    item_key: &str,
+    excluded_paths: &[PathBuf],
+    filter: &crate::fs::TreeIgnoreFilter,
+) -> Result<PathBuf, MarsError> {
     let crate::local_source::LocalItemContent::Prepared {
         definition,
         payload,
     } = &item.content
     else {
-        for entry in crate::fs::authored_tree_entries(
+        return materialize_local_dir(
+            project_root,
             &item.disk_path(),
-            crate::fs::AuthoredSymlinkPolicy::Follow,
-            &mut DiagnosticCollector::new(),
-        )? {
-            let output = destination.join(entry.relative);
-            match entry.kind {
-                crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,
-                crate::fs::AuthoredEntryKind::File => {
-                    if let Some(parent) = output.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    fs::copy(entry.source, output)?;
-                }
-            }
-        }
-        return Ok(destination);
+            staging_root,
+            item_key,
+            filter,
+        );
     };
+
+    let destination = staging_root.join("_local").join(safe_component(item_key));
+    if destination.symlink_metadata().is_ok() {
+        crate::platform::fs::safe_remove(&destination)?;
+    }
+    fs::create_dir_all(&destination)?;
 
     let mut definition_bytes = definition.normalized_bytes.clone();
     if item.discovered.id.kind == ItemKind::Skill

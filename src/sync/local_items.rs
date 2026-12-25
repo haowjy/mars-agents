@@ -27,12 +27,16 @@ pub(super) fn merge_local_items(
     target_state: &mut TargetState,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
+    let local_ignore_base = crate::fs::ignore::resolve_ignore_base_root(ctx.layout.root(), None);
+    let local_filter = crate::fs::TreeIgnoreFilter::for_package(ctx.layout.root());
     let merge = LocalMerge {
         ctx,
         resolved,
         request,
         local_source_name: SourceOrigin::LocalPackage.to_string().into(),
         owns: LockIndex::new(&resolved.loaded.old_lock),
+        ignore_base: local_ignore_base,
+        filter: local_filter,
     };
     let managed_targets =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
@@ -59,7 +63,25 @@ pub(super) fn merge_local_items(
         }
         match &item.content {
             LocalItemContent::Mcp(mcp) => {
-                target_state.select_mcp(mcp.as_ref().clone(), &mcp_targets);
+                let authored_dir = mcp.server_dir().to_path_buf();
+                let staged_dir = if mcp.uses_dir_token() {
+                    crate::staging::materialize_local_dir(
+                        ctx.layout.root(),
+                        &authored_dir,
+                        resolved.preparation.path(),
+                        &format!("mcp:{}", mcp.name),
+                        &merge.filter,
+                    )?
+                } else {
+                    authored_dir.clone()
+                };
+                target_state.select_mcp(
+                    mcp.as_ref().clone(),
+                    &mcp_targets,
+                    staged_dir,
+                    authored_dir,
+                    merge.ignore_base.clone(),
+                );
             }
             LocalItemContent::Hook(hook) => {
                 merge.hook(hook, &managed_targets, target_state, diag)?;
@@ -76,6 +98,8 @@ struct LocalMerge<'a> {
     request: &'a SyncRequest,
     local_source_name: SourceName,
     owns: LockIndex<'a>,
+    ignore_base: std::path::PathBuf,
+    filter: crate::fs::TreeIgnoreFilter,
 }
 
 impl LocalMerge<'_> {
@@ -91,9 +115,27 @@ impl LocalMerge<'_> {
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
         target_state.accept_hook(hook);
-        for (target_name, dest_path, target_item) in
-            target::hook_target_items(hook, &self.local_source_name, managed_targets)?
-        {
+        let staged_dir = crate::staging::materialize_local_dir(
+            self.ctx.layout.root(),
+            &hook.hook_dir,
+            self.resolved.preparation.path(),
+            &format!("hook:{}", hook.def.name),
+            &self.filter,
+        )?;
+        let ignore_meta = target::build_item_ignore_meta(
+            ItemKind::Hook,
+            &staged_dir,
+            &hook.hook_dir,
+            &self.ignore_base,
+            false,
+        )?;
+        for (target_name, dest_path, target_item) in target::hook_target_items(
+            hook,
+            &staged_dir,
+            &self.local_source_name,
+            managed_targets,
+            ignore_meta.as_ref(),
+        )? {
             target_state.select_hook(&target_name, &target_item, hook.clone());
             let disk_path = dest_path.resolve(self.ctx.layout.store());
             if !self
@@ -151,11 +193,13 @@ impl LocalMerge<'_> {
         };
         let item_key = format!("{}:{}", kind, item.discovered.id.name);
         let source_path = crate::staging::materialize_local_prepared(
+            self.ctx.layout.root(),
             item,
             &self.loaded().effective.project.skills,
             self.resolved.preparation.path(),
             &item_key,
             &excluded_paths,
+            &self.filter,
         )?;
         let source_hash = if is_flat_skill {
             ContentHash::from(hash::compute_skill_hash_filtered(
@@ -229,7 +273,7 @@ impl LocalMerge<'_> {
             kind,
             &source_path,
             &item.disk_path(),
-            None,
+            &self.ignore_base,
             is_flat_skill,
         )?;
         target_state.items.insert(

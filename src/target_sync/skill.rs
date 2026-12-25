@@ -315,6 +315,7 @@ pub(crate) fn in_flight_own(
 /// active pending `entry` names, and what the `.mars` copy at the same path ships there while it
 /// exists, widened as [`shipped`] does when that does not reproduce `recorded`. `None` for
 /// another kind, or when nothing is known: the removal then hashes the whole directory.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn shipped_for_removal(
     store: &Path,
     target_root: &Path,
@@ -323,12 +324,12 @@ pub(crate) fn shipped_for_removal(
     dest_rel: &str,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Option<BTreeSet<String>> {
     if kind != mars_schema::item::ItemKind::Skill {
         return None;
     }
     let store_copy = store.join(dest_rel);
-    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(store);
     let item_ignore = ignore_rules.get(dest_rel);
     let copy = installed_basis(&store_copy, target_name, item_ignore);
     if copy.is_none() && entry.is_none() {
@@ -374,6 +375,7 @@ pub(crate) fn classify_installed(
     layout: &crate::layout::Layout,
     pending: &super::pending_targets::PendingTargets,
     lock: &crate::lock::LockFile,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     target_name: &str,
     dest_rel: &str,
 ) -> Option<(TargetDest, bool)> {
@@ -382,7 +384,6 @@ pub(crate) fn classify_installed(
     if !is_real_dir(&dest) {
         return None;
     }
-    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     let item_ignore = ignore_rules.get(dest_rel);
     let copy = installed_basis(&store_copy, target_name, item_ignore)?;
     let recorded = lock.installed_checksum_for_output(target_name, dest_rel);

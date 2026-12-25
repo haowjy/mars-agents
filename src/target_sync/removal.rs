@@ -48,6 +48,7 @@ fn check(
     record: &OutputRecord,
     shipped: Option<&BTreeSet<String>>,
     in_flight: Option<&BTreeMap<String, PendingFile>>,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<Check, MarsError> {
     match path.symlink_metadata() {
         Ok(_) => {}
@@ -66,6 +67,12 @@ fn check(
     };
     let current = match shipped {
         Some(shipped) => skill::shipped_hash(path, shipped),
+        None if kind != ItemKind::Agent
+            && !crate::lock::is_generated_hook_file(kind, record.dest_path.as_str()) =>
+        {
+            let dir = crate::hash::normalize_item_dir(path, kind);
+            crate::hash::compute_installed_dir_hash(dir, item_ignore, Some(recorded)).ok()
+        }
         None => crate::hash::compute_output_hash(path, kind, record.dest_path.as_str())
             .ok()
             .map(crate::types::ContentHash::from),
@@ -81,7 +88,7 @@ fn check(
 /// wrote.
 pub(crate) fn remove_recorded(path: &Path, kind: ItemKind, record: &OutputRecord) -> Removal {
     Judged {
-        check: check(path, kind, record, None, None),
+        check: check(path, kind, record, None, None, None),
         target: String::new(),
         dest_rel: String::new(),
         path: path.to_path_buf(),
@@ -111,15 +118,36 @@ pub(crate) fn judge(
     kind: ItemKind,
     record: &OutputRecord,
     pending: &PendingTargets,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Judged {
     let dest_rel = record.dest_path.as_str();
     let path = target_root.join(dest_rel);
     let entry = pending.active_for(target, dest_rel, Some(record));
     let recorded = record.installed_checksum();
-    let shipped =
-        skill::shipped_for_removal(store, target_root, kind, target, dest_rel, recorded, entry);
+    let shipped = skill::shipped_for_removal(
+        store,
+        target_root,
+        kind,
+        target,
+        dest_rel,
+        recorded,
+        entry,
+        ignore_rules,
+    );
+    let item_ignore = if target == crate::lock::CANONICAL_TARGET_ROOT {
+        ignore_rules.get(dest_rel)
+    } else {
+        ignore_rules.get_for_target(kind, target, dest_rel)
+    };
     let in_flight = entry.and_then(PendingTargetOp::in_flight);
-    let check = check(&path, kind, record, shipped.as_ref(), in_flight);
+    let check = check(
+        &path,
+        kind,
+        record,
+        shipped.as_ref(),
+        in_flight,
+        item_ignore,
+    );
     let journal = match (&check, &shipped) {
         (Ok(Check::Own), Some(shipped)) if in_flight.is_none() => {
             Some(skill::in_flight_removal(&path, shipped, recorded))
@@ -216,6 +244,7 @@ pub(crate) fn preview_removal(layout: &Layout, served: &LockFile) -> RemovalPrev
     let mut kept = BTreeSet::new();
     // Read-only: an unreadable record previews as if there were none.
     let pending = PendingTargets::load(layout).unwrap_or_default();
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     for item in served.items.values() {
         for record in &item.outputs {
             let pair = (record.target_root.clone(), record.dest_path.to_string());
@@ -226,6 +255,7 @@ pub(crate) fn preview_removal(layout: &Layout, served: &LockFile) -> RemovalPrev
                 item.kind,
                 record,
                 &pending,
+                &ignore_rules,
             );
             match judged.check {
                 Ok(Check::Own) => removed.insert(pair),
@@ -272,6 +302,7 @@ pub(crate) fn remove_served(
         std::cmp::Reverse(output.dest_path.as_str().matches('/').count())
     });
     let mut pending = PendingTargets::load(layout)?;
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     let mut judged: Vec<Judged> = outputs
         .into_iter()
         .map(|(root, kind, record)| {
@@ -282,6 +313,7 @@ pub(crate) fn remove_served(
                 kind,
                 &record,
                 &pending,
+                &ignore_rules,
             )
         })
         .collect();

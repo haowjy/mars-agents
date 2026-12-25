@@ -751,6 +751,7 @@ pub(crate) fn sync_targets_under_policy(
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     kept_loadable: &skills::kept_loadable::KeptLoadable,
@@ -762,6 +763,7 @@ pub(crate) fn sync_targets_under_policy(
     }
     let ctx = crate::target_sync::TargetSyncContext {
         old_lock,
+        ignore_rules,
         force,
         saves,
         kept_loadable,

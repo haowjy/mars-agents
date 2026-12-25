@@ -786,7 +786,7 @@ harnesses = ["claude"]
     assert!(pkg.child("plugin/claude/skills/subskill/guide.md").exists());
     assert!(!pkg.child("plugin/claude/skills/subskill/.venv").exists());
 
-    // A clone with an uninitialized submodule must not recurse infinitely in git_ignored_paths.
+    // A clone with an uninitialized submodule must not recurse infinitely in git_tracked_paths.
     let uninit = dir.child("pkg-uninit");
     run_git(
         dir.path(),
@@ -863,6 +863,12 @@ harnesses = ["claude"]
     pkg.child("skills/shipped-dist/dist/run.js")
         .write_str("console.log('shipped');\n")
         .unwrap();
+    pkg.child("hooks/py-hook/hook.toml")
+        .write_str("schema = 1\nname = \"py-hook\"\nevent = \"session-start\"\ncommand = \"python3 ${MARS_HOOK_DIR}/run.py\"\n")
+        .unwrap();
+    pkg.child("hooks/py-hook/run.py")
+        .write_str("print('hook')\n")
+        .unwrap();
 
     run_git(pkg.path(), &["init", "-q"]);
     run_git(
@@ -874,6 +880,7 @@ harnesses = ["claude"]
             "skills/ai-checker",
             "skills/ancestor-covered",
             "skills/shipped-dist/SKILL.md",
+            "hooks/py-hook",
         ],
     );
     run_git(
@@ -894,7 +901,7 @@ harnesses = ["claude"]
         ],
     );
 
-    // Package 2: skill with NO `.gitignore` anywhere.
+    // Package 2 (outside git): skill with NO `.gitignore` initially.
     let pkg_noignore = dir.child("pkg-noignore");
     pkg_noignore
         .child("mars.toml")
@@ -908,6 +915,33 @@ harnesses = ["claude"]
         .child("skills/no-ignore/scripts/backends/run.py")
         .write_str("print(3)\n")
         .unwrap();
+
+    // Consumer installs both packages, plus a third package inside a gitignored `vendor/` folder.
+    let consumer = dir.child("consumer");
+    consumer.child(".gitignore").write_str("vendor/\n").unwrap();
+    consumer
+        .child("vendor/vendored-pkg/mars.toml")
+        .write_str("[package]\nname = \"vendored-pkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    consumer
+        .child("vendor/vendored-pkg/skills/vendored-skill/SKILL.md")
+        .write_str("---\nname: vendored-skill\ndescription: Inside gitignored vendor/\n---\nHi.\n")
+        .unwrap();
+    run_git(consumer.path(), &["init", "-q"]);
+    run_git(consumer.path(), &["add", ".gitignore"]);
+    run_git(
+        consumer.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init consumer",
+        ],
+    );
 
     // Publish / build plugin keeps force-committed `dist/run.js`.
     let out_plugin = dir.child("out-plugin");
@@ -928,8 +962,6 @@ harnesses = ["claude"]
         "force-committed dist/run.js must publish"
     );
 
-    // Consumer installs both packages into `.claude` and `.agy`.
-    let consumer = dir.child("consumer");
     let pkg_path = pkg.path().to_str().unwrap().replace('\\', "/");
     let pkg_noignore_path = pkg_noignore.path().to_str().unwrap().replace('\\', "/");
     consumer
@@ -937,7 +969,8 @@ harnesses = ["claude"]
         .write_str(&format!(
             "[settings]\ntargets = [\".claude\", \".agy\"]\n\n\
              [dependencies.py-pkg]\npath = \"{pkg_path}\"\n\n\
-             [dependencies.plain-pkg]\npath = \"{pkg_noignore_path}\"\n"
+             [dependencies.plain-pkg]\npath = \"{pkg_noignore_path}\"\n\n\
+             [dependencies.vendored-pkg]\npath = \"./vendor/vendored-pkg\"\n"
         ))
         .unwrap();
 
@@ -945,6 +978,13 @@ harnesses = ["claude"]
         .args(["sync", "--root", consumer.path().to_str().unwrap()])
         .assert()
         .success();
+
+    assert!(
+        consumer
+            .child(".claude/skills/vendored-skill/SKILL.md")
+            .exists(),
+        "a path dependency inside a gitignored vendor/ directory must still install"
+    );
 
     assert!(
         consumer
@@ -974,6 +1014,11 @@ harnesses = ["claude"]
         .child(".mars/skills/shipped-dist/dist/tmp.js")
         .write_str("tmp")
         .unwrap();
+    // Runtime `__pycache__/*.pyc` inside the linked target's hook copy stays clean too.
+    consumer
+        .child(".claude/hooks/py-hook/__pycache__/run.cpython-312.pyc")
+        .write_str("pyc")
+        .unwrap();
 
     let output = mars()
         .args(["sync", "--root", consumer.path().to_str().unwrap()])
@@ -988,7 +1033,22 @@ harnesses = ["claude"]
     );
     assert!(
         !combined.contains("warning:"),
-        "covered runtime files must produce no warnings, got:\n{combined}"
+        "covered runtime files (skills and hook targets) must produce no warnings, got:\n{combined}"
+    );
+    let doctor_out = mars()
+        .args(["doctor", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let doctor_combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&doctor_out.stdout),
+        String::from_utf8_lossy(&doctor_out.stderr)
+    );
+    assert!(
+        !doctor_combined.contains("divergent"),
+        "mars doctor must ignore covered __pycache__ in .claude/hooks/py-hook, got:\n{doctor_combined}"
     );
     assert!(
         !consumer
@@ -1043,6 +1103,106 @@ harnesses = ["claude"]
         "diverged .mars/ files must not copy into .claude"
     );
 
+    // 2b. A skill with a stray unignored file in `.mars/` still installs into a newly linked
+    //     target and restores if deleted from `.claude`, without leaking the unshipped `.pyc`.
+    std::fs::remove_dir_all(consumer.child(".claude/skills/no-ignore").path()).unwrap();
+    mars()
+        .args([
+            "link",
+            ".opencode",
+            "--root",
+            consumer.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(
+        consumer.child(".claude/skills/no-ignore/SKILL.md").exists(),
+        "deleted target copy of a locally modified skill must be restored on sync"
+    );
+    assert!(
+        consumer
+            .child(".opencode/skills/no-ignore/SKILL.md")
+            .exists(),
+        "mars link must install a locally modified skill into the new target"
+    );
+    assert!(
+        !consumer
+            .child(".opencode/skills/no-ignore/scripts/backends/__pycache__")
+            .exists(),
+        "unshipped __pycache__ must not leak into the newly linked target"
+    );
+
+    // 2c. If a shipped file (`SKILL.md`) is also edited alongside `__pycache__/`, the warning
+    //     names both and does not falsely promise adding `.gitignore` stops the warning.
+    let orig_skill_md =
+        std::fs::read_to_string(consumer.child(".mars/skills/no-ignore/SKILL.md").path()).unwrap();
+    consumer
+        .child(".mars/skills/no-ignore/SKILL.md")
+        .write_str(&format!("{orig_skill_md}\nLocal edit.\n"))
+        .unwrap();
+    let both_out = mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let both_combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&both_out.stdout),
+        String::from_utf8_lossy(&both_out.stderr)
+    );
+    assert!(
+        both_combined.contains("`SKILL.md` changed")
+            && both_combined.contains("scripts/backends/__pycache__/")
+            && !both_combined.contains("to stop this warning"),
+        "combined edit + addition warning must name both without promising .gitignore stops it; got:\n{both_combined}"
+    );
+    consumer
+        .child(".mars/skills/no-ignore/SKILL.md")
+        .write_str(&orig_skill_md)
+        .unwrap();
+
+    // 2d. Adding the suggested `__pycache__/` line to the non-git package's root `.gitignore`
+    //     immediately silences the warning on the next sync without `--force`, and also filters
+    //     hooks outside git.
+    pkg_noignore
+        .child(".gitignore")
+        .write_str("__pycache__/\n")
+        .unwrap();
+    pkg_noignore
+        .child("hooks/plain-hook/hook.toml")
+        .write_str("schema = 1\nname = \"plain-hook\"\nevent = \"session-start\"\ncommand = \"python3 ${MARS_HOOK_DIR}/run.py\"\n")
+        .unwrap();
+    pkg_noignore
+        .child("hooks/plain-hook/run.py")
+        .write_str("print('plain')\n")
+        .unwrap();
+    pkg_noignore
+        .child("hooks/plain-hook/__pycache__/stale.pyc")
+        .write_str("pyc")
+        .unwrap();
+    let fixed_out = mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let fixed_combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&fixed_out.stdout),
+        String::from_utf8_lossy(&fixed_out.stderr)
+    );
+    assert!(
+        !fixed_combined.contains("warning:"),
+        "adding __pycache__/ to non-git package .gitignore must silence the warning immediately; got:\n{fixed_combined}"
+    );
+    assert!(
+        !consumer
+            .child(".claude/hooks/plain-hook/__pycache__")
+            .exists(),
+        "root .gitignore outside git must exclude hooks/__pycache__ during staging"
+    );
+
     // 3. Editing the force-shipped `dist/run.js` IS detected as a local edit.
     consumer
         .child(".mars/skills/shipped-dist/dist/run.js")
@@ -1074,6 +1234,6 @@ harnesses = ["claude"]
     };
     assert_eq!(status_of("skills/ai-checker"), "ok");
     assert_eq!(status_of("skills/ancestor-covered"), "ok");
-    assert_eq!(status_of("skills/no-ignore"), "modified");
+    assert_eq!(status_of("skills/no-ignore"), "ok");
     assert_eq!(status_of("skills/shipped-dist"), "modified");
 }

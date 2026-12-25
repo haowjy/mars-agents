@@ -492,38 +492,32 @@ fn collect_git_tracked(
             format!("{prefix}/{rel}")
         }
     };
-    for path in git_ls_files(dir, &[])? {
-        let trimmed = path.trim_end_matches('/');
-        if trimmed.is_empty() || trimmed == "." {
-            continue;
-        }
-        let full = join_rel(trimmed);
-        insert_parent_dirs(&full, tracked_dirs);
-        tracked_files.insert(full);
-    }
-    // `git ls-files` stops at submodules: collect tracked paths from each initialized submodule.
+    // One `git ls-files --stage` call lists every tracked path alongside its mode: `160000`
+    // marks a submodule (gitlink), which we recurse into when initialized.
     for entry in git_ls_files(dir, &["--stage"])? {
         let Some((meta, path)) = entry.split_once('\t') else {
             continue;
         };
-        if !meta.starts_with("160000 ") {
-            continue;
-        }
         let path = path.trim_end_matches('/');
         if path.is_empty() || path == "." {
             continue;
         }
-        let sub_dir = dir.join(path);
-        // An uninitialized submodule has no `.git` entry; asking git inside it would query the
-        // superproject again and recurse on `./`.
-        if sub_dir.join(".git").symlink_metadata().is_err() {
-            continue;
+        let full = join_rel(path);
+        insert_parent_dirs(&full, tracked_dirs);
+        if meta.starts_with("160000 ") {
+            tracked_files.insert(full.clone());
+            let sub_dir = dir.join(path);
+            // An uninitialized submodule has no `.git` entry; asking git inside it would query the
+            // superproject again and recurse on `./`.
+            if sub_dir.join(".git").symlink_metadata().is_err() {
+                continue;
+            }
+            tracked_dirs.insert(full.clone());
+            submodules.push(full.clone());
+            let _ = collect_git_tracked(&sub_dir, &full, tracked_files, tracked_dirs, submodules);
+        } else {
+            tracked_files.insert(full);
         }
-        let full_sub = join_rel(path);
-        insert_parent_dirs(&full_sub, tracked_dirs);
-        tracked_dirs.insert(full_sub.clone());
-        submodules.push(full_sub.clone());
-        let _ = collect_git_tracked(&sub_dir, &full_sub, tracked_files, tracked_dirs, submodules);
     }
     Some(())
 }

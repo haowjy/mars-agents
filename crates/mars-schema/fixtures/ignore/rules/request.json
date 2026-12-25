@@ -2,7 +2,7 @@
   "ignoreFiles": [
     {
       "dir": "",
-      "content": "__pycache__/\n*.pyc\n*.log\n!important.log\nbuild/\n!build/locked-out.js\ndist/*\n!dist/run.js\n.mars-src/skills/personal/\n"
+      "content": "__pycache__/\n*.pyc\n*.log\n!important.log\nbuild/\n!build/locked-out.js\ndist/*\n!dist/run.js\n*.{bak,old}\n.mars-src/skills/personal/\n"
     },
     {
       "dir": "skills/a",
@@ -22,6 +22,8 @@
     "skills/a/drop.tmp",
     "skills/a/keep.tmp",
     "skills/b/drop.tmp",
-    "node_modules/pkg/index.js"
+    "node_modules/pkg/index.js",
+    "notes.bak",
+    "notes.{bak,old}"
   ]
 }

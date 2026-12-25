@@ -52,8 +52,10 @@ impl IgnoreRules {
                     .strip_prefix('\u{feff}')
                     .unwrap_or(&file.content);
                 for line in content.lines() {
+                    // Git treats `{` and `}` literally whereas `globset` expands brace groups.
+                    let escaped = escape_gitignore_braces(line);
                     // Match git: skip malformed lines instead of discarding the whole file.
-                    let _ = builder.add_line(None, line);
+                    let _ = builder.add_line(None, &escaped);
                 }
                 let matcher = builder.build().ok()?;
                 if matcher.is_empty() {
@@ -187,6 +189,48 @@ fn relative_to_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     }
 }
 
+/// Escape unescaped `{` and `}` outside `[...]` character classes so `globset` matches git's
+/// literal treatment of braces in `.gitignore` patterns.
+fn escape_gitignore_braces(line: &str) -> String {
+    if !line.contains('{') && !line.contains('}') {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len() + 4);
+    let mut escaped = false;
+    let mut in_class = false;
+    for ch in line.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            out.push(ch);
+            escaped = true;
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            out.push(ch);
+            continue;
+        }
+        match ch {
+            '[' => {
+                in_class = true;
+                out.push(ch);
+            }
+            '{' | '}' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Whether `prefix` is at or above `scope` (so `scope_root` skips checking it).
 fn within_skipped_scope(prefix: &str, scope: Option<&str>) -> bool {
     let Some(scope) = scope else {
@@ -286,6 +330,15 @@ mod tests {
         assert!(rules.is_ignored("#hash.txt", false, None));
         assert!(rules.is_ignored("!bang.txt", false, None));
         assert!(rules.is_ignored("trail ", false, None));
+    }
+
+    #[test]
+    fn braces_match_literally_like_git() {
+        let rules = IgnoreRules::compile(&[file("", "*.{log,tmp}\n\\{exact\\}\n")]);
+        assert!(!rules.is_ignored("app.log", false, None));
+        assert!(!rules.is_ignored("app.tmp", false, None));
+        assert!(rules.is_ignored("app.{log,tmp}", false, None));
+        assert!(rules.is_ignored("{exact}", false, None));
     }
 
     #[test]

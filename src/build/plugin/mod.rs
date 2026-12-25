@@ -542,6 +542,7 @@ fn plugin_inputs_hash_from_prepared(
             crate::discover::definition_item(definition, &definition.source_path)
         }),
     );
+    let filter = crate::fs::TreeIgnoreFilter::for_package(package_root);
     for input in crate::staging::publish_inputs_for_items(package_root, &items, true, &mut diag)? {
         let source = package_root.join(&input.relative);
         let relative = crate::hash::portable_relative(package_root, &source).ok_or_else(|| {
@@ -567,7 +568,14 @@ fn plugin_inputs_hash_from_prepared(
             continue;
         }
         if std::fs::metadata(&source)?.is_dir() {
-            fingerprint_authored_tree(package_root, &source, &mut diag, &mut entries)?;
+            fingerprint_authored_tree(
+                package_root,
+                &source,
+                &filter,
+                &relative,
+                &mut diag,
+                &mut entries,
+            )?;
         } else {
             fingerprint_authored_file(package_root, &source, &mut entries)?;
         }
@@ -608,12 +616,17 @@ fn plugin_inputs_hash_from_prepared(
 fn fingerprint_authored_tree(
     package_root: &Path,
     source_root: &Path,
+    filter: &crate::fs::TreeIgnoreFilter,
+    filter_prefix: &str,
     diag: &mut DiagnosticCollector,
     entries: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), MarsError> {
-    for entry in crate::fs::authored_tree_entries(
+    for entry in crate::fs::authored_tree_entries_with_filter(
         source_root,
         crate::fs::AuthoredSymlinkPolicy::ConfineTo(package_root),
+        filter,
+        filter_prefix,
+        None,
         diag,
     )? {
         if entry.kind == crate::fs::AuthoredEntryKind::File {

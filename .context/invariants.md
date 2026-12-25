@@ -20,7 +20,11 @@ files only (`src/target_sync/skill.rs`). The copy is written file by file, so
 files each target copy was installed with (before apply replaces `.mars`) and each shipped file's
 hash before and after a write or removal starts: a killed or failed target write is finished on the
 next run, not read as the user's edit, and an edit made after it is still kept
-(`src/target_sync/pending_targets.rs`).
+(`src/target_sync/pending_targets.rs`). `.mars/ignore-rules.json` records each installed directory
+item's covering ancestor `.gitignore` layers and shipped-file manifest (`src/fs/ignore.rs`), loaded
+once in `load_config` and written once in `finalize`, so runtime files matched by a covering
+`.gitignore` never count as edits in `.mars/` or linked targets while shipped files always count
+and target sync projects only shipped files.
 An installed file you edited is kept, with a `target-divergent` warning, until the package
 changes or drops that item or `--force` asks; then the package's version wins, and Mars first
 saves the edit under `<store>/conflicts/<stamp>/<target>/` (`src/conflict_saves.rs`, newest 10

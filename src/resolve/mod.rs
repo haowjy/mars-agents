@@ -272,10 +272,26 @@ fn finish(
     let view = select::registry_view(config, &registry);
     let mut selection = mars_schema::selection::select(&view);
     if prefix.is_none() {
-        // A package that only names other packages or ships `[models]` has no items by design.
-        // Only the root being synced names a source with a `subpath` to fix.
+        // Warn when a dependency points at a folder with nothing Mars recognizes (`source.empty`).
+        // Unlike `mars check`, local hooks still count as recognized content so `subpath` isn't
+        // blamed for a hook's visibility.
         for (name, package) in &registry {
-            if package.items.is_empty() && !package.node.contributes_beyond_items() {
+            if !package.items.is_empty() {
+                continue;
+            }
+            let contents = discover::consumer_contents(
+                &package.node.rooted_ref.authored_root,
+                name.as_str(),
+                &package.node.prepared,
+                package
+                    .node
+                    .manifest
+                    .as_ref()
+                    .map_or(0, |manifest| manifest.models.len()),
+                package.node.deps().count(),
+                &mut DiagnosticCollector::new(),
+            );
+            if contents.is_empty() && contents.hooks.is_empty() && contents.errors.is_empty() {
                 diag.hold_warning(
                     RecordRef::Dependency(name.to_string()),
                     "source.empty",

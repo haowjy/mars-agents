@@ -506,7 +506,15 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 
 `mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
-- Package structure: convention folders named `agents/`, `skills/`, `hooks/`, or `bootstrap/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback; "no agents or skills found" is an error
+- Package structure: a package must ship at least one thing consumers can receive:
+  - agents or skills (`agents/` or `skills/` at non-hidden depth up to five levels deep, plus package-root `SKILL.md` fallback)
+  - exported hooks (`hooks/<name>/hook.toml` with `visibility = "exported"`)
+  - MCP servers (`mcp/<name>/mcp.toml` or foreign plugin MCP servers)
+  - bootstrap docs (`bootstrap/<doc>/BOOTSTRAP.md` or manifest-declared)
+  - model aliases (`[models.*]` in `mars.toml`, with `[package]`)
+  - `[dependencies]` (with `[package]`)
+
+  A package with none of those fails. `[package.tools]` only folds into agents the package itself ships, so it does not make an otherwise empty package valid
 - Configured plugin output: missing/skipped builds, stale inputs, a different package or Mars
   version, hand-edited or missing generated files, root files left holding an earlier build's
   output, and conflicts at generated package-root paths

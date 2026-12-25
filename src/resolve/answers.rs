@@ -95,10 +95,35 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
-    /// The lookups `request` is likely to make. They are read through answers of their own, so an
-    /// error met on the way cannot reach the resolution itself.
-    pub(crate) fn lookups_ahead(&self, request: &Request) -> Vec<Need> {
-        mars_schema::resolve::lookups_ahead(request, &CliAnswers::new(self.provider, None))
+    /// Start the lookups `request` is likely to make after `asked`, as many as leave no more than
+    /// [`MAX_CONCURRENT_FETCHES`] at once: a server that limits connections must not refuse one
+    /// of `asked` over a guess.
+    pub(crate) fn start_early(&self, request: &Request, asked: &[Need]) {
+        // Read through answers of their own, so an error met on the way cannot reach the
+        // resolution itself.
+        let guesses =
+            mars_schema::resolve::lookups_ahead(request, &CliAnswers::new(self.provider, None));
+        let early: Vec<Need> = guesses
+            .into_iter()
+            .filter(|need| !asked.contains(need) && !self.has(need))
+            .take(MAX_CONCURRENT_FETCHES.saturating_sub(asked.len()))
+            .collect();
+        self.provider.start_early(&early);
+    }
+
+    pub(crate) fn stop_early(&self) {
+        self.provider.stop_early();
+    }
+
+    fn has(&self, need: &Need) -> bool {
+        match need {
+            Need::Tags { url } => self.tags.contains_key(url),
+            Need::Ref { url, name } => self.refs.contains_key(&(url.clone(), name.clone())),
+            Need::Tree { url, commit, .. } => self
+                .content
+                .borrow()
+                .contains_key(&(url.clone(), commit.clone())),
+        }
     }
 
     fn failed<T>(&self, lookup: Lookup, error: MarsError) -> Answer<T> {
@@ -124,30 +149,16 @@ impl<'a> CliAnswers<'a> {
     /// was recorded.
     pub(crate) fn fulfill_needs(&mut self, needs: &[Need]) -> bool {
         let mut unique_tasks = BTreeSet::new();
-        for need in needs {
-            match need {
-                Need::Tags { url } => {
-                    if !self.tags.contains_key(url) {
-                        unique_tasks.insert(FetchTask::Tags(url.clone()));
-                    }
-                }
-                Need::Ref { url, name } => {
-                    if !self.refs.contains_key(&(url.clone(), name.clone())) {
-                        unique_tasks.insert(FetchTask::Ref(url.clone(), name.clone()));
-                    }
-                }
-                Need::Tree { url, commit, .. } => {
-                    let key = (url.clone(), commit.clone());
-                    if !self.content.get_mut().contains_key(&key) {
-                        let tag = self.tag_of.get(&key).cloned();
-                        unique_tasks.insert(FetchTask::Content {
-                            url: key.0,
-                            commit: key.1,
-                            tag,
-                        });
-                    }
-                }
-            }
+        for need in needs.iter().filter(|need| !self.has(need)) {
+            unique_tasks.insert(match need {
+                Need::Tags { url } => FetchTask::Tags(url.clone()),
+                Need::Ref { url, name } => FetchTask::Ref(url.clone(), name.clone()),
+                Need::Tree { url, commit, .. } => FetchTask::Content {
+                    tag: self.tag_of.get(&(url.clone(), commit.clone())).cloned(),
+                    url: url.clone(),
+                    commit: commit.clone(),
+                },
+            });
         }
 
         let tasks: Vec<FetchTask> = unique_tasks.into_iter().collect();

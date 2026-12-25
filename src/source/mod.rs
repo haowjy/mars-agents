@@ -1,6 +1,7 @@
 pub(crate) mod archive;
 pub mod git;
 pub(crate) mod git_cli;
+pub(crate) mod ls_remote;
 pub mod parse;
 pub mod path;
 

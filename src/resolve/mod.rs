@@ -142,12 +142,18 @@ impl<'a> Resolver<'a> {
 
     /// Run the core, fetching what it asks for, until it resolves or fails.
     fn settle(&mut self, request: &Request) -> Result<Resolved, (Vec<Note>, MarsError)> {
+        let settled = self.answer_needs(request);
+        self.answers.stop_early();
+        settled
+    }
+
+    fn answer_needs(&mut self, request: &Request) -> Result<Resolved, (Vec<Note>, MarsError)> {
         let mut first = true;
         loop {
             match mars_schema::resolve::resolve(request, &self.answers) {
-                Outcome::Needs(mut needs) => {
+                Outcome::Needs(needs) => {
                     if std::mem::take(&mut first) {
-                        needs.extend(self.answers.lookups_ahead(request));
+                        self.answers.start_early(request, &needs);
                     }
                     if !self.answers.fulfill_needs(&needs) {
                         let message = format!(

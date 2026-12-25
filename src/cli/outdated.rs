@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use indexmap::IndexMap;
 
-use mars_schema::resolve::{Tag, sort_tags};
+use mars_schema::resolve::{Need, Tag, sort_tags};
 use serde::Serialize;
 
 use crate::config::EffectiveConfig;
@@ -35,6 +35,8 @@ struct OutdatedEntry {
     latest: String,
 }
 
+/// Keeps the tags the resolver chose from. A lookup started early and never asked for is not one:
+/// LATEST must not name a version of a repository the graph does not take by version.
 struct TagCachingProvider<'a> {
     inner: &'a dyn SourceProvider,
     tags: Mutex<BTreeMap<String, Vec<Tag>>>,
@@ -58,6 +60,14 @@ impl<'a> TagCachingProvider<'a> {
 }
 
 impl SourceProvider for TagCachingProvider<'_> {
+    fn start_early(&self, lookups: &[Need]) {
+        self.inner.start_early(lookups);
+    }
+
+    fn stop_early(&self) {
+        self.inner.stop_early();
+    }
+
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
         let tags = self.inner.list_tags(url)?;
         self.tags

@@ -2,13 +2,20 @@
 
 use std::path::{Path, PathBuf};
 
-use mars_schema::resolve::Tag;
+use mars_schema::resolve::{Need, Tag};
 
 use crate::error::MarsError;
+use crate::source::ls_remote::LsRemote;
 use crate::source::{self, GlobalCache};
 use crate::types::SourceUrl;
 
 pub trait SourceProvider: Sync {
+    /// Start `lookups` before anyone asks for them. `list_tags` and `resolve_ref` use the ones
+    /// they are asked for; the rest cost nothing, fail unseen and end at `stop_early`.
+    fn start_early(&self, _lookups: &[Need]) {}
+
+    fn stop_early(&self) {}
+
     /// Every tag of the repository, with the commit it points at (peeled for an annotated tag).
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError>;
 
@@ -35,6 +42,7 @@ pub trait SourceProvider: Sync {
 pub(crate) struct RealSourceProvider<'a> {
     pub cache: &'a GlobalCache,
     pub project_root: &'a Path,
+    remote: LsRemote,
 }
 
 impl<'a> RealSourceProvider<'a> {
@@ -42,17 +50,28 @@ impl<'a> RealSourceProvider<'a> {
         Self {
             cache,
             project_root,
+            remote: LsRemote::default(),
         }
     }
 }
 
 impl SourceProvider for RealSourceProvider<'_> {
+    fn start_early(&self, lookups: &[Need]) {
+        self.remote.start_early(lookups);
+    }
+
+    fn stop_early(&self) {
+        self.remote.stop_early();
+    }
+
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
-        source::git::ls_remote_tags(url.as_ref())
+        self.remote
+            .tags(url.as_ref())
+            .map_err(|error| source::git::with_alias_hint(url.as_ref(), error))
     }
 
     fn resolve_ref(&self, url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
-        source::git::ls_remote_ref(url.as_ref(), reference)
+        self.remote.reference(url.as_ref(), reference)
     }
 
     fn cached_content(&self, url: &SourceUrl, commit: &str) -> Option<PathBuf> {

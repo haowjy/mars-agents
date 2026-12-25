@@ -5,7 +5,8 @@ order of attempts. The machines are in `mars_schema::resolve` (`package.rs` the 
 the ladder, `plugin.rs` the marketplace root), which asks an `Answers` for tags, refs and trees and
 never fetches; this crate's `CliAnswers` holds answers in memory, answers a path or a cached commit
 as it is asked, and fulfills each `Outcome::Needs` frontier concurrently against `SourceProvider`.
-An upgrade's first frontier also takes the lookups of the locked graph (`mars_schema::resolve::lookups_ahead`). All
+Beside an upgrade's first frontier, the lookups of the locked graph start in the background
+(`mars_schema::resolve::lookups_ahead`); one is an answer only once the core asks for it. All
 three machines are in memory: a killed resolve leaves the locks and caches untouched, and
 `mars.lock` is written later. The index of all machines is
 [state-machines/index.md](../../../.context/state-machines/index.md). The pure choice among tags

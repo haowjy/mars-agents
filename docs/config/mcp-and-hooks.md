@@ -276,7 +276,7 @@ command = "node"
 `only_skills`, `only_agents`) narrows its agents, skills and hooks, never its
 MCP servers: every server a dependency makes visible to you is registered
 (all of a direct dependency's servers, and only the `exported` ones of a
-transitive dependency). `exclude` matches agents and skills only, so there is
+transitive dependency). `exclude` never matches an MCP server, so there is
 currently no way to drop one server from a dependency.
 
 ### Make a tool visible up front in Antigravity
@@ -1129,22 +1129,22 @@ Removal matches recorded entries only. What Mars does with records from before 0
 When two packages declare an MCP server or hook with the same name for the same target, Mars
 installs one and leaves the other out, in the order it uses for
 [agents and skills](../packages.md#when-two-packages-ship-the-same-name): the project's own, then
-the package nearest the project, then the first in `mars.toml`, then the first name
-alphabetically. The full order, with the user level and a host, is under
+the package nearest the project, then the first in `mars.toml`, then the package
+whose name sorts first. The full order, with the user level and a host, is under
 [`mars sync`](../cli/commands.md#mars-sync).
 
-Each target is decided alone: a server two packages offer to `.claude` and one offers to `.codex`
-installs from the winner in the first and from its only source in the second. A hook's identity is
+Each target is decided alone. If two packages offer `context7` to `.claude` and only one of them
+offers it to `.codex`, `.codex` gets it from that one, whichever wins in `.claude`. A hook's identity is
 its name, whatever its events, because a target holds one `hooks/<name>/` directory.
 
-The sync that leaves one out warns once:
+The first sync that leaves one out warns, and later syncs stay quiet unless the reason changes:
 
 ```
 warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it
 ```
 
-**Choosing yourself.** Put your own copy in the project, and it is installed instead of every
-package's:
+**Choosing yourself.** Put your own copy in the project's `.mars-src/`, and it is installed
+instead of every package's. For the server above:
 
 ```
 .mars-src/mcp/context7/mcp.toml

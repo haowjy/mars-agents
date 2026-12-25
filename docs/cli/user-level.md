@@ -127,8 +127,8 @@ also provides it. Under `[dependencies.upkg]` in the user level's mars.toml, `re
 or `exclude` it to silence this`. When the project's packages install the same content, you lose nothing, so only
 `mars sync --verbose` says it. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
 `--json`), and `mars why <name>` gives the reason. Between two user-level packages the same
-[order](../packages.md#when-two-packages-ship-the-same-name) picks one as in a project, after your own
-`.mars-src` item.
+[order](../packages.md#when-two-packages-ship-the-same-name) picks one as in a project, after an item
+in your `~/.mars/.mars-src`.
 
 **Records stay on this machine.** Everything from the user level is recorded in
 `.mars/machine.lock`, never in `mars.lock`, including what it did not install and why. Remove an item from the user level and the next

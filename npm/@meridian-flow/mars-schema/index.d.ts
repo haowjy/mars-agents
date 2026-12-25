@@ -218,6 +218,7 @@ export interface ManifestFields {
   description?: string;
   authors?: JsonValue;
   homepage?: JsonValue;
+  repository?: JsonValue;
   license?: JsonValue;
   schema?: number;
   "uses-providers"?: string[];

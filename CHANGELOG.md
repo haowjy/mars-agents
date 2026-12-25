@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.52.3] - 2026-12-25
+
+### Added
+- `[package].repository` in `mars.toml`: `mars build plugin` writes it to Claude and Antigravity `plugin.json`, OpenCode `package.json`, and the Claude marketplace entry.
+- Each built plugin tree (`plugin/claude/`, `plugin/agy/`, `plugin/opencode/`) now carries `.mars-provenance.json`, naming the package, version, repository, and commit every shipped agent, skill, hook, and MCP server came from. See [Trace an item to its repository](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#trace-an-item-to-its-repository).
+
+### Fixed
+- `mars build plugin` no longer records an empty version for a folder dependency whose `[package]` has none.
+
 ## [0.52.2] - 2026-12-25
 
 ### Changed

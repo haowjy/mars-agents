@@ -200,7 +200,7 @@ stateDiagram-v2
 ## Build Outputs: Launch Bundle & Plugin
 
 - **`mars build launch-bundle`** (`src/build/mod.rs:55`): Assembles the JSON contract Meridian consumes to start an agent session — compiled prompt surface (`compile_prompt_surface` in `src/build/prompt.rs:47`, where a harness skill variant replaces the body while preserving base frontmatter), projected tool rules (`tool_project`), resolved routing & effort (`build::policy`), and provenance.
-- **`mars build plugin`** (`src/build/plugin/mod.rs:177`): Packages a Mars project into a distributable harness plugin directory with a `.mars-plugin.json` sentinel. Publishes in strict 3-step order under a per-output OS lock in the global cache (`plugin-output-locks`):
+- **`mars build plugin`** (`src/build/plugin/mod.rs:178`): Packages a Mars project into a distributable harness plugin directory with a `.mars-plugin.json` sentinel and, in each harness tree, a `.mars-provenance.json` naming the repository and commit each item came from. Publishes in strict 3-step order under a per-output OS lock in the global cache (`plugin-output-locks`):
   1. **Tree swap**: atomic rename of `.<name>.mars-new` over the output directory (keeping `.<name>.mars-old` for rollback).
   2. **Root files**: write/delete `.claude-plugin/marketplace.json` or npm `package.json`, guarded by `root_files` and `root_files_previous` hashes.
   3. **Settle**: clear `root_files_previous` and retired directories in `.mars-plugin.json`.

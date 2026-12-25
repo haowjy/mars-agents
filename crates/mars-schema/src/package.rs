@@ -166,6 +166,8 @@ pub struct PackageMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub homepage: Option<toml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<toml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<toml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<u64>,

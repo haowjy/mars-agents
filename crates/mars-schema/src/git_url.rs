@@ -79,7 +79,10 @@ pub fn canonicalize_git_url(url: &str) -> String {
         // Only treat as a port when all characters up to the next '/' (or end of
         // string) are ASCII digits.  A digit-leading path segment like `123team`
         // must NOT be treated as a port.
-        if !before_colon.contains('/') && !after_colon.starts_with("//") {
+        if !before_colon.contains('/')
+            && !before_colon.starts_with('[')
+            && !after_colon.starts_with("//")
+        {
             let port_candidate = after_colon.split('/').next().unwrap_or("");
             let is_port =
                 !port_candidate.is_empty() && port_candidate.chars().all(|c| c.is_ascii_digit());
@@ -108,9 +111,76 @@ pub fn canonicalize_git_url(url: &str) -> String {
     s
 }
 
+/// The page a browser opens for a git repository, without the credentials, SSH user or `.git` a
+/// fetch URL carries. `None` for a local repository or a transport with no such page.
+pub fn web_url(url: &str) -> Option<String> {
+    let url = with_default_scheme(url);
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme @ ("https" | "http"), rest)) => (scheme, rest),
+        Some(("ssh" | "git", rest)) => ("https", rest),
+        None if is_ssh_shorthand(&url) => ("https", url.as_str()),
+        _ => return None,
+    };
+    let mut address = canonicalize_git_url(rest);
+    if address.is_empty() {
+        return None;
+    }
+    // An SSH or git daemon port says nothing about the web server's.
+    if !url.starts_with("http")
+        && let Some((authority, path)) = address.split_once('/')
+        && let Some((host, port)) = authority.rsplit_once(':')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+    {
+        address = format!("{host}/{path}");
+    }
+    // SCP syntax with a leading slash (`git@host:/srv/repo`) turns `:/` into `//` in
+    // `canonicalize_git_url`; collapse it at the authority/path boundary.
+    if let Some((authority, path)) = address.split_once("//")
+        && !authority.contains('/')
+    {
+        address = format!("{authority}/{path}");
+    }
+    Some(format!("{scheme}://{address}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_url_keeps_only_what_a_browser_opens() {
+        for (url, expected) in [
+            ("https://github.com/o/r.git", Some("https://github.com/o/r")),
+            (
+                "https://user:token@github.com/o/r",
+                Some("https://github.com/o/r"),
+            ),
+            (
+                "http://git.local:3000/o/r",
+                Some("http://git.local:3000/o/r"),
+            ),
+            ("git@github.com:o/r.git", Some("https://github.com/o/r")),
+            ("git@host:/srv/r.git", Some("https://host/srv/r")),
+            (
+                "deploy@git.example.com:o/r.git",
+                Some("https://git.example.com/o/r"),
+            ),
+            (
+                "ssh://git@git.example.com:2222/o/r",
+                Some("https://git.example.com/o/r"),
+            ),
+            ("ssh://[::1]:2222/o/r", Some("https://[::1]/o/r")),
+            ("github.com/o/r", Some("https://github.com/o/r")),
+            ("https://", None),
+            ("https://user:pass@", None),
+            ("file:///srv/r.git", None),
+            ("/srv/r", None),
+            ("../r", None),
+        ] {
+            assert_eq!(web_url(url).as_deref(), expected, "{url}");
+        }
+    }
 
     #[test]
     fn https_form() {

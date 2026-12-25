@@ -45,6 +45,16 @@ From any skill folder — both nested `skills/<name>/` folders and flat root ski
 - **Installed copies follow the same rules:** runtime files created inside an installed skill, hook, or MCP server (such as `__pycache__/*.pyc` from running a Python script) do not mark the install modified or copy into linked targets when matched by a covering `.gitignore`. Any other new file counts as a local edit and Mars warns with the path and the `.gitignore` line that silences it; adding that line takes effect on the next `mars sync`.
 - **Always:** `.git` is skipped as VCS metadata. Flat root skills keep `.gitignore` and skip Mars package-root metadata (`.mars`, `mars.toml`, `mars.lock`, and the `mars*.toml` config files).
 
+### Links inside a package
+
+A package can use symlinks to share one file between items: Mars installs a copy of whatever the link points at.
+
+```bash
+ln -s ../../shared/style-guide.md skills/writer/style-guide.md
+```
+
+The target has to be inside the package's own folder (the `subpath` folder, for a package in a larger repository). `mars check` and `mars sync` stop at a link that leaves it, naming the package and the link, because an install must never copy files from the user's machine. Replace such a link with a copy of the file, or list it in `.gitignore` if it is local tooling you don't ship. A `.gitignore` that is itself a link is not read for rules, as in git.
+
 ## Check it, then release it
 
 ```text

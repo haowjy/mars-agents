@@ -549,7 +549,7 @@ fn examine(
         }
     }
 
-    let source = DiskTreeSource::new(base)?;
+    let source = DiskTreeSource::new(base, &base.display().to_string())?;
     let mut root = prepared.clone();
     root.selection = crate::resolve::portable_facts(&prepared);
     let result = mars_schema::check::check(&source, &root, &dependencies);
@@ -593,6 +593,11 @@ fn examine(
     );
     let portable_hooks = crate::compiler::hooks::check_portable_hooks(&contents.hooks, diag);
     errors.extend(contents.errors.iter().cloned());
+    if contents.errors.is_empty()
+        && let Err(error) = crate::staging::try_materialize(base, &prepared)
+    {
+        errors.push(error.to_string());
+    }
 
     let readable = !matches!(
         prepared.classification,

@@ -19,6 +19,7 @@ use indexmap::IndexMap;
 use crate::config::SkillOverlay;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
+use crate::fs::{PackageEntryKind, PackageRoot, WalkFilter};
 use crate::platform::cache::safe_component;
 use crate::resolve::RootedSourceRef;
 use crate::types::SourceName;
@@ -100,6 +101,25 @@ pub(crate) fn materialize_prepared_graph(
     Ok(())
 }
 
+/// Copy an author's package as a consumer's sync would, and throw the copy away: what `mars check`
+/// passes, an install can read.
+pub(crate) fn try_materialize(
+    authored_root: &Path,
+    prepared: &mars_schema::prepare::Prepared,
+) -> Result<(), MarsError> {
+    let staging = tempfile::TempDir::new()?;
+    materialize_prepared_tree(
+        &SourceName::from("this package"),
+        authored_root,
+        &staging.path().join("package"),
+        prepared,
+        &IndexMap::new(),
+        &RenameMap::new(),
+        false,
+        &mut DiagnosticCollector::new(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn materialize_prepared_tree(
     source_name: &SourceName,
@@ -115,6 +135,7 @@ fn materialize_prepared_tree(
         crate::platform::fs::safe_remove(destination)?;
     }
     fs::create_dir_all(destination)?;
+    let package = PackageRoot::open(authored_root, source_name.as_str())?;
     if let Some(manifest) = &prepared.manifest {
         fs::write(
             destination.join(&manifest.output_path),
@@ -150,15 +171,10 @@ fn materialize_prepared_tree(
         fs::write(output, bytes)?;
     }
     for payload in &prepared.payload {
-        let source = crate::fs::strict_authored_file(
-            authored_root,
+        package.copy(
             &authored_root.join(&payload.source_path),
+            &destination.join(&payload.output_path),
         )?;
-        let output = destination.join(&payload.output_path);
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(source, output)?;
     }
     // Translated MCP servers go where authored ones live; prepare has already left out any server
     // the package also ships under `mcp/<name>/`, so these never share a directory with one.
@@ -174,14 +190,26 @@ fn materialize_prepared_tree(
     } else {
         crate::fs::TreeIgnoreFilter::for_package(authored_root)
     };
-    for relative in ["hooks", "mcp"] {
-        copy_authored_subtree(
-            authored_root,
-            Path::new(relative),
-            destination,
+    let copy_subtree = |relative: &Path, diag: &mut DiagnosticCollector| {
+        let folder = authored_root.join(relative);
+        if !folder.is_dir() {
+            return Ok(());
+        }
+        let filter = WalkFilter {
+            rules: &filter,
+            prefix: &crate::fs::ignore::slash_relative(relative),
+            scope: None,
+        };
+        copy_folder(
+            &package,
+            &folder,
+            &destination.join(relative),
             &filter,
             diag,
-        )?;
+        )
+    };
+    for relative in ["hooks", "mcp"] {
+        copy_subtree(Path::new(relative), diag)?;
     }
     for item in crate::discover::discover_bootstrap_surfaces(
         authored_root,
@@ -189,61 +217,41 @@ fn materialize_prepared_tree(
         clean_export,
         diag,
     )? {
-        copy_authored_subtree(authored_root, &item.source_path, destination, &filter, diag)?;
+        copy_subtree(&item.source_path, diag)?;
     }
     for relative in crate::discover::SOURCE_MANIFEST_PATHS {
         let source = authored_root.join(relative);
         if source.is_file() {
-            let source = crate::fs::strict_authored_file(authored_root, &source)?;
-            let output = destination.join(relative);
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(source, output)?;
+            package.copy(&source, &destination.join(relative))?;
         }
     }
     Ok(())
 }
 
-fn copy_authored_subtree(
-    authored_root: &Path,
-    relative: &Path,
+fn copy_folder(
+    package: &PackageRoot,
+    folder: &Path,
     destination: &Path,
-    filter: &crate::fs::TreeIgnoreFilter,
+    filter: &WalkFilter<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    let root = authored_root.join(relative);
-    if !root.is_dir() {
-        return Ok(());
-    }
-    fs::create_dir_all(destination.join(relative))?;
-    let prefix = crate::fs::ignore::slash_relative(relative);
-    for entry in crate::fs::authored_tree_entries_with_filter(
-        &root,
-        crate::fs::AuthoredSymlinkPolicy::Follow,
-        filter,
-        &prefix,
-        None,
-        diag,
-    )? {
-        let output = destination.join(relative).join(&entry.relative);
+    fs::create_dir_all(destination)?;
+    for entry in package.walk(folder, filter, diag)? {
+        let output = destination.join(&entry.relative);
         match entry.kind {
-            crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,
-            crate::fs::AuthoredEntryKind::File => {
-                if let Some(parent) = output.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(entry.source, output)?;
-            }
+            PackageEntryKind::Directory => fs::create_dir_all(output)?,
+            PackageEntryKind::File => package.copy(&entry.source, &output)?,
         }
     }
     Ok(())
 }
 
 /// Stage a local `.mars-src` hook, MCP server, or bootstrap doc directory into the ephemeral
-/// staging root, filtering with the project's shared `TreeIgnoreFilter`.
+/// staging root, filtering with the project's shared `TreeIgnoreFilter`. `source_root` is the
+/// folder the item was found under, which its links may not leave.
 pub(crate) fn materialize_local_dir(
     project_root: &Path,
+    source_root: &Path,
     item_dir: &Path,
     staging_root: &Path,
     item_key: &str,
@@ -253,31 +261,21 @@ pub(crate) fn materialize_local_dir(
     if destination.symlink_metadata().is_ok() {
         crate::platform::fs::safe_remove(&destination)?;
     }
-    fs::create_dir_all(&destination)?;
     let prefix = item_dir
         .strip_prefix(project_root)
         .map(crate::fs::ignore::slash_relative)
         .unwrap_or_default();
-    let scope = (!prefix.is_empty()).then_some(prefix.as_str());
-    for entry in crate::fs::authored_tree_entries_with_filter(
+    copy_folder(
+        &PackageRoot::open(source_root, &source_root.display().to_string())?,
         item_dir,
-        crate::fs::AuthoredSymlinkPolicy::Follow,
-        filter,
-        &prefix,
-        scope,
+        &destination,
+        &WalkFilter {
+            rules: filter,
+            prefix: &prefix,
+            scope: (!prefix.is_empty()).then_some(prefix.as_str()),
+        },
         &mut DiagnosticCollector::new(),
-    )? {
-        let output = destination.join(entry.relative);
-        match entry.kind {
-            crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,
-            crate::fs::AuthoredEntryKind::File => {
-                if let Some(parent) = output.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(entry.source, output)?;
-            }
-        }
-    }
+    )?;
     Ok(destination)
 }
 
@@ -297,6 +295,7 @@ pub(crate) fn materialize_local_prepared(
     else {
         return materialize_local_dir(
             project_root,
+            &item.root,
             &item.disk_path(),
             staging_root,
             item_key,
@@ -332,6 +331,7 @@ pub(crate) fn materialize_local_prepared(
         }
         ItemKind::Skill => {
             fs::write(destination.join("SKILL.md"), definition_bytes)?;
+            let package = PackageRoot::open(&item.root, &item.root.display().to_string())?;
             for payload in payload {
                 let relative = PathBuf::from(&payload.source_path);
                 let relative = if item.discovered.source_path == Path::new(".") {
@@ -348,15 +348,10 @@ pub(crate) fn materialize_local_prepared(
                 {
                     continue;
                 }
-                let source = crate::fs::strict_authored_file(
-                    &item.root,
+                package.copy(
                     &item.root.join(&payload.source_path),
+                    &destination.join(relative),
                 )?;
-                let output = destination.join(relative);
-                if let Some(parent) = output.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(source, output)?;
             }
             destination
         }

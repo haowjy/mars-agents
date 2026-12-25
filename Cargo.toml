@@ -53,6 +53,7 @@ dunce = "1.0.5"
 wait-timeout = "0.2"
 regex = "1"
 toml_edit = "0.22.27"
+cap-std = "4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"

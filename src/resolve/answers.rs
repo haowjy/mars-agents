@@ -205,12 +205,12 @@ impl<'a> CliAnswers<'a> {
                 .expect("content task for every tree need ran above");
             let answer = match content {
                 Answer::Found(dir) => match path.as_deref() {
-                    None => self.disk_tree(dir, true, lookup),
+                    None => self.disk_tree(url, dir, true, lookup),
                     Some(subpath) => {
                         // The package's own folder is the tree, so a file outside it is refused.
                         let subpath = SourceSubpath::new(subpath).expect("a subpath the core read");
                         match apply_subpath("", dir, Some(&subpath)) {
-                            Ok(root) => self.disk_tree(&root, true, lookup),
+                            Ok(root) => self.disk_tree(url, &root, true, lookup),
                             Err(error) => self.subpath_failed(lookup, error),
                         }
                     }
@@ -339,14 +339,15 @@ impl<'a> CliAnswers<'a> {
 
     fn disk_tree(
         &self,
+        package: &str,
         root: &Path,
         clean_export: bool,
         lookup: Lookup,
     ) -> Answer<Rc<dyn TreeSource>> {
         let result = if clean_export {
-            DiskTreeSource::new_clean_export(root)
+            DiskTreeSource::new_clean_export(root, package)
         } else {
-            DiskTreeSource::new(root)
+            DiskTreeSource::new(root, package)
         };
         match result {
             Ok(tree) => {
@@ -434,7 +435,7 @@ impl Answers for CliAnswers<'_> {
                 };
                 match root {
                     Err(error) => self.subpath_failed(lookup, error),
-                    Ok(root) => match self.disk_tree(&root, false, lookup) {
+                    Ok(root) => match self.disk_tree(request.name, &root, false, lookup) {
                         Answer::Found(tree) => Answer::Found(PathSource {
                             canonical: canonical.to_string_lossy().into_owned(),
                             tree,

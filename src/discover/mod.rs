@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
+use crate::fs::PackageRoot;
 use crate::lock::ItemId;
 use crate::package_prepare::DiskTreeSource;
 use mars_schema::discover::{Excluded, excluded, walk_dirs};
@@ -65,6 +66,7 @@ pub(crate) fn hook_slug(hook_toml: &str, dir_name: &str) -> String {
 
 fn scan_hook_dir(
     package_root: &Path,
+    source_name: &str,
     relative_root: &Path,
     items: &mut Vec<DiscoveredItem>,
     visited: &mut HashSet<PathBuf>,
@@ -73,6 +75,7 @@ fn scan_hook_dir(
     if relative_root != Path::new(HOOKS_DIR_NAME) {
         return Ok(());
     }
+    let package = PackageRoot::open(package_root, source_name)?;
     for path in discover_hook_directories(package_root, diag)? {
         let rel = relative_to(package_root, &path)?;
         if !visited.insert(rel.clone()) {
@@ -85,7 +88,7 @@ fn scan_hook_dir(
         if dir_name.starts_with('.') {
             continue;
         }
-        let raw = std::fs::read_to_string(path.join("hook.toml"))?;
+        let raw = package.read_to_string(&path.join("hook.toml"))?;
         let name = hook_slug(&raw, dir_name);
         items.push(DiscoveredItem {
             id: ItemId {
@@ -261,9 +264,9 @@ pub(crate) fn discover_bootstrap_surfaces(
         return Ok(Vec::new());
     }
     let tree = if clean_export {
-        DiskTreeSource::new_clean_export(package_root)?
+        DiskTreeSource::new_clean_export(package_root, source_name)?
     } else {
-        DiskTreeSource::new(package_root)?
+        DiskTreeSource::new(package_root, source_name)?
     };
     let mut containers = Vec::new();
     let generated = walk_dirs(&tree, |dir| {
@@ -426,6 +429,7 @@ pub(crate) fn discover_binary_owned_items(
             let mut visited_hooks = HashSet::new();
             scan_hook_dir(
                 package_root,
+                source_name.unwrap_or("unknown-source"),
                 Path::new(HOOKS_DIR_NAME),
                 &mut items,
                 &mut visited_hooks,
@@ -524,13 +528,14 @@ fn declared_bootstrap_paths(
     package_root: &Path,
     source_name: &str,
 ) -> Result<Vec<PathBuf>, MarsError> {
+    let package = PackageRoot::open(package_root, source_name)?;
     let mut declared = Vec::new();
     for manifest in SOURCE_MANIFEST_PATHS {
         let path = package_root.join(manifest);
         if !path.is_file() {
             continue;
         }
-        let content = std::fs::read_to_string(&path)?;
+        let content = package.read_to_string(&path)?;
         let json: Value = serde_json::from_str(&content).map_err(|e| MarsError::Source {
             source_name: source_name.to_string(),
             message: format!("failed to parse plugin manifest `{}`: {e}", path.display()),
@@ -558,27 +563,7 @@ fn declared_bootstrap_paths(
                 package_root: package_root.to_path_buf(),
             });
         }
-        let canonical = dunce::canonicalize(&candidate).map_err(|_| {
-            MarsError::ManifestDeclaredPathMissing {
-                source_name: source_name.to_string(),
-                manifest_path: raw.display().to_string(),
-                package_root: package_root.to_path_buf(),
-            }
-        })?;
-        let canonical_root = dunce::canonicalize(package_root).map_err(|e| MarsError::Source {
-            source_name: source_name.to_string(),
-            message: format!(
-                "failed to canonicalize package root `{}`: {e}",
-                package_root.display()
-            ),
-        })?;
-        if !canonical.starts_with(&canonical_root) {
-            return Err(MarsError::ManifestDeclaredPathEscape {
-                source_name: source_name.to_string(),
-                manifest_path: raw.display().to_string(),
-                package_root: package_root.to_path_buf(),
-            });
-        }
+        package.resolve(&candidate)?;
         let rel = relative_to(package_root, &candidate)?;
         if !resolved.contains(&rel) {
             resolved.push(rel);

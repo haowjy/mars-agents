@@ -71,6 +71,10 @@ pub(crate) fn discover_mcp_items(
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<ParsedMcpItem>, MarsError> {
     let definitions = discover_mcp_definition_paths(package_root, diag)?;
+    if definitions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let package = crate::fs::PackageRoot::open(package_root, source_name)?;
     let mut items = Vec::new();
     for toml_path in definitions {
         let entry_dir = toml_path
@@ -81,7 +85,7 @@ pub(crate) fn discover_mcp_items(
             .expect("discovered MCP server directory has a name")
             .to_string_lossy();
 
-        let raw = std::fs::read_to_string(&toml_path).map_err(MarsError::from)?;
+        let raw = package.read_to_string(&toml_path)?;
         let ParsedMcpToml {
             def,
             ignored_fields,

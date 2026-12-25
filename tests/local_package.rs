@@ -1237,3 +1237,49 @@ harnesses = ["claude"]
     assert_eq!(status_of("skills/no-ignore"), "ok");
     assert_eq!(status_of("skills/shipped-dist"), "modified");
 }
+
+/// Every reader of a package follows one rule for links (`PackageRoot`).
+#[cfg(unix)]
+#[test]
+fn package_links_install_inside_the_package_and_are_refused_outside_it() {
+    let dir = TempDir::new().unwrap();
+    dir.child("outside.txt").write_str("outside").unwrap();
+    let pkg = dir.child("pkg");
+    pkg.child("mars.toml")
+        .write_str("[package]\nname = \"demo\"\nversion = \"1.0.0\"\nschema = 1\n")
+        .unwrap();
+    pkg.child("shared/inside.txt").write_str("inside").unwrap();
+    pkg.child("bootstrap/setup/BOOTSTRAP.md")
+        .write_str("Set up.\n")
+        .unwrap();
+    let hidden = pkg.child("bootstrap/setup/.assets");
+    hidden.create_dir_all().unwrap();
+    std::os::unix::fs::symlink("../../../shared", hidden.child("folder").path()).unwrap();
+    std::os::unix::fs::symlink("folder/inside.txt", hidden.child("chain").path()).unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str("[settings]\ntargets = [\".claude\"]\n\n[dependencies.dep]\npath = \"../pkg\"\n")
+        .unwrap();
+    let sync = || {
+        offline_mars(dir.path())
+            .args(["sync", "--root", project.path().to_str().unwrap()])
+            .assert()
+    };
+
+    sync().success();
+    let installed = project.child(".mars/bootstrap/setup/.assets");
+    installed.child("folder/inside.txt").assert("inside");
+    installed.child("chain").assert("inside");
+
+    std::os::unix::fs::symlink(
+        dir.child("outside.txt").path(),
+        hidden.child("escape").path(),
+    )
+    .unwrap();
+    sync().code(2).stderr(
+        predicate::str::contains("package `dep`: `bootstrap/setup/.assets/escape`")
+            .and(predicate::str::contains("outside the package")),
+    );
+    installed.child("escape").assert(predicate::path::missing());
+}

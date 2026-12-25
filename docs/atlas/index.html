@@ -28,7 +28,7 @@ Every mutating command enters the same read-first, atomic-write pipeline. Pure s
 group inputs "Inputs & Sources"
   caller["User & Meridian\nCLI / launch-bundle"]:::slate
   cfg["Config Layers\nuser · mars.toml · local"]:::amber file="src/config/layering.rs:1"
-  sources["Git & Local Sources\nCache & Tarballs"]:::teal file="src/source/git.rs:53"
+  sources["Git & Local Sources\nCache & Tarballs"]:::teal file="src/source/git.rs:38"
 end
 group core "Mars Core"
   schema["mars-schema\nPure Read & Resolve"]:::violet file="crates/mars-schema/src/lib.rs:1"
@@ -60,8 +60,8 @@ Three layered TOML files folded lowest-first: user `~/.mars/config.toml`, projec
 - Opens: sync-pipeline.html
 
 ## sources
-Global cache at `~/.cache/mars/cache` (`MARS_CACHE_DIR`). Git repositories are cloned once under `git/` and exported per commit into `archives/<url>@<commit>`; GitHub HTTPS URLs fetch tarballs directly over a shared HTTP agent (falling back to `git_cli` on 401/403/404).
-- File: src/source/git.rs:53
+Global cache at `~/.cache/mars/cache` (`MARS_CACHE_DIR`). Git repositories are cloned once under `git/` and exported per commit into `archives/<url>@<commit>`; public GitHub repositories are asked for their refs and tarballs directly over a shared HTTP agent (`github.rs`), with `git` as the fallback.
+- File: src/source/git.rs:38
 - Opens: resolve-and-sources.html
 
 ## schema

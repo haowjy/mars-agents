@@ -207,6 +207,28 @@ mars link .claude --force    # Adopt collision and record ownership in mars.lock
 - Add the dependency to `mars.toml`
 - Remove the stale override from `mars.local.toml`
 
+### GitHub times out, or your network needs a proxy
+
+Mars asks GitHub directly for a public repository's versions and files, and uses `git` for private
+repositories, SSH URLs and other hosts. When GitHub doesn't answer, Mars tries three times and then
+stops:
+
+```text
+error: HTTP error: https://github.com/acme/agents.git/git-upload-pack — 0: timeout: connect
+```
+
+Run the command again if the connection was only slow. If your network reaches GitHub through a
+proxy, tell Mars in either of the ways git already understands:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.com:8080
+# or, to have Mars use git for GitHub too:
+git config --global http.proxy http://proxy.example.com:8080
+```
+
+Mars also leaves GitHub to `git` when `url.<base>.insteadOf` in your git config rewrites the
+repository's URL, so a mirror or an SSH rewrite is used for public packages as well.
+
 ### Cache taking too much space
 
 ```bash

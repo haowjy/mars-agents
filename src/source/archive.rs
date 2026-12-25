@@ -1,40 +1,13 @@
-//! GitHub archive download and extraction.
+//! Archive extraction, and publishing a content directory into the cache.
 
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
 
 use crate::error::MarsError;
 use crate::platform::fs::{publish_cache_dir_if_absent, safe_remove};
-use crate::source::GlobalCache;
 use flate2::read::GzDecoder;
 use tar::Archive;
-
-pub(crate) fn github_owner_repo(url: &str) -> Option<(String, String)> {
-    let (_, tail) = url.split_once("github.com/")?;
-    let mut segments = tail.split('/');
-    let owner = segments.next()?.trim();
-    let repo = segments.next()?.trim();
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    Some((owner.to_string(), repo.to_string()))
-}
-
-fn shared_http_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .timeout_recv_body(Some(Duration::from_secs(120)))
-            .build()
-            .into()
-    })
-}
 
 pub(crate) fn publish_archive_entry<F>(cache_path: &Path, populate: F) -> Result<PathBuf, MarsError>
 where
@@ -60,55 +33,6 @@ where
     }
 
     Ok(cache_path.to_path_buf())
-}
-
-pub(crate) fn download_archive_bytes(archive_url: &str) -> Result<Vec<u8>, MarsError> {
-    const MAX_ATTEMPTS: u64 = 3;
-
-    let mut attempt = 1;
-    loop {
-        match try_download(archive_url) {
-            Ok(bytes) => return Ok(bytes),
-            Err(err) if attempt < MAX_ATTEMPTS && is_transient(&err) => {
-                std::thread::sleep(Duration::from_millis(150 * attempt));
-                attempt += 1;
-            }
-            Err(err) => {
-                let (status, message) = match err {
-                    ureq::Error::StatusCode(status) => {
-                        (status, format!("request failed with HTTP status {status}"))
-                    }
-                    err => (0, err.to_string()),
-                };
-                return Err(MarsError::Http {
-                    url: archive_url.to_string(),
-                    status,
-                    message,
-                });
-            }
-        }
-    }
-}
-
-fn try_download(archive_url: &str) -> Result<Vec<u8>, ureq::Error> {
-    shared_http_agent()
-        .get(archive_url)
-        .call()?
-        .body_mut()
-        .with_config()
-        .limit(200 * 1024 * 1024)
-        .read_to_vec()
-}
-
-/// Whether the same request may succeed if sent again.
-fn is_transient(err: &ureq::Error) -> bool {
-    matches!(
-        err,
-        ureq::Error::StatusCode(429 | 500..=599)
-            | ureq::Error::Timeout(_)
-            | ureq::Error::Io(_)
-            | ureq::Error::ConnectionFailed
-    )
 }
 
 pub(crate) fn extract_and_strip_archive(
@@ -187,25 +111,6 @@ pub(crate) fn extract_and_strip_archive(
     }
 
     Ok(())
-}
-
-pub(crate) fn fetch_archive(
-    url: &str,
-    sha: &str,
-    cache: &GlobalCache,
-) -> Result<PathBuf, MarsError> {
-    let (owner, repo) = github_owner_repo(url).ok_or_else(|| MarsError::Source {
-        source_name: url.to_string(),
-        message: "expected GitHub URL in the form https://github.com/owner/repo".to_string(),
-    })?;
-
-    let archive_url = format!("https://github.com/{owner}/{repo}/archive/{sha}.tar.gz");
-    let cache_path = cache.content_dir(url, sha)?;
-
-    publish_archive_entry(&cache_path, |staging| {
-        let archive_bytes = download_archive_bytes(&archive_url)?;
-        extract_and_strip_archive(&archive_bytes, staging)
-    })
 }
 
 #[cfg(test)]

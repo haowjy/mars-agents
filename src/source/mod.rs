@@ -1,6 +1,7 @@
 pub(crate) mod archive;
 pub mod git;
 pub(crate) mod git_cli;
+pub(crate) mod github;
 pub(crate) mod ls_remote;
 pub mod parse;
 pub mod path;
@@ -41,6 +42,14 @@ impl GlobalCache {
     pub fn git_dir(&self) -> PathBuf {
         self.root.join("git")
     }
+}
+
+/// A ref of a remote repository, by its full name (`HEAD`, `refs/heads/main`), and the commit it
+/// points at: for an annotated tag, not the tag object.
+#[derive(Debug, Clone)]
+pub(crate) struct RemoteRef {
+    pub name: String,
+    pub commit: String,
 }
 
 #[derive(Debug, Clone)]

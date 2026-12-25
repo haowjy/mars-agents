@@ -1,163 +1,241 @@
-//! The tags and refs of a remote repository, from `git ls-remote`.
+//! The tags and refs of a remote repository, from GitHub itself or from `git ls-remote`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Child;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use mars_schema::resolve::{Need, Tag};
 
 use super::git_cli::not_an_option;
+use super::{RemoteRef, github};
 use crate::error::MarsError;
 use crate::platform::process::{BackgroundGroup, display_command, run_git, spawn_background_git};
 
-/// Asks a remote for its tags and refs, using a lookup started early when there is one.
+/// Asks a remote for its tags and refs, each at most once.
 ///
 /// An early lookup is a guess that costs nothing when it is wrong: it never prompts, its failure
 /// is never seen (the lookup runs again, prompts included), and only a caller that asks for the
-/// same thing waits for it. [`Self::stop_early`], a drop and the end of this process kill the
+/// same thing waits for it. [`Self::stop_early`], a drop and the end of this process stop the
 /// rest.
 #[derive(Default)]
 pub(crate) struct LsRemote {
-    early: Mutex<Option<Early>>,
+    listings: Arc<Listings>,
+    early: Mutex<Arc<EarlyGit>>,
 }
 
-struct Early {
-    /// `None` once dropped, which kills `running`.
-    group: Option<BackgroundGroup>,
-    running: BTreeMap<Vec<String>, Child>,
-}
-
-impl Drop for Early {
+impl Drop for LsRemote {
     fn drop(&mut self) {
-        self.group = None;
-        for child in self.running.values_mut() {
-            let _ = child.wait();
-        }
+        self.stop_early();
     }
 }
 
 impl LsRemote {
     /// Start `lookups` in the background. One that cannot start is left to be asked for.
     pub(crate) fn start_early(&self, lookups: &[Need]) {
-        let args: Vec<_> = lookups
-            .iter()
-            .filter_map(|need| match need {
-                Need::Tags { url } => tags_args(url).ok(),
-                Need::Ref { url, name } => ref_args(url, name).ok(),
-                Need::Tree { .. } => None,
-            })
-            .collect();
-        if args.is_empty() {
+        if lookups.is_empty() {
             return;
         }
-        let Ok(mut group) = BackgroundGroup::new() else {
-            return;
-        };
-        let running = args
-            .into_iter()
-            .filter_map(|args| {
-                let child = spawn_background_git(&strs(&args), &mut group).ok()?;
-                Some((args, child))
-            })
-            .collect();
-        *self.lock() = Some(Early {
-            group: Some(group),
-            running,
-        });
+        self.stop_early();
+        let git = Arc::new(EarlyGit::default());
+        *lock(&self.early) = Arc::clone(&git);
+        for need in lookups {
+            let (url, reference) = match need.clone() {
+                Need::Tags { url } => (url, None),
+                Need::Ref { url, name } => (url, Some(name)),
+                Need::Tree { .. } => continue,
+            };
+            let (listings, git) = (Arc::clone(&self.listings), Arc::clone(&git));
+            // Never joined: nobody may wait for a guess, and the thread ends with the process.
+            let _ = std::thread::Builder::new()
+                .name("mars-early-lookup".to_string())
+                .spawn(move || listings.list(&url, reference.as_deref(), |args| git.run(args)));
+        }
     }
 
     pub(crate) fn stop_early(&self) {
-        *self.lock() = None;
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Early>> {
-        self.early.lock().expect("early lookups mutex poisoned")
-    }
-
-    fn run(&self, args: &[String], context: &str) -> Result<String, MarsError> {
-        let early = self
-            .lock()
-            .as_mut()
-            .and_then(|early| early.running.remove(args));
-        if let Some(output) = early.and_then(|child| child.wait_with_output().ok())
-            && output.status.success()
-        {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
-        }
-        run_git(&strs(args), Path::new("."), context)
+        lock(&self.early).stop();
     }
 
     /// The commit a ref names: a ref to an annotated tag is peeled, as the tag listing does, so a
     /// new pin records the commit and not the tag object.
     pub(crate) fn reference(&self, url: &str, reference: &str) -> Result<String, MarsError> {
-        let output = self.run(&ref_args(url, reference)?, "resolve remote git reference")?;
-
-        // The first ref listed is the answer; git lists an annotated tag's commit on its own
-        // `<ref>^{}` line.
-        let lines: Vec<(&str, &str)> = output
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .map(|(sha, name)| (sha.trim(), name))
-            .filter(|(sha, _)| !sha.is_empty())
-            .collect();
-        if let Some((sha, name)) = lines.iter().find(|(_, name)| !name.ends_with("^{}")) {
-            let peeled = lines
-                .iter()
-                .find(|(_, other)| other.strip_suffix("^{}") == Some(name));
-            return Ok(peeled.map_or(*sha, |(commit, _)| *commit).to_string());
-        }
-
-        Err(MarsError::GitCli {
-            command: display_command(&["ls-remote", "--", url, reference]),
-            message: format!("reference `{reference}` not found"),
-        })
+        let refs = self.listings.list(url, Some(reference), |args| {
+            run_git(args, Path::new("."), "resolve remote git reference")
+        })?;
+        named(&refs, reference)
+            .or(refs.first())
+            .map(|found| found.commit.clone())
+            .ok_or_else(|| MarsError::GitCli {
+                command: display_command(&["ls-remote", "--", url, reference]),
+                message: format!("reference `{reference}` not found"),
+            })
     }
 
-    /// Every tag of the repository and the commit it points at: an annotated tag's own line names
-    /// the tag object, and its peeled `^{}` line the commit, which is the one that is recorded.
+    /// Every tag of the repository and the commit it points at.
     pub(crate) fn tags(&self, url: &str) -> Result<Vec<Tag>, MarsError> {
-        let output = self.run(&tags_args(url)?, "list remote git tags")?;
-        let mut tags: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
-        for line in output.lines() {
-            let Some((sha, reference)) = line.split_once('\t') else {
-                continue;
-            };
-            let Some(tag) = reference.strip_prefix("refs/tags/") else {
-                continue;
-            };
-            let sha = sha.trim().to_string();
-            match tag.strip_suffix("^{}") {
-                Some(tag) => tags.entry(tag.to_string()).or_default().1 = Some(sha),
-                None => tags.entry(tag.to_string()).or_default().0 = sha,
-            }
-        }
-        Ok(tags
+        let refs = self.listings.list(url, None, |args| {
+            run_git(args, Path::new("."), "list remote git tags")
+        })?;
+        Ok(refs
             .into_iter()
-            .map(|(tag, (object, peeled))| Tag {
-                tag,
-                commit: peeled.unwrap_or(object),
+            .filter_map(|found| {
+                Some(Tag {
+                    tag: found.name.strip_prefix("refs/tags/")?.to_string(),
+                    commit: found.commit,
+                })
             })
             .collect())
     }
 }
 
-fn tags_args(url: &str) -> Result<Vec<String>, MarsError> {
-    not_an_option("URL", url)?;
-    Ok(["ls-remote", "--tags", "--", url]
-        .map(str::to_string)
-        .into())
+/// What remotes have answered so far.
+#[derive(Default)]
+struct Listings {
+    /// `HEAD`, branches and tags by URL; `None` where only `git` can answer. Kept as a `Result`
+    /// so a failing direct request is shared instead of waiting through its timeout twice.
+    github: AskOnce<Result<Option<Vec<RemoteRef>>, github::HttpError>>,
+    /// By command.
+    git: AskOnce<Vec<RemoteRef>>,
 }
 
-fn ref_args(url: &str, reference: &str) -> Result<Vec<String>, MarsError> {
-    not_an_option("URL", url)?;
-    not_an_option("ref", reference)?;
-    let peeled = format!("{reference}^{{}}");
-    Ok(["ls-remote", "--", url, reference, &peeled]
-        .map(str::to_string)
-        .into())
+impl Listings {
+    /// The refs `reference` may mean, or every tag without one, in the order git lists them. `git`
+    /// runs a `git` command and returns its output.
+    fn list(
+        &self,
+        url: &str,
+        reference: Option<&str>,
+        git: impl FnOnce(&[&str]) -> Result<String, MarsError>,
+    ) -> Result<Vec<RemoteRef>, MarsError> {
+        not_an_option("URL", url)?;
+        let peeled = reference.map(|reference| format!("{reference}^{{}}"));
+        let args = match (reference, &peeled) {
+            (Some(reference), Some(peeled)) => {
+                not_an_option("ref", reference)?;
+                vec!["ls-remote", "--", url, reference, peeled]
+            }
+            _ => vec!["ls-remote", "--tags", "--", url],
+        };
+
+        if let Some(repo) = github::repo(url) {
+            let answer = self.github.get(url, || Ok(repo.refs()))?;
+            match answer.as_ref() {
+                Err(err) => return Err(err.clone().into()),
+                Ok(Some(refs)) => {
+                    let Some(reference) = reference else {
+                        let tags = refs.iter().filter(|r| r.name.starts_with("refs/tags/"));
+                        return Ok(tags.cloned().collect());
+                    };
+                    // Not here, it may still be a ref GitHub was not asked for, or a pattern.
+                    if let Some(found) = named(refs, reference) {
+                        return Ok(vec![found.clone()]);
+                    }
+                }
+                Ok(None) => {}
+            }
+        }
+
+        let refs = self
+            .git
+            .get(&display_command(&args), || Ok(parse_output(&git(&args)?)))?;
+        Ok(refs.to_vec())
+    }
 }
 
-fn strs(args: &[String]) -> Vec<&str> {
-    args.iter().map(String::as_str).collect()
+/// The ref `reference` names: itself, a branch or a tag. Git also lists every ref that only ends in
+/// it, some of them first: `changeset-release/main` for `main`.
+fn named<'a>(refs: &'a [RemoteRef], reference: &str) -> Option<&'a RemoteRef> {
+    ["", "refs/heads/", "refs/tags/"].iter().find_map(|prefix| {
+        refs.iter()
+            .find(|found| found.name.strip_prefix(prefix) == Some(reference))
+    })
+}
+
+/// `<object>\t<name>` lines. An annotated tag's own line names the tag object, and the
+/// `<name>^{}` line after it the commit, which is the one that is recorded.
+fn parse_output(output: &str) -> Vec<RemoteRef> {
+    let mut refs: Vec<RemoteRef> = Vec::new();
+    for (object, name) in output.lines().filter_map(|line| line.split_once('\t')) {
+        let commit = object.trim().to_string();
+        match name.strip_suffix("^{}") {
+            Some(name) => {
+                if let Some(tag) = refs.last_mut().filter(|tag| tag.name == name) {
+                    tag.commit = commit;
+                }
+            }
+            None => refs.push(RemoteRef {
+                name: name.to_string(),
+                commit,
+            }),
+        }
+    }
+    refs
+}
+
+/// Answers by key. Callers with the same key take turns, so the second reads the first one's
+/// answer instead of asking again; a failure is not kept, so the second then asks for itself.
+struct AskOnce<T>(Mutex<BTreeMap<String, Slot<T>>>);
+
+type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
+
+impl<T> Default for AskOnce<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> AskOnce<T> {
+    fn get(
+        &self,
+        key: &str,
+        ask: impl FnOnce() -> Result<T, MarsError>,
+    ) -> Result<Arc<T>, MarsError> {
+        let slot = Arc::clone(lock(&self.0).entry(key.to_string()).or_default());
+        let mut answer = lock(&slot);
+        if let Some(answer) = &*answer {
+            return Ok(Arc::clone(answer));
+        }
+        Ok(Arc::clone(answer.insert(Arc::new(ask()?))))
+    }
+}
+
+/// Runs `git` for early lookups, in a group that starts with the first one.
+#[derive(Default)]
+struct EarlyGit(Mutex<EarlyGroup>);
+
+#[derive(Default)]
+enum EarlyGroup {
+    #[default]
+    Unstarted,
+    Running(BackgroundGroup),
+    Stopped,
+}
+
+impl EarlyGit {
+    fn run(&self, args: &[&str]) -> Result<String, MarsError> {
+        let child = {
+            let mut group = lock(&self.0);
+            if matches!(*group, EarlyGroup::Unstarted) {
+                *group = EarlyGroup::Running(BackgroundGroup::new()?);
+            }
+            let EarlyGroup::Running(group) = &mut *group else {
+                return Err(MarsError::Internal("early lookups stopped".to_string()));
+            };
+            spawn_background_git(args, group)?
+        };
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            return Err(MarsError::Internal("early lookup failed".to_string()));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Kill what runs and start nothing more.
+    fn stop(&self) {
+        *lock(&self.0) = EarlyGroup::Stopped;
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("remote lookups mutex poisoned")
 }

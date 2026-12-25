@@ -7,6 +7,19 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.6] - 2026-12-25
+
+### Changed
+- `mars upgrade`, `mars outdated` and `mars sync` look up public GitHub packages with one direct request per repository instead of `git ls-remote`, which makes a check for updates about 0.1 s faster. Private repositories, SSH URLs, URLs with a token and other hosts still go through git.
+- Downloads from GitHub follow your git config: a URL that `insteadOf` rewrites, or that git sends through `http.proxy`, is fetched with git. If you rewrite GitHub to SSH, the first download of a package is slower. See [GitHub times out, or your network needs a proxy](https://github.com/haowjy/mars-agents/blob/main/docs/troubleshooting.md#github-times-out-or-your-network-needs-a-proxy).
+
+### Fixed
+- A GitHub connection that never answers no longer hangs the lookup of a public package: Mars tries three times, then stops with an error.
+- `version = "main"` picks the branch `main`, not another branch whose name ends in `/main`, such as `changeset-release/main`. If your lock holds the wrong commit, `mars sync` keeps it; `mars outdated` shows the move and `mars upgrade` makes it.
+- Public GitHub packages download behind a company certificate that git trusts.
+- Mars uses the same proxy variables as git for GitHub: `HTTPS_PROXY` before `ALL_PROXY`, and never `HTTP_PROXY`.
+- When GitHub keeps answering "too many requests" (HTTP 429), Mars tries git, which may have your login, instead of stopping.
+
 ## [0.53.5] - 2026-12-25
 
 ### Fixed

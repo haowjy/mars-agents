@@ -35,6 +35,10 @@
       "https://x"
     ],
     [
+      "repository",
+      "https://y"
+    ],
+    [
       "license",
       "MIT"
     ],
@@ -53,6 +57,7 @@
       "A"
     ],
     "homepage": "https://x",
+    "repository": "https://y",
     "license": "MIT",
     "schema": 1,
     "uses-providers": [

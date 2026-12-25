@@ -24,6 +24,7 @@ pub(crate) struct PackageMetadata {
     pub description: Option<String>,
     pub authors: Vec<PackageAuthor>,
     pub homepage: Option<String>,
+    pub repository: Option<String>,
     pub license: Option<String>,
     pub dir: PathBuf,
     pub harnesses: Vec<&'static PluginHarnessSpec>,
@@ -60,6 +61,7 @@ pub(crate) fn validate(config: &Config) -> Result<PackageMetadata, ConfigError> 
     let harnesses = parse_harnesses(plugin.and_then(|plugin| plugin.get("harnesses")))?;
     let authors = parse_authors(package.authors.as_ref())?;
     let homepage = optional_string("[package].homepage", package.homepage.as_ref())?;
+    let repository = optional_string("[package].repository", package.repository.as_ref())?;
     let license = optional_string("[package].license", package.license.as_ref())?;
     let name = optional_string(
         "[plugin].name",
@@ -146,6 +148,7 @@ pub(crate) fn validate(config: &Config) -> Result<PackageMetadata, ConfigError> 
         description,
         authors,
         homepage,
+        repository,
         license,
         dir,
         harnesses,

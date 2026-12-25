@@ -56,6 +56,8 @@ struct StandardPluginManifest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     homepage: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     license: Option<&'a str>,
 }
 
@@ -149,6 +151,7 @@ pub(super) fn write_standard_manifest(
             description: metadata.description.as_deref(),
             author: metadata.author(),
             homepage: metadata.homepage.as_deref(),
+            repository: metadata.repository.as_deref(),
             license: metadata.license.as_deref(),
         },
         manifest_description,
@@ -423,6 +426,34 @@ pub(super) fn write_tree(
     summary.mcp_servers = contents.mcp_servers.len();
 
     finish(profile, root, input.metadata, &contents, diag)?;
+
+    let shipped = input
+        .target
+        .items
+        .values()
+        .filter_map(|item| {
+            let folder = match item.id.kind {
+                ItemKind::Agent => "agents",
+                ItemKind::Skill => "skills",
+                ItemKind::BootstrapDoc | ItemKind::Hook | ItemKind::McpServer => return None,
+            };
+            Some((
+                format!("{folder}/{}", item.id.name),
+                item.source_name.as_str(),
+            ))
+        })
+        .chain(hook_items.iter().map(|hook| {
+            (
+                format!("hooks/{}", hook.def.name),
+                hook.source_name.as_str(),
+            )
+        }))
+        .chain(
+            mcp.iter()
+                .map(|(_, item)| (format!("mcp/{}", item.name), item.source_name.as_str())),
+        )
+        .collect();
+    super::provenance::write(root, input, shipped)?;
 
     normalize_text_tree(root)?;
     Ok(BuiltTree {

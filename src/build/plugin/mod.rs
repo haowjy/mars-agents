@@ -4,6 +4,7 @@ mod inspect;
 mod metadata;
 mod model;
 pub mod output;
+mod provenance;
 mod references;
 mod root_files;
 mod spec;
@@ -695,9 +696,19 @@ fn resolved_dependency_identities(
         if source_name == root_source {
             continue;
         }
-        let node = &graph.nodes[source_name];
-        let resolved = &node.resolved_ref;
-        let version = resolved
+        let resolved = resolved_dependency(&graph.nodes[source_name]);
+        if resolved.version.is_none() && resolved.commit.is_none() {
+            continue;
+        }
+        dependencies.insert(source_name.to_string(), resolved);
+    }
+    dependencies
+}
+
+fn resolved_dependency(node: &crate::resolve::ResolvedNode) -> ResolvedDependency {
+    let resolved = &node.resolved_ref;
+    ResolvedDependency {
+        version: resolved
             .version
             .as_ref()
             .map(ToString::to_string)
@@ -706,15 +717,9 @@ fn resolved_dependency_identities(
                 node.manifest
                     .as_ref()
                     .map(|manifest| manifest.package.version.clone())
-            });
-        let commit = resolved.commit.as_ref().map(ToString::to_string);
-        if version.is_none() && commit.is_none() {
-            continue;
-        }
-        dependencies.insert(
-            source_name.to_string(),
-            ResolvedDependency { version, commit },
-        );
+            })
+            // A manifest without a version reads as an empty one.
+            .filter(|version| !version.is_empty()),
+        commit: resolved.commit.as_ref().map(ToString::to_string),
     }
-    dependencies
 }

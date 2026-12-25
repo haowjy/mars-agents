@@ -272,6 +272,11 @@ impl RenameMap {
     pub fn get(&self, from: &str) -> Option<&ItemName> {
         self.0.iter().find(|r| r.from == from).map(|r| &r.to)
     }
+
+    /// Each rule as `(from, to)`, as written.
+    pub fn iter(&self) -> impl Iterator<Item = (&ItemName, &ItemName)> {
+        self.0.iter().map(|rule| (&rule.from, &rule.to))
+    }
 }
 
 impl Serialize for RenameMap {

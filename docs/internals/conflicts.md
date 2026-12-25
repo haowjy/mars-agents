@@ -2,40 +2,54 @@
 
 Mars handles three types of conflicts: naming collisions between sources, unmanaged file collisions, and content conflicts during updates.
 
-MCP server and hook name collisions are resolved separately — see [mcp-and-hooks.md](../config/mcp-and-hooks.md#collision-resolution).
-
 ## Naming Collisions
 
-Mars treats within-source duplicates as errors. Across dependency sources, Mars
-keeps both colliding items by making their installed names explicit.
+Within one source, two items of one name are an error. Across sources, one is installed under
+its plain name and the others are left out; Mars never makes up a name.
 
 ### Within one source: `DiscoveryCollision`
 
 If one source exposes two items with the same `(kind, name)`, discovery fails with `DiscoveryCollision`. This applies to duplicates found by convention scanning, plugin-manifest declarations, or both. There is no precedence rule inside a source.
 
-### Across sources: auto-rename both
+### Across sources: the first in order wins
 
-If two dependency sources would install an agent or skill to the same destination
-path, sync auto-renames both colliders by appending `__{source_name}` to the
-installed name:
+`TargetState::select` (`src/sync/target.rs`) decides every name in one pass, for agents, skills,
+bootstrap documents, hooks and MCP servers. Agents, skills and bootstrap documents contend for a
+path in `.mars/`; a hook or MCP server contends once per target. The order is
+`layer::ClaimOrder` (`src/layer.rs`), best first:
 
-- `agents/coder.md` from `base` → `agents/coder__base.md`
-- `skills/planning` from `team` → `skills/planning__team`
+1. the layer (`Layer::rank`): the project's own items, the user level's `.mars-src`, a host's
+   bundle, the project's packages, the user level's packages;
+2. the package nearest the project (a direct dependency before a transitive one);
+3. the earlier entry in `mars.toml`; a transitive package takes the place of the first entry that
+   reaches it;
+4. the source name, alphabetically.
 
-A `/` in the source name (a `--plugin` dependency is `<repo>/<plugin>`) becomes `-` in the
-suffix, so the installed name stays one path segment: `skills/brand-guidelines__skills-example-skills`.
-Two dependencies whose names differ only in where a `/` or `-` falls (`a/b-c`, `a-b/c`) get the
-same suffix; the sync stops with a collision error, and naming one dependency differently in
-`mars.toml` resolves it.
+A plugin build ranks its root package as the project's own.
 
-Mars emits an `auto-rename-collision` warning for each automatic rename, on the sync that
-installs or changes the renamed item; an unchanged sync is silent. Agent
-frontmatter `name:` follows the installed filename. References are rewritten in
-scope: `skills:` references follow renamed skills, and `subagents:` references
-follow renamed agents from the same source or that source's dependency graph.
+References need no rewriting: an agent that names `planning` gets whichever `planning` was
+installed, the project's `.mars-src` copy included.
 
-To choose custom names or prevent auto-renaming, add an explicit dependency
-rename in `mars.toml`; explicit renames are applied before collision detection:
+Each item left out is a `provided-shadowed` diagnostic and a `yielded` record in
+`.mars/machine.lock`, which `mars list` and `mars why` read. It is a warning on the sync that first
+records it, naming the winner and what the user can write to keep both or to silence it. It is info
+when the copies are the same, when the user level's `.mars-src` or a host stands in for a package,
+or when a host's own item gives way.
+
+When this machine's own content wins (the user level's `.mars-src`, a host's), `mars.lock` still
+records the package that would have won without it, so the same package is recorded on every
+machine.
+
+Three clashes have no order and stop the sync with a collision error: two items of one source at
+one destination, two kinds at one destination, and two `rename`s in one layer to the same name.
+
+A project synced by an older Mars, which renamed both sides, can hold `reviewer__a` and `reviewer__b`. Its next sync
+installs `reviewer` and removes both, as it does any item a package no longer ships: edited copies
+in `.mars/` are saved in `.mars/conflicts/`, and an edited copy in a target stays.
+
+### Keeping both: explicit renames
+
+Explicit renames are applied before the order is, so a renamed item no longer clashes:
 
 ```toml
 [dependencies.base]
@@ -43,13 +57,13 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
-Explicit agent and skill renames receive the same treatment: dependent agent
-frontmatter uses the installed name, and a renamed agent's own `name:` matches
-its installed filename. A renamed agent no longer answers to its old name.
+Agent frontmatter `name:` follows the installed filename, and references are rewritten in scope:
+`skills:` and `subagents:` references follow a renamed item from the same source or one of that
+source's dependencies. A renamed agent no longer answers to its old name.
 
 ### Config references dangled by rename
 
-A rename (explicit or collision auto-rename) can leave config-side name
+A rename can leave config-side name
 references pointing at an agent or skill name that no longer exists. Mars
 warns with a `config-rename-dangle` diagnostic for each affected reference:
 
@@ -59,8 +73,7 @@ warns with a `config-rename-dangle` diagnostic for each affected reference:
 
 ```
 warning: `web-researcher` in [settings.meridian.fanout].agents no longer
-matches an installed agent after rename (now: web-researcher__base,
-web-researcher__team); update the config
+matches an installed agent after rename (now: base-researcher); update the config
 ```
 
 The warning lists the new installed names so the user can update the reference. It is not held

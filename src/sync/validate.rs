@@ -12,9 +12,7 @@ use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
-use crate::sync::target::{
-    CollisionRename, ExplicitRename, RenamableKind, TargetState, default_dest_path,
-};
+use crate::sync::target::{ExplicitRename, RenamableKind, TargetState, default_dest_path};
 use crate::types::{DestPath, SourceName};
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
@@ -118,19 +116,12 @@ pub(crate) fn validate_skill_refs(
 
 pub(crate) fn warn_config_dangles_after_rename(
     explicit_renames: &[ExplicitRename],
-    collision_renames: &[CollisionRename],
     target: &TargetState,
     loaded: &LoadedConfig,
     diag: &mut DiagnosticCollector,
 ) {
     let mut renamed: HashMap<(ItemKind, String), Vec<String>> = HashMap::new();
     for r in explicit_renames {
-        renamed
-            .entry((r.kind, r.original_name.to_string()))
-            .or_default()
-            .push(r.new_name.to_string());
-    }
-    for r in collision_renames {
         renamed
             .entry((r.kind, r.original_name.to_string()))
             .or_default()
@@ -180,7 +171,7 @@ pub(crate) fn warn_config_dangles_after_rename(
 
 /// Report the body links of every installed skill that stop resolving once the skills are
 /// installed, judged against the whole installed tree (`target.items`, every source) after the
-/// consumer's filters, explicit renames and collision renames. That is the graph's packages
+/// consumer's filters and renames. That is the graph's packages
 /// (a plugin build's root among them) and `local_items`, the project's own `.mars-src` and
 /// package skills, which sync merged into `target`. A skill that is not installed has no links
 /// checked, though it can still be a link target. The rule and its coverage are

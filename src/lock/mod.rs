@@ -750,8 +750,10 @@ pub fn write(
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
 ) -> Result<(), MarsError> {
-    let (committed, local) = machine::split(lock.clone(), project_targets);
+    let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
     let Some(local_path) = layout.machine_lock() else {
+        // The user level's one lock is machine-local already.
+        committed.yielded = std::mem::take(&mut local.yielded);
         if !local.is_empty() {
             return Err(MarsError::Internal(
                 "the user level has a machine-local record, which it has no file for".to_string(),

@@ -70,7 +70,7 @@ Recovery commands (`upgrade`, `override`, `remove`, `repair`) check `unreadable_
 - File: src/sync/mod.rs:224
 
 ## target
-Builds the settled target catalog across layers (project own > user own > host > project packages > user packages, filtering machine-local remote MCPs with literal headers via `machine_local::filter_literal_headers`), applies explicit and `__{source_name}` collision renames, prunes unmanaged collisions, rewrites agent frontmatter with `RenameIndex`, and validates skill refs and links. In `compiler::compile`, `preflight_config_entries` (`src/compiler/mod.rs:106`) runs right after `build_target` and before `create_plan` and `check_frozen_gate`.
+Builds the settled target catalog across layers (project own > user own > host > project packages > user packages, filtering machine-local remote MCPs with literal headers via `machine_local::filter_literal_headers`), applies explicit renames, picks one source per name with `TargetState::select` (`layer::ClaimOrder`: layer, then depth, `mars.toml` order and name), prunes unmanaged collisions, rewrites agent frontmatter with `RenameIndex`, and validates skill refs and links. In `compiler::compile`, `preflight_config_entries` (`src/compiler/mod.rs:106`) runs right after `build_target` and before `create_plan` and `check_frozen_gate`.
 - Output: `TargetedState` (`ResolvedState` + `TargetState` + `machine_local::Facts`)
 - File: src/sync/mod.rs:588
 

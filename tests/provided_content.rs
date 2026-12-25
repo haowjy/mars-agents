@@ -219,8 +219,8 @@ fn a_packages_hook_and_mcp_server_yield_quietly_to_a_host_and_host_suffix_is_ref
     let details = String::from_utf8_lossy(&validation.get_output().stderr);
     assert!(
         yielded(&details) == 1
-            && details.contains("info[provided-shadowed]: 2 items from pkg are not installed here: hook `guard` on `.agy`, MCP server `meridian` on `.agy`")
-            && details.contains("meridian provides it"),
+            && details.contains("info[provided-shadowed]: 2 items from pkg are not installed here: MCP server `meridian` on `.agy`, hook `guard` on `.agy`")
+            && details.contains("meridian provides the same copy"),
         "hook and MCP server, on one info line:\n{details}"
     );
     let shadowed_line = details

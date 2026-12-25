@@ -1126,43 +1126,32 @@ Removal matches recorded entries only. What Mars does with records from before 0
 
 ## Collision Resolution
 
-When two packages declare an MCP server or hook with the same name for the same
-target, Mars resolves the collision deterministically:
+When two packages declare an MCP server or hook with the same name for the same target, Mars
+installs one and leaves the other out, in the order it uses for
+[agents and skills](../packages.md#when-two-packages-ship-the-same-name): the project's own, then
+the package nearest the project, then the first in `mars.toml`, then the first name
+alphabetically. The full order, with the user level and a host, is under
+[`mars sync`](../cli/commands.md#mars-sync).
 
-**For MCP servers**, collision identity is the server name + target root.
-**For merge-mode hooks**, collision identity is `(event, name)` + target root —
-hooks with the same name on different events are distinct and both install.
-**For file-mode hooks**, collision identity is the hook name + target root.
+Each target is decided alone: a server two packages offer to `.claude` and one offers to `.codex`
+installs from the winner in the first and from its only source in the second. A hook's identity is
+its name, whatever its events, because a target holds one `hooks/<name>/` directory.
 
-**Precedence rules (highest to lowest):**
-
-1. **Shallower package wins** — the local package (`_self`) beats direct dependencies,
-   and a direct dependency beats its transitive dependencies. A local winner is silent;
-   dependency collisions emit a warning naming both sources.
-
-2. **Earlier declaration order wins at equal depth** — when two dependencies at
-   the same depth declare the same name, the one reached through the earlier
-   `[dependencies]` entry wins and the later one is dropped.
-
-3. **Alphabetical tiebreak** — when two sources have the same declaration order
-   (e.g., both are transitive at the same depth), the alphabetically-first
-   package name wins. A warning is emitted naming both sources.
-
-Collision resolution is per target root. A collision in one target does not
-affect what gets installed in other targets.
-
-**Example output when two dependencies collide:**
+The sync that leaves one out warns once:
 
 ```
-warning[config-entry-collision]: MCP server `context7` collision in target `.claude`:
-  `meridian-base` wins over `acme-agents`
+warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it
 ```
 
-**Suppressing a dependency's server with a local override:**
+**Choosing yourself.** Put your own copy in the project, and it is installed instead of every
+package's:
 
 ```
-mcp/context7/mcp.toml  ← your local version wins silently
+.mars-src/mcp/context7/mcp.toml
 ```
+
+A hook can also be left out with `exclude = ["<hook name>"]` on its dependency, which silences the
+warning. A dependency's MCP server cannot be excluded or renamed.
 
 ## Stale Config Entry Cleanup
 

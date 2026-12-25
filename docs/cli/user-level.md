@@ -119,16 +119,16 @@ cache is fetched at that commit; offline, the project sync fails and changes not
 
 **The project wins.** An agent, skill, hook or MCP server the project's `.mars-src` provides is
 not installed from the user level. One the project's packages provide is not installed from a
-user-level package, though your own `~/.mars/.mars-src` item still wins over it. This holds even
-when the project's copies were renamed on a collision (`reviewer__a`, `reviewer__b`): a launch of `reviewer` then fails and
-lists the renamed names, instead of running your copy. A file Mars did not write sitting at a
+user-level package, though your own `~/.mars/.mars-src` item still wins over it. A file Mars did not write sitting at a
 target path (`.claude/skills/foo`) leaves only that one path untouched, with a warning naming
 `mars adopt <path>`. The sync warns once, when the record is new, one line per source and reason:
-`2 items from upkg (user level) are not installed here: skill `foo`, agent `bar`. For each: the
-project also provides it`. When the project's packages install the same content, you lose nothing, so only
+`2 items from upkg (user level) are not installed here: skill `foo`, agent `bar`. For each: `base`
+also provides it. Under `[dependencies.upkg]` in the user level's mars.toml, `rename` it to keep both,
+or `exclude` it to silence this`. When the project's packages install the same content, you lose nothing, so only
 `mars sync --verbose` says it. `mars list` shows them under NOT INSTALLED HERE (`yielded` in
-`--json`), and `mars why <name>` gives the reason. Within the user level, a collision renames
-every side, as in a project, except your own `.mars-src` item, which keeps its name.
+`--json`), and `mars why <name>` gives the reason. Between two user-level packages the same
+[order](../packages.md#when-two-packages-ship-the-same-name) picks one as in a project, after your own
+`.mars-src` item.
 
 **Records stay on this machine.** Everything from the user level is recorded in
 `.mars/machine.lock`, never in `mars.lock`, including what it did not install and why. Remove an item from the user level and the next

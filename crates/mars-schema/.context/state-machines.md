@@ -193,7 +193,7 @@ stateDiagram-v2
   `(package, kind, slug)`, and a cycle re-enqueues the same key.
 - **Everything is by identity, so the result must not depend on `packages`' hash order.**
   `Graph::new` builds `order` by a depth-first walk from the root, and the output loop iterates
-  that. Iterating `packages` directly makes install order, and so collision suffixes, depend on
+  that. Iterating `packages` directly makes install order depend on
   hash order.
 
 ## Skill ref resolution

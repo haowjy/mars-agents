@@ -14,7 +14,7 @@ pub(super) fn emit(
     diag: &mut DiagnosticCollector,
 ) {
     for built in built_trees {
-        warn_hooks_without_tree_native_hook(harnesses, built, target.accepted_hooks(), diag);
+        warn_hooks_without_tree_native_hook(harnesses, built, target, diag);
     }
 
     for harness in selected_harnesses(harnesses) {
@@ -50,7 +50,7 @@ fn count_items(target: &TargetState, kind: ItemKind) -> usize {
 fn warn_hooks_without_tree_native_hook(
     harnesses: &[&'static PluginHarnessSpec],
     built: &BuiltTree,
-    accepted_hooks: &[crate::compiler::hooks::ParsedHookItem],
+    target: &TargetState,
     diag: &mut DiagnosticCollector,
 ) {
     let tree_name = built.profile.harness.as_str();
@@ -62,7 +62,11 @@ fn warn_hooks_without_tree_native_hook(
     let affected = human_list(&affected);
 
     let mut omitted_translated = built.omitted_translated_hooks.clone();
-    for hook in accepted_hooks {
+    for hook in target
+        .accepted_hooks()
+        .iter()
+        .filter(|hook| !target.hook_yielded(hook, &target_dir))
+    {
         if !built.profile.selects_hook(&hook.def) {
             if built.profile.hooks == TreeHooks::NativeOnly
                 && !hook

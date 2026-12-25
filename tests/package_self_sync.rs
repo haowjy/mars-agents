@@ -241,94 +241,107 @@ fn nested_distribution_is_promoted_only_after_shallower_items_disappear() {
     );
 }
 
+fn skill_refs(root: &Path, agent: &str) -> Vec<String> {
+    let agent = Frontmatter::parse(&read(root, &format!(".mars/agents/{agent}.md"))).unwrap();
+    let skills = agent.get("skills").unwrap().as_sequence().unwrap();
+    skills
+        .iter()
+        .map(|skill| skill.as_str().unwrap().to_string())
+        .collect()
+}
+
 #[test]
-fn self_overlays_installed_names_after_explicit_and_collision_renames() {
-    for collision in [false, true] {
-        let dir = TempDir::new().unwrap();
-        let project = dir.child("project");
-        let a = create_source(
+fn self_overlays_installed_names_after_explicit_renames() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+    let a = create_source(
+        &dir,
+        "a",
+        &[("writer", "# Dependency A")],
+        &[("craft", "# Craft A")],
+    );
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "{PACKAGE}{SETTINGS}[dependencies.a]\npath = '{}'\nrename = {{ writer = 'editor', craft = 'renamed' }}\n",
+            portable_path(&a)
+        ))
+        .unwrap();
+    project
+        .child("agents/writer.md")
+        .write_str("---\nname: writer\nskills: [craft]\n---\n# Self writer")
+        .unwrap();
+    sync(project.path()).assert().success();
+    assert_eq!(skill_refs(project.path(), "writer"), ["renamed"]);
+    assert_eq!(
+        read(project.path(), ".mars/agents/editor.md"),
+        "---\nname: editor\n---\n# Dependency A"
+    );
+    project
+        .child("skills/craft/SKILL.md")
+        .write_str("# Self craft")
+        .unwrap();
+    sync(project.path()).assert().success();
+    assert_eq!(skill_refs(project.path(), "writer"), ["craft"]);
+    assert!(project.child(".mars/skills/renamed/SKILL.md").exists());
+    // A self name matching the *installed* dependency name replaces it.
+    project
+        .child("agents/editor.md")
+        .write_str("---\n---\n# Self replacement")
+        .unwrap();
+    sync(project.path()).assert().success();
+    assert_eq!(
+        read(project.path(), ".mars/agents/editor.md"),
+        "---\n---\n# Self replacement"
+    );
+    assert_noop(project.path());
+}
+
+/// Of two dependencies that ship one name the first installs, the warning names the other once,
+/// and the project's own copy beats both.
+#[test]
+fn one_name_installs_one_copy_and_warns_once() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+    let source = |name: &str| {
+        let agent = format!("---\nskills: [craft]\n---\n# Agent {name}");
+        let skill = format!("# Craft {name}");
+        create_source(
             &dir,
-            "a",
-            &[("writer", "# Dependency A")],
-            &[("craft", "# Craft A")],
-        );
-        let b = create_source(
-            &dir,
-            "b",
-            &[("writer", "# Dependency B")],
-            &[("craft", "# Craft B")],
-        );
-        let deps = if collision {
-            format!(
-                "[dependencies.a]\npath = '{}'\n[dependencies.b]\npath = '{}'\n",
-                portable_path(&a),
-                portable_path(&b)
-            )
-        } else {
-            format!(
-                "[dependencies.a]\npath = '{}'\nrename = {{ writer = 'editor', craft = 'renamed' }}\n",
-                portable_path(&a)
-            )
-        };
-        project
-            .child("mars.toml")
-            .write_str(&format!("{PACKAGE}{SETTINGS}{deps}"))
-            .unwrap();
-        project
-            .child("agents/writer.md")
-            .write_str("---\nname: writer\nskills: [craft]\n---\n# Self writer")
-            .unwrap();
-        sync(project.path()).assert().success();
-        let name = if collision { "craft__a" } else { "renamed" };
-        let fm = Frontmatter::parse(&read(project.path(), ".mars/agents/writer.md")).unwrap();
-        assert_eq!(
-            fm.get("skills").unwrap().as_sequence().unwrap()[0].as_str(),
-            Some(name)
-        );
-        let dependency_agent = if collision { "writer__a" } else { "editor" };
-        assert_eq!(
-            read(
-                project.path(),
-                &format!(".mars/agents/{dependency_agent}.md")
-            ),
-            format!("---\nname: {dependency_agent}\n---\n# Dependency A")
-        );
-        if collision {
-            assert_eq!(
-                read(project.path(), ".mars/agents/writer__b.md"),
-                "---\nname: writer__b\n---\n# Dependency B"
-            );
-        }
-        project
-            .child("skills/craft/SKILL.md")
-            .write_str("# Self craft")
-            .unwrap();
-        sync(project.path()).assert().success();
-        let fm = Frontmatter::parse(&read(project.path(), ".mars/agents/writer.md")).unwrap();
-        assert_eq!(
-            fm.get("skills").unwrap().as_sequence().unwrap()[0].as_str(),
-            Some("craft")
-        );
-        assert!(
-            project
-                .child(format!(".mars/skills/{name}/SKILL.md"))
-                .exists()
-        );
-        // A self name matching the *installed* dependency name replaces it.
-        project
-            .child(format!("agents/{dependency_agent}.md"))
-            .write_str("---\n---\n# Self replacement")
-            .unwrap();
-        sync(project.path()).assert().success();
-        assert_eq!(
-            read(
-                project.path(),
-                &format!(".mars/agents/{dependency_agent}.md")
-            ),
-            "---\n---\n# Self replacement"
-        );
-        assert_noop(project.path());
-    }
+            name,
+            &[(&format!("agent-{name}"), &agent)],
+            &[("craft", &skill)],
+        )
+    };
+    let (z, a) = (source("z"), source("a"));
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "{PACKAGE}{SETTINGS}[dependencies.z]\npath = '{}'\n[dependencies.a]\npath = '{}'\n",
+            portable_path(&z),
+            portable_path(&a)
+        ))
+        .unwrap();
+    sync(project.path())
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "skill `craft` from a is not installed here: `z` also provides it",
+        ));
+    assert!(read(project.path(), ".mars/skills/craft/SKILL.md").contains("# Craft z"));
+    assert_eq!(skill_refs(project.path(), "agent-a"), ["craft"]);
+    sync(project.path())
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("not installed here").count(0));
+
+    project
+        .child("skills/craft/SKILL.md")
+        .write_str("# Self craft")
+        .unwrap();
+    sync(project.path()).assert().success();
+    assert!(read(project.path(), ".mars/skills/craft/SKILL.md").contains("# Self craft"));
+    assert_noop(project.path());
 }
 
 #[test]

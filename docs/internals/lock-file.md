@@ -42,9 +42,9 @@ never sees those records, so their sync neither warns about nor removes them.
   left out (`mars sync --exclude-provided`), sorted, so a plain sync replays them; the key is absent
   when the list is empty, and never appears in `mars.lock`. Mars before 0.47 ignores it and drops
   it when it rewrites the file.
-- **`yielded`.** `machine.lock` lists each user-level or host item the sync did not install
-  because the project claims its name or path, or did not write because its entry would go in a
-  file that can be committed: `kind`, `target`, `name`, `source` and `why`. `mars list` and
+- **`yielded`.** `machine.lock` lists each item the sync did not install because another source
+  provides its name, or did not write because its entry would go in a file that can be committed
+  (the user level's own list is in its `mars.lock`): `kind`, `target`, `name`, `source` and `why`. `mars list` and
   `mars why` read it, and a sync warns about a record only when it is new or its reason changed.
   An older Mars ignores the list.
 - **Older Mars.** Mars 0.38.0 reads `machine.lock` too, but replaces a whole item with the

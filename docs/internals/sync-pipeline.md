@@ -35,8 +35,8 @@ user config.toml + mars.toml + mars.local.toml
          │ continue
          ▼
 ┌─────────────────┐
-│  3. Build Target│  Take the selected items from the graph, apply renames, detect
-│                 │  collisions. Local (_self) items are projected before
+│  3. Build Target│  Take the selected items from the graph, apply renames, pick one
+│                 │  source per name. Local (_self) items are projected before
 │                 │  hashing, so the diff compares the installed form.
 └────────┬────────┘
          ▼
@@ -203,9 +203,9 @@ The graph already carries the selection: which Agents, skills and bootstrap docu
 4. **Compute source hash** (SHA-256 of source content)
 
 After building all items:
-5. **Detect cross-source destination collisions** — dependency agents and skills from different sources that want the same destination path are both auto-renamed with `__{source_name}`; explicit dependency `rename` mappings run first and can prevent or customize the rename
-6. **Check unmanaged collisions** — prune items that would overwrite a canonical path Mars does not own (`mars.lock` / `.mars/machine.lock` does not claim it; see [canonical ownership](lock-file.md#canonical-ownership)). MCP server directories join the target state after MCP name collision resolution and take the same check, so only the winning server's files are installed.
-7. **Rewrite frontmatter** — build one `RenameIndex` from explicit skill renames and automatic collision renames that survived pruning, then apply one rewrite pass per agent; dependency fallback candidates follow mars.toml declaration order (`frontmatter` is the YAML metadata block at the top of each agent Markdown file)
+5. **Pick one source per name** — `TargetState::select` installs the first source in `layer::ClaimOrder` at each destination and leaves the others out, the project's own items, hooks and MCP servers included; explicit `rename` mappings run first, so a renamed item no longer clashes (see [conflicts](conflicts.md#naming-collisions))
+6. **Check unmanaged collisions** — prune items that would overwrite a canonical path Mars does not own (`mars.lock` / `.mars/machine.lock` does not claim it; see [canonical ownership](lock-file.md#canonical-ownership)). MCP server directories take the same check.
+7. **Rewrite frontmatter** — build one `RenameIndex` from the explicit renames, then apply one rewrite pass per agent; dependency fallback candidates follow mars.toml declaration order (`frontmatter` is the YAML metadata block at the top of each agent Markdown file)
 8. **Validate** — validate skill references in agent frontmatter; report the body links of dependency skills that no longer land on anything in the installed tree (`skill.reference-to-skill`, `skill.outside-reference`, judged after filters and renames by `mars_schema::links::check`; the project's own `.mars-src` skills are judged by the same check, against the installed tree); and warn on `config-rename-dangle` (config-side references to names that renames have replaced)
 
 ### 4. Create Plan (`create_plan`)
@@ -258,7 +258,7 @@ In `--diff` (dry run) mode, actions are computed but not executed.
 Runs after target sync, so a server's installed directory exists before the
 config entry that points at it is written. Compiles MCP server
 registrations and lifecycle hooks from all packages in the resolved graph and
-writes them to per-target config files. Target construction resolves MCP name collisions per
+writes them to per-target config files. Target construction picks one server per name and
 target and makes a token-using winner's directory a target-scoped item, the same way a hook
 directory is installed and pruned; this phase consumes that selection. A hook's or token-using
 server's entry is withheld with a `hook-not-installed` / `mcp-not-installed` warning naming the
@@ -276,12 +276,8 @@ that never names the token has no directory and needs none.
 3. Filter items whose `visibility` is `"local"` (default) when they originate
    from a dependency — only `"exported"` items cross the package boundary.
 4. Check env references — warn (or error under `--strict`) for missing env vars.
-5. Use the per-target MCP winners from target construction. Collision precedence:
-   - `_self` (local package) wins over any dependency, silently.
-   - Among dependencies, earlier `[dependencies]` declaration order wins; a
-     warning is emitted naming both sources.
-   - Same declaration order: alphabetically-first source name wins; a warning
-     is emitted.
+5. Use the per-target MCP winners from target construction
+   ([order](conflicts.md#across-sources-the-first-in-order-wins)).
 6. Order hooks deterministically: package depth → declaration order → `order`
    field → hook name.
 7. Render `[hooks]` for each target that can take the hook, skipping targets

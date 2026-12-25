@@ -5,7 +5,6 @@
 
 pub(crate) mod file_hooks;
 pub(crate) mod render;
-pub mod resolve;
 use crate::layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

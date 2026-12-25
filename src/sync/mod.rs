@@ -705,6 +705,38 @@ fn report_unmanaged_collision_path(
     );
 }
 
+fn describe_unignored_additions(
+    dest_path: &str,
+    additions: &[crate::fs::ignore::UnignoredAddition],
+) -> String {
+    let format_code_list = |items: &[&str]| -> String {
+        match items {
+            [] => String::new(),
+            [one] => format!("`{one}`"),
+            [a, b] => format!("`{a}` and `{b}`"),
+            [a, b, c] => format!("`{a}`, `{b}`, and `{c}`"),
+            [a, b, c, rest @ ..] => {
+                format!("`{a}`, `{b}`, `{c}`, and {} more", rest.len())
+            }
+        }
+    };
+    let paths: Vec<&str> = additions.iter().map(|a| a.path.as_str()).collect();
+    let mut lines: Vec<&str> = Vec::new();
+    for addition in additions {
+        if !lines.contains(&addition.ignore_line.as_str()) {
+            lines.push(addition.ignore_line.as_str());
+        }
+    }
+    format!(
+        "{} appeared in `{dest_path}`; add {} to the package's `.gitignore` to stop this warning. \
+         Local content is preserved; run `{}` or `{}` to reset",
+        format_code_list(&paths),
+        format_code_list(&lines),
+        crate::layout::root_cmd("sync --force"),
+        crate::layout::root_cmd("repair"),
+    )
+}
+
 fn describe_disk_divergence(_: &str, count: usize, names: &str) -> String {
     let plural = if count == 1 { "item" } else { "items" };
     format!(
@@ -749,15 +781,22 @@ pub(crate) fn create_plan(
 
     if !request.options.force {
         for entry in &sync_diff.items {
-            if let diff::DiffEntry::LocalModified { target, .. } = entry {
-                diag.warn_each(
-                    ItemGroup {
-                        code: "disk-lock-divergent",
-                        subject: ".mars",
-                        describe: describe_disk_divergence,
-                    },
-                    format!("`{}`", target.dest_path),
-                );
+            if let diff::DiffEntry::LocalModified { target, additions } = entry {
+                if !additions.is_empty() {
+                    diag.warn(
+                        "disk-lock-divergent",
+                        describe_unignored_additions(target.dest_path.as_str(), additions),
+                    );
+                } else {
+                    diag.warn_each(
+                        ItemGroup {
+                            code: "disk-lock-divergent",
+                            subject: ".mars",
+                            describe: describe_disk_divergence,
+                        },
+                        format!("`{}`", target.dest_path),
+                    );
+                }
             }
         }
     }
@@ -877,6 +916,35 @@ pub(crate) fn apply_plan(
         )?;
     }
     let applied = apply::execute(ctx.layout.store(), &planned.plan, &request.options)?;
+    if !request.options.dry_run {
+        // Record covering `.gitignore` rules and shipped files for installed/updated/unchanged
+        // items before target sync projects them from `.mars/`; `finalize` prunes removed items.
+        let mut ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(ctx.layout.store());
+        let mut changed = false;
+        for outcome in &applied.outcomes {
+            if matches!(
+                outcome.action,
+                apply::ActionTaken::Installed
+                    | apply::ActionTaken::Updated
+                    | apply::ActionTaken::Skipped
+            ) && let Some(meta) = planned
+                .targeted
+                .target
+                .items
+                .get(&outcome.dest_path)
+                .and_then(|item| item.ignore_meta.as_ref())
+            {
+                let key = outcome.dest_path.as_str();
+                if ignore_rules.get(key) != Some(meta) {
+                    ignore_rules.items.insert(key.to_owned(), meta.clone());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            ignore_rules.save(ctx.layout.store())?;
+        }
+    }
 
     Ok(AppliedState { planned, applied })
 }

@@ -1351,6 +1351,7 @@ dependencies = [
 name = "mars-schema"
 version = "0.52.2"
 dependencies = [
+ "ignore",
  "indexmap",
  "regex",
  "regex-syntax",

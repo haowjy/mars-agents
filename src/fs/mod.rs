@@ -1,7 +1,7 @@
-mod skill_filter;
+pub(crate) mod ignore;
 
-pub use skill_filter::SKILL_TOOLING_EXCLUDED_DIRS;
-pub(crate) use skill_filter::SkillContentFilter;
+pub(crate) use ignore::TreeIgnoreFilter;
+pub use ignore::UnignoredAddition;
 
 use std::fs;
 use std::io::Write;
@@ -18,7 +18,6 @@ pub const FLAT_SKILL_EXCLUDED_TOP_LEVEL: &[&str] = &[
     "mars.local.toml",
     "mars.curated.toml",
     "mars.curated.local.toml",
-    ".gitignore",
 ];
 
 /// `path` made absolute against the working directory, with `.` and `..` removed by text.
@@ -304,6 +303,16 @@ pub(crate) fn authored_tree_entries(
     symlink_policy: AuthoredSymlinkPolicy<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
+    let filter = TreeIgnoreFilter::for_package(source_root);
+    authored_tree_entries_with_filter(source_root, symlink_policy, &filter, diag)
+}
+
+pub(crate) fn authored_tree_entries_with_filter(
+    source_root: &Path,
+    symlink_policy: AuthoredSymlinkPolicy<'_>,
+    filter: &TreeIgnoreFilter,
+    diag: &mut DiagnosticCollector,
+) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
     let (walk_root, package_root, mut ancestors) = match symlink_policy {
         AuthoredSymlinkPolicy::Follow => (source_root.to_path_buf(), None, None),
         AuthoredSymlinkPolicy::ConfineTo(package_root) => {
@@ -335,6 +344,7 @@ pub(crate) fn authored_tree_entries(
         source_root,
         &walk_root,
         Path::new(""),
+        filter,
         diag,
         ancestors.as_mut(),
         &mut entries,
@@ -367,6 +377,7 @@ fn collect_authored_tree_entries(
     logical_root: &Path,
     actual_dir: &Path,
     relative_dir: &Path,
+    filter: &TreeIgnoreFilter,
     diag: &mut DiagnosticCollector,
     mut ancestors: Option<&mut std::collections::HashSet<PathBuf>>,
     entries: &mut Vec<AuthoredTreeEntry>,
@@ -375,9 +386,15 @@ fn collect_authored_tree_entries(
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
         let relative = relative_dir.join(child.file_name());
+        let file_type = child.file_type()?;
+        let is_dir_hint = file_type.is_dir()
+            || (file_type.is_symlink() && fs::metadata(child.path()).is_ok_and(|m| m.is_dir()));
+        let rel_posix = ignore::slash_relative(&relative);
+        if filter.is_excluded(&rel_posix, is_dir_hint, Some("")) {
+            continue;
+        }
 
         let logical_path = logical_root.join(&relative);
-        let file_type = child.file_type()?;
         let confined_link = file_type.is_symlink().then_some(package_root).flatten();
         let actual_path = match confined_link {
             Some(package_root) => resolve_published_path(package_root, &logical_path)?,
@@ -425,6 +442,7 @@ fn collect_authored_tree_entries(
                 logical_root,
                 &walked_dir,
                 &relative,
+                filter,
                 diag,
                 ancestors.as_deref_mut(),
                 entries,
@@ -681,6 +699,6 @@ mod tests {
         assert!(!dest.join("mars.toml").exists());
         assert!(!dest.join("mars.curated.toml").exists());
         assert!(!dest.join("mars.curated.local.toml").exists());
-        assert!(!dest.join(".gitignore").exists());
+        assert!(dest.join(".gitignore").exists());
     }
 }

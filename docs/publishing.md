@@ -38,11 +38,12 @@ Windows device names such as `CON`); Mars skips an agent that isn't, with an err
 
 ### What a skill folder ships
 
-From any skill folder — both nested `skills/<name>/` folders and flat root skills (`SKILL.md` at the package root) — Mars copies, hashes, fingerprints, and builds only what a clean clone of the package would contain:
+From any skill folder — both nested `skills/<name>/` folders and flat root skills (`SKILL.md` at the package root) — Mars follows every covering `.gitignore` file in the package's source tree (with full gitignore semantics: negations, nested `.gitignore` files, and directory patterns), with no built-in default ignore list:
 
-- **In a git work tree:** untracked paths git ignores (via `.gitignore` at any level, including inside the skill folder itself, `info/exclude`, worktrees, and global excludes) are skipped without being walked, so local environments such as `.venv/` or `node_modules/` never ship or trip symlink confinement. A skill folder that is a submodule follows its own repository's ignore rules. Files git tracks still ship even if an ignore rule matches them.
-- **Without git:** Mars skips common tooling directories at any depth inside skill folders (`.direnv`, `.venv`, `__pycache__`, `build`, `dist`, `node_modules`, `target`), so local directories outside git still work. The same list applies to a skill folder git ignores as a whole, such as a personal skill in `.mars-src/` you keep out of the repository: it still installs.
-- **Always:** `.git` is skipped; flat root skills also skip package-root files (`.mars`, `mars.toml`, `mars.lock`, `mars.local.toml`, `mars.curated.toml`, `mars.curated.local.toml`, `.gitignore`).
+- **Shipped files always stay:** files tracked in git (and every file in a clean git export or installed copy) always install and publish, even if a `.gitignore` rule matches them.
+- **Untracked files follow `.gitignore`:** both inside and outside git, untracked paths matched by a covering `.gitignore` are skipped without being walked, so local environments such as `.venv/` or `node_modules/` listed in `.gitignore` never ship or trip symlink confinement. A skill folder that is a submodule follows its own repository's `.gitignore` files. Personal items under `.mars-src/` that the project's `.gitignore` ignores as a whole still install, while covering `.gitignore` rules apply to files inside them.
+- **Installed copies follow the same `.gitignore` rules:** runtime files created inside an installed item (such as `__pycache__/*.pyc` from running a Python skill) are ignored by edit checks and target projections when covered by the package's `.gitignore`. Any other new file is treated as a local edit and Mars warns with the path and the `.gitignore` line that silences it.
+- **Always:** `.git` is skipped as VCS metadata; flat root skills also skip Mars package-root metadata (`.mars`, `mars.toml`, `mars.lock`, `mars.local.toml`, `mars.curated.toml`, `mars.curated.local.toml`) while keeping their `.gitignore`.
 
 ## Check it, then release it
 

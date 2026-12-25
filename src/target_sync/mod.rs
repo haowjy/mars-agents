@@ -159,6 +159,7 @@ pub(crate) fn before_apply(
     let Some(canonical) = locks.first() else {
         return;
     };
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     for action in &plan.actions {
         let dest = match action {
             PlannedAction::Overwrite { target, .. } if target.id.kind == ItemKind::Skill => {
@@ -193,7 +194,8 @@ pub(crate) fn before_apply(
                 {
                     continue;
                 }
-                let Some(copy) = skill::installed_basis(&store_copy, target) else {
+                let item_ignore = ignore_rules.get(dest.as_str());
+                let Some(copy) = skill::installed_basis(&store_copy, target, item_ignore) else {
                     continue;
                 };
                 let shipped = skill::shipped(
@@ -201,6 +203,7 @@ pub(crate) fn before_apply(
                     target,
                     &copy,
                     Some(&store_copy),
+                    item_ignore,
                     Some(recorded),
                     None,
                 );
@@ -239,6 +242,7 @@ pub(crate) fn preview_target_overwrites(
     let Ok(mut pending) = PendingTargets::load(layout) else {
         return;
     };
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     before_apply(layout, plan, locks, &mut pending);
     let planned: HashMap<&str, &crate::sync::target::TargetItem> = plan
         .actions
@@ -256,7 +260,7 @@ pub(crate) fn preview_target_overwrites(
             let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
                 continue;
             };
-            if matches!(outcome.action, ActionTaken::Removed) {
+            if matches!(outcome.action, ActionTaken::Removed | ActionTaken::Kept) {
                 continue;
             }
             let dest = layout.in_target(target_name, &dest_rel);
@@ -277,13 +281,24 @@ pub(crate) fn preview_target_overwrites(
                     None => store_copy.clone(),
                 };
                 let kept = keeps_loadable(kept_loadable, outcome, target_name);
-                let Some(copy) = skill::prepare_quiet(&source, target_name, kept) else {
+                let item_ignore = incoming
+                    .and_then(|item| item.ignore_meta.as_ref())
+                    .or_else(|| ignore_rules.get(outcome.dest_path.as_str()));
+                let Some(copy) = skill::prepare_quiet(&source, target_name, kept, item_ignore)
+                else {
                     continue;
                 };
                 let entry = pending.active(old_lock, target_name, &dest_rel);
                 let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
-                let mut shipped =
-                    skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
+                let mut shipped = skill::shipped(
+                    &dest,
+                    target_name,
+                    &copy,
+                    store_copy,
+                    item_ignore,
+                    recorded,
+                    entry,
+                );
                 let Some(state) = skill::classify_write(
                     &dest,
                     target_name,
@@ -314,9 +329,15 @@ pub(crate) fn preview_target_overwrites(
                 } else {
                     match incoming {
                         Some(item) => item.expected_installed_hash().ok(),
-                        None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
-                            .ok()
-                            .map(ContentHash::from),
+                        None => crate::hash::compute_installed_hash(
+                            outcome.dest_path.as_str(),
+                            &store_copy,
+                            outcome.item_id.kind,
+                            &ignore_rules,
+                            None,
+                            None,
+                        )
+                        .ok(),
                     }
                 };
                 let Some(desired) = desired else {
@@ -421,6 +442,7 @@ fn sync_one_target(
 
     std::fs::create_dir_all(&target_root)?;
     let mut pending = PendingTargets::load(layout)?;
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
 
     let mut expected_paths: HashSet<String> = HashSet::new();
     let mut planned = Vec::new();
@@ -433,6 +455,11 @@ fn sync_one_target(
             continue;
         }
         expected_paths.insert(dest_rel.clone());
+        if matches!(outcome.action, ActionTaken::Kept) {
+            // Canonical `.mars/` already diverged and warned; keep target copies untouched instead
+            // of propagating diverged `.mars/` files or repeating target-divergent warnings.
+            continue;
+        }
         let source = mars_dir.join(outcome.dest_path.as_str());
         if !surface_ownership::target_dest_exists(&source) {
             continue;
@@ -445,6 +472,7 @@ fn sync_one_target(
             dest_rel,
             target_name,
             &pending,
+            &ignore_rules,
             ctx,
             diag,
         ) {
@@ -510,6 +538,7 @@ fn plan_copy<'a>(
     dest_rel: String,
     target_name: &str,
     pending: &PendingTargets,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     ctx: &TargetSyncContext<'_>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Option<PlannedCopy<'a>>, (String, MarsError)> {
@@ -523,10 +552,19 @@ fn plan_copy<'a>(
             crate::compiler::variants::validate_skill_variants(&source, name, diag);
         }
         let kept = keeps_loadable(ctx.kept_loadable, outcome, target_name);
-        let copy = skill::prepare(&source, target_name, kept, diag, name)
+        let item_ignore = ignore_rules.get(outcome.dest_path.as_str());
+        let copy = skill::prepare(&source, target_name, kept, item_ignore, diag, name)
             .map_err(|e| (dest_rel.clone(), e))?;
         let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
-        let mut shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
+        let mut shipped = skill::shipped(
+            &dest,
+            target_name,
+            &copy,
+            Some(&source),
+            item_ignore,
+            recorded,
+            entry,
+        );
         let Some(state) = skill::classify_write(
             &dest,
             target_name,
@@ -560,9 +598,15 @@ fn plan_copy<'a>(
             Some(stamped),
         )
     } else {
-        let desired = crate::hash::compute_hash(&source, kind)
-            .map(ContentHash::from)
-            .map_err(|e| (dest_rel.clone(), e))?;
+        let desired = crate::hash::compute_installed_hash(
+            outcome.dest_path.as_str(),
+            &source,
+            kind,
+            ignore_rules,
+            None,
+            None,
+        )
+        .map_err(|e| (dest_rel.clone(), e))?;
         (
             classify::classify_copy(&dest, kind, &desired, recorded),
             None,

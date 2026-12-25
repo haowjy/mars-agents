@@ -27,8 +27,9 @@ and rules, so never add a binary-side copy.
   `SelectionResult` for Agents, skills and bootstrap documents so callers agree.
 - Read consumer dependency entries strictly. A package dependency's conflicting
   filters or `plugin` plus `dialect` warn instead, so a dependent can still sync.
-- Preserve `.git` and `node_modules` in Mars skill payloads even though foreign
-  skill imports exclude them: installed Mars packages depend on that behavior.
+- Keep everything a skill ships in its payload regardless of dialect; omit only `.git`
+  (VCS metadata). `ignore.rs` (`IgnoreRules`, exported to WASM as `matchIgnored`) is the one
+  `.gitignore` matcher shared by Mars and JavaScript callers, with no built-in default ignore list.
 - Report wrong-transport MCP server fields as ignored rather than failing the parse,
   so a usable server can still install.
 

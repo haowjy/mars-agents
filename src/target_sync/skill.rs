@@ -28,18 +28,20 @@ pub(crate) fn prepare(
     source: &Path,
     target_name: &str,
     kept_loadable: bool,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
 ) -> Result<SkillProjection, MarsError> {
     match skill_variant_key(target_name) {
-        Some(key) => crate::compiler::variants::prepare_native_skill_projection(
+        Some(key) => crate::compiler::variants::prepare_native_skill_projection_with_ignores(
             source,
             key,
             kept_loadable,
             diag,
             skill_name,
+            item_ignore,
         ),
-        None => SkillProjection::plain(source),
+        None => SkillProjection::plain_with_ignores(source, item_ignore),
     }
 }
 
@@ -49,6 +51,7 @@ pub(crate) fn prepare_quiet(
     source: &Path,
     target_name: &str,
     kept_loadable: bool,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Option<SkillProjection> {
     is_real_dir(source)
         .then(|| {
@@ -56,6 +59,7 @@ pub(crate) fn prepare_quiet(
                 source,
                 target_name,
                 kept_loadable,
+                item_ignore,
                 &mut crate::diagnostic::DiagnosticCollector::new(),
                 "",
             )
@@ -70,8 +74,12 @@ pub(crate) fn prepare_quiet(
 /// at the time, so nothing here guesses it: [`shipped`] adds a generated file only when the
 /// lock's checksum proves it, and one the user put at that path stays theirs. `SKILL.md` may be
 /// rendered as the other answer would, so a copy that differs only there reads as `Stale`.
-pub(crate) fn installed_basis(source: &Path, target_name: &str) -> Option<SkillProjection> {
-    prepare_quiet(source, target_name, true)
+pub(crate) fn installed_basis(
+    source: &Path,
+    target_name: &str,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+) -> Option<SkillProjection> {
+    prepare_quiet(source, target_name, true, item_ignore)
 }
 
 /// The previous copy's files, not the incoming copy's (which may add new files).
@@ -81,6 +89,7 @@ pub(crate) fn shipped(
     target_name: &str,
     copy: &SkillProjection,
     store_copy: Option<&Path>,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
 ) -> BTreeSet<String> {
@@ -103,7 +112,7 @@ pub(crate) fn shipped(
         return paths;
     }
     let canonical: Vec<String> = store_copy
-        .and_then(|store_copy| SkillProjection::plain(store_copy).ok())
+        .and_then(|store_copy| SkillProjection::plain_with_ignores(store_copy, item_ignore).ok())
         .map(|plain| plain.files().into_iter().map(|(path, _)| path).collect())
         .unwrap_or_default();
     let candidates = siblings
@@ -319,7 +328,9 @@ pub(crate) fn shipped_for_removal(
         return None;
     }
     let store_copy = store.join(dest_rel);
-    let copy = installed_basis(&store_copy, target_name);
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(store);
+    let item_ignore = ignore_rules.get(dest_rel);
+    let copy = installed_basis(&store_copy, target_name, item_ignore);
     if copy.is_none() && entry.is_none() {
         return None;
     }
@@ -331,6 +342,7 @@ pub(crate) fn shipped_for_removal(
         target_name,
         &copy,
         store_copy,
+        item_ignore,
         recorded,
         entry,
     ))
@@ -370,7 +382,9 @@ pub(crate) fn classify_installed(
     if !is_real_dir(&dest) {
         return None;
     }
-    let copy = installed_basis(&store_copy, target_name)?;
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
+    let item_ignore = ignore_rules.get(dest_rel);
+    let copy = installed_basis(&store_copy, target_name, item_ignore)?;
     let recorded = lock.installed_checksum_for_output(target_name, dest_rel);
     let entry = pending.active(lock, target_name, dest_rel);
     let shipped = shipped(
@@ -378,6 +392,7 @@ pub(crate) fn classify_installed(
         target_name,
         &copy,
         Some(&store_copy),
+        item_ignore,
         recorded,
         entry,
     );

@@ -573,14 +573,17 @@ fn skill_folder_ships_only_non_ignored_files_in_sync_and_plugin_build() {
         "dirty work tree and clean clone must produce identical plugin inputs_hash"
     );
 
-    // 3. Same package outside git falls back to the tooling directory list.
+    // 3. Same package outside git still follows `.gitignore` (with no built-in default skip list).
     fs::remove_dir_all(pkg.child(".git").path()).unwrap();
-    fs::remove_file(pkg.child(".gitignore").path()).unwrap();
-    // A skill named like a tooling directory keeps its files.
+    // `dist/run.js` is not in `.gitignore`, so it ships even outside git.
+    pkg.child("skills/x/dist/run.js")
+        .write_str("console.log('ok');\n")
+        .unwrap();
+    // A skill named like a common build directory keeps its files.
     let target_skill = pkg.child("skills").child("target");
     target_skill
         .child("SKILL.md")
-        .write_str("---\nname: target\ndescription: Named like a tooling dir\n---\nHi.\n")
+        .write_str("---\nname: target\ndescription: Named like a build dir\n---\nHi.\n")
         .unwrap();
     target_skill.child("ref.md").write_str("ref").unwrap();
     let consumer_nogit = dir.child("consumer-nogit");
@@ -598,9 +601,11 @@ fn skill_folder_ships_only_non_ignored_files_in_sync_and_plugin_build() {
 
     let nogit_skill = consumer_nogit.child(".mars").child("skills").child("x");
     assert!(nogit_skill.child("SKILL.md").exists());
-    assert!(nogit_skill.child("tracked.log").exists());
+    // Without git's index, `*.log` in `.gitignore` applies to `tracked.log`; `.venv` and
+    // `node_modules` stay ignored by `.gitignore`, while `dist/run.js` (unignored) ships.
     assert!(!nogit_skill.child(".venv").exists());
     assert!(!nogit_skill.child("node_modules").exists());
+    assert!(nogit_skill.child("dist/run.js").exists());
     assert!(consumer_nogit.child(".mars/skills/target/ref.md").exists());
 }
 
@@ -635,8 +640,12 @@ fn gitignored_local_items_still_install() {
         .child("node_modules/dep.js")
         .write_str("dep")
         .unwrap();
+    personal
+        .child("dist/run.js")
+        .write_str("console.log('ok');")
+        .unwrap();
     dir.child(".gitignore")
-        .write_str(".mars-src/agents/mine.md\n.mars-src/skills/personal/\n")
+        .write_str(".mars-src/agents/mine.md\n.mars-src/skills/personal/\nnode_modules/\n")
         .unwrap();
     run_git(&["init", "-q"]);
     run_git(&[
@@ -664,6 +673,7 @@ fn gitignored_local_items_still_install() {
     assert!(dir.child(".claude/agents/mine.md").exists());
     let installed = dir.child(".mars/skills/personal");
     assert!(installed.child("ref.md").exists());
+    assert!(installed.child("dist/run.js").exists());
     assert!(!installed.child("node_modules").exists());
 }
 
@@ -793,4 +803,277 @@ harnesses = ["claude"]
         .args(["check", uninit.path().to_str().unwrap()])
         .assert()
         .success();
+}
+
+#[test]
+fn installed_skills_follow_covering_gitignore_and_ship_tracked_files() {
+    let dir = TempDir::new().unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} in {:?} failed", args, cwd);
+    };
+
+    // Package 1: skill with its own `.gitignore` covering `__pycache__/`, plus a second skill
+    // covered by the repo root `.gitignore`, plus a skill that force-commits `dist/run.js`.
+    let pkg = dir.child("pkg");
+    pkg.child("mars.toml")
+        .write_str(
+            r#"[package]
+name = "py-pkg"
+version = "0.1.0"
+schema = 1
+requires-mars = ">=0.20.0"
+
+[plugin]
+dir = "plugin"
+name = "py-pkg"
+marketplace = "py-pkg"
+description = "Test package"
+harnesses = ["claude"]
+"#,
+        )
+        .unwrap();
+    pkg.child(".gitignore")
+        .write_str("__pycache__/\ndist/\n")
+        .unwrap();
+    pkg.child("skills/ai-checker/SKILL.md")
+        .write_str("---\nname: ai-checker\ndescription: Checks prose\n---\nHi.\n")
+        .unwrap();
+    pkg.child("skills/ai-checker/.gitignore")
+        .write_str("__pycache__/\n*.pyc\n")
+        .unwrap();
+    pkg.child("skills/ai-checker/scripts/backends/check.py")
+        .write_str("print(1)\n")
+        .unwrap();
+    pkg.child("skills/ancestor-covered/SKILL.md")
+        .write_str(
+            "---\nname: ancestor-covered\ndescription: Covered by repo root gitignore\n---\nHi.\n",
+        )
+        .unwrap();
+    pkg.child("skills/ancestor-covered/scripts/run.py")
+        .write_str("print(2)\n")
+        .unwrap();
+    pkg.child("skills/shipped-dist/SKILL.md")
+        .write_str("---\nname: shipped-dist\ndescription: Force-commits dist/run.js\n---\nHi.\n")
+        .unwrap();
+    pkg.child("skills/shipped-dist/dist/run.js")
+        .write_str("console.log('shipped');\n")
+        .unwrap();
+
+    run_git(pkg.path(), &["init", "-q"]);
+    run_git(
+        pkg.path(),
+        &[
+            "add",
+            "mars.toml",
+            ".gitignore",
+            "skills/ai-checker",
+            "skills/ancestor-covered",
+            "skills/shipped-dist/SKILL.md",
+        ],
+    );
+    run_git(
+        pkg.path(),
+        &["add", "-f", "skills/shipped-dist/dist/run.js"],
+    );
+    run_git(
+        pkg.path(),
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    // Package 2: skill with NO `.gitignore` anywhere.
+    let pkg_noignore = dir.child("pkg-noignore");
+    pkg_noignore
+        .child("mars.toml")
+        .write_str("[package]\nname = \"plain-pkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    pkg_noignore
+        .child("skills/no-ignore/SKILL.md")
+        .write_str("---\nname: no-ignore\ndescription: No gitignore\n---\nHi.\n")
+        .unwrap();
+    pkg_noignore
+        .child("skills/no-ignore/scripts/backends/run.py")
+        .write_str("print(3)\n")
+        .unwrap();
+
+    // Publish / build plugin keeps force-committed `dist/run.js`.
+    let out_plugin = dir.child("out-plugin");
+    mars()
+        .args([
+            "build",
+            "plugin",
+            pkg.path().to_str().unwrap(),
+            "--out",
+            out_plugin.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(
+        out_plugin
+            .child("claude/skills/shipped-dist/dist/run.js")
+            .exists(),
+        "force-committed dist/run.js must publish"
+    );
+
+    // Consumer installs both packages into `.claude` and `.agy`.
+    let consumer = dir.child("consumer");
+    let pkg_path = pkg.path().to_str().unwrap().replace('\\', "/");
+    let pkg_noignore_path = pkg_noignore.path().to_str().unwrap().replace('\\', "/");
+    consumer
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\", \".agy\"]\n\n\
+             [dependencies.py-pkg]\npath = \"{pkg_path}\"\n\n\
+             [dependencies.plain-pkg]\npath = \"{pkg_noignore_path}\"\n"
+        ))
+        .unwrap();
+
+    mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(
+        consumer
+            .child(".mars/skills/shipped-dist/dist/run.js")
+            .exists(),
+        "force-committed dist/run.js must install into .mars"
+    );
+    assert!(
+        consumer
+            .child(".claude/skills/shipped-dist/dist/run.js")
+            .exists(),
+        "force-committed dist/run.js must project into .claude"
+    );
+
+    // 1. Runtime `__pycache__/*.pyc` inside covered skills (`ai-checker` via skill `.gitignore`,
+    //    `ancestor-covered` via repo root `.gitignore`) and unshipped `dist/tmp.js` in
+    //    `shipped-dist` produce zero warnings and are never copied to targets.
+    consumer
+        .child(".mars/skills/ai-checker/scripts/backends/__pycache__/check.cpython-312.pyc")
+        .write_str("pyc")
+        .unwrap();
+    consumer
+        .child(".mars/skills/ancestor-covered/scripts/__pycache__/run.cpython-312.pyc")
+        .write_str("pyc")
+        .unwrap();
+    consumer
+        .child(".mars/skills/shipped-dist/dist/tmp.js")
+        .write_str("tmp")
+        .unwrap();
+
+    let output = mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !combined.contains("warning:"),
+        "covered runtime files must produce no warnings, got:\n{combined}"
+    );
+    assert!(
+        !consumer
+            .child(".claude/skills/ai-checker/scripts/backends/__pycache__")
+            .exists(),
+        "ignored __pycache__ must not copy into .claude"
+    );
+    assert!(
+        !consumer
+            .child(".agy/skills/ai-checker/scripts/backends/__pycache__")
+            .exists(),
+        "ignored __pycache__ must not copy into .agy"
+    );
+
+    // 2. Same runtime `__pycache__/*.pyc` inside a skill with NO `.gitignore` produces exactly
+    //    ONE warning naming `scripts/backends/__pycache__/` and the `__pycache__/` line to add.
+    consumer
+        .child(".mars/skills/no-ignore/scripts/backends/__pycache__/run.cpython-312.pyc")
+        .write_str("pyc")
+        .unwrap();
+    let output = mars()
+        .args(["sync", "--root", consumer.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let warning_lines: Vec<&str> = combined
+        .lines()
+        .filter(|line| line.contains("warning:"))
+        .collect();
+    assert_eq!(
+        warning_lines.len(),
+        1,
+        "expected exactly one warning across .mars, .claude, and .agy; got:\n{combined}"
+    );
+    assert!(
+        warning_lines[0].contains("scripts/backends/__pycache__/")
+            && warning_lines[0].contains("`__pycache__/`")
+            && warning_lines[0].contains(".gitignore"),
+        "warning must name the path and the .gitignore line to add; got: {}",
+        warning_lines[0]
+    );
+    assert!(
+        !consumer
+            .child(".claude/skills/no-ignore/scripts/backends/__pycache__")
+            .exists(),
+        "diverged .mars/ files must not copy into .claude"
+    );
+
+    // 3. Editing the force-shipped `dist/run.js` IS detected as a local edit.
+    consumer
+        .child(".mars/skills/shipped-dist/dist/run.js")
+        .write_str("console.log('edited');\n")
+        .unwrap();
+    let list_out = mars()
+        .args([
+            "list",
+            "--status",
+            "--json",
+            "--root",
+            consumer.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let entries: serde_json::Value = serde_json::from_slice(&list_out).unwrap();
+    let status_of = |item: &str| {
+        entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["item"] == item)
+            .and_then(|e| e["status"].as_str())
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(status_of("skills/ai-checker"), "ok");
+    assert_eq!(status_of("skills/ancestor-covered"), "ok");
+    assert_eq!(status_of("skills/no-ignore"), "modified");
+    assert_eq!(status_of("skills/shipped-dist"), "modified");
 }

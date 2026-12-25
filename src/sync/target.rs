@@ -559,6 +559,8 @@ pub struct TargetItem {
     pub source_hash: ContentHash,
     pub is_flat_skill: bool,
     pub rewritten_content: Option<String>,
+    /// Covering ancestor `.gitignore` layers and shipped file list for directory items.
+    pub(crate) ignore_meta: Option<crate::fs::ignore::InstalledItemIgnore>,
 }
 
 impl TargetItem {
@@ -825,9 +827,23 @@ pub(crate) fn build_with_collisions_and_diag(
                     continue;
                 }
                 target.accepted_hooks.push(parsed.clone());
-                for (target_name, _dest_path, target_item) in
+                for (target_name, _dest_path, mut target_item) in
                     hook_target_items(parsed, source_name, &offered_hook_targets)?
                 {
+                    if let Ok(rel) = parsed.hook_dir.strip_prefix(&node.rooted_ref.package_root) {
+                        let authored_dir = node.rooted_ref.authored_root.join(rel);
+                        let stop_root = node
+                            .fetch_url
+                            .is_some()
+                            .then_some(node.rooted_ref.checkout_root.as_path());
+                        target_item.ignore_meta = build_item_ignore_meta(
+                            ItemKind::Hook,
+                            &parsed.hook_dir,
+                            &authored_dir,
+                            stop_root,
+                            false,
+                        )?;
+                    }
                     hook_claims.push(HookClaim {
                         target_name,
                         item: target_item,
@@ -880,6 +896,43 @@ pub(crate) fn build_with_collisions_and_diag(
                 });
             }
 
+            let authored_item_dir = if item.id.kind == ItemKind::Skill {
+                if is_flat_skill {
+                    node.rooted_ref.authored_root.clone()
+                } else {
+                    let expected_output = format!(
+                        "{}/SKILL.md",
+                        crate::fs::ignore::slash_relative(&item.source_path)
+                    );
+                    node.prepared
+                        .definitions
+                        .iter()
+                        .find(|def| def.output_path == expected_output)
+                        .and_then(|def| def.skill_root.as_deref())
+                        .map(|root| {
+                            if root.is_empty() {
+                                node.rooted_ref.authored_root.clone()
+                            } else {
+                                node.rooted_ref.authored_root.join(root)
+                            }
+                        })
+                        .unwrap_or_else(|| node.rooted_ref.authored_root.join(&item.source_path))
+                }
+            } else {
+                node.rooted_ref.authored_root.join(&item.source_path)
+            };
+            let stop_root = node
+                .fetch_url
+                .is_some()
+                .then_some(node.rooted_ref.checkout_root.as_path());
+            let ignore_meta = build_item_ignore_meta(
+                item.id.kind,
+                &source_content_path,
+                &authored_item_dir,
+                stop_root,
+                is_flat_skill,
+            )?;
+
             let target_item = TargetItem {
                 id: ItemId {
                     kind: item.id.kind,
@@ -891,6 +944,7 @@ pub(crate) fn build_with_collisions_and_diag(
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                ignore_meta,
             };
 
             collected_items.push(target_item);
@@ -1053,12 +1107,46 @@ pub(crate) fn hook_target_items(
         .collect())
 }
 
+pub(crate) fn build_item_ignore_meta(
+    kind: ItemKind,
+    staged_dir: &Path,
+    authored_dir: &Path,
+    stop_root: Option<&Path>,
+    is_flat_skill: bool,
+) -> Result<Option<crate::fs::ignore::InstalledItemIgnore>, MarsError> {
+    if kind == ItemKind::Agent || !staged_dir.is_dir() {
+        return Ok(None);
+    }
+    let excluded = if is_flat_skill {
+        crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
+    } else {
+        &[]
+    };
+    let shipped = crate::fs::ignore::collect_shipped_files(staged_dir, excluded)?;
+    let (item_rel, ancestor_ignores) =
+        crate::fs::ignore::collect_ancestor_ignores(authored_dir, stop_root);
+    Ok(Some(crate::fs::ignore::InstalledItemIgnore::new(
+        item_rel,
+        ancestor_ignores,
+        shipped,
+    )))
+}
+
 pub(crate) fn package_dir_target_item(
     dir: &PackageDir,
     source_dir: &Path,
     source_name: &SourceName,
     source_hash: &ContentHash,
 ) -> TargetItem {
+    let ignore_meta = source_dir
+        .is_dir()
+        .then(|| crate::fs::ignore::collect_shipped_files(source_dir, &[]).ok())
+        .flatten()
+        .map(|shipped| {
+            let (item_rel, ancestor_ignores) =
+                crate::fs::ignore::collect_ancestor_ignores(source_dir, None);
+            crate::fs::ignore::InstalledItemIgnore::new(item_rel, ancestor_ignores, shipped)
+        });
     TargetItem {
         id: ItemId {
             kind: dir.kind(),
@@ -1070,6 +1158,7 @@ pub(crate) fn package_dir_target_item(
         source_hash: source_hash.clone(),
         is_flat_skill: false,
         rewritten_content: None,
+        ignore_meta,
     }
 }
 
@@ -1197,10 +1286,19 @@ fn unmanaged_collision(
     }
     // Disk content matching what we'd install is a partial prior install (crash
     // recovery), not an unmanaged user file. Safe to overwrite.
-    let matches_install = hash::compute_hash(&disk_path, target_item.id.kind).is_ok_and(|hash| {
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(install_target);
+    let matches_install = hash::compute_installed_hash(
+        target_item.dest_path.as_str(),
+        &disk_path,
+        target_item.id.kind,
+        &ignore_rules,
+        target_item.ignore_meta.as_ref(),
+        None,
+    )
+    .is_ok_and(|hash| {
         target_item
             .expected_installed_hash()
-            .is_ok_and(|expected| hash == expected.as_str())
+            .is_ok_and(|expected| hash == expected)
     });
     !matches_install
 }

@@ -1,6 +1,9 @@
 use std::path::Path;
 
 use crate::error::MarsError;
+use crate::fs::ignore::{
+    InstalledIgnoreRules, InstalledItemIgnore, UnignoredAddition, find_unignored_additions,
+};
 use crate::hash;
 use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItem};
 use crate::sync::target::{TargetItem, TargetState};
@@ -29,12 +32,16 @@ pub enum DiffEntry {
     /// from what Mars installed.
     Orphan { locked: LockedItem, edited: bool },
     /// Local modification, source unchanged → keep local.
-    LocalModified { target: TargetItem },
+    LocalModified {
+        target: TargetItem,
+        additions: Vec<UnignoredAddition>,
+    },
 }
 
 pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<SyncDiff, MarsError> {
     let mut items = Vec::new();
     let lock_index = LockIndex::new(lock);
+    let ignore_rules = InstalledIgnoreRules::load(root);
 
     for (_dest_key, target_item) in &target.items {
         if let Some(locked_item) =
@@ -48,10 +55,13 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
             // Already the planned bytes is not a local edit: a sync killed after it wrote `.mars`,
             // before its lock write, leaves exactly that.
             let local_changed = edited(
+                target_item.dest_path.as_str(),
                 &disk_path,
                 target_item.id.kind,
                 &locked_item,
                 Some(&effective_installed),
+                &ignore_rules,
+                target_item.ignore_meta.as_ref(),
             )?;
 
             match (source_changed, local_changed) {
@@ -80,8 +90,16 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
                     });
                 }
                 (false, true) => {
+                    let additions = unignored_additions_for(
+                        target_item.dest_path.as_str(),
+                        &disk_path,
+                        target_item.id.kind,
+                        &ignore_rules,
+                        target_item.ignore_meta.as_ref(),
+                    )?;
                     items.push(DiffEntry::LocalModified {
                         target: target_item.clone(),
+                        additions,
                     });
                 }
                 (true, true) => {
@@ -120,7 +138,15 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
         if !target.items.contains_key(&dest_path) && !kept.contains(&dest_path) {
             let disk_path = dest_path.resolve(root);
             items.push(DiffEntry::Orphan {
-                edited: edited(&disk_path, locked_item.kind, &locked_item, None)?,
+                edited: edited(
+                    dest_path.as_str(),
+                    &disk_path,
+                    locked_item.kind,
+                    &locked_item,
+                    None,
+                    &ignore_rules,
+                    None,
+                )?,
                 locked: locked_item,
             });
         }
@@ -132,14 +158,50 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
 /// Whether the copy at `disk_path` differs from what the lock records Mars installing, and from
 /// `planned` when given: the user's edit. A missing copy is not one.
 fn edited(
+    dest_path: &str,
     disk_path: &Path,
     kind: ItemKind,
     locked: &LockedItem,
     planned: Option<&ContentHash>,
+    ignore_rules: &InstalledIgnoreRules,
+    fallback_item: Option<&InstalledItemIgnore>,
 ) -> Result<bool, MarsError> {
     if !disk_path.exists() {
         return Ok(false);
     }
-    let disk_hash = ContentHash::from(hash::compute_hash(disk_path, kind)?);
+    let disk_hash = hash::compute_installed_hash(
+        dest_path,
+        disk_path,
+        kind,
+        ignore_rules,
+        fallback_item,
+        Some(&locked.installed_checksum),
+    )?;
     Ok(disk_hash != locked.installed_checksum && Some(&disk_hash) != planned)
+}
+
+fn unignored_additions_for(
+    dest_path: &str,
+    disk_path: &Path,
+    kind: ItemKind,
+    ignore_rules: &InstalledIgnoreRules,
+    fallback_item: Option<&InstalledItemIgnore>,
+) -> Result<Vec<UnignoredAddition>, MarsError> {
+    if kind == ItemKind::Agent || !disk_path.exists() {
+        return Ok(Vec::new());
+    }
+    let dir = if kind == ItemKind::BootstrapDoc
+        && disk_path
+            .file_name()
+            .is_some_and(|name| name == "BOOTSTRAP.md")
+    {
+        disk_path.parent().unwrap_or(disk_path)
+    } else {
+        disk_path
+    };
+    let Some(item_ignore) = ignore_rules.get(dest_path).or(fallback_item) else {
+        return Ok(Vec::new());
+    };
+    let rules = item_ignore.compile_rules(dir);
+    find_unignored_additions(dir, item_ignore, &rules)
 }

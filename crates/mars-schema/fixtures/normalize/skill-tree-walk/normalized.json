@@ -8,6 +8,7 @@
         "dialect": "agent-skills",
         "source": {},
         "selected_items": [
+          "node_modules/pkg/SKILL.md",
           "docs/guides/a/b/shallow/SKILL.md",
           "skills/engineering/tdd/SKILL.md"
         ]
@@ -47,6 +48,38 @@
           }
         },
         "definitions": [
+          {
+            "kind": "skill",
+            "slug": "pkg",
+            "source_path": "node_modules/pkg/SKILL.md",
+            "output_path": "skills/pkg/SKILL.md",
+            "reading": {
+              "frontmatter": [
+                [
+                  "name",
+                  "vendored"
+                ],
+                [
+                  "description",
+                  "A skill."
+                ]
+              ],
+              "fields": {
+                "name": "vendored",
+                "description": "A skill.",
+                "model-invocable": true,
+                "user-invocable": true,
+                "license": null,
+                "compatibility": null,
+                "metadata": null
+              },
+              "body": "# Body\n",
+              "diagnostics": []
+            },
+            "change": {
+              "kind": "none"
+            }
+          },
           {
             "kind": "skill",
             "slug": "shallow",
@@ -124,6 +157,12 @@
         ],
         "selection": {
           "definitions": [
+            {
+              "kind": "skill",
+              "slug": "pkg",
+              "output_path": "skills/pkg/SKILL.md",
+              "skills": []
+            },
             {
               "kind": "skill",
               "slug": "shallow",

@@ -4,7 +4,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
 use std::process::{Child, Command};
@@ -419,26 +419,89 @@ pub fn display_command(args: &[&str]) -> String {
     }
 }
 
-/// Untracked paths git ignores inside `dir`, relative to `dir` with `/` separators and trailing
-/// slashes stripped. Respects nested `.gitignore`, `info/exclude`, worktrees, and global excludes;
-/// tracked files are never returned even when matched by an ignore rule. A submodule answers for
-/// its own files, by its own ignore rules.
-///
-/// Returns `None` when `dir` is not in a git work tree, `git` is unavailable, or `dir` itself
-/// sits under a gitignored ancestor.
-pub(crate) fn git_ignored_paths(dir: &Path) -> Option<std::collections::HashSet<String>> {
-    let mut ignored = std::collections::HashSet::new();
-    for path in git_ls_files(
-        dir,
-        &["--others", "--ignored", "--exclude-standard", "--directory"],
-    )? {
-        let trimmed = path.trim_end_matches('/');
-        if trimmed == "." {
-            return None;
-        }
-        ignored.insert(trimmed.to_owned());
+/// Tracked paths of a git work tree rooted at `dir` (including initialized submodules).
+#[derive(Debug, Clone)]
+pub(crate) struct GitWorkTree {
+    /// Canonicalized `git rev-parse --show-toplevel` for `dir`.
+    pub toplevel: PathBuf,
+    /// Tracked file paths under `dir`, relative to `dir` with `/` separators.
+    pub tracked_files: std::collections::HashSet<String>,
+    /// Strict parent directories of tracked files (plus initialized submodules), relative to `dir`.
+    pub tracked_dirs: std::collections::HashSet<String>,
+    /// Initialized submodule directories relative to `dir`, sorted deepest-first.
+    pub submodules: Vec<String>,
+}
+
+/// Canonicalized repository root (`git rev-parse --show-toplevel`) containing `dir`, or `None`
+/// when `dir` is not in a git work tree or `git` is unavailable.
+pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = command
+        .current_dir(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    // `--others` stops at a submodule: its untracked files belong to its own repository.
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    Some(dunce::canonicalize(&path).unwrap_or(path))
+}
+
+/// Collect git work-tree metadata and tracked paths under `dir` (recursing into initialized
+/// submodules). Returns `None` when `dir` is not inside a git work tree or `git` is unavailable.
+pub(crate) fn git_tracked_paths(dir: &Path) -> Option<GitWorkTree> {
+    let toplevel = git_toplevel(dir)?;
+    let mut tracked_files = std::collections::HashSet::new();
+    let mut tracked_dirs = std::collections::HashSet::new();
+    let mut submodules = Vec::new();
+    collect_git_tracked(
+        dir,
+        "",
+        &mut tracked_files,
+        &mut tracked_dirs,
+        &mut submodules,
+    )?;
+    submodules.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    Some(GitWorkTree {
+        toplevel,
+        tracked_files,
+        tracked_dirs,
+        submodules,
+    })
+}
+
+fn collect_git_tracked(
+    dir: &Path,
+    prefix: &str,
+    tracked_files: &mut std::collections::HashSet<String>,
+    tracked_dirs: &mut std::collections::HashSet<String>,
+    submodules: &mut Vec<String>,
+) -> Option<()> {
+    let join_rel = |rel: &str| {
+        if prefix.is_empty() {
+            rel.to_owned()
+        } else {
+            format!("{prefix}/{rel}")
+        }
+    };
+    for path in git_ls_files(dir, &[])? {
+        let trimmed = path.trim_end_matches('/');
+        if trimmed.is_empty() || trimmed == "." {
+            continue;
+        }
+        let full = join_rel(trimmed);
+        insert_parent_dirs(&full, tracked_dirs);
+        tracked_files.insert(full);
+    }
+    // `git ls-files` stops at submodules: collect tracked paths from each initialized submodule.
     for entry in git_ls_files(dir, &["--stage"])? {
         let Some((meta, path)) = entry.split_once('\t') else {
             continue;
@@ -456,11 +519,26 @@ pub(crate) fn git_ignored_paths(dir: &Path) -> Option<std::collections::HashSet<
         if sub_dir.join(".git").symlink_metadata().is_err() {
             continue;
         }
-        if let Some(nested) = git_ignored_paths(&sub_dir) {
-            ignored.extend(nested.into_iter().map(|nested| format!("{path}/{nested}")));
-        }
+        let full_sub = join_rel(path);
+        insert_parent_dirs(&full_sub, tracked_dirs);
+        tracked_dirs.insert(full_sub.clone());
+        submodules.push(full_sub.clone());
+        let _ = collect_git_tracked(&sub_dir, &full_sub, tracked_files, tracked_dirs, submodules);
     }
-    Some(ignored)
+    Some(())
+}
+
+fn insert_parent_dirs(path: &str, dirs: &mut std::collections::HashSet<String>) {
+    let mut rest = path;
+    while let Some((parent, _)) = rest.rsplit_once('/') {
+        if parent.is_empty() {
+            break;
+        }
+        if !dirs.insert(parent.to_owned()) {
+            break;
+        }
+        rest = parent;
+    }
 }
 
 /// `git ls-files <args> -z -- .` in `dir`, one entry per path; `None` when git fails.

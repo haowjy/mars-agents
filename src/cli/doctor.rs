@@ -51,6 +51,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     };
 
     let mars_dir = ctx.layout.store();
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
     for (dest_path_str, item) in lock.canonical_flat_items() {
         let disk_path = dest_path_str.resolve(mars_dir);
 
@@ -76,7 +77,14 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
 
         // A differing checksum is a local modification, not a fault; only an unreadable item is.
-        if let Err(e) = hash::compute_hash(&disk_path, item.kind) {
+        if let Err(e) = hash::compute_installed_hash(
+            dest_path_str.as_str(),
+            &disk_path,
+            item.kind,
+            &ignore_rules,
+            None,
+            Some(&item.installed_checksum),
+        ) {
             diag.error(
                 "item-unreadable",
                 format!("can't hash {dest_path_str}: {e}"),

@@ -225,6 +225,13 @@ impl LocalMerge<'_> {
             );
         }
 
+        let ignore_meta = crate::sync::target::build_item_ignore_meta(
+            kind,
+            &source_path,
+            &item.disk_path(),
+            None,
+            is_flat_skill,
+        )?;
         target_state.items.insert(
             dest_path.clone(),
             TargetItem {
@@ -238,6 +245,7 @@ impl LocalMerge<'_> {
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                ignore_meta,
             },
         );
         Ok(())

@@ -44,6 +44,7 @@ pub(crate) fn materialize_prepared_rooted(
     skill_overrides: &IndexMap<String, SkillOverlay>,
     renames: &RenameMap,
     staging_root: &Path,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(RootedSourceRef, HookSurfaceState), MarsError> {
     let destination = staging_dir_for(staging_root, source_name);
@@ -54,6 +55,7 @@ pub(crate) fn materialize_prepared_rooted(
         &prepared,
         skill_overrides,
         renames,
+        clean_export,
         diag,
     )?;
     let hook_surface = detect_unreadable_hook_surface(&destination, diag)?;
@@ -82,6 +84,7 @@ pub(crate) fn materialize_prepared_graph(
             .get(source_name)
             .map(|dependency| &dependency.rename)
             .unwrap_or(&empty_renames);
+        let clean_export = node.fetch_url.is_some();
         let (rooted, _) = materialize_prepared_rooted(
             source_name,
             node.rooted_ref.clone(),
@@ -89,6 +92,7 @@ pub(crate) fn materialize_prepared_graph(
             &effective.project.skills,
             renames,
             staging_root,
+            clean_export,
             diag,
         )?;
         node.rooted_ref = rooted;
@@ -104,6 +108,7 @@ fn materialize_prepared_tree(
     prepared: &mars_schema::prepare::Prepared,
     skill_overrides: &IndexMap<String, SkillOverlay>,
     renames: &RenameMap,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     if destination.symlink_metadata().is_ok() {
@@ -165,12 +170,27 @@ fn materialize_prepared_tree(
         fs::write(output, &server.normalized_bytes)?;
     }
     for relative in ["hooks", "mcp"] {
-        copy_authored_subtree(authored_root, Path::new(relative), destination, diag)?;
+        copy_authored_subtree(
+            authored_root,
+            Path::new(relative),
+            destination,
+            clean_export,
+            diag,
+        )?;
     }
-    for item in
-        crate::discover::discover_bootstrap_surfaces(authored_root, source_name.as_str(), diag)?
-    {
-        copy_authored_subtree(authored_root, &item.source_path, destination, diag)?;
+    for item in crate::discover::discover_bootstrap_surfaces(
+        authored_root,
+        source_name.as_str(),
+        clean_export,
+        diag,
+    )? {
+        copy_authored_subtree(
+            authored_root,
+            &item.source_path,
+            destination,
+            clean_export,
+            diag,
+        )?;
     }
     for relative in crate::discover::SOURCE_MANIFEST_PATHS {
         let source = authored_root.join(relative);
@@ -190,6 +210,7 @@ fn copy_authored_subtree(
     authored_root: &Path,
     relative: &Path,
     destination: &Path,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     let root = authored_root.join(relative);
@@ -197,9 +218,17 @@ fn copy_authored_subtree(
         return Ok(());
     }
     fs::create_dir_all(destination.join(relative))?;
-    for entry in
-        crate::fs::authored_tree_entries(&root, crate::fs::AuthoredSymlinkPolicy::Follow, diag)?
-    {
+    let filter = if clean_export {
+        crate::fs::TreeIgnoreFilter::clean_export()
+    } else {
+        crate::fs::TreeIgnoreFilter::for_package(&root)
+    };
+    for entry in crate::fs::authored_tree_entries_with_filter(
+        &root,
+        crate::fs::AuthoredSymlinkPolicy::Follow,
+        &filter,
+        diag,
+    )? {
         let output = destination.join(relative).join(&entry.relative);
         match entry.kind {
             crate::fs::AuthoredEntryKind::Directory => fs::create_dir_all(output)?,

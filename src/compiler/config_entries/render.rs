@@ -8,6 +8,7 @@ use crate::compiler::hooks::{HookRank, ParsedHookItem, error_message};
 use crate::diagnostic::DiagnosticCollector;
 use crate::lock::RecordRef;
 use crate::sync::package_dir::PackageDir;
+use crate::sync::target::SelectedHook;
 use crate::target::mcp_file::MCP_KIND;
 use crate::target::plugin::HOOK_ENTRY_KIND;
 use crate::target::{HOOK_KEY_PREFIX, HookEntry, TargetSpec};
@@ -79,8 +80,8 @@ pub(crate) fn preflight_config_entries(
             .or_default()
             .insert(MCP_KIND.key_prefix);
     }
-    for (dir, _) in targeted.target.selected_hooks() {
-        let target = dir.target().to_string();
+    for hook in targeted.target.selected_hooks() {
+        let target = hook.dir.target().to_string();
         if mars_schema::hooks::targets::target(&target).is_some_and(|t| t.keyed_path().is_some()) {
             keyed_touched
                 .entry(target.clone())
@@ -144,7 +145,7 @@ pub(crate) fn preflight_config_entries(
             .into_iter()
             .collect()
     };
-    for (dir, item) in targeted.target.selected_hooks() {
+    for SelectedHook { dir, item, .. } in targeted.target.selected_hooks() {
         let target_name = dir.target();
         let Some(target) = mars_schema::hooks::targets::target(target_name) else {
             errors.push(format!(
@@ -362,7 +363,7 @@ pub(crate) fn lower_keyed_output(
 /// Returns the lowered entries and, for a native-only tree, the names of hooks whose `[hooks]`
 /// events it left out (reported by `build::plugin::support`).
 pub(crate) fn lower_plugin_hooks(
-    hooks: &[(String, &ParsedHookItem)],
+    hooks: &[(String, &SelectedHook)],
     target: &TargetSpec,
     tree_hooks: TreeHooks,
     diag: &mut DiagnosticCollector,
@@ -381,7 +382,8 @@ pub(crate) fn lower_plugin_hooks(
     let mut merge_outputs = Vec::new();
     let mut keyed = Vec::new();
     let mut unreplaced_translated = Vec::new();
-    for (dir, item) in hooks {
+    for (dir, hook) in hooks {
+        let item = &hook.item;
         let tokens = mars_schema::hooks::Tokens {
             hook_dir: dir,
             hook_target,
@@ -390,7 +392,7 @@ pub(crate) fn lower_plugin_hooks(
         match crate::compiler::hooks::load_plugin_output(item, target, tree_hooks, &tokens) {
             Ok(HookOutput::Merge(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
-                merge_outputs.push((*item, output));
+                merge_outputs.push((*hook, output));
             }
             Ok(HookOutput::Keyed(output)) => {
                 emit_plugin_hook_diagnostics(item, &name, &output, diag);
@@ -409,7 +411,7 @@ pub(crate) fn lower_plugin_hooks(
     }
     let merge_refs: Vec<_> = merge_outputs
         .iter()
-        .map(|(item, output)| (*item, output))
+        .map(|(hook, output)| (*hook, output))
         .collect();
     (
         PluginHooks {
@@ -473,11 +475,11 @@ fn emit_plugin_hook_diagnostics(
 /// had), deterministically and lower them to one entry per (hook, event). This sort is the
 /// only source of order in a target's file.
 pub(crate) fn lower_merge_outputs(
-    outputs: &[(&ParsedHookItem, &MergeOutput)],
+    outputs: &[(&SelectedHook, &MergeOutput)],
     kept: Vec<(HookRank, HookEntry)>,
 ) -> Vec<HookEntry> {
     let mut contributions: Vec<(HookRank, HookEntry)> = kept;
-    for (item, output) in outputs {
+    for (hook, output) in outputs {
         contributions.extend(
             output
                 .events
@@ -485,9 +487,9 @@ pub(crate) fn lower_merge_outputs(
                 .filter(|(_, entries)| !entries.is_empty())
                 .map(|(event, entries)| {
                     (
-                        item.rank(),
+                        hook.rank,
                         HookEntry {
-                            name: item.def.name.clone(),
+                            name: hook.item.def.name.clone(),
                             native_event: event.clone(),
                             // `to_json` sorts keys: the bytes mars has always written.
                             entries: entries.iter().map(|entry| entry.to_json()).collect(),

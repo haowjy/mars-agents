@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
+use crate::compiler::hooks::HookRank;
 use crate::config::EffectiveConfig;
 use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector, DiagnosticLevel};
 use crate::discover;
@@ -31,8 +32,8 @@ pub struct TargetState {
     // What `select` and `machine_local` left out, for `.mars/machine.lock`.
     yielded_items: Vec<crate::lock::YieldedRecord>,
     // Project-package items (agents, skills, hooks, dir-backed MCP servers) that yielded to a
-    // machine-local layer, kept so `mars.lock` retains their canonical `.mars` records while
-    // `machine.lock` holds the machine-local winner's.
+    // machine-local layer. `mars.lock` keeps their canonical `.mars` records, because without
+    // them `mars sync --frozen` fails on a machine that has no such layer and installs them.
     displaced_items: Vec<TargetItem>,
     pub(super) kept_hooks: Vec<KeptHook>,
     // A dependency's MCP scan failed, so its servers are unknown: MCP records of the last
@@ -41,9 +42,10 @@ pub struct TargetState {
 }
 
 #[derive(Debug, Clone)]
-struct SelectedHook {
-    dir: PackageDir,
-    item: crate::compiler::hooks::ParsedHookItem,
+pub(crate) struct SelectedHook {
+    pub(crate) dir: PackageDir,
+    pub(crate) item: crate::compiler::hooks::ParsedHookItem,
+    pub(crate) rank: HookRank,
 }
 
 #[derive(Debug, Clone)]
@@ -305,10 +307,10 @@ impl TargetState {
         target: &str,
     ) -> Option<&PackageDir> {
         self.selected_hooks_for_target(target)
-            .find(|(_, placed)| {
-                placed.source_name == hook.source_name && placed.def.name == hook.def.name
+            .find(|placed| {
+                placed.item.source_name == hook.source_name && placed.item.def.name == hook.def.name
             })
-            .map(|(dir, _)| dir)
+            .map(|placed| &placed.dir)
     }
 
     /// The one pass that decides which source installs each name: of the candidates at one
@@ -357,14 +359,14 @@ impl TargetState {
                     self.displaced_items.extend(loser.into_item());
                 }
             }
-            self.install(winner);
+            self.install(winner, order);
         }
         self.selected_mcp
             .sort_by(|a, b| a.item.name.cmp(&b.item.name));
         Ok(())
     }
 
-    fn install(&mut self, winner: Candidate) {
+    fn install(&mut self, winner: Candidate, order: &ClaimOrder<'_>) {
         let dest = winner.dest();
         let item = match winner {
             Candidate::Item(item) => Some(item),
@@ -374,8 +376,15 @@ impl TargetState {
                 parsed,
                 blocked,
             } => {
-                self.selected_hooks
-                    .insert(dest.clone(), SelectedHook { dir, item: parsed });
+                let rank = HookRank::new(order, &parsed.source_name, parsed.def.order);
+                self.selected_hooks.insert(
+                    dest.clone(),
+                    SelectedHook {
+                        dir,
+                        item: parsed,
+                        rank,
+                    },
+                );
                 (!blocked).then_some(item)
             }
             Candidate::Mcp(server) => {
@@ -389,37 +398,22 @@ impl TargetState {
         }
     }
 
-    /// Whether `source` ships a `kind` that installs as `name`, whoever's copy of that name is
-    /// installed.
-    pub(crate) fn provides(&self, source: &SourceName, kind: ItemKind, name: &ItemName) -> bool {
-        self.with_displaced().any(|item| {
-            item.source_name == *source && item.id.kind == kind && item.id.name == *name
-        }) || self.yielded_items.iter().any(|record| {
-            record.source == *source && record.kind == kind && record.name == name.as_str()
-        })
-    }
-
     /// What the claim rule and `machine_local` left out, with why, for the lock.
     pub(crate) fn yielded_items(&self) -> &[crate::lock::YieldedRecord] {
         &self.yielded_items
     }
 
-    pub(crate) fn selected_hooks(
-        &self,
-    ) -> impl Iterator<Item = (&PackageDir, &crate::compiler::hooks::ParsedHookItem)> {
-        self.selected_hooks
-            .values()
-            .map(|hook| (&hook.dir, &hook.item))
+    pub(crate) fn selected_hooks(&self) -> impl Iterator<Item = &SelectedHook> {
+        self.selected_hooks.values()
     }
 
     pub(crate) fn selected_hooks_for_target(
         &self,
         target_root: &str,
-    ) -> impl Iterator<Item = (&PackageDir, &crate::compiler::hooks::ParsedHookItem)> {
+    ) -> impl Iterator<Item = &SelectedHook> {
         self.selected_hooks
             .values()
             .filter(move |hook| hook.dir.belongs_to(target_root))
-            .map(|hook| (&hook.dir, &hook.item))
     }
 
     /// Every selected server, one record per receiving target. Callers that
@@ -492,6 +486,7 @@ pub struct ExplicitRename {
     pub kind: ItemKind,
 }
 
+/// The target, the renames in claim order, and the hooks that could not be read.
 pub(crate) type CollectedTarget = (TargetState, Vec<ExplicitRename>, Vec<InvalidDependencyHook>);
 
 /// Refuse a destination the order can't settle: two items of one source, two kinds, or two
@@ -593,58 +588,70 @@ fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> St
     }
 }
 
-/// Refuse a project item ending in `__<host>` for a host present at sync (`Error`), and leave
-/// out a dependency's or user-level item with that suffix, warned once through the record pushed
-/// to `skipped` (`machine_local::leave_out`). `target` is the item's claim target (`.mars` for
-/// the kinds installed once for every target). Returns `true` when the item is refused or left
-/// out.
-pub(crate) fn check_reserved_host_suffix(
-    (kind, target, name): ClaimKey,
-    source_name: &str,
+/// Take the names ending in `__<host>` of a host present at sync away from everyone but hosts. The
+/// project's own item is an `Error`, one per item, and stays offered: the sync fails. A
+/// dependency's or user-level item is left out, with a warning and the record returned.
+fn refuse_reserved_host_suffixes(
+    offered: &mut Offered,
+    own_names: Vec<(ItemKind, ItemName)>,
+    order: &ClaimOrder<'_>,
     present_hosts: &[&str],
-    skipped: &mut Vec<crate::lock::YieldedRecord>,
     diag: &mut DiagnosticCollector,
-) -> bool {
-    if crate::layer::is_host(source_name) {
-        return false;
+) -> Vec<crate::lock::YieldedRecord> {
+    let reserved_for = |name: &str| crate::layer::reserved_host_suffix(name, present_hosts);
+    let keeps = |source: &str| matches!(order.layer(source), Layer::Own | Layer::Host);
+
+    for (kind, name) in own_names {
+        if let Some(host) = reserved_for(&name) {
+            diag.error_with_category(
+                "reserved-host-suffix",
+                format!(
+                    "{kind} `{name}` from the project uses the reserved suffix `__{host}` \
+                     (reserved for host `{host}`); rename it"
+                ),
+                DiagnosticCategory::Validation,
+            );
+        }
     }
-    let Some(host) = crate::layer::reserved_host_suffix(&name, present_hosts) else {
-        return false;
-    };
-    if crate::layer::Layer::of(source_name) == crate::layer::Layer::Own {
-        diag.error_with_category(
-            "reserved-host-suffix",
-            format!(
-                "{kind} `{name}` from the project uses the reserved suffix `__{host}` \
-                 (reserved for host `{host}`); rename it"
-            ),
-            DiagnosticCategory::Validation,
-        );
-    } else {
-        let key = (kind, target, name);
+
+    let mut left_out = Vec::new();
+    offered.candidates.retain(|candidate| {
+        let key = candidate.key();
+        let source = candidate.source();
+        let Some(host) = reserved_for(&key.2).filter(|_| !keeps(source)) else {
+            return true;
+        };
         let what = describe_claim(&key);
-        skipped.push(crate::sync::machine_local::leave_out(
+        left_out.push(crate::sync::machine_local::leave_out(
             diag,
-            crate::diagnostic::DiagnosticLevel::Warning,
+            DiagnosticLevel::Warning,
             "reserved-host-suffix",
             key,
-            source_name,
+            source,
             what,
             format!("the suffix `__{host}` is reserved for host `{host}`; rename it"),
         ));
-    }
-    true
+        false
+    });
+    // A hook accepted for a target it claims nothing on is left out with its claims.
+    offered
+        .accepted_hooks
+        .retain(|hook| keeps(&hook.source_name) || reserved_for(&hook.def.name).is_none());
+    left_out
 }
 
 /// The target of one resolved graph. `local_source` names the consumer's own package, whose items
-/// win every name: sync's is `_self`, which `own` offers because it is no graph node; a plugin
-/// build's is its root package.
+/// win every name: sync's is `_self`, which `own` offers because it is no graph node, returning the
+/// name of each item, installed on a target or not; a plugin build's is its root package.
 pub(crate) fn build(
     graph: &ResolvedGraph,
     config: &EffectiveConfig,
     local_source: &SourceName,
     diag: &mut DiagnosticCollector,
-    own: impl FnOnce(&mut Offered, &mut DiagnosticCollector) -> Result<(), MarsError>,
+    own: impl FnOnce(
+        &mut Offered,
+        &mut DiagnosticCollector,
+    ) -> Result<Vec<(ItemKind, ItemName)>, MarsError>,
 ) -> Result<CollectedTarget, MarsError> {
     let mut offered = Offered::default();
     let mut mcp_scan_failed = false;
@@ -685,13 +692,9 @@ pub(crate) fn build(
         // filters select no hook. Discovery also supplies the hooks for filters,
         // avoiding a second hook.toml parse. Any other invalid `hook.toml` leaves
         // its hook out and the sync going: see `kept_hooks::settle`.
-        let package_depth = order.depth(source_name.as_str());
-        let decl_order = order.decl_order(source_name.as_str());
         let hook_results = crate::compiler::hooks::discover_resolved_hook_items(
             node,
             source_name,
-            package_depth,
-            decl_order,
             &offered_hook_targets,
             diag,
         )?;
@@ -717,11 +720,7 @@ pub(crate) fn build(
                         ),
                         installed_names: invalid.installed_names,
                         visibility_unread: invalid.exported.is_none(),
-                        rank: crate::compiler::hooks::HookRank {
-                            package_depth,
-                            decl_order,
-                            order: invalid.order,
-                        },
+                        rank: HookRank::new(&order, source_name.as_str(), invalid.order),
                         message: crate::compiler::hooks::error_message(invalid.error)
                             .trim_end()
                             .to_string(),
@@ -751,9 +750,9 @@ pub(crate) fn build(
             diag,
         ) {
             Ok(items) => {
-                // Depth 1 is a dependency this consumer declares itself; `local`
-                // servers reach only those, `exported` ones reach every depth.
-                let is_direct = package_depth == 1;
+                // `local` servers reach the package itself and the consumer that declares it;
+                // `exported` ones reach every depth.
+                let is_direct = order.depth(source_name.as_str()) <= 1;
                 for item in items {
                     if is_direct || item.visibility == mars_schema::visibility::Visibility::Exported
                     {
@@ -923,6 +922,8 @@ pub(crate) fn build(
         }
     }
 
+    let own_names = own(&mut offered, diag)?;
+
     let present_hosts: Vec<&str> = graph
         .order
         .iter()
@@ -930,26 +931,18 @@ pub(crate) fn build(
         .collect();
     let mut left_out = Vec::new();
     if !present_hosts.is_empty() {
-        offered.candidates.retain(|candidate| {
-            !check_reserved_host_suffix(
-                candidate.key(),
-                candidate.source(),
-                &present_hosts,
-                &mut left_out,
-                diag,
-            )
-        });
-        // A hook accepted for a target it claims nothing on is left out with its claims.
-        offered.accepted_hooks.retain(|hook| {
-            crate::layer::is_host(&hook.source_name)
-                || crate::layer::reserved_host_suffix(&hook.def.name, &present_hosts).is_none()
-        });
+        left_out.extend(refuse_reserved_host_suffixes(
+            &mut offered,
+            own_names,
+            &order,
+            &present_hosts,
+            diag,
+        ));
     }
     left_out.extend(crate::sync::machine_local::filter_literal_headers(
         &mut offered.candidates,
         diag,
     ));
-    own(&mut offered, diag)?;
 
     let mut target = TargetState {
         items: IndexMap::new(),
@@ -961,6 +954,11 @@ pub(crate) fn build(
         kept_hooks: Vec::new(),
         mcp_scan_failed,
     };
+    explicit_renames.sort_by(|a, b| {
+        order
+            .rank(a.source_name.as_str())
+            .cmp(&order.rank(b.source_name.as_str()))
+    });
     target.select(offered.candidates, &explicit_renames, &order, config, diag)?;
 
     Ok((target, explicit_renames, invalid_hooks))

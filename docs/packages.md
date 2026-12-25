@@ -241,8 +241,10 @@ want. To keep both, rename one by its path inside its package:
 "agents/reviewer.md" = "agents/team-reviewer.md"
 ```
 
-After a sync, `strict` keeps `reviewer`, the other installs as `team-reviewer`, and
-`team-agents`'s own agents follow the new name. To leave out `team-agents`'s copy without the
+After a sync, `strict` keeps `reviewer` and the other installs as `team-reviewer`.
+`team-agents`'s own agents follow the new name; every other agent that names `reviewer`, yours
+included, keeps `strict`'s. To use the renamed one in your own agent, write `team-reviewer` there.
+To leave out `team-agents`'s copy without the
 warning:
 
 ```toml
@@ -264,6 +266,10 @@ $ mars rename agents/tester.md agents/test-writer.md
   + agents/test-writer.md (agent)
   - agents/tester.md (agent)
 ```
+
+When nothing else in your project installs under the old name, every agent that names it follows
+the rename. Your project's agents follow only the project's own renames, whatever you have installed
+at the [user level](cli/user-level.md), so a teammate gets the same agents.
 
 In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames the installed
 winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out

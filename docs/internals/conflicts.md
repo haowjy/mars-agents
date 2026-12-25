@@ -27,8 +27,8 @@ path in `.mars/`; a hook or MCP server contends once per target. The order is
 
 A plugin build ranks its root package as the project's own.
 
-References need no rewriting: an agent that names `planning` gets whichever `planning` was
-installed, the project's `.mars-src` copy included.
+A reference to a plain name needs no rewriting: an agent that names `planning` gets whichever
+`planning` was installed, the project's `.mars-src` copy included.
 
 Each item left out is a `provided-shadowed` diagnostic and a `yielded` record in
 `.mars/machine.lock`, which `mars list` and `mars why` read. It is a warning on the sync that first
@@ -57,9 +57,25 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
-Agent frontmatter `name:` follows the installed filename, and references are rewritten in scope:
-`skills:` and `subagents:` references follow a renamed item from the same source or one of that
-source's dependencies. A renamed agent no longer answers to its old name.
+A renamed agent's or skill's `name:` becomes the new name. Each name in an agent's `skills:` and
+`subagents:` is then settled by the first of these that applies (`RenameIndex`,
+`src/sync/rewrite.rs`):
+
+1. The agent's own package had that item renamed: the reference follows the rename.
+2. Something is installed under the plain name: the reference stays as written.
+3. Otherwise it follows the renamed copy, the first in the order above if there are several.
+
+So with `planning` from `other` installed beside `base-planning`, `base`'s agents use
+`base-planning` and every other agent keeps `planning`. Without `other`, they all use
+`base-planning`. Which package depends on which makes no difference.
+
+For an agent of the project or its packages, "installed" and "renamed" mean by the project itself:
+its own items and its packages, including a copy that this machine's user level or host displaces.
+`mars.lock` records the rewritten agent, so it must be the same on every machine. An agent from the
+user level or a host counts everything installed here.
+
+A plugin build applies the same
+rule to skill names in Markdown bodies too.
 
 ### Config references dangled by rename
 
@@ -100,9 +116,13 @@ The item is removed from the target state, so the unmanaged file is preserved. T
 Selected self items (`.mars-src` or declared-package agents/skills) instead fail
 before canonical/native application and lock finalization. The error retains the
 selected source and destination and asks the user to inspect and relocate the
-destination. Matching bytes do not authorize adoption; `--force` does not bypass
-this self guard. Staging caches may have changed, but outputs and the existing
-lock have not. Native target collisions retain their separate warning/force policy.
+destination. Matching bytes do not authorize adoption. `--force` adopts an agent
+destination that is a regular file and a skill destination that is a real directory, replacing
+it with a `self-adopt` warning; it never adopts a symlink, a path under one, or the wrong shape.
+Staging caches may have changed, but outputs and the existing
+lock have not. A project hook's destination is the exception: the sync warns, installs the
+rest, and leaves the path alone even with `--force`. Native target collisions retain their
+separate warning/force policy.
 
 `mars repair` runs one forced pipeline pass; it has no special
 collision-removal retry loop. A corrupt lock is treated as empty in memory

@@ -399,8 +399,6 @@ pub(crate) fn requires_mars_to_write(base: &Path) -> Result<Option<keys::Floor>,
         base,
         "this package",
         crate::compiler::hooks::HookSource::Project,
-        0,
-        0,
         &mut diag,
     )
     .map(|items| {

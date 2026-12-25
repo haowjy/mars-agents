@@ -527,7 +527,6 @@ pub(crate) struct PreparedTarget {
     pub target: target::TargetState,
     pub rename_index: rewrite::RenameIndex,
     pub explicit_renames: Vec<target::ExplicitRename>,
-    pub dep_precedence: Vec<SourceName>,
 }
 
 /// One resolved target after selection, before renames apply.
@@ -555,7 +554,13 @@ pub(crate) fn build_target_state(
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
     diag: &mut DiagnosticCollector,
-    own: impl FnOnce(&mut target::Offered, &mut DiagnosticCollector) -> Result<(), MarsError>,
+    own: impl FnOnce(
+        &mut target::Offered,
+        &mut DiagnosticCollector,
+    ) -> Result<
+        Vec<(mars_schema::item::ItemKind, mars_schema::names::ItemName)>,
+        MarsError,
+    >,
 ) -> Result<BuiltTarget, MarsError> {
     let (mut target, explicit_renames, invalid_hooks) =
         target::build(graph, effective, local_source, diag, own)?;
@@ -580,7 +585,6 @@ pub(crate) fn build_target_state(
 pub(crate) fn apply_target_renames(
     built: BuiltTarget,
     graph: &crate::resolve::ResolvedGraph,
-    effective: &EffectiveConfig,
     local_tools: &mars_schema::tool_rule_map::ToolRuleMap,
     diag: &mut DiagnosticCollector,
 ) -> Result<PreparedTarget, MarsError> {
@@ -589,17 +593,13 @@ pub(crate) fn apply_target_renames(
         explicit_renames,
     } = built;
     let rename_index = rewrite::RenameIndex::new(&explicit_renames, &target);
-    let dep_precedence: Vec<SourceName> = effective.dependencies.keys().cloned().collect();
-    if !rename_index.is_empty() {
-        rewrite::apply_renames(&mut target, &rename_index, graph, &dep_precedence, diag)?;
-    }
+    rewrite::apply_renames(&mut target, &rename_index, diag)?;
     package_tools::fold(&mut target, graph, local_tools, diag);
 
     Ok(PreparedTarget {
         target,
         rename_index,
         explicit_renames,
-        dep_precedence,
     })
 }
 
@@ -663,13 +663,7 @@ pub(crate) fn build_target(
         target: target_state,
         explicit_renames: renames,
         ..
-    } = apply_target_renames(
-        built,
-        &resolved.graph,
-        &resolved.loaded.effective,
-        local_tools,
-        diag,
-    )?;
+    } = apply_target_renames(built, &resolved.graph, local_tools, diag)?;
 
     validate::validate_skill_refs(
         &target_state,

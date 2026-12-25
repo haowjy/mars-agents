@@ -1,9 +1,8 @@
-//! Unified frontmatter reference rewriting after renames.
+//! Rewriting names after renames: a renamed item's own `name:`, and the skills and agents that
+//! agents name.
 //!
-//! The `rename`s of `mars.toml` are indexed before any agent content is rewritten. Each agent
-//! gets one rewrite pass that resolves its skill and subagent references against the post-prune
-//! target state. A name that was not renamed needs no rewriting: it reaches whichever source's
-//! copy is installed under it.
+//! Every `rename` of `mars.toml` is indexed before any content is rewritten, against the target
+//! state left after unmanaged collisions are pruned. Then each agent gets one rewrite pass.
 
 use crate::diagnostic::DiagnosticCollector;
 use std::collections::{HashMap, HashSet};
@@ -11,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 
 use crate::error::MarsError;
-use crate::resolve::ResolvedGraph;
-use crate::sync::target::{ExplicitRename, TargetState};
+use crate::layer::is_machine_local;
+use crate::sync::target::{ExplicitRename, TargetItem, TargetState};
 use crate::types::SourceName;
 use mars_schema::frontmatter;
 use mars_schema::item::ItemKind;
@@ -21,81 +20,132 @@ use mars_schema::names::ItemName;
 type ContentRewriteFn =
     fn(&str, &IndexMap<String, String>) -> Result<Option<String>, frontmatter::FrontmatterError>;
 
+/// Which references follow a rename. An item that names a skill or agent:
+///
+/// 1. follows the rename, if its own package's copy was renamed;
+/// 2. else keeps the plain name, if anything is installed under it;
+/// 3. else follows the renamed copy that ranks first in `layer::ClaimOrder`.
+///
+/// An item of the project (its own, or one of its packages') is settled by what the project
+/// supplies, whatever this machine's user level or host adds or displaces: `mars.lock` records the
+/// rewritten content, so it must come out the same on every machine. An item of the user level or
+/// a host is recorded in `machine.lock` and is settled by everything installed here.
 #[derive(Debug, Default)]
 pub struct RenameIndex {
-    skill_renames: HashMap<ItemName, Vec<(ItemName, SourceName)>>,
-    subagent_renames: HashMap<ItemName, Vec<(ItemName, SourceName)>>,
-    renamed_agents: HashSet<(SourceName, ItemName)>,
-    renamed_skills: HashSet<(SourceName, ItemName)>,
+    /// Renamed items by installed name.
+    renamed: HashSet<(SourceName, ItemKind, ItemName)>,
+    for_project: References,
+    for_machine: References,
+}
+
+/// Old name to new, as one set of installed items settles it.
+#[derive(Debug, Default)]
+struct References {
+    /// For the items of the package whose copy was renamed.
+    own: HashMap<(SourceName, ItemKind), IndexMap<String, String>>,
+    /// For every other item. Holds only names nothing is installed under.
+    others: HashMap<ItemKind, IndexMap<String, String>>,
+}
+
+impl References {
+    /// `renames` is in claim order.
+    fn new<'a>(
+        renames: impl Iterator<Item = &'a ExplicitRename>,
+        items: impl Iterator<Item = &'a TargetItem>,
+    ) -> Self {
+        let installed: HashSet<(ItemKind, &str)> = items
+            .map(|item| (item.id.kind, item.id.name.as_str()))
+            .collect();
+        let mut references = Self::default();
+        for rename in renames {
+            let kind = rename.kind;
+            // Whoever's copy won the new name, it names what is installed.
+            if !installed.contains(&(kind, rename.new_name.as_str())) {
+                continue;
+            }
+            let old = rename.original_name.to_string();
+            let new = rename.new_name.to_string();
+            if !installed.contains(&(kind, old.as_str())) {
+                references
+                    .others
+                    .entry(kind)
+                    .or_default()
+                    .entry(old.clone())
+                    .or_insert_with(|| new.clone());
+            }
+            references
+                .own
+                .entry((rename.source_name.clone(), kind))
+                .or_default()
+                .insert(old, new);
+        }
+        references
+    }
 }
 
 impl RenameIndex {
+    /// `explicit_renames` is in claim order, as `target::build` returns it.
     pub fn new(explicit_renames: &[ExplicitRename], target: &TargetState) -> Self {
-        let mut index = Self::default();
-        for rename in explicit_renames {
-            // A renamed item another source's copy won over still names what is installed.
-            if !target.provides(&rename.source_name, rename.kind, &rename.new_name) {
-                continue;
-            }
-            let (renames, renamed) = match rename.kind {
-                ItemKind::Skill => (&mut index.skill_renames, &mut index.renamed_skills),
-                ItemKind::Agent => (&mut index.subagent_renames, &mut index.renamed_agents),
-                _ => continue,
-            };
-            renamed.insert((rename.source_name.clone(), rename.new_name.clone()));
-            renames
-                .entry(rename.original_name.clone())
-                .or_default()
-                .push((rename.new_name.clone(), rename.source_name.clone()));
+        let of_project = |source: &SourceName| !is_machine_local(source.as_str());
+        Self {
+            renamed: explicit_renames
+                .iter()
+                .map(|rename| {
+                    (
+                        rename.source_name.clone(),
+                        rename.kind,
+                        rename.new_name.clone(),
+                    )
+                })
+                .collect(),
+            for_project: References::new(
+                explicit_renames
+                    .iter()
+                    .filter(|rename| of_project(&rename.source_name)),
+                target
+                    .with_displaced()
+                    .filter(|item| of_project(&item.source_name)),
+            ),
+            for_machine: References::new(explicit_renames.iter(), target.items.values()),
         }
-
-        index
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.skill_renames.is_empty()
-            && self.subagent_renames.is_empty()
-            && self.renamed_agents.is_empty()
-            && self.renamed_skills.is_empty()
-    }
-
-    /// This is the same own-package-first, then dependency-order rule used by
-    /// `apply_renames`. Plugin builds also need it for markdown body references,
-    /// which are outside sync's canonical frontmatter rewrite.
-    pub(crate) fn visible_renames(
+    /// Old name to new, for the references to `kind` in an item of `source_name`. Plugin builds
+    /// also apply it to Markdown bodies, which sync leaves alone.
+    pub(crate) fn references(
         &self,
-        target: &TargetState,
-        graph: &ResolvedGraph,
-        dep_precedence: &[SourceName],
         source_name: &SourceName,
         kind: ItemKind,
     ) -> IndexMap<String, String> {
-        let source_deps = ordered_agent_deps(graph, source_name, dep_precedence);
-        let renames = match kind {
-            ItemKind::Skill => &self.skill_renames,
-            ItemKind::Agent => &self.subagent_renames,
-            _ => unreachable!("only agents and skills have rename references"),
+        let settled = if is_machine_local(source_name.as_str()) {
+            &self.for_machine
+        } else {
+            &self.for_project
         };
-        renames_for_agent(target, source_name, &source_deps, kind, renames)
+        let mut references = settled.others.get(&kind).cloned().unwrap_or_default();
+        if let Some(own) = settled.own.get(&(source_name.clone(), kind)) {
+            references.extend(own.clone());
+        }
+        references
     }
 }
 
 pub fn apply_renames(
     target: &mut TargetState,
     index: &RenameIndex,
-    graph: &ResolvedGraph,
-    dep_precedence: &[SourceName],
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    if index.is_empty() {
+    if index.renamed.is_empty() {
         return Ok(());
     }
 
     for item in target.with_displaced_mut().filter(|item| {
         item.id.kind == ItemKind::Skill
-            && index
-                .renamed_skills
-                .contains(&(item.source_name.clone(), item.id.name.clone()))
+            && index.renamed.contains(&(
+                item.source_name.clone(),
+                ItemKind::Skill,
+                item.id.name.clone(),
+            ))
     }) {
         let skill_path = item.source_path.join("SKILL.md");
         let content = match std::fs::read_to_string(&skill_path) {
@@ -147,13 +197,12 @@ pub fn apply_renames(
             )
         };
 
-        let skill_renames =
-            index.visible_renames(target, graph, dep_precedence, &source_name, ItemKind::Skill);
-        let subagent_renames =
-            index.visible_renames(target, graph, dep_precedence, &source_name, ItemKind::Agent);
-        let rewrite_name = index
-            .renamed_agents
-            .contains(&(source_name.clone(), installed_name.clone()));
+        let skill_renames = index.references(&source_name, ItemKind::Skill);
+        let subagent_renames = index.references(&source_name, ItemKind::Agent);
+        let rewrite_name =
+            index
+                .renamed
+                .contains(&(source_name.clone(), ItemKind::Agent, installed_name.clone()));
         if skill_renames.is_empty() && subagent_renames.is_empty() && !rewrite_name {
             continue;
         }
@@ -209,58 +258,6 @@ pub fn apply_renames(
     }
 
     Ok(())
-}
-
-fn ordered_agent_deps(
-    graph: &ResolvedGraph,
-    source_name: &SourceName,
-    dep_precedence: &[SourceName],
-) -> Vec<SourceName> {
-    // The consumer's own package has no resolved node: its items may reference
-    // every declared dependency, in declaration order.
-    let Some(node) = graph.nodes.get(source_name) else {
-        return dep_precedence.to_vec();
-    };
-
-    let mut ordered = Vec::new();
-    for dep in dep_precedence {
-        if node.deps().any(|candidate| candidate == *dep) {
-            ordered.push(dep.clone());
-        }
-    }
-    for dep in node.deps() {
-        if !ordered.contains(&dep) {
-            ordered.push(dep);
-        }
-    }
-    ordered
-}
-
-fn renames_for_agent(
-    target: &TargetState,
-    source_name: &SourceName,
-    agent_deps: &[SourceName],
-    referenced_kind: ItemKind,
-    renames: &HashMap<ItemName, Vec<(ItemName, SourceName)>>,
-) -> IndexMap<String, String> {
-    let mut renames_for_agent = IndexMap::new();
-    for (original_name, entries) in renames {
-        let selected = entries.iter().find(|(_, source)| source == source_name);
-        let selected =
-            if selected.is_none() && target.provides(source_name, referenced_kind, original_name) {
-                None
-            } else {
-                selected.or_else(|| {
-                    agent_deps
-                        .iter()
-                        .find_map(|dep| entries.iter().find(|(_, source)| source == dep))
-                })
-            };
-        if let Some((new_name, _)) = selected {
-            renames_for_agent.insert(original_name.to_string(), new_name.to_string());
-        }
-    }
-    renames_for_agent
 }
 
 /// `agents/<file>` or `skills/<name>/SKILL.md` within its package: a path inside the cache or

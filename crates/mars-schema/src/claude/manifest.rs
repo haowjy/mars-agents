@@ -442,10 +442,11 @@ fn is_full_sha(value: &str) -> bool {
 /// `owner/repo` shorthand means GitHub; anything else is a URL as written, minus `.git`.
 pub fn repository_url(value: &str) -> String {
     let value = value.strip_suffix(".git").unwrap_or(value);
-    let shorthand = !value.contains("://")
-        && !value.starts_with("git@")
-        && value.matches('/').count() == 1
-        && !value.starts_with('/');
+    let shorthand = !value.contains(':')
+        && !value.starts_with(['/', '.', '~'])
+        && value.split_once('/').is_some_and(|(owner, repo)| {
+            !owner.is_empty() && !repo.is_empty() && !repo.contains('/')
+        });
     if shorthand {
         format!("https://github.com/{value}")
     } else {

@@ -79,7 +79,10 @@ pub fn canonicalize_git_url(url: &str) -> String {
         // Only treat as a port when all characters up to the next '/' (or end of
         // string) are ASCII digits.  A digit-leading path segment like `123team`
         // must NOT be treated as a port.
-        if !before_colon.contains('/') && !after_colon.starts_with("//") {
+        if !before_colon.contains('/')
+            && !before_colon.starts_with('[')
+            && !after_colon.starts_with("//")
+        {
             let port_candidate = after_colon.split('/').next().unwrap_or("");
             let is_port =
                 !port_candidate.is_empty() && port_candidate.chars().all(|c| c.is_ascii_digit());
@@ -119,12 +122,24 @@ pub fn web_url(url: &str) -> Option<String> {
         _ => return None,
     };
     let mut address = canonicalize_git_url(rest);
+    if address.is_empty() {
+        return None;
+    }
     // An SSH or git daemon port says nothing about the web server's.
     if !url.starts_with("http")
         && let Some((authority, path)) = address.split_once('/')
-        && let Some((host, _port)) = authority.split_once(':')
+        && let Some((host, port)) = authority.rsplit_once(':')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
     {
         address = format!("{host}/{path}");
+    }
+    // SCP syntax with a leading slash (`git@host:/srv/repo`) turns `:/` into `//` in
+    // `canonicalize_git_url`; collapse it at the authority/path boundary.
+    if let Some((authority, path)) = address.split_once("//")
+        && !authority.contains('/')
+    {
+        address = format!("{authority}/{path}");
     }
     Some(format!("{scheme}://{address}"))
 }
@@ -146,11 +161,19 @@ mod tests {
                 Some("http://git.local:3000/o/r"),
             ),
             ("git@github.com:o/r.git", Some("https://github.com/o/r")),
+            ("git@host:/srv/r.git", Some("https://host/srv/r")),
+            (
+                "deploy@git.example.com:o/r.git",
+                Some("https://git.example.com/o/r"),
+            ),
             (
                 "ssh://git@git.example.com:2222/o/r",
                 Some("https://git.example.com/o/r"),
             ),
+            ("ssh://[::1]:2222/o/r", Some("https://[::1]/o/r")),
             ("github.com/o/r", Some("https://github.com/o/r")),
+            ("https://", None),
+            ("https://user:pass@", None),
             ("file:///srv/r.git", None),
             ("/srv/r", None),
             ("../r", None),

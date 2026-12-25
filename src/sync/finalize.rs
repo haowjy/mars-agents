@@ -171,20 +171,7 @@ pub(crate) fn finalize(
         .resolved
         .loaded
         .dependency_changes;
-    // Only `mars upgrade` reports moves: any other command moves a dependency only because its
-    // own change asked for it.
-    let dependency_moves = if matches!(
-        request.resolution,
-        crate::sync::ResolutionMode::Maximize { .. }
-    ) {
-        crate::sync::upgrades::moved_dependencies(
-            old_lock,
-            graph,
-            &state.applied.planned.targeted.resolved.loaded.effective,
-        )
-    } else {
-        Vec::new()
-    };
+    let dependency_moves = state.applied.planned.targeted.resolved.dependency_moves;
 
     let diagnostics = diag.drain();
 

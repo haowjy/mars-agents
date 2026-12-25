@@ -57,7 +57,7 @@ Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (
 
 ## resolve
 Runs `resolve::Resolver` via `mars_schema::resolve` + `CliAnswers` (offline when locked in `Normal` mode — `pending_upgrades` was removed so plain `mars sync` makes zero remote upgrade checks) once for the project graph and once per extra layer (user level in frozen mode against its own lock, and each host bundle separately), sharing fetched checkouts/trees across calls and joining them after `mars_schema::selection::select` under their layer prefixes (`_user-`, `_provided-`). Allocates an ephemeral `tempfile::TempDir` on `ResolvedState.preparation`, and merges dependency model aliases in declaration order. Back in `reader::read` (`src/reader/mod.rs:8`), Mars also discovers project-local `.mars-src` items and adopted target agent files before the preparation gate.
-- Output: `ResolvedState` (`LoadedConfig` + `ResolvedGraph` + `tempfile::TempDir`)
+- Output: `ResolvedState` (`LoadedConfig` + `ResolvedGraph` + `dependency_moves` + `tempfile::TempDir`)
 - File: src/sync/mod.rs:373
 - Opens: resolve-and-sources.html
 
@@ -104,7 +104,7 @@ Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync e
 | Phase | Struct | Defined At | Key Fields Carried Forward |
 | --- | --- | --- | --- |
 | 1 | `LoadedConfig` | `src/sync/mod.rs:123` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock` |
-| 2 | `ResolvedState` | `src/sync/mod.rs:147` | `LoadedConfig` + `ResolvedGraph` + `tempfile::TempDir` |
+| 2 | `ResolvedState` | `src/sync/mod.rs:149` | `LoadedConfig` + `ResolvedGraph` + `dependency_moves` + `tempfile::TempDir` |
 | 3 | `TargetedState` | `src/sync/mod.rs:155` | `ResolvedState` + `TargetState` + `machine_local::Facts` |
 | 4 | `PlannedState` | `src/sync/mod.rs:162` | `TargetedState` + `SyncPlan` |
 | 5 | `AppliedState` | `src/sync/mod.rs:167` | `PlannedState` + `ApplyResult` + `ignore_rules` |
@@ -185,5 +185,5 @@ stateDiagram-v2
 | **Version selection** | Offline when locked: keeps locked version/commit when constraints still allow it | Picks newest compatible version, ignoring the lock (`--diff` previews without writing) | Requires exact locked version/commit; any fallback is `FrozenViolation` |
 | **Remote upgrade check** | None (`pending_upgrades` removed; `--no-upgrade-hint` is a deprecated no-op) | Parallel `Outcome::Needs` frontier fetch across all upgrade targets | None |
 | **Recovery halt** | Strict: unreadable removed-schema hooks fail in compiler | Opts in: persists config mutation and halts cleanly if blockers exist | `--frozen` with recovery is rejected in `load_config` |
-| **Reporting** | Reports `moved_dependencies` | Reports every upgraded (or with `--diff`, would-upgrade) dependency | Fails if plan would change `mars.lock` (`check_frozen_gate`) |
+| **Reporting** | Reports no moves | Reports every upgraded (or with `--diff`, would-upgrade) dependency; `--diff` marks each `optional` or not by resolving again as a sync would (`Resolver::kept_by_sync`) | Fails if plan would change `mars.lock` (`check_frozen_gate`) |
 </script>

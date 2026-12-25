@@ -231,7 +231,15 @@ mars upgrade [names...] [--bump] [--diff] [--verbose]
 | `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
 | `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
-Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`). It moves dependency versions and never edits definitions.
+Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`, and with `--diff` also `optional`). It moves dependency versions and never edits definitions.
+
+A script that offers an upgrade before making it reads `optional` from `mars upgrade --diff --json`. `true` means `mars sync` would keep the locked version, so the user can say no to the move. `false` means a sync moves the package too: `mars.toml` was edited and the locked version no longer satisfies it, or the package is the user level's (`_user-<name>`), which every sync follows. Ask about the optional moves, then run `mars upgrade` for a yes and `mars sync` for a no:
+
+```bash
+mars upgrade --diff --json | jq -r '.dependencies_moved[] | select(.optional) | "\(.name) \(.from) -> \(.to)"'
+```
+
+When `mars sync` itself would fail, no move is optional, because a no has nothing to fall back on.
 
 A marketplace plugin is refreshed as a whole: Mars re-reads the marketplace at its ref, takes the plugin's current source from it and resolves the plugin's content commit anew, even when the marketplace itself did not change. A plugin whose source moved to another repository or path is reported (`plugin <name> of <dependency> moved: <old> -> <new>`).
 

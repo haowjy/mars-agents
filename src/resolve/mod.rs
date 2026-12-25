@@ -13,7 +13,7 @@ mod requires;
 mod select;
 mod types;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -84,45 +84,86 @@ impl<'a> Resolver<'a> {
         diag: &mut DiagnosticCollector,
     ) -> Result<ResolvedGraph, MarsError> {
         let request = request(config, locked, options);
-        let mut first = true;
-        let resolved = loop {
-            match mars_schema::resolve::resolve(&request, &self.answers) {
-                Outcome::Needs(mut needs) => {
-                    if std::mem::take(&mut first) {
-                        needs.extend(early::lookups(&request, self.answers.provider()));
-                    }
-                    if !self.answers.fulfill_needs(&needs) {
-                        return Err(MarsError::Internal(format!(
-                            "resolution asked for answers that were already fulfilled: {needs:?}"
-                        )));
-                    }
+        let resolved = match self.settle(&request) {
+            Ok(resolved) => resolved,
+            Err((notes, error)) => {
+                for note in &notes {
+                    replay(note, prefix, diag);
                 }
-                Outcome::Failed(failed) => {
-                    for note in &failed.diagnostics {
-                        replay(note, prefix, diag);
-                    }
-                    return Err(match mars_error(failed.failure, &self.answers) {
-                        // Only `--frozen` reads a commit from the lock and stops at the first one
-                        // gone; a plain sync re-resolves, so this is the one place the lock is the
-                        // cause.
-                        MarsError::CommitUnreachable { commit, url }
-                            if prefix.is_none() && matches!(options.mode, ResolveMode::Frozen) =>
-                        {
-                            MarsError::FrozenViolation {
-                                message: format!(
-                                    "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
-                                    crate::layout::root_cmd("sync"),
-                                    crate::layout::root_cmd("upgrade"),
-                                ),
-                            }
+                return Err(match error {
+                    // Only `--frozen` reads a commit from the lock and stops at the first one
+                    // gone; a plain sync re-resolves, so this is the one place the lock is the
+                    // cause.
+                    MarsError::CommitUnreachable { commit, url }
+                        if prefix.is_none() && matches!(options.mode, ResolveMode::Frozen) =>
+                    {
+                        MarsError::FrozenViolation {
+                            message: format!(
+                                "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
+                                crate::layout::root_cmd("sync"),
+                                crate::layout::root_cmd("upgrade"),
+                            ),
                         }
-                        error => error,
-                    });
-                }
-                Outcome::Resolved(resolved) => break resolved,
+                    }
+                    error => error,
+                });
             }
         };
         finish(config, options, resolved, &self.answers, prefix, diag)
+    }
+
+    /// The dependencies a plain sync of `config` would keep at the commit `locked` records: none
+    /// when that sync would fail.
+    pub(crate) fn kept_by_sync(
+        &mut self,
+        config: &EffectiveConfig,
+        locked: &LockFile,
+        options: &ResolveOptions,
+    ) -> BTreeSet<SourceName> {
+        let options = ResolveOptions {
+            mode: ResolveMode::Sync,
+            ..options.clone()
+        };
+        let Ok(resolved) = self.settle(&request(config, Some(locked), &options)) else {
+            return BTreeSet::new();
+        };
+        resolved
+            .nodes
+            .values()
+            .map(|node| (SourceName::from(node.name.as_str()), &node.resolved.commit))
+            .filter(|(name, commit)| {
+                locked
+                    .dependencies
+                    .get(name)
+                    .is_some_and(|row| row.commit == **commit)
+            })
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Run the core, fetching what it asks for, until it resolves or fails.
+    fn settle(&mut self, request: &Request) -> Result<Resolved, (Vec<Note>, MarsError)> {
+        let mut first = true;
+        loop {
+            match mars_schema::resolve::resolve(request, &self.answers) {
+                Outcome::Needs(mut needs) => {
+                    if std::mem::take(&mut first) {
+                        needs.extend(early::lookups(request, self.answers.provider()));
+                    }
+                    if !self.answers.fulfill_needs(&needs) {
+                        let message = format!(
+                            "resolution asked for answers that were already fulfilled: {needs:?}"
+                        );
+                        return Err((Vec::new(), MarsError::Internal(message)));
+                    }
+                }
+                Outcome::Failed(failed) => {
+                    let error = mars_error(failed.failure, &self.answers);
+                    return Err((failed.diagnostics, error));
+                }
+                Outcome::Resolved(resolved) => return Ok(resolved),
+            }
+        }
     }
 }
 

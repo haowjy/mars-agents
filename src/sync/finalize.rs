@@ -278,7 +278,8 @@ fn provided_entries(
     use crate::target::mcp_file::MCP_KIND;
     use crate::target::plugin::HOOK_ENTRY_KIND;
 
-    let hooks = target.selected_hooks().map(|(dir, hook)| {
+    let hooks = target.selected_hooks().map(|selected| {
+        let (dir, hook) = (&selected.dir, &selected.item);
         let keys: Vec<String> = records
             .get(dir.target())
             .into_iter()

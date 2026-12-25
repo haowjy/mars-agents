@@ -1074,7 +1074,10 @@ fn emit_lowered_native_agent(
     // by its listing in Mars's `info/exclude` block. Without the record a hand edit looks like
     // older output, so only what Mars would write now (with or without the stamp) is replaced
     // as is; anything else is saved first.
-    let action = if recorded.is_none() && (existing_stamped || ctx.facts.is_listed(&native_path)) {
+    let lost_record = recorded.is_none()
+        && dest_exists
+        && (existing_stamped || ctx.facts.is_listed(&native_path));
+    let action = if lost_record {
         if unchanged {
             TargetAction::Record
         } else if existing_bytes.as_deref() == Some(unstamped.as_slice()) {

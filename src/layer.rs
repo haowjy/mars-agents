@@ -211,8 +211,12 @@ impl<'a> ClaimOrder<'a> {
         }
     }
 
-    /// How many dependency steps `source` is from the project: 1 for one it declares.
+    /// How many dependency steps `source` is from the project: 0 for its own package, 1 for one
+    /// it declares.
     pub(crate) fn depth(&self, source: &str) -> usize {
+        if source == self.own {
+            return 0;
+        }
         self.depths.get(source).copied().unwrap_or(usize::MAX)
     }
 

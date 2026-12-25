@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use mars_schema::item::ItemKind;
+use mars_schema::names::ItemName;
 
 use super::{LoadedConfig, ResolvedState, SyncRequest};
 use crate::diagnostic::DiagnosticCollector;
@@ -17,7 +18,7 @@ use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
 use crate::sync::target::{self, Offered, RenamableKind, TargetItem, default_dest_path};
 use crate::types::{ContentHash, MarsContext, SourceName, SourceOrigin};
 
-/// Offer every discovered local item.
+/// Offer every discovered local item, and return their names.
 pub(super) fn offer_local_items(
     ctx: &MarsContext,
     resolved: &ResolvedState,
@@ -25,10 +26,10 @@ pub(super) fn offer_local_items(
     request: &SyncRequest,
     offered: &mut Offered,
     diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
+) -> Result<Vec<(ItemKind, ItemName)>, MarsError> {
     // The ignore rules below ask `git` about the whole project.
     if local_items.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let local_ignore_base = crate::fs::ignore::resolve_ignore_base_root(ctx.layout.root(), None);
     let local_filter = crate::fs::TreeIgnoreFilter::for_package(ctx.layout.root());
@@ -44,26 +45,7 @@ pub(super) fn offer_local_items(
     let managed_targets =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let mcp_targets = target::mcp_config_targets(&managed_targets);
-    let present_hosts: Vec<&str> = resolved
-        .graph
-        .order
-        .iter()
-        .filter_map(|source| crate::layer::host_name(source.as_str()))
-        .collect();
     for item in local_items {
-        if !present_hosts.is_empty() {
-            target::check_reserved_host_suffix(
-                (
-                    item.discovered.id.kind,
-                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
-                    item.discovered.id.name.to_string(),
-                ),
-                merge.local_source_name.as_str(),
-                &present_hosts,
-                &mut Vec::new(),
-                diag,
-            );
-        }
         match &item.content {
             LocalItemContent::Mcp(mcp) => {
                 let authored_dir = mcp.server_dir().to_path_buf();
@@ -93,7 +75,10 @@ pub(super) fn offer_local_items(
             _ => merge.item(item, offered, diag)?,
         }
     }
-    Ok(())
+    Ok(local_items
+        .iter()
+        .map(|item| (item.discovered.id.kind, item.discovered.id.name.clone()))
+        .collect())
 }
 
 struct LocalMerge<'a> {

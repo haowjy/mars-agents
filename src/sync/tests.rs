@@ -480,7 +480,7 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let lock = LockFile::empty();
@@ -509,7 +509,7 @@ fn local_modification_preserved() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let sync_diff2 = diff::compute(
@@ -545,7 +545,7 @@ fn dry_run_produces_plan_without_changes() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let lock = LockFile::empty();
@@ -581,7 +581,7 @@ fn pipeline_only_skills_filter() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 1);
@@ -608,7 +608,7 @@ fn pipeline_only_agents_filter() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 2);
@@ -630,7 +630,7 @@ fn pipeline_only_agents_no_agents_source() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 0);

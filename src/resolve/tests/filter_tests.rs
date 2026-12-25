@@ -129,7 +129,7 @@ fn filtered_parent_transitive_dep_materializes_only_frontmatter_required_items()
         &config,
         &crate::types::SourceOrigin::LocalPackage.to_string().into(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());

@@ -7,7 +7,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
 use crate::sync::rewrite::RenameIndex;
-use crate::sync::target::{TargetItem, TargetState};
+use crate::sync::target::{SelectedHook, TargetItem, TargetState};
 use crate::target::McpServerEntry;
 use crate::types::SourceName;
 use mars_schema::item::ItemKind;
@@ -34,7 +34,7 @@ pub(super) struct LoweredAgent {
 pub(super) struct WrittenTreeContents<'a> {
     pub skills: &'a [String],
     pub agents: &'a [LoweredAgent],
-    pub hooks: &'a [&'a crate::compiler::hooks::ParsedHookItem],
+    pub hooks: &'a [&'a SelectedHook],
     pub mcp_servers: &'a [McpServerEntry],
 }
 
@@ -224,7 +224,6 @@ pub(super) struct TreeInput<'a> {
     pub target: &'a TargetState,
     pub kept_loadable: &'a crate::compiler::skills::kept_loadable::KeptLoadable,
     pub rename_index: &'a RenameIndex,
-    pub dep_precedence: &'a [SourceName],
     pub terms: &'a TermSet,
     pub harnesses: &'a [&'static super::spec::PluginHarnessSpec],
 }
@@ -294,12 +293,12 @@ pub(super) fn check_sources(
         let Some(check_hook) = profile.check_hook else {
             continue;
         };
-        for (_, hook) in input
+        for hook in input
             .target
             .selected_hooks_for_target(&profile.harness.target_dir())
-            .filter(|(_, hook)| profile.selects_hook(&hook.def))
+            .filter(|hook| profile.selects_hook(&hook.item.def))
         {
-            check_hook(hook, diag);
+            check_hook(&hook.item, diag);
         }
     }
     Ok(())
@@ -375,8 +374,11 @@ pub(super) fn write_tree(
     let hooks = input
         .target
         .selected_hooks_for_target(&target_dir)
-        .filter(|(_, hook)| profile.selects_hook(&hook.def))
-        .map(|(dir, hook)| {
+        .filter(|hook| profile.selects_hook(&hook.item.def))
+        .map(|selected| {
+            let SelectedHook {
+                dir, item: hook, ..
+            } = selected;
             let excluded = other_hook_native_hooks(hook, &target_dir);
             crate::fs::copy_dir_filtered(&hook.hook_dir, &root.join(dir.native()), &excluded)?;
             let native = dir.native();
@@ -387,7 +389,7 @@ pub(super) fn write_tree(
                     .plugin_root
                     .resolve(mars_schema::hooks::HOOK_DIR_TOKEN, &native)
             };
-            Ok((hook_dir, hook))
+            Ok((hook_dir, selected))
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
     let target = crate::target::for_harness(profile.harness);
@@ -449,8 +451,8 @@ pub(super) fn write_tree(
         })
         .chain(hook_items.iter().map(|hook| {
             (
-                format!("hooks/{}", hook.def.name),
-                hook.source_name.as_str(),
+                format!("hooks/{}", hook.item.def.name),
+                hook.item.source_name.as_str(),
             )
         }))
         .chain(
@@ -770,15 +772,11 @@ fn body_reference_map(
     input: &TreeInput<'_>,
     installed_skills: &IndexMap<String, String>,
 ) -> IndexMap<String, String> {
-    let visible_skill_renames = input.rename_index.visible_renames(
-        input.target,
-        input.graph,
-        input.dep_precedence,
-        &item.source_name,
-        ItemKind::Skill,
-    );
     let mut references = installed_skills.clone();
-    for (original, installed) in visible_skill_renames {
+    for (original, installed) in input
+        .rename_index
+        .references(&item.source_name, ItemKind::Skill)
+    {
         if let Some(qualified) = installed_skills.get(&installed) {
             references.insert(original, qualified.clone());
         }

@@ -361,7 +361,9 @@ mars rename <from> <to>
 | `from` | Current managed item path (e.g., `agents/old-coder.md`) |
 | `to` | Desired item path (e.g., `agents/coder.md`) |
 
-Adds a `rename` entry to the dependency's config in `mars.toml` and re-syncs.
+Adds a `rename` entry to the dependency's config in `mars.toml` and re-syncs. Agents that name the
+item follow it, unless your project then installs another copy under the old name: only the
+agents of the item's own package follow then. What the user level or a host installs doesn't count.
 `from` is the path `mars list --status` shows, so an item renamed before can be renamed again. When two packages
 ship one name, only the installed one can be named here; to keep the other too, write its
 `rename` in `mars.toml` ([same name](../packages.md#when-two-packages-ship-the-same-name)).

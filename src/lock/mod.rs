@@ -28,13 +28,15 @@ pub struct LockFile {
     /// `mars.toml`, and a local-only target's own entries are not in it. Only a hook or MCP key
     /// can be provided ([`can_be_provided`]).
     pub provided_entries: std::collections::BTreeSet<(String, String)>,
-    /// What of a layer other than the project's, or of a local-only target, this project does
-    /// not install, with why (`sync::machine_local`): an item a better layer claims, a reserved
-    /// host suffix, or a machine-local remote MCP server with a literal header value. What
+    /// What this project does not install, with why (`sync::machine_local::leave_out`): an item
+    /// whose name another source won, the project's packages included, a reserved host suffix, or
+    /// a machine-local remote MCP server with a literal header value. What
     /// `mars list` and `mars why` show of them, and the record whose change makes the warning
-    /// news. Always machine-local.
+    /// news. Always machine-local, because this machine's layers take part.
     pub yielded: Vec<YieldedRecord>,
-    /// Project-package records displaced on this machine by a host item: never serialized directly,
+    /// Project-package records displaced on this machine by a host's or the user level's
+    /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
+    /// and `mars sync --frozen` would fail there. Never serialized directly,
     /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`
     /// output only (never recording native target outputs that were not written) while
     /// `machine.lock` overrides them on read.

@@ -359,8 +359,6 @@ pub(crate) fn consumer_contents(
         package_root,
         source_name,
         crate::compiler::hooks::HookSource::Project,
-        0,
-        0,
         diag,
     ) {
         Ok(items) => {

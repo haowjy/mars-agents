@@ -145,7 +145,7 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
     let mut diag = DiagnosticCollector::new();
 
     let (target, _, _) = build(&graph, &config, &test_local_source(), &mut diag, |_, _| {
-        Ok(())
+        Ok(Vec::new())
     })
     .unwrap();
     let diagnostics = diag.drain();
@@ -187,7 +187,7 @@ fn build_with_invalid_rename_destination_returns_error() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
     assert!(matches!(err, MarsError::Source { .. }));
@@ -216,7 +216,7 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
 
@@ -240,7 +240,7 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
 
@@ -273,7 +273,7 @@ fn duplicate_source_in_cross_source_group_stays_hard_error() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
 
@@ -302,7 +302,7 @@ fn build_with_agents_filter_pulls_transitive_skills() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -328,7 +328,7 @@ fn build_with_exclude_filter() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -351,7 +351,7 @@ fn unmanaged_disk_path_collision_reported() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -389,7 +389,7 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -424,7 +424,7 @@ fn unmanaged_collision_reported_on_different_content() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -461,7 +461,7 @@ fn unmanaged_collision_skipped_under_force() {
         &config,
         &test_local_source(),
         &mut DiagnosticCollector::new(),
-        |_, _| Ok(()),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());

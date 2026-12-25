@@ -287,8 +287,6 @@ fn binary_items(
             root,
             "_self",
             crate::compiler::hooks::HookSource::Project,
-            0,
-            0,
             diag,
         )?
         .into_iter()

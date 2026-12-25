@@ -197,21 +197,11 @@ fn write_package(
 
     let mut hooks = contents.hooks.to_vec();
     hooks.sort_by(|left, right| {
-        (
-            left.package_depth,
-            left.decl_order,
-            left.def.order,
-            left.def.name.as_str(),
-        )
-            .cmp(&(
-                right.package_depth,
-                right.decl_order,
-                right.def.order,
-                right.def.name.as_str(),
-            ))
+        (left.rank, left.item.def.name.as_str()).cmp(&(right.rank, right.item.def.name.as_str()))
     });
     let mut hook_files = Vec::new();
     for hook in &hooks {
+        let hook = &hook.item;
         if let Some(native_hook) = hook.native_hook(TARGET_ROOT) {
             hook_files.push(HookData {
                 name: hook.def.name.clone(),

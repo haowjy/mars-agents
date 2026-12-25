@@ -97,7 +97,7 @@ pub fn run(args: &ListArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     bootstrap.sort_by(|a, b| a.name.cmp(&b.name));
 
-    // What of the user level or a host this project left out, and why: nothing else shows it.
+    // What this project left out, from any source, and why: only `mars why` shows it too.
     let yielded: Vec<&crate::lock::YieldedRecord> = lock
         .yielded
         .iter()

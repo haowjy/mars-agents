@@ -563,12 +563,16 @@ pub(crate) struct GitWorkTree {
 /// Canonicalized repository root (`git rev-parse --show-toplevel`) containing the canonical path
 /// `dir`, or `None` when `dir` is not in a git work tree or `git` is unavailable.
 pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
-    // `git` finds a work tree only by a `.git` at or above `dir`: a file naming the repository, or
-    // a folder with a `HEAD`. Most packages (the cache, the user level, a host's bundle) have
-    // none, and starting `git` to hear so costs milliseconds each time.
+    // `git` finds a repository only at or above `dir`: a `.git` file naming it, or a `HEAD` in a
+    // `.git` folder or in the folder itself (`core.worktree` gives such a one a work tree). Most
+    // packages (the cache, the user level, a host's bundle) have none, and starting `git` to hear
+    // so costs milliseconds each time.
     if !dir.ancestors().any(|folder| {
         let dot_git = folder.join(".git");
-        dot_git.is_file() || dot_git.join("HEAD").symlink_metadata().is_ok()
+        dot_git.is_file()
+            || [dot_git, folder.to_path_buf()]
+                .iter()
+                .any(|repository| repository.join("HEAD").symlink_metadata().is_ok())
     }) {
         return None;
     }

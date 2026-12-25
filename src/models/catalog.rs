@@ -29,11 +29,13 @@ impl Provider {
         })
     }
 
-    /// Whether a row has the ID `id`. Only a provider whose file text holds the ID is decoded.
+    /// Whether a row has the ID `id`. A provider is decoded only when its file text holds the ID,
+    /// or an escape, which could spell it another way.
     fn lists(&self, id: &str) -> bool {
         let absent = match (&self.raw, self.rows.get()) {
             (Some(raw), None) => {
-                !serde_json::to_string(id).is_ok_and(|quoted| raw.get().contains(&quoted))
+                let text = raw.get();
+                !text.contains('\\') && !text.contains(&format!("\"{id}\""))
             }
             _ => false,
         };

@@ -97,7 +97,7 @@ Transaction phases, crash journals, and lock schema.
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
-| Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:188` |
+| Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:216` |
 | Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:287` |
 | Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
@@ -146,11 +146,11 @@ Graph resolution, source caches, catalog/probe caches, auth evidence, routing, c
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
-| Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:97` |
+| Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:98` |
 | Engine-requirement fallback | Candidates excluded for `requires-mars` / `requires-meridian` | `src/resolve/.context/state-machines.md` |
 | Source version and commit | Which rung of the pin / lock / tag / HEAD ladder answered | `crates/mars-schema/src/resolve/version.rs:102` |
 | Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:37` · `src/source/.context/state-machines.md` |
-| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:190` · `src/source/.context/state-machines.md` |
+| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:189` · `src/source/.context/state-machines.md` |
 | Model catalog & refresh lock | Machine-shared catalog snapshot, `.models-cache.lock` OS flock, and 300s cooldown | `src/models/catalog_cache.rs:284` · `src/models/.context/state-machines.md` |
 | Probe cache | Per-harness model listing (`pi`, `opencode`, `agy`) | `src/models/probes/cache.rs:23` · `src/models/probes/.context/state-machines.md` |
 | Harness auth evidence | Six-state `AuthState` computed per command | `src/harness/host.rs:228` · `src/harness/.context/state-machines.md` |

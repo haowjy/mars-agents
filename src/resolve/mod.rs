@@ -259,6 +259,7 @@ fn finish(
             Some(node.source_name.as_ref()),
             &node.prepared,
             None,
+            node.fetch_url.is_some(),
             diag,
         )?
         .into_iter()
@@ -289,6 +290,7 @@ fn finish(
                     .as_ref()
                     .map_or(0, |manifest| manifest.models.len()),
                 package.node.deps().count(),
+                package.node.fetch_url.is_some(),
                 &mut DiagnosticCollector::new(),
             );
             if contents.is_empty() && contents.hooks.is_empty() && contents.errors.is_empty() {

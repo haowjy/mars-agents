@@ -10,7 +10,7 @@ fn discover_source(
     name: Option<&str>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
-    discover_binary_owned_items(root, name, None, diag)
+    discover_binary_owned_items(root, name, None, false, diag)
 }
 
 #[test]

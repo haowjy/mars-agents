@@ -589,6 +589,7 @@ fn examine(
         &prepared,
         model_aliases,
         dependency_count,
+        false,
         diag,
     );
     let portable_hooks = crate::compiler::hooks::check_portable_hooks(&contents.hooks, diag);

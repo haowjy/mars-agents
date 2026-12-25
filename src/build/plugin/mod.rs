@@ -539,7 +539,7 @@ fn plugin_inputs_hash_from_prepared(
 
     let mut diag = DiagnosticCollector::new();
     let mut items =
-        crate::discover::discover_binary_owned_items(package_root, None, None, &mut diag)?;
+        crate::discover::discover_binary_owned_items(package_root, None, None, false, &mut diag)?;
     items.extend(
         prepared.definitions.iter().map(|definition| {
             crate::discover::definition_item(definition, &definition.source_path)

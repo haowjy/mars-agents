@@ -341,6 +341,7 @@ pub(crate) fn consumer_contents(
     prepared: &mars_schema::prepare::Prepared,
     model_aliases: usize,
     dependencies: usize,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> ConsumerContents {
     use mars_schema::item::DefinitionKind;
@@ -384,7 +385,8 @@ pub(crate) fn consumer_contents(
             }
         };
 
-    let bootstrap_docs = match discover_bootstrap_surfaces(package_root, source_name, true, diag) {
+    let bootstrap_docs =
+        match discover_bootstrap_surfaces(package_root, source_name, clean_export, diag) {
         Ok(items) => items.len(),
         Err(error) => {
             errors.push(error.to_string());
@@ -412,6 +414,7 @@ pub(crate) fn discover_binary_owned_items(
     package_root: &Path,
     source_name: Option<&str>,
     parsed_hooks: Option<&[DiscoveredItem]>,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
     if generated_plugin_tree(package_root, diag) {
@@ -420,7 +423,7 @@ pub(crate) fn discover_binary_owned_items(
     let mut items = discover_bootstrap_surfaces(
         package_root,
         source_name.unwrap_or("unknown-source"),
-        true,
+        clean_export,
         diag,
     )?;
     match parsed_hooks {
@@ -468,9 +471,11 @@ pub(crate) fn package_items(
     source_name: Option<&str>,
     prepared: &mars_schema::prepare::Prepared,
     parsed_hooks: Option<&[DiscoveredItem]>,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
-    let mut items = discover_binary_owned_items(package_root, source_name, parsed_hooks, diag)?;
+    let mut items =
+        discover_binary_owned_items(package_root, source_name, parsed_hooks, clean_export, diag)?;
     items.extend(
         prepared
             .definitions

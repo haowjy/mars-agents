@@ -93,15 +93,23 @@ impl LsRemote {
     pub(crate) fn reference(&self, url: &str, reference: &str) -> Result<String, MarsError> {
         let output = self.run(&ref_args(url, reference)?, "resolve remote git reference")?;
 
-        // The first ref listed is the answer; git lists an annotated tag's commit on its own
-        // `<ref>^{}` line.
+        // Git lists every ref that ends in `reference`, some before the one it names:
+        // `changeset-release/main` for `main`. An annotated tag's commit is on its own `<ref>^{}`
+        // line.
         let lines: Vec<(&str, &str)> = output
             .lines()
             .filter_map(|line| line.split_once('\t'))
             .map(|(sha, name)| (sha.trim(), name))
             .filter(|(sha, _)| !sha.is_empty())
             .collect();
-        if let Some((sha, name)) = lines.iter().find(|(_, name)| !name.ends_with("^{}")) {
+        let named = ["", "refs/heads/", "refs/tags/"].iter().find_map(|prefix| {
+            lines
+                .iter()
+                .find(|(_, name)| name.strip_prefix(prefix) == Some(reference))
+        });
+        if let Some((sha, name)) =
+            named.or_else(|| lines.iter().find(|(_, name)| !name.ends_with("^{}")))
+        {
             let peeled = lines
                 .iter()
                 .find(|(_, other)| other.strip_suffix("^{}") == Some(name));

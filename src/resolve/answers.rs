@@ -359,6 +359,14 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
+    /// Drop what an earlier run met reading a file: a run that needs the file reads it again.
+    pub(crate) fn forget_read_errors(&self) {
+        *self.read_error.borrow_mut() = None;
+        for tree in self.disk.borrow().iter() {
+            tree.take_error();
+        }
+    }
+
     /// The error that failed `failure`, for a failure that came from an answer; `None` for one the
     /// core decided itself.
     pub(crate) fn error_for(&self, failure: &Failure) -> Option<MarsError> {

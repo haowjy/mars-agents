@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use mars_schema::resolve::{
-    Bounds, Dependency, Diagnostic as Note, Level, Mode, Outcome, Request, Resolved, Spec,
+    Bounds, Dependency, Diagnostic as Note, Failed, Level, Mode, Outcome, Request, Resolved, Spec,
 };
 
 #[cfg(all(test, unix))]
@@ -83,13 +83,13 @@ impl<'a> Resolver<'a> {
         diag: &mut DiagnosticCollector,
     ) -> Result<ResolvedGraph, MarsError> {
         let request = request(config, locked, options);
-        let resolved = match self.settle(&request) {
+        let resolved = match self.settle(&request)? {
             Ok(resolved) => resolved,
-            Err((notes, error)) => {
-                for note in &notes {
+            Err(failed) => {
+                for note in &failed.diagnostics {
                     replay(note, prefix, diag);
                 }
-                return Err(match error {
+                return Err(match mars_error(failed.failure, &self.answers) {
                     // Only `--frozen` reads a commit from the lock and stops at the first one
                     // gone; a plain sync re-resolves, so this is the one place the lock is the
                     // cause.
@@ -112,7 +112,8 @@ impl<'a> Resolver<'a> {
     }
 
     /// The dependencies a plain sync of `config` would keep at the commit `locked` records: none
-    /// when that sync would fail.
+    /// when that sync would fail. The error that fails it stays with the answers, because another
+    /// graph that needs the same one has to report it.
     pub(crate) fn kept_by_sync(
         &mut self,
         config: &EffectiveConfig,
@@ -123,7 +124,7 @@ impl<'a> Resolver<'a> {
             mode: ResolveMode::Sync,
             ..options.clone()
         };
-        let Ok(resolved) = self.settle(&request(config, Some(locked), &options)) else {
+        let Ok(Ok(resolved)) = self.settle(&request(config, Some(locked), &options)) else {
             return BTreeSet::new();
         };
         resolved
@@ -141,32 +142,29 @@ impl<'a> Resolver<'a> {
     }
 
     /// Run the core, fetching what it asks for, until it resolves or fails.
-    fn settle(&mut self, request: &Request) -> Result<Resolved, (Vec<Note>, MarsError)> {
+    fn settle(&mut self, request: &Request) -> Result<Result<Resolved, Failed>, MarsError> {
         let settled = self.answer_needs(request);
         self.answers.stop_early();
         settled
     }
 
-    fn answer_needs(&mut self, request: &Request) -> Result<Resolved, (Vec<Note>, MarsError)> {
+    fn answer_needs(&mut self, request: &Request) -> Result<Result<Resolved, Failed>, MarsError> {
         let mut first = true;
         loop {
+            self.answers.forget_read_errors();
             match mars_schema::resolve::resolve(request, &self.answers) {
                 Outcome::Needs(needs) => {
                     if std::mem::take(&mut first) {
                         self.answers.start_early(request, &needs);
                     }
                     if !self.answers.fulfill_needs(&needs) {
-                        let message = format!(
+                        return Err(MarsError::Internal(format!(
                             "resolution asked for answers that were already fulfilled: {needs:?}"
-                        );
-                        return Err((Vec::new(), MarsError::Internal(message)));
+                        )));
                     }
                 }
-                Outcome::Failed(failed) => {
-                    let error = mars_error(failed.failure, &self.answers);
-                    return Err((failed.diagnostics, error));
-                }
-                Outcome::Resolved(resolved) => return Ok(resolved),
+                Outcome::Failed(failed) => return Ok(Err(failed)),
+                Outcome::Resolved(resolved) => return Ok(Ok(resolved)),
             }
         }
     }

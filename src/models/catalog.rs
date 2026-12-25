@@ -29,6 +29,19 @@ impl Provider {
         })
     }
 
+    /// Whether a row has the ID `id`. A provider is decoded only when its file text holds the ID,
+    /// or an escape, which could spell it another way.
+    fn lists(&self, id: &str) -> bool {
+        let absent = match (&self.raw, self.rows.get()) {
+            (Some(raw), None) => {
+                let text = raw.get();
+                !text.contains('\\') && !text.contains(&format!("\"{id}\""))
+            }
+            _ => false,
+        };
+        !absent && self.rows().iter().any(|row| row.id == id)
+    }
+
     fn decodes(&self) -> bool {
         match (&self.raw, self.rows.get()) {
             (_, Some(_)) | (None, _) => true,
@@ -108,7 +121,7 @@ impl Catalog {
 
     /// Whether any provider lists the model `id`, whatever `catalog_providers` leaves in.
     pub fn lists(&self, id: &str) -> bool {
-        self.any_id(|row| row == id)
+        self.0.providers.iter().any(|provider| provider.lists(id))
     }
 
     /// Whether `accepts` takes the ID of any row, whatever `catalog_providers` leaves in.

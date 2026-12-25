@@ -56,19 +56,25 @@ never sees those records, so their sync neither warns about nor removes them.
 
 ## `.mars/ignore-rules.json`
 
-A machine-local sidecar under `.mars/` (never committed; covered by `.mars/.gitignore`) that
-records, for each installed directory item (skill, hook, MCP server, or bootstrap doc), the
-covering ancestor `.gitignore` layers from its source tree and its sorted list of shipped files.
-Sync loads it once in `load_config`, carries updates in memory through `target_sync`, and writes it
-once in `finalize` alongside `mars.lock`. Hashing and edit detection (`sync`, `list`, `doctor`,
-`resolve`) use it so unshipped runtime files matched by a covering `.gitignore` do not mark an item
-modified, while shipped files always remain tracked even when matched by a `.gitignore` rule.
-Pre-sidecar installs without `.mars/ignore-rules.json` fall back to `.gitignore` files inside the
-installed directory after checking the plain directory hash against `mars.lock`.
+A machine-local sidecar under `.mars/` (never committed; covered by `.mars/.gitignore`) keyed by
+canonical destination path (`skills/<name>`, `hooks/<target>/<name>`, `mcp/<target>/<name>`,
+`bootstrap/<name>`). For each installed directory item, it stores:
+
+- `item_rel` and `ancestor_ignores`: the `.gitignore` files from the source repository (or package)
+  root down to the item's parent directory, because an installed copy under `.mars/` no longer sits
+  under those ancestor folders.
+- `shipped`: the sorted list of item-relative POSIX paths the package shipped for that item.
+
+Sync reads the sidecar once at startup, carries updates in memory through target sync, and writes it
+atomically once during finalization alongside `mars.lock`, pruning entries for removed items.
+`list`, `doctor`, `resolve`, and target removal read it to evaluate the same ignore rules. Installs
+without `.mars/ignore-rules.json` first hash the whole installed directory against `mars.lock`; if
+that differs, Mars falls back to `.gitignore` files inside the installed directory and writes the
+sidecar on the next sync.
 
 ## Format
 
-TOML format with deterministically sorted keys for clean git diffs.
+The rest of this page describes `mars.lock`. TOML format with deterministically sorted keys for clean git diffs.
 
 ```toml
 version = 3
@@ -192,7 +198,7 @@ This dual-checksum design enables the [conflict diff](conflicts.md#diff-matrix):
 
 ## Checksums
 
-Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For skills (directories), `source_checksum` and the canonical `.mars` `installed_checksum` are a deterministic hash of the directory tree; a linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
+Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For directory items (skills, hooks, MCP servers, bootstrap docs), `source_checksum` is a deterministic hash of the prepared directory tree; canonical `.mars` and linked-target hook/MCP `installed_checksum` hashes include every shipped file plus any unignored local file while skipping unshipped runtime files matched by a covering `.gitignore`. A linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
 
 ## The `_self` Source
 

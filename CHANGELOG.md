@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.7] - 2026-12-25
+
+### Changed
+- `mars sync` and `mars upgrade` are faster when little or nothing has changed: about a third less local time on a project with several packages. Mars no longer resolves the same folders again and again, or starts `git` for packages that are in no repository.
+
 ## [0.53.6] - 2026-12-25
 
 ### Changed

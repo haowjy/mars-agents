@@ -7,6 +7,19 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.2] - 2026-12-25
+
+### Changed
+- A link from a package's hook, MCP server or bootstrap folder to a file elsewhere in the same repository, but outside the package's `subpath`, now stops the sync, as it already did for skills. The same goes for links out of a project's own `.mars-src/`. Replace the link with a copy of the file. See [links inside a package](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#links-inside-a-package).
+- A `.gitignore` that is itself a symlink is no longer read for ignore rules, as in git.
+
+### Fixed
+- `mars check` reports every package that a consumer's `mars sync` would refuse to copy, such as one with a link that leaves it.
+- A link to a folder inside the package now installs from hook, MCP server and bootstrap folders; it used to fail the sync with an I/O error.
+
+### Security
+- `mars sync` refuses a package whose symlink points outside the package's own folder, wherever the link sits, and names the package and the link. Before, some of those links were followed and the file they pointed at was copied into the project. Update Mars if you install packages from people you don't know.
+
 ## [0.53.1] - 2026-12-25
 
 ### Changed

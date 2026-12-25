@@ -72,18 +72,7 @@ impl LazyIgnoreState {
         if !self.probed.insert(rel_dir.to_owned()) {
             return false;
         }
-        let path = if rel_dir.is_empty() {
-            self.base_root.join(".gitignore")
-        } else {
-            self.base_root.join(rel_dir).join(".gitignore")
-        };
-        let Ok(meta) = fs::metadata(&path) else {
-            return false;
-        };
-        if !meta.is_file() {
-            return false;
-        }
-        let Ok(content) = fs::read_to_string(&path) else {
+        let Some(content) = read_gitignore(&self.base_root.join(rel_dir)) else {
             return false;
         };
         self.files.push(IgnoreFile {
@@ -295,10 +284,7 @@ pub(crate) fn collect_ancestor_ignores_from_base(
     let parts: Vec<&str> = item_rel.split('/').filter(|p| !p.is_empty()).collect();
     // Walk strictly above `item_dir`: base_root, then each parent component except the final one.
     for part in parts {
-        let gitignore = cur_dir.join(".gitignore");
-        if gitignore.is_file()
-            && let Ok(content) = fs::read_to_string(&gitignore)
-        {
+        if let Some(content) = read_gitignore(&cur_dir) {
             ignores.push(IgnoreFile {
                 dir: cur_rel.clone(),
                 content,
@@ -417,9 +403,8 @@ impl InstalledItemIgnore {
                 if !is_gitignore {
                     continue;
                 }
-                let path = rules_dir.join(rel);
-                if let Ok(content) = fs::read_to_string(&path) {
-                    let sub_dir = parent_rel(rel);
+                let sub_dir = parent_rel(rel);
+                if let Some(content) = read_gitignore(&rules_dir.join(sub_dir)) {
                     files.push(IgnoreFile {
                         dir: join_rel(&self.item_rel, sub_dir),
                         content,
@@ -762,6 +747,16 @@ fn collect_shipped_files_rec(
     Ok(())
 }
 
+/// The `.gitignore` in `dir`. One that is a link is not read, as in git: its rules are stored in
+/// the project, and a package's link could point at any file.
+fn read_gitignore(dir: &Path) -> Option<String> {
+    let path = dir.join(".gitignore");
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    fs::read_to_string(&path).ok()
+}
+
 /// Best-effort walk collecting `.gitignore` files inside `dir` (for pre-sidecar installs).
 fn collect_disk_gitignores(root: &Path, current: &Path, out: &mut Vec<IgnoreFile>) {
     let Ok(entries) = fs::read_dir(current) else {
@@ -772,9 +767,7 @@ fn collect_disk_gitignores(root: &Path, current: &Path, out: &mut Vec<IgnoreFile
         let name = entry.file_name();
         let path = entry.path();
         if name == ".gitignore" {
-            if path.is_file()
-                && let Ok(content) = fs::read_to_string(&path)
-            {
+            if let Some(content) = read_gitignore(current) {
                 let dir = current
                     .strip_prefix(root)
                     .map(slash_relative)

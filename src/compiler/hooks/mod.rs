@@ -10,6 +10,7 @@ use mars_schema::hooks::{self, HookDef, HookOutput, NativeHook, Origin, Tokens};
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
+use crate::fs::PackageRoot;
 use crate::types::managed_cmd;
 
 #[derive(Debug, Clone)]
@@ -19,6 +20,8 @@ pub struct ParsedHookItem {
     pub package_depth: usize,
     pub decl_order: usize,
     pub hook_dir: PathBuf,
+    /// The package or project folder the hook's files may not leave.
+    package_root: PathBuf,
     /// Whose `hook.toml` this is: a dependency's native hooks are read leniently.
     pub origin: Origin,
 }
@@ -214,6 +217,7 @@ fn discover_each(
     let mut hooks = Vec::new();
     for hook_dir in crate::discover::discover_hook_directories(package_root, diag)? {
         hooks.push(load_hook_item(
+            package_root,
             &hook_dir,
             source_name,
             source,
@@ -226,6 +230,7 @@ fn discover_each(
 }
 
 fn load_hook_item(
+    package_root: &Path,
     hook_dir: &Path,
     source_name: &str,
     source: HookSource<'_>,
@@ -239,7 +244,7 @@ fn load_hook_item(
         .to_string_lossy()
         .into_owned();
     let toml_path = hook_dir.join("hook.toml");
-    let text = std::fs::read_to_string(&toml_path)?;
+    let text = PackageRoot::open(package_root, source_name)?.read_to_string(&toml_path)?;
     let origin = match source {
         HookSource::Project => Origin::Local,
         HookSource::Dependency { .. } => Origin::Dependency,
@@ -290,6 +295,7 @@ fn load_hook_item(
         package_depth,
         decl_order,
         hook_dir: hook_dir.to_path_buf(),
+        package_root: package_root.to_path_buf(),
         origin,
     }))
 }
@@ -425,9 +431,11 @@ fn render_check(item: &ParsedHookItem, managed_targets: &[String]) -> Result<(),
 }
 
 fn read_native_hook(item: &ParsedHookItem, file: &str) -> Result<String, MarsError> {
-    std::fs::read_to_string(item.hook_dir.join(file)).map_err(|error| {
-        native_hook_error(item, file, &format!("failed to read native hook: {error}"))
-    })
+    PackageRoot::open(&item.package_root, &item.source_name)
+        .and_then(|package| package.read_to_string(&item.hook_dir.join(file)))
+        .map_err(|error| {
+            native_hook_error(item, file, &format!("failed to read native hook: {error}"))
+        })
 }
 
 fn native_hook_error(item: &ParsedHookItem, file: &str, message: &str) -> MarsError {

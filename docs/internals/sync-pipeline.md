@@ -62,7 +62,7 @@ user config.toml + mars.toml + mars.local.toml
 | Phase | Struct | Key contents |
 |---|---|---|
 | 1 | `LoadedConfig` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `sync_lock` (a dry run holds it only when `.mars/sync.lock` already exists) |
-| 2 | `ResolvedState` | `LoadedConfig` + `ResolvedGraph` + the count of available upgrades + the scratch generation (`preparation`) |
+| 2 | `ResolvedState` | `LoadedConfig` + `ResolvedGraph` + the moves an upgrade reports (`dependency_moves`) + the scratch generation (`preparation`) |
 | 3 | `TargetedState` | `ResolvedState` + `TargetState` + validation warnings (the rename index is used inside `build_target` and dropped) |
 | 4 | `PlannedState` | `TargetedState` + `SyncPlan` |
 | 5 | `AppliedState` | `PlannedState` + `ApplyResult` |

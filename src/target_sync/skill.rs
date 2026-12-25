@@ -129,19 +129,16 @@ pub(crate) fn shipped(
     paths
 }
 
-/// Check incoming paths against the previous claim before including them in the write.
-#[allow(clippy::too_many_arguments)]
+/// Check incoming paths against the previous claim before including them in the write. The error
+/// is the first path a file Mars never claimed is in the way of.
 pub(crate) fn classify_write(
     dest: &Path,
-    target: &str,
-    dest_rel: &str,
     copy: &SkillProjection,
     shipped: &mut BTreeSet<String>,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
     force: bool,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-) -> Option<TargetDest> {
+) -> Result<TargetDest, String> {
     let desired: BTreeMap<String, ContentHash> = copy
         .files()
         .into_iter()
@@ -164,9 +161,7 @@ pub(crate) fn classify_write(
     if let Some(path) = collision
         && !force
     {
-        let rel = format!("{dest_rel}/{path}");
-        crate::surface_ownership::warn_no_installed_claim_collision(target, &rel, diag);
-        return None;
+        return Err(path.clone());
     }
     let state = if collision.is_some() {
         // Like an edit, an unclaimed file replaced under --force must be saved first.
@@ -176,7 +171,7 @@ pub(crate) fn classify_write(
         classify(dest, copy, shipped, recorded, entry)
     };
     shipped.extend(desired.into_keys());
-    Some(state)
+    Ok(state)
 }
 
 /// What is at `dest`, against `copy` (what Mars writes now), the `shipped` files, the lock's

@@ -1,5 +1,6 @@
-//! The CLI's answers to `mars_schema::resolve`: an in-memory answer store filled in parallel
-//! batches whenever the core returns [`Outcome::Needs`](mars_schema::resolve::Outcome::Needs).
+//! The CLI's answers to `mars_schema::resolve`: what is on disk (a path, a commit in the cache) is
+//! answered as it is asked, and what needs the network is fetched in parallel batches whenever the
+//! core returns [`Outcome::Needs`](mars_schema::resolve::Outcome::Needs).
 //!
 //! The core knows an answer failed and its reason's text; the error that failed it stays here, per
 //! lookup, and [`CliAnswers::error_for`] hands it back when the core reports that lookup, so a
@@ -15,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mars_schema::names::SourceSubpath;
 use mars_schema::resolve::{
-    Answer, Answers, FailedFetch, Failure, Identity, Need, Origin, PathRequest, PathSource, Rooted,
-    SubpathDetail, Tag,
+    Answer, Answers, FailedFetch, Failure, Identity, Need, Origin, PathRequest, PathSource,
+    Request, Rooted, SubpathDetail, Tag,
 };
 use mars_schema::tree::TreeSource;
 
@@ -63,10 +64,10 @@ pub(crate) struct CliAnswers<'a> {
     progress: Option<&'a dyn ProgressSink>,
     tags: BTreeMap<String, Answer<Vec<Tag>>>,
     refs: BTreeMap<(String, String), Answer<String>>,
-    content: BTreeMap<(String, String), Answer<PathBuf>>,
+    content: RefCell<BTreeMap<(String, String), Answer<PathBuf>>>,
     /// The tag a commit was listed under: git fetches it by name.
     tag_of: BTreeMap<(String, String), String>,
-    trees: BTreeMap<TreeKey, Answer<Rc<dyn TreeSource>>>,
+    trees: RefCell<BTreeMap<TreeKey, Answer<Rc<dyn TreeSource>>>>,
     paths: RefCell<BTreeMap<PathKey, Answer<PathSource>>>,
     /// Every tree handed out, for the error one of them latched reading a file.
     disk: RefCell<Vec<Rc<DiskTreeSource>>>,
@@ -84,13 +85,48 @@ impl<'a> CliAnswers<'a> {
             progress,
             tags: BTreeMap::new(),
             refs: BTreeMap::new(),
-            content: BTreeMap::new(),
+            content: RefCell::default(),
             tag_of: BTreeMap::new(),
-            trees: BTreeMap::new(),
+            trees: RefCell::default(),
             paths: RefCell::default(),
             disk: RefCell::default(),
             errors: RefCell::default(),
             read_error: RefCell::default(),
+        }
+    }
+
+    /// Start the lookups `request` is likely to make after `asked`, in the places `asked` leaves
+    /// free of [`MAX_CONCURRENT_FETCHES`]: a server that limits connections must not refuse one
+    /// of `asked` over a guess. A later round does not count the guesses still running.
+    pub(crate) fn start_early(&self, request: &Request, asked: &[Need]) {
+        let free = MAX_CONCURRENT_FETCHES.saturating_sub(asked.len());
+        if free == 0 {
+            return;
+        }
+        // Read through answers of their own, so an error met on the way cannot reach the
+        // resolution itself.
+        let guesses =
+            mars_schema::resolve::lookups_ahead(request, &CliAnswers::new(self.provider, None));
+        let early: Vec<Need> = guesses
+            .into_iter()
+            .filter(|need| !asked.contains(need) && !self.has(need))
+            .take(free)
+            .collect();
+        self.provider.start_early(&early);
+    }
+
+    pub(crate) fn stop_early(&self) {
+        self.provider.stop_early();
+    }
+
+    fn has(&self, need: &Need) -> bool {
+        match need {
+            Need::Tags { url } => self.tags.contains_key(url),
+            Need::Ref { url, name } => self.refs.contains_key(&(url.clone(), name.clone())),
+            Need::Tree { url, commit, .. } => self
+                .content
+                .borrow()
+                .contains_key(&(url.clone(), commit.clone())),
         }
     }
 
@@ -117,30 +153,16 @@ impl<'a> CliAnswers<'a> {
     /// was recorded.
     pub(crate) fn fulfill_needs(&mut self, needs: &[Need]) -> bool {
         let mut unique_tasks = BTreeSet::new();
-        for need in needs {
-            match need {
-                Need::Tags { url } => {
-                    if !self.tags.contains_key(url) {
-                        unique_tasks.insert(FetchTask::Tags(url.clone()));
-                    }
-                }
-                Need::Ref { url, name } => {
-                    if !self.refs.contains_key(&(url.clone(), name.clone())) {
-                        unique_tasks.insert(FetchTask::Ref(url.clone(), name.clone()));
-                    }
-                }
-                Need::Tree { url, commit, .. } => {
-                    let key = (url.clone(), commit.clone());
-                    if !self.content.contains_key(&key) {
-                        let tag = self.tag_of.get(&key).cloned();
-                        unique_tasks.insert(FetchTask::Content {
-                            url: key.0,
-                            commit: key.1,
-                            tag,
-                        });
-                    }
-                }
-            }
+        for need in needs.iter().filter(|need| !self.has(need)) {
+            unique_tasks.insert(match need {
+                Need::Tags { url } => FetchTask::Tags(url.clone()),
+                Need::Ref { url, name } => FetchTask::Ref(url.clone(), name.clone()),
+                Need::Tree { url, commit, .. } => FetchTask::Content {
+                    tag: self.tag_of.get(&(url.clone(), commit.clone())).cloned(),
+                    url: url.clone(),
+                    commit: commit.clone(),
+                },
+            });
         }
 
         let tasks: Vec<FetchTask> = unique_tasks.into_iter().collect();
@@ -184,42 +206,10 @@ impl<'a> CliAnswers<'a> {
                             self.failed(Lookup::Content(url.clone(), commit.clone()), error)
                         }
                     };
-                    self.content.insert((url, commit), answer);
+                    self.content.get_mut().insert((url, commit), answer);
                     progressed = true;
                 }
             }
-        }
-
-        for need in needs {
-            let Need::Tree { url, commit, path } = need else {
-                continue;
-            };
-            let key = (url.clone(), commit.clone(), path.clone());
-            if self.trees.contains_key(&key) {
-                continue;
-            }
-            let lookup = Lookup::Tree(key.0.clone(), key.1.clone(), key.2.clone());
-            let content = self
-                .content
-                .get(&(url.clone(), commit.clone()))
-                .expect("content task for every tree need ran above");
-            let answer = match content {
-                Answer::Found(dir) => match path.as_deref() {
-                    None => self.disk_tree(url, dir, true, lookup),
-                    Some(subpath) => {
-                        // The package's own folder is the tree, so a file outside it is refused.
-                        let subpath = SourceSubpath::new(subpath).expect("a subpath the core read");
-                        match apply_subpath("", dir, Some(&subpath)) {
-                            Ok(root) => self.disk_tree(url, &root, true, lookup),
-                            Err(error) => self.subpath_failed(lookup, error),
-                        }
-                    }
-                },
-                Answer::Missing => Answer::Missing,
-                Answer::Failed(reason) => Answer::Failed(reason.clone()),
-            };
-            self.trees.insert(key, answer);
-            progressed = true;
         }
 
         progressed
@@ -318,11 +308,25 @@ impl<'a> CliAnswers<'a> {
         indexed.into_iter().map(|(_, outcome)| outcome).collect()
     }
 
+    /// The directory of a commit's files, once fetched here or by an earlier run.
+    fn content(&self, url: &str, commit: &str) -> Option<Answer<PathBuf>> {
+        let key = (url.to_string(), commit.to_string());
+        if let Some(answer) = self.content.borrow().get(&key) {
+            return Some(answer.clone());
+        }
+        let answer = Answer::Found(
+            self.provider
+                .cached_content(&SourceUrl::from(url), commit)?,
+        );
+        self.content.borrow_mut().insert(key, answer.clone());
+        Some(answer)
+    }
+
     /// The directory a checkout is in.
     pub(crate) fn checkout_dir(&self, origin: &Origin) -> PathBuf {
         match origin {
-            Origin::Git { url, commit } => match self.content.get(&(url.clone(), commit.clone())) {
-                Some(Answer::Found(dir)) => dir.clone(),
+            Origin::Git { url, commit } => match self.content(url, commit) {
+                Some(Answer::Found(dir)) => dir,
                 _ => PathBuf::new(),
             },
             Origin::Path { dir } => PathBuf::from(dir),
@@ -356,6 +360,14 @@ impl<'a> CliAnswers<'a> {
                 Answer::Found(tree)
             }
             Err(error) => self.failed(lookup, error),
+        }
+    }
+
+    /// Drop what an earlier run met reading a file: a run that needs the file reads it again.
+    pub(crate) fn forget_read_errors(&self) {
+        *self.read_error.borrow_mut() = None;
+        for tree in self.disk.borrow().iter() {
+            tree.take_error();
         }
     }
 
@@ -398,13 +410,32 @@ impl Answers for CliAnswers<'_> {
         commit: &str,
         path: Option<&str>,
     ) -> Option<Answer<Rc<dyn TreeSource>>> {
-        self.trees
-            .get(&(
-                url.to_string(),
-                commit.to_string(),
-                path.map(str::to_string),
-            ))
-            .cloned()
+        let key = (
+            url.to_string(),
+            commit.to_string(),
+            path.map(str::to_string),
+        );
+        if let Some(answer) = self.trees.borrow().get(&key) {
+            return Some(answer.clone());
+        }
+        let lookup = Lookup::Tree(key.0.clone(), key.1.clone(), key.2.clone());
+        let answer = match self.content(url, commit)? {
+            Answer::Found(dir) => match path {
+                None => self.disk_tree(url, &dir, true, lookup),
+                Some(subpath) => {
+                    // The package's own folder is the tree, so a file outside it is refused.
+                    let subpath = SourceSubpath::new(subpath).expect("a subpath the core read");
+                    match apply_subpath("", &dir, Some(&subpath)) {
+                        Ok(root) => self.disk_tree(url, &root, true, lookup),
+                        Err(error) => self.subpath_failed(lookup, error),
+                    }
+                }
+            },
+            Answer::Missing => Answer::Missing,
+            Answer::Failed(reason) => Answer::Failed(reason),
+        };
+        self.trees.borrow_mut().insert(key, answer.clone());
+        Some(answer)
     }
 
     fn path(&self, request: &PathRequest<'_>) -> Answer<PathSource> {

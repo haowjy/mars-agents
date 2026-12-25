@@ -346,29 +346,36 @@ pub(crate) fn compile_config_entries(
                 );
             }
         }
-        let mut rewritten_outputs: Vec<(String, String)> = pending_file_writes
-            .iter()
-            .flat_map(|(target_root, files)| {
-                files.iter().filter_map(move |(_, relative, content)| {
-                    let path = ctx.layout.in_target(target_root, relative);
-                    let current = std::fs::read(path).ok();
-                    (current.as_deref() != Some(content.as_bytes()))
-                        .then(|| (target_root.clone(), relative.clone()))
-                })
-            })
-            .collect();
-        // A merged hook file that is not already as a real sync would leave it is rewritten.
-        rewritten_outputs.extend(pending_hooks.keys().filter_map(|target_root| {
-            merge_file(target_root).map(|merge| (target_root.clone(), merge.file.to_string()))
-        }));
-        // Preview the MCP files a real sync would write. A dry run has no real pass after
-        // this one, so its warnings are the ones `--diff` shows; other dry runs drop them.
+        // A dry run has no real pass after this one, so its warnings are the ones `--diff` shows;
+        // other dry runs drop them.
         let mut scratch = DiagnosticCollector::new();
         let preview_diag = if preview_warnings {
             &mut *diag
         } else {
             &mut scratch
         };
+        let mut rewritten_outputs = Vec::new();
+        for (target_root, files) in &pending_file_writes {
+            for (_, relative, content) in files {
+                let state = file_hooks::FileState::settle(
+                    &ctx.layout.in_target(target_root, relative),
+                    content,
+                    old_lock,
+                    target_root,
+                    relative,
+                    force,
+                    preview_diag,
+                );
+                if state == file_hooks::FileState::Rewritten {
+                    rewritten_outputs.push((target_root.clone(), relative.clone()));
+                }
+            }
+        }
+        // A merged hook file that is not already as a real sync would leave it is rewritten.
+        rewritten_outputs.extend(pending_hooks.keys().filter_map(|target_root| {
+            merge_file(target_root).map(|merge| (target_root.clone(), merge.file.to_string()))
+        }));
+        // Preview the MCP files a real sync would write.
         let config_files_changed = reconcile_all_keyed(
             &ctx.layout,
             previous_records,

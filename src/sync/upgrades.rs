@@ -14,6 +14,9 @@ pub struct VersionStep {
     pub to: String,
     /// Required by another dependency and not named in `mars.toml`.
     pub transitive: bool,
+    /// In a dry run: `mars sync` would keep the locked version, so the move is the user's choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub optional: Option<bool>,
 }
 
 impl VersionStep {
@@ -60,6 +63,7 @@ pub(crate) fn moved_dependencies(
                 from: label(old_version, old_commit),
                 to: label(new_version, Some(new_commit)),
                 transitive: !effective.dependencies.contains_key(&node.source_name),
+                optional: None,
             })
         })
         .collect()

@@ -7,6 +7,20 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.3] - 2026-12-25
+
+### Added
+- `mars upgrade --diff --json` marks each entry of `dependencies_moved` with `optional`: `true` when `mars sync` would keep the locked version, so a script can offer the upgrade and take no for an answer. See [mars upgrade](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-upgrade). (#627)
+- The `--json` report of every command that syncs has `has_changes`: whether the run changed anything or, with `--diff`, would. Read it instead of adding up the counts. See [mars sync](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-sync). (#627)
+
+### Changed
+- `mars upgrade` and `mars outdated` take less than half the time on a project whose packages depend on other packages: they look up the sources in `mars.lock` together instead of one level at a time. A project with 8 or more direct dependencies gains less, because its own dependencies fill the 8 lookups Mars makes at once.
+- `mars sync` is faster when the packages are already downloaded, and `--diff` compares the target folders in parallel.
+- A sync that changes only `mars.lock` says `updated mars.lock`, and `mars upgrade --bump` that changes only a version in `mars.toml` no longer says "already up to date".
+
+### Fixed
+- `mars sync --diff` no longer lists a generated hook file as a pending write when the sync would leave it alone, because you edited it or Mars didn't install it. It gives the sync's warning instead.
+
 ## [0.53.2] - 2026-12-25
 
 ### Changed

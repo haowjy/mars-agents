@@ -7,7 +7,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::error::MarsError;
-use crate::platform::cache::archive_cache_component;
 use crate::platform::fs::{publish_cache_dir_if_absent, safe_remove};
 use crate::source::GlobalCache;
 use flate2::read::GzDecoder;
@@ -198,8 +197,7 @@ pub(crate) fn fetch_archive(
     })?;
 
     let archive_url = format!("https://github.com/{owner}/{repo}/archive/{sha}.tar.gz");
-    let cache_key = archive_cache_component(url, sha)?;
-    let cache_path = cache.archives_dir().join(cache_key);
+    let cache_path = cache.content_dir(url, sha)?;
 
     publish_archive_entry(&cache_path, |staging| {
         let archive_bytes = download_archive_bytes(&archive_url)?;

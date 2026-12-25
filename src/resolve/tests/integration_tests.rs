@@ -824,6 +824,10 @@ fn frontier_driver_fetches_independent_needs_in_parallel() {
             Ok(format!("ref:{reference}"))
         }
 
+        fn cached_content(&self, _url: &SourceUrl, _commit: &str) -> Option<PathBuf> {
+            None
+        }
+
         fn fetch_content(
             &self,
             url: &SourceUrl,

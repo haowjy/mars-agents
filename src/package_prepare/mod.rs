@@ -5,6 +5,7 @@
 //! result onto binary diagnostics and materialization.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,10 @@ pub(crate) struct DiskTreeSource {
     preserve_local_src: bool,
     /// True when `root` itself is `.mars-src` (`PrepareContext::AuthoredLocal`).
     root_is_local_src: bool,
+    /// Each path already resolved inside the package: preparing asks for the same file many times,
+    /// and resolving it reads every component of its path. Only for asking what is there: contents
+    /// come from [`PackageRoot::read`], which resolves again and cannot leave the package.
+    resolved: RefCell<HashMap<PathBuf, PathBuf>>,
     error: RefCell<Option<MarsError>>,
 }
 
@@ -75,6 +80,7 @@ impl DiskTreeSource {
             filter: RefCell::new(filter),
             preserve_local_src,
             root_is_local_src,
+            resolved: RefCell::default(),
             error: RefCell::new(None),
         })
     }
@@ -151,8 +157,16 @@ impl DiskTreeSource {
 
     /// Where `logical` really is; `None` when it is absent or refused, which is latched.
     fn confined(&self, logical: &Path) -> Option<PathBuf> {
+        if let Some(path) = self.resolved.borrow().get(logical) {
+            return Some(path.clone());
+        }
         match self.package.resolve(logical) {
-            Ok(path) => Some(path),
+            Ok(path) => {
+                self.resolved
+                    .borrow_mut()
+                    .insert(logical.to_path_buf(), path.clone());
+                Some(path)
+            }
             // A path below a file (`agents/x.md/.mars-plugin.json`) is absent, as in `FileTree`:
             // callers probe every prefix of a path they were given.
             Err(MarsError::Io { source, .. })

@@ -1,13 +1,11 @@
-//! Git CLI operations — ls-remote, clone, fetch, checkout.
+//! Git CLI operations — clone, fetch, checkout.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
-use crate::platform::cache::{archive_cache_component, git_cache_component};
-use crate::platform::process::{display_command, git_has_commit, run_git, run_git_with_index};
+use crate::platform::cache::git_cache_component;
+use crate::platform::process::{git_has_commit, run_git, run_git_with_index};
 use crate::source::GlobalCache;
-use mars_schema::resolve::Tag;
 
 fn entry_lock_path(entry_path: &Path) -> PathBuf {
     let mut name = entry_path.file_name().unwrap_or_default().to_os_string();
@@ -16,9 +14,9 @@ fn entry_lock_path(entry_path: &Path) -> PathBuf {
 }
 
 /// Dependency data (a URL, a tag or branch, a locked commit) reaches git as an argument, and one
-/// starting with `-` would be an option: `--upload-pack=<cmd>` runs `<cmd>`. Every function here
-/// refuses such a value before spawning git, and puts `--` before the repository where git has one.
-fn not_an_option(what: &str, value: &str) -> Result<(), MarsError> {
+/// starting with `-` would be an option: `--upload-pack=<cmd>` runs `<cmd>`. Every function here and
+/// in `ls_remote` refuses such a value before spawning git, and puts `--` before the repository where git has one.
+pub(super) fn not_an_option(what: &str, value: &str) -> Result<(), MarsError> {
     if value.starts_with('-') {
         return Err(MarsError::Source {
             source_name: value.to_string(),
@@ -26,68 +24,6 @@ fn not_an_option(what: &str, value: &str) -> Result<(), MarsError> {
         });
     }
     Ok(())
-}
-
-/// The commit a ref names: a ref to an annotated tag is peeled, as the tag listing does, so a new
-/// pin records the commit and not the tag object.
-pub(crate) fn ls_remote_ref(url: &str, reference: &str) -> Result<String, MarsError> {
-    not_an_option("URL", url)?;
-    not_an_option("ref", reference)?;
-    let peeled_pattern = format!("{reference}^{{}}");
-    let args = ["ls-remote", "--", url, reference, peeled_pattern.as_str()];
-    let output = run_git(&args, Path::new("."), "resolve remote git reference")?;
-
-    // The first ref listed is the answer; git lists an annotated tag's commit on its own
-    // `<ref>^{}` line.
-    let lines: Vec<(&str, &str)> = output
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .map(|(sha, name)| (sha.trim(), name))
-        .filter(|(sha, _)| !sha.is_empty())
-        .collect();
-    if let Some((sha, name)) = lines.iter().find(|(_, name)| !name.ends_with("^{}")) {
-        let peeled = lines
-            .iter()
-            .find(|(_, other)| other.strip_suffix("^{}") == Some(name));
-        return Ok(peeled.map_or(*sha, |(commit, _)| *commit).to_string());
-    }
-
-    Err(MarsError::GitCli {
-        command: display_command(&["ls-remote", "--", url, reference]),
-        message: format!("reference `{reference}` not found"),
-    })
-}
-
-/// Every tag of the repository and the commit it points at: an annotated tag's own line names the
-/// tag object, and its peeled `^{}` line the commit, which is the one that is recorded.
-pub fn ls_remote_tags(url: &str) -> Result<Vec<Tag>, MarsError> {
-    not_an_option("URL", url)?;
-    let output = run_git(
-        &["ls-remote", "--tags", "--", url],
-        Path::new("."),
-        "list remote git tags",
-    )?;
-    let mut tags: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
-    for line in output.lines() {
-        let Some((sha, reference)) = line.split_once('\t') else {
-            continue;
-        };
-        let Some(tag) = reference.strip_prefix("refs/tags/") else {
-            continue;
-        };
-        let sha = sha.trim().to_string();
-        match tag.strip_suffix("^{}") {
-            Some(tag) => tags.entry(tag.to_string()).or_default().1 = Some(sha),
-            None => tags.entry(tag.to_string()).or_default().0 = sha,
-        }
-    }
-    Ok(tags
-        .into_iter()
-        .map(|(tag, (object, peeled))| Tag {
-            tag,
-            commit: peeled.unwrap_or(object),
-        })
-        .collect())
 }
 
 /// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>`:
@@ -108,9 +44,7 @@ pub(crate) fn fetch_git_content(
     not_an_option("URL", url)?;
     tag.map(|tag| not_an_option("tag", tag)).transpose()?;
     not_an_option("commit", commit)?;
-    let content_path = cache
-        .archives_dir()
-        .join(archive_cache_component(url, commit)?);
+    let content_path = cache.content_dir(url, commit)?;
     if content_path.exists() {
         return Ok(content_path);
     }

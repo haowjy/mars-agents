@@ -213,6 +213,7 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
     struct JsonReport<'a> {
         ok: bool,
         dry_run: bool,
+        has_changes: bool,
         installed: usize,
         updated: usize,
         removed: usize,
@@ -267,6 +268,7 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
     serde_json::to_value(JsonReport {
         ok: report.recovery_halt.is_none(),
         dry_run: report.dry_run,
+        has_changes: report.has_changes(),
         installed,
         updated,
         removed,
@@ -479,18 +481,11 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
         let _ = writeln!(stdout, "  kept        {kept} locally modified");
     }
 
-    let changed = installed > 0
-        || updated > 0
-        || removed > 0
-        || !report.dropped_targets.is_empty()
-        || !report.pending_targets.is_empty()
-        || native_emitted > 0
-        || native_removed > 0
-        || hook_files > 0
-        || config_files > 0
-        || target_written > 0
-        || target_removed > 0
-        || !report.dependency_moves.is_empty();
+    let changed = report.has_changes();
+    if changed && !report.changes_beyond_lock() {
+        let verb = if dry { "would update" } else { "updated    " };
+        let _ = writeln!(stdout, "  {verb} mars.lock");
+    }
     if !changed && kept == 0 && !report.diagnostics.iter().any(Diagnostic::blocks_up_to_date) {
         // `--diff` compares the items and the config entries it previews, not every file a
         // real sync rewrites, so it cannot promise the project is up to date.
@@ -813,6 +808,7 @@ mod tests {
             diagnostics: Vec::new(),
             dependency_changes: Vec::new(),
             dependency_moves: Vec::new(),
+            locked_dependencies_changed: false,
             target_outcomes: Vec::new(),
             dry_run: false,
             dropped_targets: Vec::new(),

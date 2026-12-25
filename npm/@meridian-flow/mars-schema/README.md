@@ -330,12 +330,19 @@ To set or remove one, use `editToml` with the spelling the file already has (`ap
 `matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to. An alias pattern with a `/` (`qwen/*`) reads the `id` behind that `provider`, so pass it when the `id` carries no prefix.
 
 ```ts
-const entries = read("config.toml", userText).settings?.["disabled-models"] ?? [];
-const aliases = read("mars.toml", projectText).models ?? {};
-matchDisabledModels({ id: "google/gemini-3-neon" }, entries, aliases); // [{ model: "neon" }]
+const { settings, models } = read("config.toml", userText);
+const entries = settings?.["disabled-models"] ?? [];
+const model = { id: "google/gemini-3-neon" };
+// packageAliases: the `[models]` of the installed packages, the first to define an alias winning.
+// `config.toml` is the lowest file, so its entries read only these two tables.
+const disabled = [packageAliases, models ?? {}].some(
+  (aliases) => matchDisabledModels(model, entries, aliases).length > 0,
+);
 ```
 
-A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. Pass what a launch resolves through: the installed packages' aliases under the config files', and Mars's built-in ones where neither routes any. A higher entry that sets no `model` or `match` (a `note`, say) takes them from the entry below it, so spreading one whole table over another can empty an alias.
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table that applies, and add up the results**; which tables apply is yours to decide. For an entry in a config file, the CLI reads the packages' aliases, that file's `[models]` and those of the files below it (`config.toml`, then `mars.toml`, then `mars.local.toml`), never a higher file's; so judge each file's entries in calls of their own. Don't merge the tables: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. `matchDisabledModels` knows only the aliases you pass, never Mars's built-in ones (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`), which the CLI reads unless a package's alias of that name sets a `model` or `match`.
+
+`resolveAppendInstructions` judges `disabled-models` as the CLI does: each layer's entries against `dependencyAliases` (or the built-in alias, unless theirs sets a `model` or `match`), its own `models` and those of the layers before it in `layers`. For a model an entry covers it returns `[]`.
 
 ### Versions and selection
 

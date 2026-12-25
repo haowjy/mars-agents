@@ -24,10 +24,11 @@ impl ExecutableResolver for MissingResolver {
     }
 }
 
-fn test_router<'a>(
-    aliases: &'a IndexMap<String, ModelAlias>,
-    cache: &'a ModelsCache,
-) -> NativeModelRoutingRuntime<'a> {
+fn dependency_aliases(name: &str, alias: ModelAlias) -> Aliases {
+    Aliases::new(IndexMap::from([(name.to_string(), alias)]), None)
+}
+
+fn test_router<'a>(aliases: &'a Aliases, cache: &'a ModelsCache) -> NativeModelRoutingRuntime<'a> {
     let session = CapabilitySession::collect_with_resolver(
         &CapabilityCollectionOptions {
             offline: true,
@@ -37,7 +38,6 @@ fn test_router<'a>(
         &MissingResolver,
     );
     NativeModelRoutingRuntime::with_session(
-        aliases,
         aliases,
         cache,
         crate::config::EffectiveProjectConfig::default(),
@@ -102,7 +102,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
         .mark_pending_deletion();
 
     let models_cache = empty_models_cache();
-    let aliases = IndexMap::new();
+    let aliases = Aliases::default();
     let mut router = test_router(&aliases, &models_cache);
     let mut diag = DiagnosticCollector::new();
     let mut effective = crate::config::EffectiveProjectConfig::default();
@@ -175,7 +175,7 @@ fn compile_emit_all_with_overlays(
     dir: &Path,
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &Aliases,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
 ) -> Vec<CompiledNativeOutput> {
     let mut effective = crate::config::EffectiveProjectConfig::default();
@@ -201,7 +201,7 @@ fn compile_with_policy(
     dir: &Path,
     configured_harnesses: &[HarnessId],
     agents: &[MarsCanonicalAgent],
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &Aliases,
     overlays: &IndexMap<String, crate::config::ComposedOverlay>,
     policy: &NativeAgentsPolicy,
 ) -> Vec<CompiledNativeOutput> {
@@ -255,7 +255,7 @@ fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
             dir.path(),
             &[HarnessId::Claude, HarnessId::Agy],
             std::slice::from_ref(&agent),
-            &IndexMap::new(),
+            &Aliases::default(),
             &IndexMap::new(),
             &policy,
         )
@@ -271,9 +271,8 @@ fn emit_all_consumes_overlay_description_and_tools_disallowed() {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir_all(dir.path().join(".claude/agents")).unwrap();
 
-    let mut aliases = IndexMap::new();
-    aliases.insert(
-        "opus".to_string(),
+    let aliases = dependency_aliases(
+        "opus",
         pinned_alias_with_harness("claude-opus-4-6", "claude", None),
     );
 
@@ -321,10 +320,10 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
     )
     .fields
     .unwrap();
-    let aliases = IndexMap::from([(
-        "sonnet".to_string(),
+    let aliases = dependency_aliases(
+        "sonnet",
         pinned_alias_with_harness("claude-sonnet-4-6", "claude", None),
-    )]);
+    );
     let cache = empty_models_cache();
     let mut router = test_router(&aliases, &cache);
     let agent = AgentRef {

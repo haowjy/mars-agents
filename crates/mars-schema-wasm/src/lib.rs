@@ -918,8 +918,8 @@ struct DisabledTargetInput {
 }
 
 /// Return every entry in `entries` that disables `model` (`{ id, lab?, provider? }`), in the
-/// order given. `aliases` (`{ [name]: ModelAlias }`) say what a `model` entry covers, so a call
-/// with one must pass them; `{}` says there are none.
+/// order given. `aliases` (`{ [name]: ModelAlias }`), one table, says what a `model` entry covers,
+/// so a call with one must pass them; `{}` says there are none.
 #[wasm_bindgen(js_name = matchDisabledModels)]
 pub fn match_disabled_models(
     model: JsValue,
@@ -939,7 +939,7 @@ pub fn match_disabled_models(
     {
         return Err(fail(
             "input.invalid",
-            "a `{ model }` entry needs `aliases` to say what it covers: pass the merged aliases, or `{}` for none",
+            "a `{ model }` entry needs `aliases` to say what it covers: pass one table of them, or `{}` for none",
         ));
     } else {
         Default::default()

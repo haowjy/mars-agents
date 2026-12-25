@@ -8,13 +8,13 @@ use serde::Deserialize;
 
 use crate::alias::{
     ModelAlias, merged_runtime_aliases, name_literal_model, name_model, overlay_aliases,
-    resolving_alias_names,
+    package_alias, resolving_alias_names,
 };
 use crate::append_instructions::{
     AppendInstructionPiece, AppendInstructions, Layer, ResolvedInstructions,
 };
 use crate::config::AgentOverlay;
-use crate::disabled_models::{DisabledModel, DisabledModelTarget, LabIndex, matching_entries};
+use crate::disabled_models::{DisabledModel, DisabledModelTarget, LabIndex};
 use crate::model_policy::{ModelEntry, ModelPolicyRule, ModelsItem};
 use crate::model_rules::{MatchedModelPolicy, MatchedPolicies, ModelName, PolicyLayer, rules};
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
@@ -271,7 +271,7 @@ pub fn resolve_append_instructions(
     let mut consumer = IndexMap::new();
     let mut providers = None;
     let mut disabled = Vec::new();
-    for layer in &launch.layers {
+    for (index, layer) in launch.layers.iter().enumerate() {
         let settings = &layer.settings;
         layers.push(
             layer.file.clone(),
@@ -282,7 +282,8 @@ pub fn resolve_append_instructions(
         );
         consumer = overlay_aliases(&consumer, &layer.models);
         providers = settings.catalog_providers.clone().or(providers);
-        disabled.extend(settings.disabled_models.iter().cloned());
+        let own_and_below = &launch.layers[..=index];
+        disabled.extend((settings.disabled_models.iter()).map(|entry| (entry, own_and_below)));
     }
     let labs = (!disabled.is_empty()).then(|| {
         LabIndex::from_rows(
@@ -323,7 +324,13 @@ pub fn resolve_append_instructions(
             provider: None,
             maker,
         };
-        if !matching_entries(&target, &disabled, &merged).is_empty() {
+        if disabled.iter().any(|(entry, files)| {
+            let name = entry.value();
+            let aliases = package_alias(name, &launch.dependency_aliases)
+                .into_iter()
+                .chain(files.iter().filter_map(|file| file.models.get(name)));
+            entry.matches(&target, aliases)
+        }) {
             return Ok(Vec::new());
         }
     }

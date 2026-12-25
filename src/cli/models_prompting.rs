@@ -4,8 +4,7 @@ use clap::Parser;
 use indexmap::IndexMap;
 
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
-    models_cache_ttl_hours,
+    catalog_providers, load_project_config_layers_optional, models_cache_ttl_hours,
 };
 use super::output;
 use crate::build::policy::{Matcher, ModelList, PolicyInput, RouteEnv, resolve_policy_in};
@@ -32,7 +31,7 @@ pub struct PromptingArgs {
 
 pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(
+    let aliases = models::Aliases::load(
         &ctx.layout,
         project_config
             .as_ref()
@@ -44,7 +43,7 @@ pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, M
     let target = resolve_prompt_ref(
         &args.reference,
         ctx,
-        &merged,
+        &aliases,
         project_config.as_ref(),
         refresh,
     )?;
@@ -124,7 +123,7 @@ impl PromptTarget {
 fn resolve_prompt_ref(
     input_ref: &str,
     ctx: &MarsContext,
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
@@ -133,6 +132,7 @@ fn resolve_prompt_ref(
     }
 
     Ok(aliases
+        .merged
         .get(input_ref)
         .map(|alias| prompt_target_for_model(input_ref, alias, ctx, project_config, refresh))
         .unwrap_or_else(PromptTarget::unknown))
@@ -234,7 +234,7 @@ fn prompt_path_stem(path: &std::path::Path) -> String {
 fn prompt_target_for_agent(
     agent: PromptAgent,
     ctx: &MarsContext,
-    aliases: &IndexMap<String, ModelAlias>,
+    aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
@@ -253,7 +253,7 @@ fn prompt_target_for_agent(
         Some(agent.name.clone()),
         PromptRefKind::Agent,
         &policy.routing,
-        aliases,
+        &aliases.merged,
     );
     let guide = list
         .entries()
@@ -262,7 +262,7 @@ fn prompt_target_for_agent(
             entry.when.as_ref().map(|when| {
                 let kind = match entry.matcher {
                     Matcher::Alias => "alias",
-                    Matcher::Name if aliases.contains_key(&entry.token) => "alias",
+                    Matcher::Name if aliases.merged.contains_key(&entry.token) => "alias",
                     _ => "model",
                 };
                 format!("- {kind} `{}`: {when}", entry.token)

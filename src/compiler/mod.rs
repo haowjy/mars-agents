@@ -147,19 +147,18 @@ fn compile_inner(
             diag,
         )
     };
-    let (model_aliases, dependency_model_aliases) =
+    let aliases =
         native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let disabled = crate::models::disabled::DisabledModels::new(
-        &effective_project.disabled_model_sources,
+        effective_project,
         &models_cache.catalog,
-        &model_aliases,
+        &aliases,
     );
     for warning in disabled.unknown_entries() {
         diag.warn("disabled-models-unknown", warning);
     }
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
-        &model_aliases,
-        &dependency_model_aliases,
+        &aliases,
         &models_cache,
         effective_project.clone(),
     );
@@ -184,7 +183,7 @@ fn compile_inner(
     });
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
     for (agent, list) in &agent_lists {
-        warn_unknown_models(agent, list, &model_aliases, &models_cache, "", diag);
+        warn_unknown_models(agent, list, &aliases.merged, &models_cache, "", diag);
     }
     warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this

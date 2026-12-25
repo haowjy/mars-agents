@@ -149,21 +149,17 @@ pub fn build_launch_bundle(
         ),
     };
     profile.tools = effective_tools;
-    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
     let profile_file = agent_source_path
         .as_ref()
         .map(|path| path.display().to_string());
-    let runtime_aliases = crate::models::merged_runtime_aliases(
-        &lock.dependency_model_aliases,
-        Some(&effective_project_config.models),
-    );
+    let aliases =
+        crate::models::Aliases::load(&ctx.layout, Some(&effective_project_config.models))?;
 
     let policy = resolve_policy(
         &effective_project_config,
         &ctx.layout,
         PolicyInput {
-            runtime_aliases: &runtime_aliases,
-            dependency_aliases: Some(&lock.dependency_model_aliases),
+            aliases: &aliases,
             agent: request.agent.as_deref(),
             profile: &profile,
             profile_file: profile_file.as_deref(),

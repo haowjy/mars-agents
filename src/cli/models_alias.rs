@@ -6,7 +6,6 @@ use clap::Parser;
 use mars_schema::agent::AgentProfile;
 
 use super::agent_models::{needs_placement, place_model};
-use super::models_common::load_merged_aliases;
 use crate::build::policy::{ModelList, PolicyInput, Role, resolve_policy};
 use crate::config::{EffectiveProjectConfig, OverlayFile};
 use crate::error::{ConfigError, MarsError};
@@ -97,14 +96,14 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     // The route is decided before anything is written: an alias nothing can run is refused. It
     // is checked on the stack as it will stand, so it is the route a launch's `-m <alias>` takes.
     let config = file.composed();
-    let merged = load_merged_aliases(&ctx.layout, Some(&config.models))?;
+    let aliases = models::Aliases::load(&ctx.layout, Some(&config.models))?;
     let profile = crate::build::empty_agent_profile();
     let policy = resolve_policy(
         &config,
         &ctx.layout,
         PolicyInput {
             model_override: Some(&args.name),
-            ..PolicyInput::new(&profile, &merged)
+            ..PolicyInput::new(&profile, &aliases)
         },
         models::resolve_models_refresh_control(false, false)?,
     )

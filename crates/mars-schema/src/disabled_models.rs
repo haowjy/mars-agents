@@ -22,7 +22,7 @@ use crate::models::{
 /// Each entry names one thing:
 /// - `{ lab = "openai" }` — every model made by that lab, wherever it runs.
 /// - `{ provider = "deepinfra" }` — every call sent to that provider.
-/// - `{ model = "neon" }` — the model of that name, and every model the alias of that name
+/// - `{ model = "neon" }` — the model of that name, and every model an alias of that name
 ///   [covers](ModelAlias::covers).
 /// - `{ model-glob = "grok-*" }` — every model whose bare name (without lab prefix) matches;
 ///   without `*` it names one model.
@@ -50,12 +50,14 @@ impl DisabledModel {
         }
     }
 
-    /// Whether this entry disables `target`. `aliases` are the ones a model token resolves
-    /// through, where a `model` entry finds what its name covers.
-    pub fn matches(
+    /// Whether this entry disables `target`. `aliases` is what the entry's value means as an alias
+    /// in the packages ([`crate::alias::package_alias`]), in the entry's own config file and in
+    /// each file below it, never merged (a pin would shrink the entry) and never from a higher
+    /// file: any one that covers `target` is enough.
+    pub fn matches<'a>(
         &self,
         target: &DisabledModelTarget<'_>,
-        aliases: &IndexMap<String, ModelAlias>,
+        aliases: impl IntoIterator<Item = &'a ModelAlias>,
     ) -> bool {
         match self {
             Self::Lab(lab) => target.lab.is_some_and(|made_by| names(lab, made_by)),
@@ -63,9 +65,9 @@ impl DisabledModel {
             // The name counts even when it is an alias: a harness takes `opus` as a model name.
             Self::Model(name) => {
                 name_matches(name, target.id)
-                    || aliases.get(name).is_some_and(|alias| {
-                        alias.covers(target.id, target.maker.or(target.provider))
-                    })
+                    || aliases
+                        .into_iter()
+                        .any(|alias| alias.covers(target.id, target.maker.or(target.provider)))
             }
             Self::ModelGlob(pattern) => name_matches(pattern, target.id),
         }
@@ -211,7 +213,7 @@ pub struct DisabledModelTarget<'a> {
     pub maker: Option<&'a str>,
 }
 
-/// Every entry in `entries` that matches `target`, in the order given.
+/// Every entry in `entries` that matches `target` by the one table `aliases`, in the order given.
 pub fn matching_entries<'a>(
     target: &DisabledModelTarget<'_>,
     entries: &'a [DisabledModel],
@@ -219,7 +221,7 @@ pub fn matching_entries<'a>(
 ) -> Vec<&'a DisabledModel> {
     entries
         .iter()
-        .filter(|entry| entry.matches(target, aliases))
+        .filter(|entry| entry.matches(target, aliases.get(entry.value())))
         .collect()
 }
 
@@ -518,7 +520,7 @@ mod tests {
                     id,
                     ..Default::default()
                 },
-                &IndexMap::new(),
+                None,
             )
         };
         assert!(glob("glm-*", "zai-org/GLM-5"));
@@ -535,7 +537,7 @@ mod tests {
                     provider: Some(provider),
                     ..Default::default()
                 },
-                &IndexMap::new(),
+                None,
             )
         };
         assert!(host("OpenAI", "openai-codex"));
@@ -566,7 +568,7 @@ mod tests {
                     maker: maker.as_deref(),
                     ..Default::default()
                 },
-                &aliases,
+                aliases.get(value),
             )
         };
         for (value, id) in [

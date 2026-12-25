@@ -24,7 +24,7 @@ use crate::config::Settings;
 use crate::config::targets::configured_emit_harnesses;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, LossinessMode};
 use crate::error::MarsError;
-use crate::models::ModelsCache;
+use crate::models::{Aliases, ModelsCache};
 use crate::resolve::PublishLens;
 use mars_schema::HarnessId;
 
@@ -58,12 +58,16 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     let mut codex_emitted = false;
     let policy = native_agents_policy(&lens.effective.project, None, &mut diag);
     let models_cache = ModelsCache::default();
-    let empty_model_aliases = indexmap::IndexMap::new();
-    let model_aliases = lens
+    // The package's own aliases are what its consumers get as the packages'.
+    let own = lens
         .manifest
         .as_ref()
-        .map(|manifest| &manifest.models)
-        .unwrap_or(&empty_model_aliases);
+        .map(|manifest| manifest.models.clone())
+        .unwrap_or_default();
+    let aliases = Aliases {
+        merged: own.clone(),
+        dependency: own,
+    };
     let mut layers = mars_schema::config_layers::ConfigLayers::default();
     layers.push(
         None,
@@ -73,8 +77,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
         &indexmap::IndexMap::new(),
     );
     let mut model_router = NativeModelRoutingRuntime::collect(
-        model_aliases,
-        model_aliases,
+        &aliases,
         &models_cache,
         crate::config::EffectiveProjectConfig {
             settings: settings.clone(),

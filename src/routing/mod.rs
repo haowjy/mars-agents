@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn a_disabled_provider_leaves_the_model_its_other_routes() {
-        use crate::config::{ConfigFile, DisabledModelSource};
+        use crate::config::{ConfigFile, DisabledModelSource, EffectiveProjectConfig};
         use mars_schema::disabled_models::DisabledModel;
 
         struct OpenCode;
@@ -1142,19 +1142,24 @@ mod tests {
             }
         }
         let route = |providers: &[&str]| {
-            let entries: Vec<_> = providers
+            let disabled_model_sources = providers
                 .iter()
                 .map(|provider| DisabledModelSource {
                     entry: DisabledModel::Provider(provider.to_string()),
+                    aliases: Vec::new(),
                     tier: ConfigFile::Project,
                     file: None,
                 })
                 .collect();
+            let config = EffectiveProjectConfig {
+                disabled_model_sources,
+                ..Default::default()
+            };
             let catalog = models::catalog::Catalog::default();
-            let aliases = indexmap::IndexMap::new();
+            let aliases = models::Aliases::default();
             let installed = installed(&["opencode"]);
             let mut input = routing_input("kimi-k3", None, None, None, &installed, None);
-            input.disabled = Some(DisabledModels::new(&entries, &catalog, &aliases));
+            input.disabled = Some(DisabledModels::new(&config, &catalog, &aliases));
             let trace = evaluate_candidates(&input, &mut OpenCode, |_| AuthState::Unchecked);
             let slug = trace
                 .selected_assessment()

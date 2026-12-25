@@ -6,6 +6,8 @@
 //! `provider`. Resolution is `models::auto_resolve_all`, so the CLI's snapshot and a host's rows
 //! choose the same id.
 
+use std::sync::LazyLock;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -617,6 +619,20 @@ pub fn merged_runtime_aliases(
         dependency_aliases,
     );
     overlay_aliases(&merged, &project)
+}
+
+/// What `name` means below every config file: the installed packages' alias, or the built-in one
+/// unless theirs sets a model or match. Unlike [`builtin_floor`], another alias in `packages`
+/// doesn't hide the built-in.
+pub fn package_alias<'a>(
+    name: &str,
+    packages: &'a IndexMap<String, ModelAlias>,
+) -> Option<&'a ModelAlias> {
+    static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
+    packages
+        .get(name)
+        .filter(|alias| alias.spec != ModelSpec::Inherit)
+        .or_else(|| BUILTIN.get(name))
 }
 
 /// What sits below the layers: every built-in when no layer sets routing, else only the

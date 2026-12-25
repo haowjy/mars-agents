@@ -445,9 +445,29 @@ exclude = ["*image*"]
 
 `{ model = "neon" }` then disables `gemini-3-neon` as well as `gemini-4-neon`, on Google and on OpenRouter, and keeps disabling whatever the alias moves on to. `gemini-4-neon-image` still runs.
 
+You can also pick a version for the alias and keep it disabled. With this in `~/.mars/config.toml`, `neon` means `gemini-4-neon` for you, and the entry still disables every version the package's `neon` covers:
+
+```toml
+[settings]
+disabled-models = [{ model = "neon" }]
+
+[models.neon]
+model = "gemini-4-neon"
+```
+
+Mars 0.53.3 and older read this the old way: the highest file that redefined the alias decided alone what the entry covered, so here only `gemini-4-neon` was disabled and the other versions ran. If others use the file, set `min_mars_version` to a newer release than that; the `0.52.1` Mars suggests when it is missing is only the oldest that can read the entry.
+
+An entry covers what its alias means in three places: the installed packages (or Mars's built-in alias, unless a package's sets a `model` or `match`), the entry's own file, and the files below it. The order, lowest first, is `~/.mars/config.toml`, `mars.toml`, `mars.local.toml`:
+
+- Pinning or redefining the alias in the entry's own file or a lower one can add to what the entry covers, never take away.
+- An entry in `mars.local.toml` covers an alias that `mars.toml` defines.
+- A file above the entry's never changes what it covers. If you disable `neon` in `~/.mars/config.toml` and a project's `mars.toml` points `neon` at `gpt-6`, the Gemini models stay off for you there and `gpt-6` runs, as `-m neon` too. To turn it off, disable `gpt-6` itself.
+
+For the same reason, an entry in `~/.mars/config.toml` can't disable an alias that only a project defines. Put that entry in the project's `mars.toml` or `mars.local.toml`, or disable the model by its name.
+
 Each entry names one thing:
 
-- `{ model = "neon" }` takes an alias or a model name. An alias covers its pinned `model` and every model its `match` globs take, minus its `exclude` ones; its `provider` doesn't count, so another host's copy is disabled too. An `exclude` such as `*:*` or `*/*`, which only picks among one model's spellings, leaves the other spellings disabled. The aliases are the ones `-m` uses here, so redefining `neon` in a config file changes what the entry covers. Any other value is one model's name, compared as `model-glob` compares names below. If no installed package or config file defines `neon`, the entry disables only a model called `neon`, and Mars warns that it disables nothing.
+- `{ model = "neon" }` takes an alias or a model name. An alias covers its pinned `model` and every model its `match` globs take, minus its `exclude` ones; its `provider` doesn't count, so another host's copy is disabled too. An `exclude` such as `*:*` or `*/*`, which only picks among one model's spellings, leaves the other spellings disabled. Any other value is one model's name, compared as `model-glob` compares names below. If `neon` is no alias in those three places, the entry disables only a model called `neon`, and Mars warns when it knows none.
 
 - `{ lab = "openai" }` disables every model that lab made, whichever provider hosts it as models.dev names it. That is not always the prefix in a model's ID: `qwen/` models are made by `alibaba`, `z-ai/` models by `zhipuai` and `x-ai/` models by `xai`. Mars warns about a lab it doesn't know, and says which name to write when you used the prefix. A model Mars has never heard of counts as made by the lab whose models start with the same word (`grok-99` is `xai`'s); when that says nothing either, the launch goes ahead with a warning that the `lab` entries could not be checked.
 - `{ provider = "deepinfra" }` disables every route that connects to that provider. A model another provider also serves still runs, through that one. The provider is who receives the call: `anthropic` for Claude, `openai` for Codex, `google` for everything Antigravity runs, Claude models included, and the part before the first `/` in OpenCode and Pi. `openai` also covers Pi's `openai-codex`.

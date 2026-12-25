@@ -245,9 +245,12 @@ pub struct EffectiveConfig {
 }
 
 /// One `[settings] disabled-models` entry together with the config file that declared it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisabledModelSource {
     pub entry: mars_schema::disabled_models::DisabledModel,
+    /// What the entry's value means as an alias in its own file and each one below it. A higher
+    /// file's `[models]` never changes what the entry covers.
+    pub aliases: Vec<crate::models::ModelAlias>,
     pub tier: ConfigFile,
     pub file: Option<PathBuf>,
 }

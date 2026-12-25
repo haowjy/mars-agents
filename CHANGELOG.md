@@ -7,6 +7,17 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.4] - 2026-12-25
+
+### Changed
+- Pinning or narrowing an alias no longer lets some of its models past a `{ model = "..." }` entry in `disabled-models`. An entry covers what its alias means in the installed packages (or Mars's built-in alias), in its own file, and in the files below it (lowest first: `~/.mars/config.toml`, `mars.toml`, `mars.local.toml`). **Newly disabled:** if you disabled `opus` and any config file also sets `[models.opus]` to a `model`, a smaller `match` or a wider `exclude`, every Opus version is now off, not only the ones that table names. To keep some running, replace the entry with a `{ model-glob = "..." }` for just the versions you want off. See [Disable models, labs, or providers](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#disable-models-labs-or-providers).
+- **Newly disabled:** `{ model = "opus" }` turns Opus off even when your packages or config files define other aliases but not `opus`. It used to disable nothing and warn. The same goes for the other built-in aliases: `sonnet`, `haiku`, `codex`, `gpt` and `gemini`.
+- **No longer disabled:** a higher file's `[models]` doesn't change what a lower file's entry covers. If you disable `opus` in `~/.mars/config.toml` and a project's `mars.toml` points `opus` at a GPT model, that GPT model now runs there, as `-m opus` too, and every Opus version is off. An entry for an alias that only a higher file defines disables nothing: put it in that file, or disable the model by name.
+
+### Fixed
+- `disabled-models = [{ model = "opus" }]` keeps every Opus version off when you also pin `[models.opus]` to one version. The pin used to shrink the entry to that version, so the others ran.
+- For `@meridian-flow/mars-schema`: `resolveAppendInstructions` judges `disabled-models` the same way, with `layers` lowest first. `matchDisabledModels` is unchanged, but call it once per table of aliases that applies and add up the results, instead of merging the tables. It doesn't add Mars's built-in aliases.
+
 ## [0.53.3] - 2026-12-25
 
 ### Added

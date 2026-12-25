@@ -132,8 +132,9 @@ pub(crate) fn apply_mutation(
     }
 }
 
-/// The path in its package of the item installed at `installed`, which is what a rename is keyed
-/// by: an item `renames` already moved is not at the path it is installed at.
+/// The key in `renames` for the item installed at `installed`, or `installed` itself if no rule
+/// moved it there. Keeping the existing key replaces a short-form entry in place instead of
+/// leaving a duplicate beside it.
 fn package_path(
     renames: &RenameMap,
     source: &SourceName,
@@ -147,7 +148,7 @@ fn package_path(
     };
     for (from, to) in renames.iter() {
         if parse_rename_dest(kind, to.as_str(), source)?.as_str() == installed {
-            return Ok(parse_rename_dest(kind, from.as_str(), source)?.to_string());
+            return Ok(from.to_string());
         }
     }
     Ok(installed.to_string())

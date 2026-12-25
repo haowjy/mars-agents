@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-25
+
+### Changed
+- Cached positive `claude auth status` checks for 60 seconds (`MARS_PROBE_CACHE_TTL_SECS`) through the shared probe cache (`availability/claude-auth.json`), keyed by a SHA-256 hash of auth-affecting environment variables so config directory or account changes re-check immediately and negative or unknown results are never cached.
+
 ## [0.53.0] - 2026-12-25
 
 ### Changed

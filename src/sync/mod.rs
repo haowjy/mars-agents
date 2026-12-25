@@ -77,6 +77,32 @@ pub struct SyncReport {
     pub user_level: bool,
 }
 
+impl SyncReport {
+    /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
+    /// not a change.
+    pub fn has_changes(&self) -> bool {
+        self.applied.outcomes.iter().any(|outcome| {
+            matches!(
+                outcome.action,
+                apply::ActionTaken::Installed
+                    | apply::ActionTaken::Updated
+                    | apply::ActionTaken::Removed
+            )
+        }) || self
+            .target_outcomes
+            .iter()
+            .any(|target| target.items_synced > 0 || target.items_removed > 0)
+            || !self.dropped_targets.is_empty()
+            || !self.pending_targets.is_empty()
+            || !self.native_emitted.is_empty()
+            || !self.native_removed.is_empty()
+            || !self.hook_files_rewritten.is_empty()
+            || !self.config_files_changed.is_empty()
+            || !self.dependency_moves.is_empty()
+            || halt::has_version_changes(&self.dependency_changes)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SyncRequest {
     pub resolution: ResolutionMode,

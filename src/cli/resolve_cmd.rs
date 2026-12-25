@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::error::MarsError;
 use crate::hash;
-use crate::types::{ContentHash, DestPath};
+use crate::types::DestPath;
 
 use super::output;
 
@@ -55,6 +55,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         lock.all_output_dest_paths().cloned().collect()
     };
 
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
     for dest_path_str in &items_to_check {
         let disk_path = dest_path_str.resolve(mars_dir);
         if !disk_path.exists() {
@@ -71,12 +72,19 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
                 if output.target_root == crate::lock::CANONICAL_TARGET_ROOT
                     && &output.dest_path == dest_path_str
                 {
-                    let new_hash = hash::compute_hash(&disk_path, item_v2.kind)?;
+                    let new_hash = hash::compute_installed_hash(
+                        dest_path_str.as_str(),
+                        &disk_path,
+                        item_v2.kind,
+                        &ignore_rules,
+                        None,
+                        output.installed_checksum(),
+                    )?;
                     if output
                         .installed_checksum()
-                        .is_none_or(|checksum| new_hash != checksum.as_ref())
+                        .is_none_or(|checksum| new_hash != *checksum)
                     {
-                        output.mark_installed(ContentHash::from(new_hash));
+                        output.mark_installed(new_hash);
                         resolved_files.push(dest_path_str.to_string());
                     }
                     break 'outer;

@@ -220,6 +220,7 @@ pub(crate) fn project_skill_for_target_with_checked_schema(
             diag,
             skill_name,
             false,
+            None,
         )?),
         None => None,
     };
@@ -239,11 +240,22 @@ pub(crate) struct SkillProjection {
 }
 
 impl SkillProjection {
-    /// What a target with no skill variants gets: every file of the canonical tree, `variants/`
-    /// included, byte for byte.
-    pub(crate) fn plain(source: &Path) -> Result<Self, MarsError> {
+    /// What a target with no skill variants gets: every projected file of the canonical tree,
+    /// `variants/` included, byte for byte.
+    pub(crate) fn plain_with_ignores(
+        source: &Path,
+        item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+    ) -> Result<Self, MarsError> {
         let mut expected_tree = crate::platform::fs::DirectoryTreeSnapshot::new();
-        collect_native_projection_hashes(source, source, &mut expected_tree, false)?;
+        let compiled = item_ignore
+            .map(|meta| crate::fs::ignore::CompiledItemIgnore::for_installed(meta, source));
+        collect_native_projection_hashes(
+            source,
+            source,
+            &mut expected_tree,
+            false,
+            compiled.as_ref(),
+        )?;
         let installed_checksum = crate::types::ContentHash::from(crate::hash::hash_file_manifest(
             expected_tree.file_hash_manifest_entries(),
         ));
@@ -292,14 +304,23 @@ impl SkillProjection {
 
 /// `kept_loadable`: this copy leaves a `model-invocable: false` skill model-invocable
 /// (`compiler::skills::kept_loadable`).
-pub(crate) fn prepare_native_skill_projection(
+pub(crate) fn prepare_native_skill_projection_with_ignores(
     source: &Path,
     harness_key: &str,
     kept_loadable: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<SkillProjection, MarsError> {
-    prepare_native_skill_projection_impl(source, harness_key, kept_loadable, diag, skill_name, true)
+    prepare_native_skill_projection_impl(
+        source,
+        harness_key,
+        kept_loadable,
+        diag,
+        skill_name,
+        true,
+        item_ignore,
+    )
 }
 
 fn prepare_native_skill_projection_impl(
@@ -309,6 +330,7 @@ fn prepare_native_skill_projection_impl(
     diag: &mut crate::diagnostic::DiagnosticCollector,
     skill_name: &str,
     emit_schema_diags: bool,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<SkillProjection, MarsError> {
     let selected_skill =
         harness_skill_variant_path(source, harness_key).unwrap_or_else(|| source.join("SKILL.md"));
@@ -338,7 +360,9 @@ fn prepare_native_skill_projection_impl(
     }
 
     let mut expected_tree = crate::platform::fs::DirectoryTreeSnapshot::new();
-    collect_native_projection_hashes(source, source, &mut expected_tree, true)?;
+    let compiled =
+        item_ignore.map(|meta| crate::fs::ignore::CompiledItemIgnore::for_installed(meta, source));
+    collect_native_projection_hashes(source, source, &mut expected_tree, true, compiled.as_ref())?;
     for (rel_path, bytes) in &overrides {
         expected_tree.insert_file_hash(rel_path.clone(), crate::hash::hash_bytes(bytes));
     }
@@ -473,6 +497,7 @@ fn collect_native_projection_hashes(
     current: &Path,
     snapshot: &mut crate::platform::fs::DirectoryTreeSnapshot,
     skip_variants: bool,
+    compiled: Option<&crate::fs::ignore::CompiledItemIgnore<'_>>,
 ) -> Result<(), MarsError> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
@@ -486,15 +511,18 @@ fn collect_native_projection_hashes(
         {
             continue;
         }
+        let rel_path = crate::fs::ignore::rel_posix(root, &path);
+        let file_type = entry.file_type()?;
+        let dir_hint = crate::fs::ignore::is_dir_hint(&path, file_type);
+        if let Some(filter) = compiled
+            && !filter.should_project(&rel_path, dir_hint)
+        {
+            continue;
+        }
         let metadata = fs::metadata(&path)?;
-        let rel_path = rel
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
         if metadata.is_dir() {
             snapshot.insert_directory(rel_path);
-            collect_native_projection_hashes(root, &path, snapshot, skip_variants)?;
+            collect_native_projection_hashes(root, &path, snapshot, skip_variants, compiled)?;
         } else if metadata.is_file() {
             snapshot.insert_file_hash(rel_path, crate::hash::hash_bytes(&fs::read(path)?));
         } else {

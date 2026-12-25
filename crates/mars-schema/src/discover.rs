@@ -8,9 +8,6 @@ use crate::item::DefinitionKind;
 use crate::plugin_metadata::{SENTINEL_FILE, is_valid_sentinel};
 use crate::tree::TreeSource;
 
-/// Never walked: high-volume output that often holds docs shaped like agents or skills.
-pub(crate) const RECURSIVE_SKIP_DIRS: &[&str] =
-    &["node_modules", ".git", "dist", "build", "__pycache__"];
 /// Real layouts like `vendor/pkg/.claude/skills/foo` and `packages/group/tooling/agents/foo.md`
 /// fit; deeper convention directories are skipped silently so a repository tree is not an
 /// unbounded discovery surface.
@@ -99,9 +96,9 @@ impl Discovery {
     }
 }
 
-/// The directories no walk enters: hidden ones, the skip list, `[plugin].dir`, and any
-/// directory holding a valid generated-plugin marker. A walk checks each directory it is about
-/// to enter, so a marker is found only inside the bounded walk and never by a scan of the tree.
+/// The directories no walk enters: hidden ones, `[plugin].dir`, and any directory holding a
+/// valid generated-plugin marker. A walk checks each directory it is about to enter, so a marker
+/// is found only inside the bounded walk and never by a scan of the tree.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Boundary {
     /// `[plugin].dir`, excluded by path even before any marker exists, so the package's own
@@ -240,7 +237,7 @@ pub(crate) fn report_generated<'a>(
 }
 
 /// Breadth-first over the directories convention scans look in: the root, then each directory
-/// the boundary admits that is not hidden or on the skip list, up to five levels down.
+/// the boundary admits that is not hidden, up to five levels down.
 /// `visit` sees each directory and says whether to descend; it may record generated trees it
 /// meets in the list it is given. Returns every generated tree the walk skipped.
 pub(crate) fn walk(
@@ -256,7 +253,6 @@ pub(crate) fn walk(
         }
         for child in source.children(&dir) {
             if !is_hidden(&child)
-                && !RECURSIVE_SKIP_DIRS.contains(&basename(&child))
                 && source.is_dir(&child)
                 && boundary.admits(source, &child, &mut generated)
             {
@@ -502,13 +498,11 @@ pub(crate) fn enclosing_generated_dir(source: &impl TreeSource, path: &str) -> O
 
 /// The files a skill carries, source path to output path. `discovery.definitions` is every
 /// discovered definition, so a nested skill is never its parent's payload whether or not it is
-/// selected; `selected` are the skills whose payload is wanted. A foreign repository's skill
-/// leaves out `.git` and `node_modules` (vendored trees, not the skill); a Mars package installs
-/// whatever its skill holds, as every Mars release has.
+/// selected; `selected` are the skills whose payload is wanted. Only `.git` (VCS metadata) is
+/// omitted here; what a tree ships is kept regardless of dialect.
 pub(crate) fn payload_paths<'a>(
     source: &impl TreeSource,
     discovery: &Discovery,
-    foreign: bool,
     selected: impl IntoIterator<Item = &'a SelectedDefinition>,
     diagnostics: &mut BTreeMap<String, Vec<SchemaDiagnostic>>,
 ) -> Vec<(String, String)> {
@@ -532,7 +526,7 @@ pub(crate) fn payload_paths<'a>(
             for child in source.children(&dir) {
                 if source.is_dir(&child) {
                     if (child != root && skill_roots.contains(child.as_str()))
-                        || (foreign && matches!(basename(&child), ".git" | "node_modules"))
+                        || basename(&child) == ".git"
                         || !discovery.boundary.admits(source, &child, &mut generated)
                     {
                         continue;

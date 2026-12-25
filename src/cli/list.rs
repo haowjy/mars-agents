@@ -208,6 +208,7 @@ fn run_status(
     json: bool,
 ) -> Result<i32, MarsError> {
     let mut entries = Vec::new();
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(root);
 
     for (dest_path, item) in lock.canonical_flat_items() {
         if let Some(ref filter_source) = args.source
@@ -235,8 +236,15 @@ fn run_status(
         } else if super::conflict_markers::file_has_conflict_markers(&disk_path) {
             "conflicted".to_string()
         } else {
-            let disk_hash = hash::compute_hash(&disk_path, item.kind)?;
-            if disk_hash == item.installed_checksum.as_ref() {
+            let disk_hash = hash::compute_installed_hash(
+                dest_path.as_str(),
+                &disk_path,
+                item.kind,
+                &ignore_rules,
+                None,
+                Some(&item.installed_checksum),
+            )?;
+            if disk_hash == item.installed_checksum {
                 "ok".to_string()
             } else {
                 "modified".to_string()

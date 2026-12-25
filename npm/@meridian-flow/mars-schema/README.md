@@ -356,6 +356,10 @@ const result = selectItems({
 
 Each package's edges and `uses-providers` are read from `prepared.selection`, so nothing is derived twice. A dependency taken with no filter, or with `exclude`, brings what its own manifest entries name, through their filters; one you pick items from (`agents`, `skills`, `only_skills`, `only_agents`) brings none of them. Only the root's or the consumer's own `exclude` blocks an item another entry selects. A skill an Agent names resolves to a package in its own, then its dependencies, then any other package in registry order, which `selectItems` computes from `root` and `requests`; `packages` is a set. Items of `root` have `package: null`, and a slug that `root` and a dependency both install is a `selection.duplicate-slug` diagnostic. A name in the consumer's own entries (`root`'s `[dependencies]` or `requests`) that no item of its package has is a `selection.item-missing` warning, with the path `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`: an `agents` or `skills` name the package does not ship, or an `exclude` name that matches nothing, so a caller can refuse the save without diffing `items` against its request. `missing_skills` lists refs no package ships. `kind` values are `agent`, `skill`, `hook`, `mcp-server` and `bootstrap-doc`; `selectItems` decides only Agents, skills and bootstrap documents; an `mcp-server` in `extra_items` throws `input.invalid`. Hooks and MCP servers are selected by the binary (visibility and depth), so Flow and `mars sync` are guaranteed to agree only on those three kinds. Input keys are snake_case; an unknown key (a misspelled filter, `rename`) throws `input.invalid`.
 
+### Ignore rules
+
+`matchIgnored({ ignoreFiles, paths, scopeRoot? })` evaluates POSIX paths against covering `.gitignore` files using git's rules (nested `.gitignore` files, negations, directory-only patterns, parent-directory lockout) with no built-in default ignore list. Each `ignoreFiles` entry is `{ dir, content }` (`""` for the root). A path ending in `/` is checked as a directory; all other paths are checked as files (checking every parent prefix as a directory). Returns a parallel `boolean[]` where `true` means ignored.
+
 ## Fixtures
 
 `fixtures/` holds the cases the package is tested with, one directory per case:
@@ -373,6 +377,7 @@ Each package's edges and `uses-providers` are read from `prepared.selection`, so
 | `check` | `input/`, `request.json`, optional `deps/<name>/`, `expected.json` | `check` over a root and its dependencies (each prepared first), the order of the paths included |
 | `selection` | `request.json`, `packages/` (or `packages_from`: a sibling case's), `expected.json` | `selectItems` over packages prepared from `packages/` |
 | `resolve` | `steps.json` (a base input and the answers each call adds, file contents as text), `expected.json` | the output of `resolve` at every call of a loop |
+| `ignore` | `request.json`, `expected.json` | `matchIgnored` over covering `.gitignore` files |
 
 `node crates/mars-schema-wasm/run-fixtures.mjs` in the Mars repository runs every case against this package and compares results deeply, key order included. Run the same cases against the version you pin; a change to a pinned reader that changes a result is a change to the contract.
 

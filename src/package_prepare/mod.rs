@@ -22,22 +22,42 @@ use crate::error::MarsError;
 pub(crate) struct DiskTreeSource {
     root: PathBuf,
     canonical_root: PathBuf,
-    filter: RefCell<Option<crate::fs::SkillContentFilter>>,
+    filter: RefCell<Option<crate::fs::TreeIgnoreFilter>>,
+    /// Preserve gitignored items directly under `.mars-src/` (personal local agents/skills).
+    preserve_local_src: bool,
+    /// True when `root` itself is `.mars-src` (`PrepareContext::AuthoredLocal`).
+    root_is_local_src: bool,
     error: RefCell<Option<MarsError>>,
 }
 
 impl DiskTreeSource {
     pub(crate) fn new(root: &Path) -> Result<Self, MarsError> {
-        Self::with_filter(root, None)
+        Self::with_options(root, None, false, false)
+    }
+
+    pub(crate) fn new_for_context(root: &Path, context: PrepareContext) -> Result<Self, MarsError> {
+        let preserve_local_src = matches!(
+            context,
+            PrepareContext::Project | PrepareContext::AuthoredLocal
+        );
+        let root_is_local_src = matches!(context, PrepareContext::AuthoredLocal);
+        Self::with_options(root, None, preserve_local_src, root_is_local_src)
     }
 
     pub(crate) fn new_clean_export(root: &Path) -> Result<Self, MarsError> {
-        Self::with_filter(root, Some(crate::fs::SkillContentFilter::clean_export()))
+        Self::with_options(
+            root,
+            Some(crate::fs::TreeIgnoreFilter::clean_export()),
+            false,
+            false,
+        )
     }
 
-    fn with_filter(
+    fn with_options(
         root: &Path,
-        filter: Option<crate::fs::SkillContentFilter>,
+        filter: Option<crate::fs::TreeIgnoreFilter>,
+        preserve_local_src: bool,
+        root_is_local_src: bool,
     ) -> Result<Self, MarsError> {
         let canonical_root = dunce::canonicalize(root).map_err(|source| MarsError::Io {
             operation: "resolve authored package root".to_string(),
@@ -48,29 +68,47 @@ impl DiskTreeSource {
             root: root.to_path_buf(),
             canonical_root,
             filter: RefCell::new(filter),
+            preserve_local_src,
+            root_is_local_src,
             error: RefCell::new(None),
         })
     }
 
-    /// Whether the skill filter leaves `entry_name` out of `actual_dir`, a directory inside
-    /// the skill directory `skill_dir`.
+    /// Whether the `.gitignore` filter excludes `entry_name` inside `actual_dir`.
     fn is_entry_excluded(
         &self,
-        skill_dir: &Path,
+        skill_dir: Option<&Path>,
         actual_dir: &Path,
         entry_name: &std::ffi::OsStr,
+        is_dir: bool,
     ) -> bool {
-        let mut slot = self.filter.borrow_mut();
-        let filter = slot.get_or_insert_with(|| {
-            crate::fs::SkillContentFilter::for_package(&self.canonical_root)
-        });
-        let (Ok(skill_rel), Ok(dir_rel)) = (
-            skill_dir.strip_prefix(&self.canonical_root),
-            actual_dir.strip_prefix(skill_dir),
-        ) else {
+        let Ok(dir_rel) = actual_dir.strip_prefix(&self.canonical_root) else {
             return false;
         };
-        filter.is_excluded_in_skill(skill_rel, &dir_rel.join(entry_name))
+        let entry_rel = crate::fs::ignore::slash_relative(&dir_rel.join(entry_name));
+        let scope_root = match skill_dir {
+            Some(skill_dir) => {
+                let Ok(skill_rel) = skill_dir.strip_prefix(&self.canonical_root) else {
+                    return false;
+                };
+                Some(crate::fs::ignore::slash_relative(skill_rel))
+            }
+            None => {
+                if self.preserve_local_src
+                    && (self.root_is_local_src
+                        || entry_rel == crate::local_source::LOCAL_SOURCE_DIR
+                        || entry_rel
+                            .starts_with(&format!("{}/", crate::local_source::LOCAL_SOURCE_DIR)))
+                {
+                    return false;
+                }
+                None
+            }
+        };
+        let mut slot = self.filter.borrow_mut();
+        let filter = slot
+            .get_or_insert_with(|| crate::fs::TreeIgnoreFilter::for_package(&self.canonical_root));
+        filter.is_excluded(&entry_rel, is_dir, scope_root.as_deref())
     }
 
     /// The nearest directory at or above `actual_dir`, within the root, that holds a `SKILL.md`.
@@ -219,11 +257,14 @@ impl TreeSource for DiskTreeSource {
             match entry {
                 Ok(entry) => {
                     let raw_name = entry.file_name();
+                    let is_dir = entry.file_type().ok().is_some_and(|ft| {
+                        ft.is_dir()
+                            || (ft.is_symlink()
+                                && fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()))
+                    });
                     // Skip ignored entries before UTF-8 or confinement checks so ignored tooling
                     // directories (e.g. `.venv/` with symlinks to system Python) are never walked.
-                    if skill_dir.is_some_and(|skill_dir| {
-                        self.is_entry_excluded(skill_dir, &actual, &raw_name)
-                    }) {
+                    if self.is_entry_excluded(skill_dir, &actual, &raw_name, is_dir) {
                         continue;
                     }
                     let Some(name) = raw_name.to_str().map(str::to_owned) else {
@@ -334,7 +375,7 @@ pub(crate) fn prepare_authored(
     dialect: Option<Dialect>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Prepared, MarsError> {
-    let source = DiskTreeSource::new(root)?;
+    let source = DiskTreeSource::new_for_context(root, context)?;
     let prepared = mars_schema::prepare::prepare(&source, context, dialect);
     reported(root, source, prepared, false, FileFindings::Print, diag)
 }
@@ -384,7 +425,7 @@ pub(crate) fn prepare_project(
     findings: FileFindings,
     diag: &mut DiagnosticCollector,
 ) -> Result<(Prepared, Option<Vec<u8>>), MarsError> {
-    let source = DiskTreeSource::new(root)?;
+    let source = DiskTreeSource::new_for_context(root, PrepareContext::Project)?;
     let mut prepared = mars_schema::prepare::prepare(&source, PrepareContext::Project, None);
     // `mars check` judges the package's own layout; a sync judges installed trees.
     mars_schema::links::package(&mut prepared);

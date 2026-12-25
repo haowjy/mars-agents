@@ -45,6 +45,7 @@ pub struct TargetSyncOutcome {
 
 pub struct TargetSyncContext<'a> {
     pub old_lock: &'a LockFile,
+    pub(crate) ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
     pub force: bool,
     /// Where an edited copy is saved before it is replaced.
     pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
@@ -153,6 +154,7 @@ pub(crate) fn before_apply(
     layout: &Layout,
     plan: &crate::sync::plan::SyncPlan,
     locks: &[&LockFile],
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     pending: &mut PendingTargets,
 ) {
     use crate::sync::plan::PlannedAction;
@@ -193,7 +195,8 @@ pub(crate) fn before_apply(
                 {
                     continue;
                 }
-                let Some(copy) = skill::installed_basis(&store_copy, target) else {
+                let item_ignore = ignore_rules.get(dest.as_str());
+                let Some(copy) = skill::installed_basis(&store_copy, target, item_ignore) else {
                     continue;
                 };
                 let shipped = skill::shipped(
@@ -201,6 +204,7 @@ pub(crate) fn before_apply(
                     target,
                     &copy,
                     Some(&store_copy),
+                    item_ignore,
                     Some(recorded),
                     None,
                 );
@@ -227,6 +231,8 @@ pub(crate) fn preview_target_overwrites(
     plan: &crate::sync::plan::SyncPlan,
     targets: &[String],
     outcomes: &[ActionOutcome],
+    pre_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
+    post_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     kept_loadable: &KeptLoadable,
@@ -239,7 +245,7 @@ pub(crate) fn preview_target_overwrites(
     let Ok(mut pending) = PendingTargets::load(layout) else {
         return;
     };
-    before_apply(layout, plan, locks, &mut pending);
+    before_apply(layout, plan, locks, pre_apply_ignore_rules, &mut pending);
     let planned: HashMap<&str, &crate::sync::target::TargetItem> = plan
         .actions
         .iter()
@@ -263,6 +269,9 @@ pub(crate) fn preview_target_overwrites(
             let store_copy = layout.store().join(outcome.dest_path.as_str());
             let incoming = planned.get(outcome.dest_path.as_str()).copied();
             let recorded = old_lock.installed_checksum_for_output(target_name, &dest_rel);
+            let item_ignore = incoming
+                .and_then(|item| item.ignore_meta.as_ref())
+                .or_else(|| post_apply_ignore_rules.get(outcome.dest_path.as_str()));
             let state = if outcome.item_id.kind == ItemKind::Skill {
                 let source = match incoming {
                     Some(item) => {
@@ -277,13 +286,21 @@ pub(crate) fn preview_target_overwrites(
                     None => store_copy.clone(),
                 };
                 let kept = keeps_loadable(kept_loadable, outcome, target_name);
-                let Some(copy) = skill::prepare_quiet(&source, target_name, kept) else {
+                let Some(copy) = skill::prepare_quiet(&source, target_name, kept, item_ignore)
+                else {
                     continue;
                 };
                 let entry = pending.active(old_lock, target_name, &dest_rel);
                 let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
-                let mut shipped =
-                    skill::shipped(&dest, target_name, &copy, store_copy, recorded, entry);
+                let mut shipped = skill::shipped(
+                    &dest,
+                    target_name,
+                    &copy,
+                    store_copy,
+                    item_ignore,
+                    recorded,
+                    entry,
+                );
                 let Some(state) = skill::classify_write(
                     &dest,
                     target_name,
@@ -314,15 +331,25 @@ pub(crate) fn preview_target_overwrites(
                 } else {
                     match incoming {
                         Some(item) => item.expected_installed_hash().ok(),
-                        None => crate::hash::compute_hash(&store_copy, outcome.item_id.kind)
-                            .ok()
-                            .map(ContentHash::from),
+                        None => desired_projected_dir_hash(
+                            &store_copy,
+                            outcome.item_id.kind,
+                            item_ignore,
+                            recorded,
+                        )
+                        .ok(),
                     }
                 };
                 let Some(desired) = desired else {
                     continue;
                 };
-                classify::classify_copy(&dest, outcome.item_id.kind, &desired, recorded)
+                classify::classify_copy(
+                    &dest,
+                    outcome.item_id.kind,
+                    &desired,
+                    recorded,
+                    item_ignore,
+                )
             };
             let existing_stamped = outcome.item_id.kind == ItemKind::Agent
                 && recorded.is_none()
@@ -396,6 +423,7 @@ struct PlannedCopy<'a> {
     record_only: bool,
     skill: Option<PlannedSkill>,
     agent_bytes: Option<Vec<u8>>,
+    item_ignore: Option<&'a crate::fs::ignore::InstalledItemIgnore>,
 }
 
 struct PlannedSkill {
@@ -510,23 +538,32 @@ fn plan_copy<'a>(
     dest_rel: String,
     target_name: &str,
     pending: &PendingTargets,
-    ctx: &TargetSyncContext<'_>,
+    ctx: &TargetSyncContext<'a>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Option<PlannedCopy<'a>>, (String, MarsError)> {
     let kind = outcome.item_id.kind;
     let recorded = ctx
         .old_lock
         .installed_checksum_for_output(target_name, &dest_rel);
+    let item_ignore = ctx.ignore_rules.get(outcome.dest_path.as_str());
     let (state, skill, agent_bytes) = if kind == ItemKind::Skill {
         let name = outcome.item_id.name.as_str();
         if skill::skill_variant_key(target_name).is_some() {
             crate::compiler::variants::validate_skill_variants(&source, name, diag);
         }
         let kept = keeps_loadable(ctx.kept_loadable, outcome, target_name);
-        let copy = skill::prepare(&source, target_name, kept, diag, name)
+        let copy = skill::prepare(&source, target_name, kept, item_ignore, diag, name)
             .map_err(|e| (dest_rel.clone(), e))?;
         let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
-        let mut shipped = skill::shipped(&dest, target_name, &copy, Some(&source), recorded, entry);
+        let mut shipped = skill::shipped(
+            &dest,
+            target_name,
+            &copy,
+            Some(&source),
+            item_ignore,
+            recorded,
+            entry,
+        );
         let Some(state) = skill::classify_write(
             &dest,
             target_name,
@@ -555,16 +592,15 @@ fn plan_copy<'a>(
         let stamped = crate::compiler::agents::stamp::apply_markdown(&raw);
         let desired = ContentHash::from(crate::hash::hash_bytes(&stamped));
         (
-            classify::classify_copy(&dest, kind, &desired, recorded),
+            classify::classify_copy(&dest, kind, &desired, recorded, None),
             None,
             Some(stamped),
         )
     } else {
-        let desired = crate::hash::compute_hash(&source, kind)
-            .map(ContentHash::from)
+        let desired = desired_projected_dir_hash(&source, kind, item_ignore, recorded)
             .map_err(|e| (dest_rel.clone(), e))?;
         (
-            classify::classify_copy(&dest, kind, &desired, recorded),
+            classify::classify_copy(&dest, kind, &desired, recorded, item_ignore),
             None,
             None,
         )
@@ -618,6 +654,7 @@ fn plan_copy<'a>(
         record_only,
         skill,
         agent_bytes,
+        item_ignore,
     }))
 }
 
@@ -655,20 +692,43 @@ fn write_copy(
             Ok((wrote, Some(checksum)))
         }
         (None, None) => {
-            let wrote = copy_item_to_target(&copy.source, &copy.dest)?;
+            let wrote = if copy.record_only {
+                false
+            } else {
+                copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore)?
+            };
             Ok((
                 wrote,
-                hash_target_dest(&copy.dest, copy.outcome.item_id.kind).ok(),
+                hash_target_dest(&copy.dest, copy.outcome.item_id.kind, copy.item_ignore).ok(),
             ))
         }
     }
 }
 
+fn desired_projected_dir_hash(
+    source: &Path,
+    kind: ItemKind,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+    recorded: Option<&ContentHash>,
+) -> Result<ContentHash, MarsError> {
+    let dir = crate::hash::normalize_item_dir(source, kind);
+    if let Some(meta) = item_ignore {
+        let compiled = crate::fs::ignore::CompiledItemIgnore::for_installed(meta, dir);
+        return crate::hash::compute_dir_hash_projected(dir, &compiled).map(ContentHash::from);
+    }
+    crate::hash::compute_installed_dir_hash(dir, None, recorded)
+}
+
 fn hash_target_dest(
     dest: &Path,
     kind: mars_schema::item::ItemKind,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<ContentHash, MarsError> {
-    crate::hash::compute_hash(dest, kind).map(ContentHash::from)
+    if kind == ItemKind::Agent {
+        return crate::hash::compute_hash(dest, kind).map(ContentHash::from);
+    }
+    let dir = crate::hash::normalize_item_dir(dest, kind);
+    crate::hash::compute_installed_dir_hash(dir, item_ignore, None)
 }
 
 fn record_synced_output(
@@ -684,7 +744,11 @@ fn record_synced_output(
     }
 }
 
-fn copy_item_to_target(source: &Path, dest: &Path) -> Result<bool, MarsError> {
+fn copy_item_to_target(
+    source: &Path,
+    dest: &Path,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+) -> Result<bool, MarsError> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| MarsError::io("create copy parent", parent, error))?;
@@ -694,10 +758,15 @@ fn copy_item_to_target(source: &Path, dest: &Path) -> Result<bool, MarsError> {
         .map_err(|error| MarsError::io("read metadata for", source, error))?;
 
     if metadata.is_dir() {
-        if dest.exists() && fs_ops::directory_trees_content_equal(source, dest)? {
+        let compiled = item_ignore
+            .map(|meta| crate::fs::ignore::CompiledItemIgnore::for_installed(meta, source));
+        if compiled.is_none()
+            && dest.exists()
+            && fs_ops::directory_trees_content_equal(source, dest)?
+        {
             return Ok(false);
         }
-        fs_ops::atomic_copy_dir(source, dest)?;
+        crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref())?;
     } else if metadata.is_file() {
         if fs_ops::file_content_equal(source, dest)? {
             return Ok(false);
@@ -736,6 +805,7 @@ fn cleanup_orphans(
             kind,
             record,
             pending,
+            ctx.ignore_rules,
         ));
     }
     if let Err(error) = removal::journal_removals(layout, pending, &mut judged) {
@@ -821,11 +891,16 @@ mod tests {
     ) -> TargetSyncContext<'a> {
         TargetSyncContext {
             old_lock,
+            ignore_rules: no_ignore_rules(),
             force,
             saves: saves(root),
             kept_loadable: none_kept(),
             orphan_preserve_paths: None,
         }
+    }
+
+    fn no_ignore_rules() -> &'static crate::fs::ignore::InstalledIgnoreRules {
+        Box::leak(Box::default())
     }
 
     fn none_kept() -> &'static KeptLoadable {
@@ -939,6 +1014,7 @@ mod tests {
             &[],
             &TargetSyncContext {
                 old_lock: &old_lock,
+                ignore_rules: no_ignore_rules(),
                 force: false,
                 saves: saves(dir.path()),
                 kept_loadable: none_kept(),

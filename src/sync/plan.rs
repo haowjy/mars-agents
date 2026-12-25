@@ -88,7 +88,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
                 });
             }
 
-            DiffEntry::LocalModified { target } => {
+            DiffEntry::LocalModified { target, .. } => {
                 if options.force {
                     actions.push(PlannedAction::Overwrite {
                         target: target.clone(),

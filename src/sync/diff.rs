@@ -1,6 +1,10 @@
 use std::path::Path;
 
 use crate::error::MarsError;
+use crate::fs::ignore::{
+    CompiledItemIgnore, InstalledIgnoreRules, InstalledItemIgnore, UnignoredAddition,
+    find_changed_shipped_files, find_unignored_additions,
+};
 use crate::hash;
 use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItem};
 use crate::sync::target::{TargetItem, TargetState};
@@ -29,10 +33,19 @@ pub enum DiffEntry {
     /// from what Mars installed.
     Orphan { locked: LockedItem, edited: bool },
     /// Local modification, source unchanged → keep local.
-    LocalModified { target: TargetItem },
+    LocalModified {
+        target: TargetItem,
+        additions: Vec<UnignoredAddition>,
+        changed_shipped: Vec<String>,
+    },
 }
 
-pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<SyncDiff, MarsError> {
+pub(crate) fn compute(
+    root: &Path,
+    lock: &LockFile,
+    target: &TargetState,
+    ignore_rules: &InstalledIgnoreRules,
+) -> Result<SyncDiff, MarsError> {
     let mut items = Vec::new();
     let lock_index = LockIndex::new(lock);
 
@@ -47,11 +60,18 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
             let disk_path = target_item.dest_path.resolve(root);
             // Already the planned bytes is not a local edit: a sync killed after it wrote `.mars`,
             // before its lock write, leaves exactly that.
+            let incoming = target_item
+                .ignore_meta
+                .as_ref()
+                .map(|meta| (meta, target_item.source_path.as_path()));
             let local_changed = edited(
+                target_item.dest_path.as_str(),
                 &disk_path,
                 target_item.id.kind,
                 &locked_item,
                 Some(&effective_installed),
+                ignore_rules,
+                incoming,
             )?;
 
             match (source_changed, local_changed) {
@@ -80,8 +100,12 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
                     });
                 }
                 (false, true) => {
+                    let (additions, changed_shipped) =
+                        local_changes_for(target_item, &disk_path, ignore_rules)?;
                     items.push(DiffEntry::LocalModified {
                         target: target_item.clone(),
+                        additions,
+                        changed_shipped,
                     });
                 }
                 (true, true) => {
@@ -109,6 +133,7 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
                     Path::new(""),
                     &locked.source,
                     &locked.source_checksum,
+                    None,
                 ),
                 locked,
             });
@@ -120,7 +145,15 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
         if !target.items.contains_key(&dest_path) && !kept.contains(&dest_path) {
             let disk_path = dest_path.resolve(root);
             items.push(DiffEntry::Orphan {
-                edited: edited(&disk_path, locked_item.kind, &locked_item, None)?,
+                edited: edited(
+                    dest_path.as_str(),
+                    &disk_path,
+                    locked_item.kind,
+                    &locked_item,
+                    None,
+                    ignore_rules,
+                    None,
+                )?,
                 locked: locked_item,
             });
         }
@@ -132,14 +165,59 @@ pub fn compute(root: &Path, lock: &LockFile, target: &TargetState) -> Result<Syn
 /// Whether the copy at `disk_path` differs from what the lock records Mars installing, and from
 /// `planned` when given: the user's edit. A missing copy is not one.
 fn edited(
+    dest_path: &str,
     disk_path: &Path,
     kind: ItemKind,
     locked: &LockedItem,
     planned: Option<&ContentHash>,
+    ignore_rules: &InstalledIgnoreRules,
+    incoming: Option<(&InstalledItemIgnore, &Path)>,
 ) -> Result<bool, MarsError> {
     if !disk_path.exists() {
         return Ok(false);
     }
-    let disk_hash = ContentHash::from(hash::compute_hash(disk_path, kind)?);
+    let disk_hash = hash::compute_installed_hash(
+        dest_path,
+        disk_path,
+        kind,
+        ignore_rules,
+        incoming,
+        Some(&locked.installed_checksum),
+    )?;
     Ok(disk_hash != locked.installed_checksum && Some(&disk_hash) != planned)
+}
+
+fn local_changes_for(
+    target_item: &TargetItem,
+    disk_path: &Path,
+    ignore_rules: &InstalledIgnoreRules,
+) -> Result<(Vec<UnignoredAddition>, Vec<String>), MarsError> {
+    let kind = target_item.id.kind;
+    if kind == ItemKind::Agent || !disk_path.exists() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let dir = hash::normalize_item_dir(disk_path, kind);
+    let recorded = ignore_rules.get(target_item.dest_path.as_str());
+    let Some(compiled) = CompiledItemIgnore::for_live_check(
+        recorded,
+        target_item.ignore_meta.as_ref(),
+        Some(target_item.source_path.as_path()),
+        dir,
+    ) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let additions = find_unignored_additions(dir, &compiled)?;
+    let changed_shipped = if !additions.is_empty() && target_item.source_path.is_dir() {
+        find_changed_shipped_files(
+            dir,
+            &target_item.source_path,
+            (kind == ItemKind::Skill)
+                .then_some(target_item.rewritten_content.as_deref())
+                .flatten(),
+            compiled.shipped(),
+        )
+    } else {
+        Vec::new()
+    };
+    Ok((additions, changed_shipped))
 }

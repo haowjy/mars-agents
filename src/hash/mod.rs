@@ -4,6 +4,8 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::error::MarsError;
+use crate::fs::ignore::{CompiledItemIgnore, InstalledIgnoreRules, InstalledItemIgnore};
+use crate::types::ContentHash;
 use mars_schema::item::ItemKind;
 
 /// A bootstrap doc is hashed as its directory (`bootstrap/<name>/`), whether the caller holds
@@ -54,7 +56,7 @@ pub(crate) fn compute_skill_hash_with_override(
     excluded_top_level: &[&str],
 ) -> Result<String, MarsError> {
     let mut entries = Vec::new();
-    collect_file_hashes(dir, dir, &mut entries, excluded_top_level)?;
+    collect_file_hashes(dir, dir, &mut entries, excluded_top_level, None)?;
     let Some((_, hash)) = entries.iter_mut().find(|(path, _)| path == relative_path) else {
         return Err(MarsError::InvalidRequest {
             message: format!(
@@ -78,9 +80,127 @@ pub(crate) fn compute_dir_hash(dir: &Path) -> Result<String, MarsError> {
     compute_dir_hash_filtered(dir, &[])
 }
 
+#[derive(Clone, Copy)]
+enum HashDirFilter<'a> {
+    /// Skip non-shipped entries matched by covering `.gitignore` rules (edit detection).
+    Ignore(&'a CompiledItemIgnore<'a>),
+    /// Include only entries accepted by `should_project` (target projection).
+    ProjectShipped(&'a CompiledItemIgnore<'a>),
+}
+
+/// Hash a directory tree while skipping non-shipped entries matched by covering `.gitignore` rules.
+pub(crate) fn compute_dir_hash_with_compiled(
+    dir: &Path,
+    compiled: &CompiledItemIgnore<'_>,
+) -> Result<String, MarsError> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    collect_file_hashes(
+        dir,
+        dir,
+        &mut entries,
+        &[],
+        Some(HashDirFilter::Ignore(compiled)),
+    )?;
+    Ok(hash_file_manifest(entries))
+}
+
+/// Hash only the entries of `dir` that `compiled.should_project(...)` projects to linked targets.
+pub(crate) fn compute_dir_hash_projected(
+    dir: &Path,
+    compiled: &CompiledItemIgnore<'_>,
+) -> Result<String, MarsError> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    collect_file_hashes(
+        dir,
+        dir,
+        &mut entries,
+        &[],
+        Some(HashDirFilter::ProjectShipped(compiled)),
+    )?;
+    Ok(hash_file_manifest(entries))
+}
+
+/// Hash an installed canonical or target item, skipping non-shipped entries matched by covering
+/// `.gitignore` rules.
+///
+/// When `incoming` is `Some((meta, incoming_dir))` (during a live sync), rules are compiled from
+/// the current package while `shipped` comes from the recorded sidecar so adding a `.gitignore`
+/// line takes effect immediately. For pre-sidecar installs with neither recorded nor incoming
+/// metadata, checks the plain hash against `expected_lock_hash` first so force-tracked files never
+/// false-positive, then falls back to `.gitignore` files inside `disk_path`.
+pub(crate) fn compute_installed_hash(
+    dest_path: &str,
+    disk_path: &Path,
+    kind: ItemKind,
+    ignore_rules: &InstalledIgnoreRules,
+    incoming: Option<(&InstalledItemIgnore, &Path)>,
+    expected_lock_hash: Option<&ContentHash>,
+) -> Result<ContentHash, MarsError> {
+    if kind == ItemKind::Agent || crate::lock::is_generated_hook_file(kind, dest_path) {
+        return hash_file(disk_path).map(ContentHash::from);
+    }
+    let dir = normalize_item_dir(disk_path, kind);
+    let recorded = ignore_rules.get(dest_path);
+    let (incoming_meta, incoming_dir) = match incoming {
+        Some((meta, dir)) => (Some(meta), Some(dir)),
+        None => (None, None),
+    };
+    if let Some(compiled) =
+        CompiledItemIgnore::for_live_check(recorded, incoming_meta, incoming_dir, dir)
+    {
+        if compiled.is_empty() {
+            return compute_dir_hash(dir).map(ContentHash::from);
+        }
+        return compute_dir_hash_with_compiled(dir, &compiled).map(ContentHash::from);
+    }
+    let plain = ContentHash::from(compute_dir_hash(dir)?);
+    if expected_lock_hash == Some(&plain) {
+        return Ok(plain);
+    }
+    let fallback = CompiledItemIgnore::for_disk_fallback(dir);
+    if fallback.is_empty() {
+        return Ok(plain);
+    }
+    compute_dir_hash_with_compiled(dir, &fallback).map(ContentHash::from)
+}
+
+/// Hash a single installed directory (canonical or linked target) using optional `item_ignore`
+/// metadata, with pre-sidecar disk fallback matching `expected_lock_hash` first.
+pub(crate) fn compute_installed_dir_hash(
+    dir: &Path,
+    item_ignore: Option<&InstalledItemIgnore>,
+    expected_lock_hash: Option<&ContentHash>,
+) -> Result<ContentHash, MarsError> {
+    if let Some(meta) = item_ignore {
+        let compiled = CompiledItemIgnore::for_installed(meta, dir);
+        if compiled.is_empty() {
+            return compute_dir_hash(dir).map(ContentHash::from);
+        }
+        return compute_dir_hash_with_compiled(dir, &compiled).map(ContentHash::from);
+    }
+    let plain = ContentHash::from(compute_dir_hash(dir)?);
+    if expected_lock_hash == Some(&plain) {
+        return Ok(plain);
+    }
+    let fallback = CompiledItemIgnore::for_disk_fallback(dir);
+    if fallback.is_empty() {
+        return Ok(plain);
+    }
+    compute_dir_hash_with_compiled(dir, &fallback).map(ContentHash::from)
+}
+
+pub(crate) fn normalize_item_dir(path: &Path, kind: ItemKind) -> &Path {
+    if kind == ItemKind::BootstrapDoc && path.file_name().is_some_and(|name| name == "BOOTSTRAP.md")
+    {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    }
+}
+
 fn compute_dir_hash_filtered(dir: &Path, excluded_top_level: &[&str]) -> Result<String, MarsError> {
     let mut entries: Vec<(String, String)> = Vec::new();
-    collect_file_hashes(dir, dir, &mut entries, excluded_top_level)?;
+    collect_file_hashes(dir, dir, &mut entries, excluded_top_level, None)?;
     Ok(hash_file_manifest(entries))
 }
 
@@ -141,6 +261,7 @@ fn collect_file_hashes(
     current: &Path,
     entries: &mut Vec<(String, String)>,
     excluded_top_level: &[&str],
+    filter: Option<HashDirFilter<'_>>,
 ) -> Result<(), MarsError> {
     for entry in
         fs::read_dir(current).map_err(|error| MarsError::io("read directory", current, error))?
@@ -155,8 +276,21 @@ fn collect_file_hashes(
         if is_excluded_top_level(rel_path, excluded_top_level) {
             continue;
         }
+        let rel_str = crate::fs::ignore::rel_posix(root, &path);
+        if let Some(filter) = filter {
+            let dir_hint = crate::fs::ignore::is_dir_hint(&path, file_type);
+            let skip = match filter {
+                HashDirFilter::Ignore(compiled) => compiled.is_ignored(&rel_str, dir_hint),
+                HashDirFilter::ProjectShipped(compiled) => {
+                    !compiled.should_project(&rel_str, dir_hint)
+                }
+            };
+            if skip {
+                continue;
+            }
+        }
         if file_type.is_dir() {
-            collect_file_hashes(root, &path, entries, excluded_top_level)?;
+            collect_file_hashes(root, &path, entries, excluded_top_level, filter)?;
         } else {
             // Follow symlinks so a linked file keeps hashing like the file it
             // names, but never open what is not a file: reading a FIFO blocks.
@@ -171,11 +305,9 @@ fn collect_file_hashes(
                     ),
                 });
             }
-            let rel_path = portable_relative(root, &path)
-                .unwrap_or_else(|| rel_path.to_string_lossy().replace('\\', "/"));
             let content = fs::read(&path).map_err(|error| MarsError::io("read", &path, error))?;
             let hash = hash_bytes(&content);
-            entries.push((rel_path, hash));
+            entries.push((rel_str, hash));
         }
     }
     Ok(())

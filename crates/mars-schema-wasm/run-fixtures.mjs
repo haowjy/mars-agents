@@ -534,4 +534,20 @@ assert.equal(attempt(() => wasm.resolveEffort("high", null, "gemini")).error?.co
   checked++;
 }
 
+for (const name of cases("ignore")) {
+  const req = json("ignore", name, "request.json");
+  check(wasm.matchIgnored(req), json("ignore", name, "expected.json"), `ignore/${name}`);
+}
+assert.deepStrictEqual(
+  wasm.matchIgnored({
+    ignoreFiles: [{ dir: "", content: ".mars-src/skills/personal/\n__pycache__/\n" }],
+    paths: [".mars-src/skills/personal/SKILL.md", ".mars-src/skills/personal/scripts/__pycache__/a.pyc"],
+    scopeRoot: ".mars-src/skills/personal",
+  }),
+  [false, true],
+  "matchIgnored scopeRoot",
+);
+assert.equal(attempt(() => wasm.matchIgnored({ ignoreFiles: [], paths: [], typo: 1 })).error?.code, "input.invalid", "matchIgnored unknown key");
+checked++;
+
 console.log(`mars-schema-wasm fixtures passed (${checked} checks)`);

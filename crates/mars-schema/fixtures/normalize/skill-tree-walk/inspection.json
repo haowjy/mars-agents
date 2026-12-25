@@ -12,6 +12,13 @@
   "items": [
     {
       "kind": "skill",
+      "slug": "pkg",
+      "source_path": "node_modules/pkg/SKILL.md",
+      "skill_root": "node_modules/pkg",
+      "output_path": "skills/pkg/SKILL.md"
+    },
+    {
+      "kind": "skill",
       "slug": "shallow",
       "source_path": "docs/guides/a/b/shallow/SKILL.md",
       "skill_root": "docs/guides/a/b/shallow",

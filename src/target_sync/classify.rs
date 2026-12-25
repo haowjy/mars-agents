@@ -93,20 +93,34 @@ pub(crate) fn classify_copy(
     kind: ItemKind,
     desired: &ContentHash,
     recorded: Option<&ContentHash>,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> TargetDest {
     let exists = crate::surface_ownership::target_dest_exists(dest);
-    let actual = exists.then(|| whole_hash(dest, kind)).flatten();
+    let actual = exists
+        .then(|| whole_hash(dest, kind, item_ignore, recorded))
+        .flatten();
     TargetDest::of_whole(exists, actual.as_ref(), desired, recorded)
 }
 
-fn whole_hash(dest: &Path, kind: ItemKind) -> Option<ContentHash> {
+fn whole_hash(
+    dest: &Path,
+    kind: ItemKind,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+    recorded: Option<&ContentHash>,
+) -> Option<ContentHash> {
     let metadata = dest.symlink_metadata().ok()?;
     let right_kind = match kind {
         ItemKind::Agent => metadata.is_file(),
         _ => metadata.is_dir(),
     };
-    right_kind
-        .then(|| crate::hash::compute_hash(dest, kind).ok())
-        .flatten()
-        .map(ContentHash::from)
+    if !right_kind {
+        return None;
+    }
+    if kind == ItemKind::Agent {
+        return crate::hash::compute_hash(dest, kind)
+            .ok()
+            .map(ContentHash::from);
+    }
+    let dir = crate::hash::normalize_item_dir(dest, kind);
+    crate::hash::compute_installed_dir_hash(dir, item_ignore, recorded).ok()
 }

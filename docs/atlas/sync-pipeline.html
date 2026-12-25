@@ -51,8 +51,8 @@ sync_tgt -> native : "targets & MCP/hooks synced"
 native -> fin : "SyncedState"
 
 ## load
-Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (advisory flock held for the entire pipeline), runs one-time `cleanup_legacy_staging` (`src/platform/fs.rs:152`) and sweeps `.mars/skills/.tmpXXXXXX`, loads `mars.lock` + `.mars/machine.lock` with `recovery::recover`, applies any CLI config mutation in memory, folds user `config.toml` → `mars.toml` → `mars.local.toml` into `EffectiveConfig`, prepares extra host/user layers (`layers::load`) as separate unprefixed `LayerGraph`s, and splits unmanaged target records into `carried` (retired) and `dropped`.
-- Output: `LoadedConfig` (`Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `sync_lock`)
+Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (advisory flock held for the entire pipeline), runs one-time `cleanup_legacy_staging` (`src/platform/fs.rs:152`) and sweeps `.mars/skills/.tmpXXXXXX`, loads `mars.lock` + `.mars/machine.lock` with `recovery::recover` and `.mars/ignore-rules.json`, applies any CLI config mutation in memory, folds user `config.toml` → `mars.toml` → `mars.local.toml` into `EffectiveConfig`, prepares extra host/user layers (`layers::load`) as separate unprefixed `LayerGraph`s, and splits unmanaged target records into `carried` (retired) and `dropped`.
+- Output: `LoadedConfig` (`Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock`)
 - File: src/sync/mod.rs:230
 
 ## resolve
@@ -95,7 +95,7 @@ First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPo
 - File: src/compiler/native_agents.rs:1223
 
 ## fin
-Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync errors, persists `dependency_model_aliases`, joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), and calls `recovery::publish` — which writes `mars.lock`, `.mars/machine.lock`, and `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`).
+Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync errors, persists `dependency_model_aliases`, joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `mars.lock`, `.mars/machine.lock`, and `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.
 - File: src/sync/finalize.rs:15
 :::
 
@@ -103,11 +103,11 @@ Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync e
 
 | Phase | Struct | Defined At | Key Fields Carried Forward |
 | --- | --- | --- | --- |
-| 1 | `LoadedConfig` | `src/sync/mod.rs:123` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `sync_lock` |
+| 1 | `LoadedConfig` | `src/sync/mod.rs:123` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock` |
 | 2 | `ResolvedState` | `src/sync/mod.rs:147` | `LoadedConfig` + `ResolvedGraph` + `tempfile::TempDir` |
 | 3 | `TargetedState` | `src/sync/mod.rs:155` | `ResolvedState` + `TargetState` + `machine_local::Facts` |
 | 4 | `PlannedState` | `src/sync/mod.rs:162` | `TargetedState` + `SyncPlan` |
-| 5 | `AppliedState` | `src/sync/mod.rs:167` | `PlannedState` + `ApplyResult` |
+| 5 | `AppliedState` | `src/sync/mod.rs:167` | `PlannedState` + `ApplyResult` + `ignore_rules` |
 | 6 | `SyncedState` | `src/sync/mod.rs:172` | `AppliedState` + `Vec<TargetSyncOutcome>` + config-entry & native-agent outputs |
 
 ## Diff Matrix & Per-Path Classification

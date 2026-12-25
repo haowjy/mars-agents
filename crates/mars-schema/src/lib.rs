@@ -19,6 +19,7 @@ pub mod git_url;
 pub mod harness;
 pub mod harness_overrides;
 pub mod hooks;
+pub mod ignore;
 pub mod inspect;
 pub mod manifest;
 pub mod normalize;

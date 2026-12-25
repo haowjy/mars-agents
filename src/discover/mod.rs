@@ -254,14 +254,17 @@ fn declared_bootstrap_items(
 pub(crate) fn discover_bootstrap_surfaces(
     package_root: &Path,
     source_name: &str,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
     if !package_root.is_dir() || generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    // Bootstrap discovery only finds `bootstrap/` containers and generated-tree markers, never skill
-    // payload files; `new_clean_export` avoids spawning `git ls-files` inside `skills/` folders.
-    let tree = DiskTreeSource::new_clean_export(package_root)?;
+    let tree = if clean_export {
+        DiskTreeSource::new_clean_export(package_root)?
+    } else {
+        DiskTreeSource::new(package_root)?
+    };
     let mut containers = Vec::new();
     let generated = walk_dirs(&tree, |dir| {
         if dir.rsplit('/').next() == Some(BOOTSTRAP_DIR_NAME) {
@@ -378,7 +381,7 @@ pub(crate) fn consumer_contents(
             }
         };
 
-    let bootstrap_docs = match discover_bootstrap_surfaces(package_root, source_name, diag) {
+    let bootstrap_docs = match discover_bootstrap_surfaces(package_root, source_name, true, diag) {
         Ok(items) => items.len(),
         Err(error) => {
             errors.push(error.to_string());
@@ -411,8 +414,12 @@ pub(crate) fn discover_binary_owned_items(
     if generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    let mut items =
-        discover_bootstrap_surfaces(package_root, source_name.unwrap_or("unknown-source"), diag)?;
+    let mut items = discover_bootstrap_surfaces(
+        package_root,
+        source_name.unwrap_or("unknown-source"),
+        true,
+        diag,
+    )?;
     match parsed_hooks {
         Some(parsed) => items.extend_from_slice(parsed),
         None => {

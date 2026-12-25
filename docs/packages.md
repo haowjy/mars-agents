@@ -252,7 +252,7 @@ A package that only another package depends on has no entry to write these in. A
 `exclude` there. Hooks follow the same order but can only be excluded, and an MCP server can be
 neither renamed nor excluded: put your own server of that name in `.mars-src/mcp/` to choose.
 
-To give an item another name when nothing clashes, `mars rename` writes the table and syncs:
+To rename an installed item, `mars rename` writes the table and syncs:
 
 ```text
 $ mars rename agents/tester.md agents/test-writer.md
@@ -261,13 +261,11 @@ $ mars rename agents/tester.md agents/test-writer.md
   - agents/tester.md (agent)
 ```
 
-In a clash, write that table by hand: `mars rename` works only on a name with
-no clash, and refuses `agents/reviewer.md` here (`not a managed item`). Don't run it on the
-suffixed name (`agents/reviewer__strict.md`) either: it exits 0 and writes an entry that does
-nothing, and a later `[dependencies.strict.rename]` table then fails to load with `duplicate key
-'rename'`. If you ran it, delete that entry. If config names a
-renamed agent (`[agents.reviewer]`, a fanout list), sync warns `config-rename-dangle` and lists the
-new names; update the config.
+In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames the installed
+winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out
+copy instead, write `[dependencies.team-agents.rename]` in `mars.toml` as shown above. If config
+names a renamed agent (`[agents.reviewer]`, a fanout list) and nothing else installs under that
+name, sync warns `config-rename-dangle` and lists the new names; update the config.
 
 Two items with one name inside a **single** package fail the sync. A file you made yourself at a
 path Mars wants is left alone with a warning that names it, and `mars sync --force` takes it over.

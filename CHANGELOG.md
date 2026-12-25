@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.5] - 2026-12-25
+
+### Fixed
+- A GitHub package download that stalls, loses its connection or gets a server error (HTTP 5xx) is tried up to three times, so one bad download no longer fails the whole `mars sync` or `mars upgrade`.
+
 ## [0.53.4] - 2026-12-25
 
 ### Changed

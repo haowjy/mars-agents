@@ -7,6 +7,17 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.52.2] - 2026-12-25
+
+### Changed
+- `mars -h` lists the agent field, skill field, harness output and JSON output pages, and `-h` for `list`, `why`, `remove` and `validate` points at the page that teaches the command.
+
+### Fixed
+- User docs: corrected statements about restriction warnings, hand-edited files, `agy` plugin hooks, model aliases and `mars outdated`, and added missing flags, fields and examples.
+- `mars check` accepts a package without agents or skills when it ships something else a consumer receives: exported hooks, MCP servers, bootstrap docs, `[models.*]` aliases, or `[dependencies]`. See [how to ship model aliases on their own](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#ship-model-aliases-without-agents-or-skills).
+- `mars check` reports a broken `mcp.toml`, and bootstrap docs that are missing or share a name. For a package with agents or skills, `mars version` now refuses broken bootstrap docs and an alias that has only a `note`; a consumer's `mars sync` already failed on such a package.
+- `mars sync` no longer warns that nothing is installed from a package that ships only MCP servers.
+
 ## [0.52.1] - 2026-12-24
 
 ### Added

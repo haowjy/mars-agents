@@ -253,6 +253,7 @@ fn declared_bootstrap_items(
 
 pub(crate) fn discover_bootstrap_surfaces(
     package_root: &Path,
+    source_name: &str,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
     if !package_root.is_dir() || generated_plugin_tree(package_root, diag) {
@@ -287,10 +288,115 @@ pub(crate) fn discover_bootstrap_surfaces(
     items.extend(declared_bootstrap_items(
         package_root,
         &tree,
-        "unknown-source",
+        source_name,
         diag,
     )?);
-    finalize_items("unknown-source", items)
+    finalize_items(source_name, items)
+}
+
+/// What a package gives a consumer that installs it. Both `mars check` and sync's `source.empty`
+/// warning read this so they agree on what counts as an empty package.
+#[derive(Debug, Default)]
+pub(crate) struct ConsumerContents {
+    pub(crate) agents: usize,
+    pub(crate) skills: usize,
+    pub(crate) exported_hooks: usize,
+    pub(crate) mcp_servers: usize,
+    pub(crate) bootstrap_docs: usize,
+    pub(crate) model_aliases: usize,
+    pub(crate) dependencies: usize,
+    /// Parsed hooks in `package_root`, retained so `mars check` can run portable-hook checks
+    /// without scanning `hooks/` twice.
+    pub(crate) hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
+    /// Errors encountered while reading hooks, MCP servers, or bootstrap docs.
+    pub(crate) errors: Vec<String>,
+}
+
+impl ConsumerContents {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.agents == 0
+            && self.skills == 0
+            && self.exported_hooks == 0
+            && self.mcp_servers == 0
+            && self.bootstrap_docs == 0
+            && self.model_aliases == 0
+            && self.dependencies == 0
+    }
+}
+
+/// Count everything in `package_root` that a consumer receives when it installs the package.
+///
+/// `diag` receives warnings from discovering hooks, MCP servers, and bootstrap docs (callers that
+/// run their own compilation pass later, such as `resolve`, can pass a throwaway collector so
+/// warnings are not reported twice).
+pub(crate) fn consumer_contents(
+    package_root: &Path,
+    source_name: &str,
+    prepared: &mars_schema::prepare::Prepared,
+    model_aliases: usize,
+    dependencies: usize,
+    diag: &mut DiagnosticCollector,
+) -> ConsumerContents {
+    use mars_schema::item::DefinitionKind;
+
+    let count_kind = |kind| {
+        prepared
+            .definitions
+            .iter()
+            .filter(|definition| definition.kind == kind)
+            .count()
+    };
+    let mut errors = Vec::new();
+
+    let (hooks, exported_hooks) = match crate::compiler::hooks::discover_hook_items(
+        package_root,
+        source_name,
+        crate::compiler::hooks::HookSource::Project,
+        0,
+        0,
+        diag,
+    ) {
+        Ok(items) => {
+            let exported = items
+                .iter()
+                .filter(|item| item.def.visibility == mars_schema::visibility::Visibility::Exported)
+                .count();
+            (items, exported)
+        }
+        Err(error) => {
+            errors.push(crate::compiler::hooks::error_message(error));
+            (Vec::new(), 0)
+        }
+    };
+
+    let mcp_servers =
+        match crate::compiler::mcp::discover_mcp_items(package_root, source_name, 0, 0, diag) {
+            Ok(items) => prepared.mcp_servers.len() + items.len(),
+            Err(error) => {
+                errors.push(crate::compiler::hooks::error_message(error));
+                prepared.mcp_servers.len()
+            }
+        };
+
+    let bootstrap_docs = match discover_bootstrap_surfaces(package_root, source_name, diag) {
+        Ok(items) => items.len(),
+        Err(error) => {
+            errors.push(error.to_string());
+            0
+        }
+    };
+
+    ConsumerContents {
+        agents: count_kind(DefinitionKind::Agent),
+        skills: count_kind(DefinitionKind::Skill),
+        exported_hooks,
+        mcp_servers,
+        bootstrap_docs,
+        model_aliases,
+        dependencies,
+        hooks,
+        errors,
+    }
 }
 
 /// Discover the item kinds `mars-schema` does not own: hooks and bootstrap documents. Agents and
@@ -305,7 +411,8 @@ pub(crate) fn discover_binary_owned_items(
     if generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    let mut items = discover_bootstrap_surfaces(package_root, diag)?;
+    let mut items =
+        discover_bootstrap_surfaces(package_root, source_name.unwrap_or("unknown-source"), diag)?;
     match parsed_hooks {
         Some(parsed) => items.extend_from_slice(parsed),
         None => {

@@ -48,12 +48,12 @@ pub(crate) fn materialize_prepared_rooted(
 ) -> Result<(RootedSourceRef, HookSurfaceState), MarsError> {
     let destination = staging_dir_for(staging_root, source_name);
     materialize_prepared_tree(
+        source_name,
         &rooted.authored_root,
         &destination,
         &prepared,
         skill_overrides,
         renames,
-        Some(source_name.as_ref()),
         diag,
     )?;
     let hook_surface = detect_unreadable_hook_surface(&destination, diag)?;
@@ -98,12 +98,12 @@ pub(crate) fn materialize_prepared_graph(
 
 #[allow(clippy::too_many_arguments)]
 fn materialize_prepared_tree(
+    source_name: &SourceName,
     authored_root: &Path,
     destination: &Path,
     prepared: &mars_schema::prepare::Prepared,
     skill_overrides: &IndexMap<String, SkillOverlay>,
     renames: &RenameMap,
-    fallback_skill_name: Option<&str>,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     if destination.symlink_metadata().is_ok() {
@@ -120,8 +120,12 @@ fn materialize_prepared_tree(
         let mut bytes = definition.normalized_bytes.clone();
         if definition.kind == mars_schema::item::DefinitionKind::Skill {
             let logical = authored_root.join(&definition.source_path);
-            let installed_name =
-                skill_overlay_lookup_name(&logical, authored_root, renames, fallback_skill_name);
+            let installed_name = skill_overlay_lookup_name(
+                &logical,
+                authored_root,
+                renames,
+                Some(source_name.as_ref()),
+            );
             if let Some(overlay) = installed_name
                 .as_deref()
                 .and_then(|name| skill_overrides.get(name))
@@ -163,7 +167,9 @@ fn materialize_prepared_tree(
     for relative in ["hooks", "mcp"] {
         copy_authored_subtree(authored_root, Path::new(relative), destination, diag)?;
     }
-    for item in crate::discover::discover_bootstrap_surfaces(authored_root, diag)? {
+    for item in
+        crate::discover::discover_bootstrap_surfaces(authored_root, source_name.as_str(), diag)?
+    {
         copy_authored_subtree(authored_root, &item.source_path, destination, diag)?;
     }
     for relative in crate::discover::SOURCE_MANIFEST_PATHS {

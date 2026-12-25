@@ -16,7 +16,6 @@ use crate::package_prepare::{DiskTreeSource, FileFindings, source_label};
 
 use mars_schema::check::Check;
 use mars_schema::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
-use mars_schema::item::DefinitionKind;
 use mars_schema::keys;
 use mars_schema::ordered::OrderedValue;
 use mars_schema::prepare::Classification;
@@ -56,6 +55,11 @@ struct FileFinding {
 pub(crate) struct CheckReport {
     agents: usize,
     skills: usize,
+    exported_hooks: usize,
+    mcp_servers: usize,
+    bootstrap_docs: usize,
+    model_aliases: usize,
+    dependencies: usize,
     /// What `mars_schema::check::check` found, in its order.
     findings: Vec<FileFinding>,
     /// What only the binary can check.
@@ -109,7 +113,7 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     }
 
     let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
-    let (lens, prepared, mut report) = examine(&authored_base, &mut publish_diag)?;
+    let (lens, prepared, portable_hooks, mut report) = examine(&authored_base, &mut publish_diag)?;
     let lock =
         crate::lock::load_for_runtime_aliases(&crate::layout::Layout::project(&authored_base))?;
     let known_aliases = crate::models::merged_runtime_aliases(
@@ -156,19 +160,10 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             &mut publish_diag,
         );
     }
-    let hooks = crate::compiler::hooks::check_hooks(&authored_base, &mut publish_diag)?;
     if let Some(manifest) = authored_manifest(&lens)?
-        && let Some(floor) = package_floor(&manifest, &prepared, &hooks.portable)
+        && let Some(floor) = package_floor(&manifest, &prepared, &portable_hooks)
     {
         report.errors.extend(requires_mars_shortfall(&lens, &floor));
-    }
-    report.errors.extend(hooks.errors);
-    if let Some(config) = lens.manifest.as_ref()
-        && config.package.is_some()
-    {
-        report
-            .errors
-            .extend(crate::config::routing_less_package_aliases(&config.models));
     }
     report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();
@@ -203,7 +198,26 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             diagnostics: &report.findings,
         });
     } else {
-        println!("  {} agents, {} skills", report.agents, report.skills);
+        let mut summary = vec![
+            format!("{} agents", report.agents),
+            format!("{} skills", report.skills),
+        ];
+        if report.exported_hooks > 0 {
+            summary.push(format!("{} exported hooks", report.exported_hooks));
+        }
+        if report.mcp_servers > 0 {
+            summary.push(format!("{} MCP servers", report.mcp_servers));
+        }
+        if report.bootstrap_docs > 0 {
+            summary.push(format!("{} bootstrap docs", report.bootstrap_docs));
+        }
+        if report.model_aliases > 0 {
+            summary.push(format!("{} model aliases", report.model_aliases));
+        }
+        if report.dependencies > 0 {
+            summary.push(format!("{} dependencies", report.dependencies));
+        }
+        println!("  {}", summary.join(", "));
         if clean {
             println!(
                 "  source package validates for .mars/ canonical store and native harness targets"
@@ -381,11 +395,26 @@ pub(crate) fn package_floor(
 pub(crate) fn requires_mars_to_write(base: &Path) -> Result<Option<keys::Floor>, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
     let (lens, prepared) = crate::resolve::PublishLens::load(base, FileFindings::Leave, &mut diag)?;
-    let hooks = crate::compiler::hooks::check_hooks(base, &mut diag)?;
+    let portable_hooks = crate::compiler::hooks::discover_hook_items(
+        base,
+        "this package",
+        crate::compiler::hooks::HookSource::Project,
+        0,
+        0,
+        &mut diag,
+    )
+    .map(|items| {
+        items
+            .into_iter()
+            .filter(|item| item.def.portable().is_some())
+            .map(|item| item.def.name)
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
     let Some(manifest) = authored_manifest(&lens)? else {
         return Ok(None);
     };
-    Ok(package_floor(&manifest, &prepared, &hooks.portable)
+    Ok(package_floor(&manifest, &prepared, &portable_hooks)
         .filter(|floor| requires_mars_shortfall(&lens, floor).is_some()))
 }
 
@@ -483,6 +512,7 @@ fn examine(
     (
         crate::resolve::PublishLens,
         mars_schema::prepare::Prepared,
+        Vec<String>,
         CheckReport,
     ),
     MarsError,
@@ -542,28 +572,72 @@ fn examine(
             )
         }));
     }
+    let package_manifest = lens
+        .manifest
+        .as_ref()
+        .filter(|manifest| manifest.package.is_some());
+    if let Some(manifest) = package_manifest {
+        errors.extend(crate::config::routing_less_package_aliases(
+            &manifest.models,
+        ));
+    }
+    let model_aliases = package_manifest.map_or(0, |manifest| manifest.models.len());
+    let dependency_count = package_manifest.map_or(0, |manifest| manifest.dependencies.len());
+    let contents = crate::discover::consumer_contents(
+        base,
+        "this package",
+        &prepared,
+        model_aliases,
+        dependency_count,
+        diag,
+    );
+    let portable_hooks = crate::compiler::hooks::check_portable_hooks(&contents.hooks, diag);
+    errors.extend(contents.errors.iter().cloned());
+
     let readable = !matches!(
         prepared.classification,
         Classification::Invalid | Classification::SchemaNewer { .. }
     );
-    if readable && prepared.definitions.is_empty() {
-        errors.push("no agents or skills found — is this a mars source package?".to_string());
+    if readable && contents.is_empty() && contents.errors.is_empty() {
+        let missing_package_content = lens
+            .manifest
+            .as_ref()
+            .filter(|manifest| manifest.package.is_none())
+            .and_then(|manifest| {
+                match (
+                    !manifest.models.is_empty(),
+                    !manifest.dependencies.is_empty(),
+                ) {
+                    (true, true) => Some("`[models]` and `[dependencies]`"),
+                    (true, false) => Some("`[models]`"),
+                    (false, true) => Some("`[dependencies]`"),
+                    (false, false) => None,
+                }
+            });
+        if let Some(what) = missing_package_content {
+            errors.push(format!(
+                "mars.toml has no `[package]` section, so consumers will not receive its {what} — add `[package]` to make this a publishable package"
+            ));
+        } else {
+            errors.push(
+                "nothing for consumers to receive (no agents, skills, exported hooks, MCP servers, bootstrap docs, model aliases, or dependencies) — is this a mars source package?"
+                    .to_string(),
+            );
+        }
     }
 
-    let count = |kind| {
-        prepared
-            .definitions
-            .iter()
-            .filter(|definition| definition.kind == kind)
-            .count()
-    };
     let report = CheckReport {
-        agents: count(DefinitionKind::Agent),
-        skills: count(DefinitionKind::Skill),
+        agents: contents.agents,
+        skills: contents.skills,
+        exported_hooks: contents.exported_hooks,
+        mcp_servers: contents.mcp_servers,
+        bootstrap_docs: contents.bootstrap_docs,
+        model_aliases: contents.model_aliases,
+        dependencies: contents.dependencies,
         findings: file_findings(&result, base, diag),
         errors,
     };
-    Ok((lens, prepared, report))
+    Ok((lens, prepared, portable_hooks, report))
 }
 
 /// The first component of `path` under `base` that is a symlink, as a path under `base`.
@@ -645,7 +719,7 @@ fn file_findings(
 
 pub(crate) fn check_dir(base: &Path) -> Result<CheckReport, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
-    let (_, _, mut report) = examine(base, &mut diag)?;
+    let (_, _, _, mut report) = examine(base, &mut diag)?;
     for diagnostic in diag.drain() {
         if diagnostic.level == crate::diagnostic::DiagnosticLevel::Error {
             report

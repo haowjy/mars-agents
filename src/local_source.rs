@@ -273,7 +273,7 @@ fn binary_items(
     let mut items = Vec::new();
     if include_bootstrap {
         items.extend(
-            crate::discover::discover_bootstrap_surfaces(root, diag)?
+            crate::discover::discover_bootstrap_surfaces(root, "_self", diag)?
                 .into_iter()
                 .map(|discovered| LocalDiscoveredItem {
                     discovered,

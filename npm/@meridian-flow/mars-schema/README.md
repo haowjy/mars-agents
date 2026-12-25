@@ -242,7 +242,7 @@ Per path, `diagnostics` lists what `prepare` returns for the file and then the c
 
 **`missing_dependencies` and `unreadable_dependencies` are not a verdict.** `missing_dependencies` lists the dependencies the call left out, with `declared_in` naming the package whose `mars.toml` declares each (`null` for the root). `unreadable_dependencies` has the same shape and lists the dependencies you passed that could not be read (their `prepared.selection.unreadable` is `true`: an invalid or newer-schema manifest); their own errors are in `prepare`'s result for them. While either is not empty no skill ref was judged, so a clean `diagnostics` does not mean the package passes: a missing dependency may be the one that ships the skill, and so may an unreadable one. Fetch or fix them and call again. A `prepare` result stored before 0.34.0 has no `unreadable` flag, so re-prepare stored dependencies.
 
-`mars check` can fail a package this accepts: it also reports the `requires-mars` floor, hooks, plugin output, model aliases against `mars.lock`, what a harness target loses from an Agent, and an empty package, none of which depends on the files alone. See [`mars check`](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-check).
+`mars check` can fail a package this accepts: it also reports the `requires-mars` floor, hooks, plugin output, model aliases against `mars.lock`, what a harness target loses from an Agent, and a package with nothing consumers can receive (no agents, skills, exported hooks, MCP servers, bootstrap docs, model aliases, or dependencies), none of which depends on the files alone. See [`mars check`](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-check).
 
 ### `resolve`
 

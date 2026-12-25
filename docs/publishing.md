@@ -113,6 +113,59 @@ uses-providers = ["meridian"]
 The rest of what `uses-providers` does is in
 [Provided skills and `uses-providers`](config/mars-toml.md#provided-skills-and-uses-providers).
 
+## Ship model aliases without agents or skills
+
+A package does not need agents or skills if it ships something else a consumer can receive:
+exported hooks, MCP servers, bootstrap docs, model aliases (`[models.*]`), or `[dependencies]`
+it passes on. Putting shared model aliases in their own package lets teams update model routing
+once without bumping or releasing agent profiles alongside it.
+
+```toml
+# mars.toml
+[package]
+name = "team-models"
+version = "0.1.0"
+schema = 1
+requires-mars = ">=0.20.0"
+
+[models.fast]
+model = "claude-haiku-4-5"
+
+[models.deep]
+match = ["claude-opus-*"]
+```
+
+Check and release it the same way:
+
+```text
+$ mars check
+  0 agents, 0 skills, 2 model aliases
+  source package validates for .mars/ canonical store and native harness targets
+
+  ✓ all checks passed
+```
+
+When a consumer adds `team-models` directly or through another package's `[dependencies]`,
+`mars sync` merges its aliases into `mars.lock`'s `dependency_model_aliases`, where
+`mars models resolve` and agent launches read them:
+
+```text
+$ mars add my-org/team-models
+$ mars models resolve deep
+Alias:    deep
+Source:   dependency
+Harness:  claude (auto-detected)
+Provider: Anthropic
+Mode:     auto-resolve
+Match:    claude-opus-*
+Resolved: claude-opus-5-6
+```
+
+Every package alias must declare routing (`model` or `match`); an entry with only a `note` fails
+`mars check` and any consumer's `mars sync`. Installing any package that defines aliases removes
+the six built-in aliases (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`); see
+[Define an alias](config/choosing-models.md#define-an-alias).
+
 ## Ship setup instructions (bootstrap docs)
 
 Bootstrap docs are read-only markdown that `meridian bootstrap` gives an agent so it can walk a

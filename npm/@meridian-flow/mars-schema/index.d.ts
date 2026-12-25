@@ -647,7 +647,8 @@ export function prepare(input: {
  * What a package's files say is wrong with it, wherever it runs: every finding `mars check`
  * reports about an Agent, a skill or `mars.toml`, except those about a harness target or an
  * older Mars. (`mars check` also reports the `requires-mars` floor, hooks, plugin output, model
- * aliases, harness field loss and an empty package, so it can fail a package this accepts.)
+ * aliases, harness field loss and a package with nothing consumers can receive, so it can fail a
+ * package this accepts.)
  * A level says what the author loses: an `error`, that it won't load or install; a `warning`,
  * that something written won't take effect; an `info`, that nothing written is lost. Show errors
  * and warnings by default, and info on request.

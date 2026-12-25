@@ -27,6 +27,9 @@ pub trait CachedProbe: Clone + Serialize + DeserializeOwned {
     const LOCK_FILE: &'static str;
     /// Bump only when an older file must read as a miss.
     const SCHEMA_VERSION: u32;
+    /// Whether failed results are persisted and served as `RecentFailure` / `StaleFailed`.
+    /// Auth checks set this to `false` so a recent sign-in is never hidden behind a cached "no".
+    const CACHE_FAILURES: bool = true;
 
     fn probe() -> Self;
     /// A listing that may stand as last-good evidence.
@@ -35,6 +38,12 @@ pub trait CachedProbe: Clone + Serialize + DeserializeOwned {
     /// The probe never ran the binary (see `command::CommandError::NotStarted`). Its failure
     /// describes the caller's environment, so it is not written to the shared file.
     fn not_started(&self) -> bool;
+    /// Optional hash of environment variables that scope this probe's answer (for example
+    /// config directory or account overrides). A cached entry with a different hash reads as a
+    /// miss. Never return raw credentials, tokens, or paths.
+    fn context_hash() -> Option<String> {
+        None
+    }
     fn listing(&self) -> Listing;
 }
 
@@ -45,6 +54,9 @@ struct CacheEntry<R> {
     /// Keep writing it: older builds read a `pi.json` without `harness: "pi"` as a miss.
     #[serde(default)]
     harness: String,
+    /// Hash of the environment context this entry applies to, when the probe is env-scoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_hash: Option<String>,
     fetched_at: u64,
     last_attempt_at: u64,
     last_error: Option<String>,
@@ -158,11 +170,19 @@ fn is_fresh_and_usable<R: CachedProbe>(entry: &CacheEntry<R>) -> bool {
     is_fresh(entry) && entry.last_good().is_some()
 }
 
-/// A file that is missing, unparseable or from another schema reads as no cache.
+/// A file that is missing, unparseable, from another schema, or for a different context reads as no cache.
 fn read_cache<R: CachedProbe>(path: &Path) -> Option<CacheEntry<R>> {
     let content = std::fs::read_to_string(path).ok()?;
     let entry: CacheEntry<R> = serde_json::from_str(&content).ok()?;
-    (entry.schema_version == R::SCHEMA_VERSION).then_some(entry)
+    if entry.schema_version != R::SCHEMA_VERSION {
+        return None;
+    }
+    if let Some(expected) = R::context_hash()
+        && entry.context_hash.as_deref() != Some(expected.as_str())
+    {
+        return None;
+    }
+    Some(entry)
 }
 
 fn read_default_cache<R: CachedProbe>() -> Option<CacheEntry<R>> {
@@ -192,7 +212,14 @@ fn persist_probe_attempt<R: CachedProbe>(
     existing: Option<&CacheEntry<R>>,
     result: &R,
 ) -> Option<R> {
+    if !R::CACHE_FAILURES && !result.is_usable() {
+        if !result.not_started() && existing.is_some() {
+            let _ = std::fs::remove_file(path);
+        }
+        return None;
+    }
     let now = now_unix_secs();
+    let context_hash = R::context_hash();
     if !result.is_usable()
         && let Some(last_good) = existing.filter(|entry| entry.last_good().is_some())
     {
@@ -202,6 +229,7 @@ fn persist_probe_attempt<R: CachedProbe>(
                 &CacheEntry {
                     schema_version: R::SCHEMA_VERSION,
                     harness: R::HARNESS.as_str().to_string(),
+                    context_hash,
                     fetched_at: last_good.fetched_at,
                     last_attempt_at: now.max(last_good.fetched_at.saturating_add(1)),
                     last_error: Some(failure_message(result)),
@@ -220,6 +248,7 @@ fn persist_probe_attempt<R: CachedProbe>(
         &CacheEntry {
             schema_version: R::SCHEMA_VERSION,
             harness: R::HARNESS.as_str().to_string(),
+            context_hash,
             fetched_at: if usable { now } else { 0 },
             last_attempt_at: now,
             last_error: (!usable).then(|| failure_message(result)),
@@ -268,7 +297,7 @@ pub fn probe_cached_listing<R: CachedProbe>(
     }
 }
 
-fn probe_cached_observed<R: CachedProbe>(
+pub(crate) fn probe_cached_observed<R: CachedProbe>(
     installed: &HashSet<String>,
     mars_offline: bool,
     probe_refresh: ProbeRefreshMode,

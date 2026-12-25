@@ -5,20 +5,21 @@ The module's rules are in [CONTEXT.md](CONTEXT.md).
 
 ## Probe cache
 
-One harness's cached model listing: fresh, stale or failed. One machine in `cache.rs` serves
-the three `CachedProbe` impls in `pi.rs`, `opencode.rs` and `agy.rs`; the refresh decision is
-`probe_refresh.rs`. The record is one JSON file per harness in the **global** cache,
-`availability/{pi,opencode-probe,agy-probe}.json`, each beside its own lock
-(`.pi.lock`, `.opencode-probe.lock`, `.agy-probe.lock`):
+One harness's cached probe result: fresh, stale or failed. One machine in `cache.rs` serves
+the three listing `CachedProbe` impls (`pi.rs`, `opencode.rs`, `agy.rs`) and `claude_auth.rs`;
+the refresh decision is `probe_refresh.rs`. The record is one JSON file per harness in the
+**global** cache, `availability/{pi,opencode-probe,agy-probe,claude-auth}.json`, each beside its
+own lock (`.pi.lock`, `.opencode-probe.lock`, `.agy-probe.lock`, `.claude-auth.lock`):
 
 | Field | Meaning |
 |---|---|
 | `fetched_at` | when a *successful* listing was stored; `0` when the stored result is a failure |
 | `last_attempt_at` | when any attempt finished, success or not |
 | `last_error` | why the last attempt failed |
-| `result: Option<...>` and `model_probe_success` | the last listing, successful or not |
+| `result: Option<...>` and `model_probe_success` | the last listing, successful or not (`authenticated` for `claude-auth`) |
 | `schema_version` | a mismatch makes the whole file read as absent |
 | `harness` | written for all four, not checked on read; kept because older builds read a `pi.json` without `harness: "pi"` as a miss |
+| `context_hash` | optional SHA-256 of env vars that scope the entry (`claude-auth` only); a mismatch reads as absent |
 
 Derived, never stored: usable (`result` present and successful), fresh (`fetched_at` within
 `MARS_PROBE_CACHE_TTL_SECS`, default 60), and `latest_attempt_ok`

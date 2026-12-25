@@ -642,8 +642,10 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
 }
 
 fn run_refresh_probe(args: &RefreshProbeArgs) -> Result<i32, MarsError> {
-    match mars_schema::harness::parse(&args.target).and_then(crate::harness::registry::probe_spec) {
-        Some(spec) => spec.probe.refresh(),
+    match mars_schema::harness::parse(&args.target)
+        .and_then(crate::harness::registry::refresh_probe)
+    {
+        Some(driver) => driver.refresh(),
         None => Ok(1),
     }
 }

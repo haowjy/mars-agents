@@ -827,6 +827,7 @@ pub(crate) fn build_with_collisions_and_diag(
             Some(source_name.as_str()),
             &node.prepared,
             Some(&discovered_hooks),
+            true,
             diag,
         )?;
 

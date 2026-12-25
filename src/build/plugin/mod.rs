@@ -27,6 +27,7 @@ use crate::config::{
 };
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, LossinessMode};
 use crate::error::{ConfigError, MarsError};
+use crate::fs::{PackageEntryKind, PackageRoot, WalkFilter};
 use crate::resolve::{PublishLens, ResolveOptions};
 use crate::types::{SourceId, SourceName};
 use mars_schema::filter::FilterMode;
@@ -505,7 +506,8 @@ fn plugin_inputs_hash_from_prepared(
 ) -> Result<String, MarsError> {
     let mut entries = std::collections::BTreeMap::new();
     let manifest_path = package_root.join("mars.toml");
-    let raw_manifest = std::fs::read_to_string(&manifest_path)?;
+    let package = PackageRoot::open(package_root, &package_root.display().to_string())?;
+    let raw_manifest = package.read_to_string(&manifest_path)?;
     let mut manifest: toml::Value = toml::from_str(&raw_manifest).map_err(ConfigError::Parse)?;
     if let Some(package) = manifest
         .get_mut("package")
@@ -537,7 +539,7 @@ fn plugin_inputs_hash_from_prepared(
 
     let mut diag = DiagnosticCollector::new();
     let mut items =
-        crate::discover::discover_binary_owned_items(package_root, None, None, &mut diag)?;
+        crate::discover::discover_binary_owned_items(package_root, None, None, false, &mut diag)?;
     items.extend(
         prepared.definitions.iter().map(|definition| {
             crate::discover::definition_item(definition, &definition.source_path)
@@ -569,16 +571,19 @@ fn plugin_inputs_hash_from_prepared(
             continue;
         }
         if std::fs::metadata(&source)?.is_dir() {
-            fingerprint_authored_tree(
-                package_root,
-                &source,
-                &filter,
-                &relative,
-                &mut diag,
-                &mut entries,
-            )?;
+            let filter = WalkFilter {
+                rules: &filter,
+                prefix: &relative,
+                scope: None,
+            };
+            for entry in package.walk(&source, &filter, &mut diag)? {
+                if entry.kind == PackageEntryKind::File {
+                    let path = source.join(&entry.relative);
+                    fingerprint_authored_file(&package, package_root, &path, &mut entries)?;
+                }
+            }
         } else {
-            fingerprint_authored_file(package_root, &source, &mut entries)?;
+            fingerprint_authored_file(&package, package_root, &source, &mut entries)?;
         }
     }
     let has_flat_skill = prepared.definitions.iter().any(|definition| {
@@ -593,6 +598,7 @@ fn plugin_inputs_hash_from_prepared(
     for definition in &prepared.definitions {
         if definition.kind == mars_schema::item::DefinitionKind::Skill {
             fingerprint_authored_file(
+                &package,
                 package_root,
                 &package_root.join(&definition.source_path),
                 &mut entries,
@@ -607,65 +613,33 @@ fn plugin_inputs_hash_from_prepared(
         {
             continue;
         }
-        fingerprint_authored_file(package_root, &package_root.join(relative), &mut entries)?;
+        fingerprint_authored_file(
+            &package,
+            package_root,
+            &package_root.join(relative),
+            &mut entries,
+        )?;
     }
     Ok(crate::hash::hash_file_manifest(
         entries.into_iter().collect(),
     ))
 }
 
-fn fingerprint_authored_tree(
-    package_root: &Path,
-    source_root: &Path,
-    filter: &crate::fs::TreeIgnoreFilter,
-    filter_prefix: &str,
-    diag: &mut DiagnosticCollector,
-    entries: &mut std::collections::BTreeMap<String, String>,
-) -> Result<(), MarsError> {
-    for entry in crate::fs::authored_tree_entries_with_filter(
-        source_root,
-        crate::fs::AuthoredSymlinkPolicy::ConfineTo(package_root),
-        filter,
-        filter_prefix,
-        None,
-        diag,
-    )? {
-        if entry.kind == crate::fs::AuthoredEntryKind::File {
-            fingerprint_authored_file_from(
-                package_root,
-                &source_root.join(&entry.relative),
-                &entry.source,
-                entries,
-            )?;
-        }
-    }
-    Ok(())
-}
-
 fn fingerprint_authored_file(
+    package: &PackageRoot,
     package_root: &Path,
     path: &Path,
     entries: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), MarsError> {
-    let resolved = crate::fs::strict_authored_file(package_root, path)?;
-    fingerprint_authored_file_from(package_root, path, &resolved, entries)
-}
-
-fn fingerprint_authored_file_from(
-    package_root: &Path,
-    logical_path: &Path,
-    source_path: &Path,
-    entries: &mut std::collections::BTreeMap<String, String>,
-) -> Result<(), MarsError> {
-    let relative = crate::hash::portable_relative(package_root, logical_path).ok_or_else(|| {
+    let relative = crate::hash::portable_relative(package_root, path).ok_or_else(|| {
         MarsError::InvalidRequest {
             message: format!(
                 "plugin input path must be valid Unicode and remain under the package root: {}",
-                logical_path.display()
+                path.display()
             ),
         }
     })?;
-    let bytes = std::fs::read(source_path)?;
+    let bytes = package.read(path)?;
     let normalized = std::str::from_utf8(&bytes).map_or(
         std::borrow::Cow::Borrowed(bytes.as_slice()),
         |content| {

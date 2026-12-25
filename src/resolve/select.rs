@@ -39,6 +39,7 @@ pub(crate) fn select_for_test(
                 Some(name.as_str()),
                 &node.prepared,
                 None,
+                true,
                 &mut crate::diagnostic::DiagnosticCollector::new(),
             )
             .expect("test tree");

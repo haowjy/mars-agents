@@ -67,6 +67,7 @@ pub(super) fn merge_local_items(
                 let staged_dir = if mcp.uses_dir_token() {
                     crate::staging::materialize_local_dir(
                         ctx.layout.root(),
+                        &item.root,
                         &authored_dir,
                         resolved.preparation.path(),
                         &format!("mcp:{}", mcp.name),
@@ -84,7 +85,7 @@ pub(super) fn merge_local_items(
                 );
             }
             LocalItemContent::Hook(hook) => {
-                merge.hook(hook, &managed_targets, target_state, diag)?;
+                merge.hook(&item.root, hook, &managed_targets, target_state, diag)?;
             }
             _ => merge.item(item, target_state, diag)?,
         }
@@ -109,6 +110,7 @@ impl LocalMerge<'_> {
 
     fn hook(
         &self,
+        source_root: &Path,
         hook: &crate::compiler::hooks::ParsedHookItem,
         managed_targets: &[String],
         target_state: &mut TargetState,
@@ -117,6 +119,7 @@ impl LocalMerge<'_> {
         target_state.accept_hook(hook);
         let staged_dir = crate::staging::materialize_local_dir(
             self.ctx.layout.root(),
+            source_root,
             &hook.hook_dir,
             self.resolved.preparation.path(),
             &format!("hook:{}", hook.def.name),

@@ -53,20 +53,24 @@ interrupted write there has no recovery. Two ownership predicates exist on purpo
 ## Only what it was given
 
 **How.** Config comes from exactly three files: `mars.toml`, `mars.local.toml` and the
-user `config.toml` (`src/config/user.rs`). A package entry outside the package root is
-an error (`src/package_prepare/mod.rs`, `DiskTreeSource::confined`); a subpath can't
-leave its checkout (`apply_subpath` in `src/resolve/answers.rs`); a symlink is materialized only when its
-target stays inside the package (`src/fs/mod.rs`). Destinations are `DestPath`s, which
+user `config.toml` (`src/config/user.rs`). Every read of a package's files goes through
+`PackageRoot` (`src/fs/package_root.rs`): preparation, staging, hook, MCP and bootstrap discovery,
+and the plugin fingerprint. A link may point anywhere inside the package root and is an error
+outside it, and the open itself (`cap-std`) refuses a link swapped in after the path was checked.
+A project's own `.mars-src` follows the same rule. After staging, readers see only copies, which
+hold no links. A `.gitignore` that is a link is not read, as in git, because its rules are stored in
+`.mars/ignore-rules.json`. A subpath can't
+leave its checkout (`apply_subpath` in `src/resolve/answers.rs`). Destinations are `DestPath`s, which
 reject absolute and `..` paths (`src/types.rs`). Archive extraction rejects traversal
 and skips symlinks (`src/source/archive.rs`). Per-mechanism docs:
 `src/package_prepare/AGENTS.md`, `src/source/AGENTS.md`,
 `src/discover/.context/CONTEXT.md`.
 
-**Checked by** unit tests only: `src/source/archive.rs`, `src/discover/tests.rs`
+**Checked by** `tests/local_package.rs` (package links, end to end) and unit tests: `src/source/archive.rs`, `src/discover/tests.rs`
 (bootstrap escape), `src/resolve/tests/integration_tests.rs`, `src/types.rs`
 (`dest_path_rejects_escape`), `src/cli/mod.rs` (symlinked managed root).
 
-**Gaps.** Nothing tests read confinement in `package_prepare`, or end to end that a package's writes stay inside the destination.
+**Gaps.** Nothing tests end to end that a package's writes stay inside the destination.
 
 ## Private content stays private
 

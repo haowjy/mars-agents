@@ -219,8 +219,13 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         list: &ModelList,
         target_harness: Option<HarnessId>,
     ) -> Result<ResolvedPolicy, MarsError> {
-        let mut input = PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]);
-        input.dependency_aliases = Some(self.dependency_aliases);
+        let mut input = PolicyInput::for_agent(
+            agent.name,
+            agent.profile,
+            self.aliases,
+            self.dependency_aliases,
+            &[],
+        );
         input.target_harness = target_harness;
         crate::build::policy::resolve_policy_in(&mut self.env, &self.config, input, list)
     }
@@ -231,7 +236,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         !crate::models::disabled::DisabledModels::new(
             &self.config.disabled_model_sources,
             &self.env.cache().catalog,
-            self.aliases,
+            self.dependency_aliases,
         )
         .of_model(&model, provider.as_deref())
         .is_empty()

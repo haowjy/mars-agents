@@ -6,6 +6,8 @@
 //! `provider`. Resolution is `models::auto_resolve_all`, so the CLI's snapshot and a host's rows
 //! choose the same id.
 
+use std::sync::LazyLock;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -619,17 +621,31 @@ pub fn merged_runtime_aliases(
     overlay_aliases(&merged, &project)
 }
 
+/// What an alias means before any config file: the installed packages' aliases, or the built-in
+/// ones when no package sets routing.
+pub fn package_aliases(
+    dependency_aliases: &IndexMap<String, ModelAlias>,
+) -> &IndexMap<String, ModelAlias> {
+    static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
+    if routes(dependency_aliases) {
+        dependency_aliases
+    } else {
+        &BUILTIN
+    }
+}
+
+fn routes(aliases: &IndexMap<String, ModelAlias>) -> bool {
+    aliases
+        .values()
+        .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
+}
+
 /// What sits below the layers: every built-in when no layer sets routing, else only the
 /// built-ins a routing-less consumer entry names, so its note or effort lands on something.
 pub fn builtin_floor(
     dependency_aliases: &IndexMap<String, ModelAlias>,
     consumer: &IndexMap<String, ModelAlias>,
 ) -> IndexMap<String, ModelAlias> {
-    let routes = |aliases: &IndexMap<String, ModelAlias>| {
-        aliases
-            .values()
-            .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
-    };
     let builtins = builtin_aliases();
     if !routes(dependency_aliases) && !routes(consumer) {
         return builtins;

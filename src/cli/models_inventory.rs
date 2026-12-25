@@ -17,7 +17,7 @@ use mars_schema::effort::Levels;
 
 use super::models::{CatalogViewArgs, ListArgs};
 use super::models_common::{
-    alias_instructions_for, catalog_providers, load_merged_aliases,
+    Aliases, alias_instructions_for, catalog_providers, load_aliases,
     load_project_config_layers_optional, models_cache_ttl_hours, print_alias_instructions_text,
 };
 use super::output;
@@ -136,8 +136,11 @@ pub(super) fn run_aliases(
         .as_ref()
         .map(|config| config.effective.disabled_model_sources.as_slice())
         .unwrap_or_default();
-    let disabled =
-        models::disabled::DisabledModels::new(disabled_entries, &cache.catalog, &aliases);
+    let disabled = models::disabled::DisabledModels::new(
+        disabled_entries,
+        &cache.catalog,
+        &lock.dependency_model_aliases,
+    );
     // A disabled model never runs, so its alias's text reaches nothing.
     let instructions_for = |alias: &models::ResolvedAlias| {
         if disabled
@@ -258,7 +261,10 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
     }
     let scope = &routing_settings.harness_scope;
     let rules = CuratedRules::load(&ctx.layout)?;
-    let aliases = load_merged_aliases(
+    let Aliases {
+        merged: aliases,
+        dependency: dependency_aliases,
+    } = load_aliases(
         &ctx.layout,
         config.as_ref().map(|loaded| &loaded.effective.models),
     )?;
@@ -331,8 +337,11 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         .as_ref()
         .map(|config| config.effective.disabled_model_sources.as_slice())
         .unwrap_or_default();
-    let disabled =
-        models::disabled::DisabledModels::new(disabled_entries, &cache.catalog, &aliases);
+    let disabled = models::disabled::DisabledModels::new(
+        disabled_entries,
+        &cache.catalog,
+        &dependency_aliases,
+    );
     let unknown_disabled = disabled.unknown_entries();
     if !json {
         print_warnings(&unknown_disabled);

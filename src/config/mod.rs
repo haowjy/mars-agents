@@ -1,6 +1,7 @@
 // qa-validated: harness-order-settings-audit
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
@@ -245,11 +246,13 @@ pub struct EffectiveConfig {
 }
 
 /// One `[settings] disabled-models` entry together with the config file that declared it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisabledModelSource {
     pub entry: mars_schema::disabled_models::DisabledModel,
     pub tier: ConfigFile,
     pub file: Option<PathBuf>,
+    /// The `[models]` of that file alone, shared by its entries.
+    pub models: Arc<IndexMap<String, crate::models::ModelAlias>>,
 }
 
 impl std::fmt::Display for DisabledModelSource {

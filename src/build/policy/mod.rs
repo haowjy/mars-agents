@@ -64,7 +64,7 @@ const EMPTY_INHERITED: InheritedDefaults = InheritedDefaults {
 
 pub struct PolicyInput<'a> {
     pub runtime_aliases: &'a IndexMap<String, ModelAlias>,
-    pub dependency_aliases: Option<&'a IndexMap<String, ModelAlias>>,
+    pub dependency_aliases: &'a IndexMap<String, ModelAlias>,
     pub agent: Option<&'a str>,
     pub profile: &'a AgentProfile,
     /// The profile's file, to say where its `append-instructions` came from.
@@ -144,10 +144,11 @@ impl<'a> PolicyInput<'a> {
     pub(crate) fn new(
         profile: &'a AgentProfile,
         runtime_aliases: &'a IndexMap<String, ModelAlias>,
+        dependency_aliases: &'a IndexMap<String, ModelAlias>,
     ) -> Self {
         Self {
             runtime_aliases,
-            dependency_aliases: None,
+            dependency_aliases,
             agent: None,
             profile,
             profile_file: None,
@@ -173,12 +174,13 @@ impl<'a> PolicyInput<'a> {
         agent: &'a str,
         profile: &'a AgentProfile,
         runtime_aliases: &'a IndexMap<String, ModelAlias>,
+        dependency_aliases: &'a IndexMap<String, ModelAlias>,
         excluded_harnesses: &'a [mars_schema::HarnessId],
     ) -> Self {
         Self {
             agent: Some(agent),
             excluded_harnesses,
-            ..Self::new(profile, runtime_aliases)
+            ..Self::new(profile, runtime_aliases, dependency_aliases)
         }
     }
 }
@@ -386,7 +388,7 @@ impl RouteEnv {
         layout: &crate::layout::Layout,
         refresh: models::ModelsRefreshControl,
         probe_auth: bool,
-        aliases: &IndexMap<String, ModelAlias>,
+        dependency_aliases: &IndexMap<String, ModelAlias>,
     ) -> Self {
         let mut warnings = Vec::new();
         let harness_scope =
@@ -421,7 +423,7 @@ impl RouteEnv {
             DisabledModels::new(
                 &effective_config.disabled_model_sources,
                 &cache.catalog,
-                aliases,
+                dependency_aliases,
             )
             .unknown_entries(),
         );
@@ -650,7 +652,7 @@ impl<'a> Routes<'a> {
         let disabled = DisabledModels::new(
             &self.config.disabled_model_sources,
             &self.env.cache.catalog,
-            input.runtime_aliases,
+            input.dependency_aliases,
         );
         if !candidate.model.trim().is_empty() {
             let by = disabled.of_model(
@@ -915,7 +917,7 @@ pub fn resolve_policy(
         layout,
         refresh,
         true,
-        input.runtime_aliases,
+        input.dependency_aliases,
     )
     .with_spawner_model(input.spawner_model.map(str::to_owned));
     let list = ModelList::for_agent(effective_config, input.agent, input.profile);
@@ -1263,7 +1265,7 @@ impl Routes<'_> {
                 DisabledModels::new(
                     &effective_config.disabled_model_sources,
                     &cache.catalog,
-                    input.runtime_aliases,
+                    input.dependency_aliases,
                 )
                 .unchecked(
                     harness,
@@ -1348,12 +1350,11 @@ impl Routes<'_> {
                 PolicySource::Profile.label().to_string(),
             );
         }
-        let no_aliases = IndexMap::new();
         let append_instructions = effective_config.layers.instructions(
             &self.agent_rules(),
             model_name(&resolved_model),
             &AliasView {
-                dependency: input.dependency_aliases.unwrap_or(&no_aliases),
+                dependency: input.dependency_aliases,
                 merged: input.runtime_aliases,
                 rows: &cache.models,
             },

@@ -163,7 +163,7 @@ pub fn build_launch_bundle(
         &ctx.layout,
         PolicyInput {
             runtime_aliases: &runtime_aliases,
-            dependency_aliases: Some(&lock.dependency_model_aliases),
+            dependency_aliases: &lock.dependency_model_aliases,
             agent: request.agent.as_deref(),
             profile: &profile,
             profile_file: profile_file.as_deref(),

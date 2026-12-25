@@ -139,8 +139,14 @@ impl<'a> AgentViews<'a> {
         let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
         let aliases =
             models::merged_runtime_aliases(&lock.dependency_model_aliases, Some(&config.models));
-        let env = RouteEnv::load(config, &ctx.layout, refresh, probe_auth, &aliases)
-            .with_spawner_model(spawner_model.map(str::to_owned));
+        let env = RouteEnv::load(
+            config,
+            &ctx.layout,
+            refresh,
+            probe_auth,
+            &lock.dependency_model_aliases,
+        )
+        .with_spawner_model(spawner_model.map(str::to_owned));
         Ok(Self {
             config,
             aliases,
@@ -167,8 +173,13 @@ impl<'a> AgentViews<'a> {
         source_path: &Path,
         detailed: bool,
     ) -> Result<AgentModels, MarsError> {
-        let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
-        input.dependency_aliases = Some(&self.dependency_aliases);
+        let mut input = PolicyInput::for_agent(
+            name,
+            profile,
+            &self.aliases,
+            &self.dependency_aliases,
+            self.excluded,
+        );
         let profile_file = source_path.display().to_string();
         input.profile_file = Some(&profile_file);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;

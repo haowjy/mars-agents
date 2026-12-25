@@ -34,17 +34,20 @@ pub(super) fn catalog_providers(
         .unwrap_or_else(models::default_catalog_providers)
 }
 
-/// Load model aliases by combining lock-persisted dependency aliases with the composed
-/// consumer aliases.
-pub(super) fn load_merged_aliases(
+pub(super) struct Aliases {
+    /// What a model token resolves through: the dependencies' under the composed consumer ones.
+    pub merged: indexmap::IndexMap<String, ModelAlias>,
+    /// The lock's, before any config file's.
+    pub dependency: indexmap::IndexMap<String, ModelAlias>,
+}
+
+pub(super) fn load_aliases(
     layout: &crate::layout::Layout,
     consumer: Option<&indexmap::IndexMap<String, ModelAlias>>,
-) -> Result<indexmap::IndexMap<String, ModelAlias>, MarsError> {
-    let lock = crate::lock::load_for_runtime_aliases(layout)?;
-    Ok(models::merged_runtime_aliases(
-        &lock.dependency_model_aliases,
-        consumer,
-    ))
+) -> Result<Aliases, MarsError> {
+    let dependency = crate::lock::load_for_runtime_aliases(layout)?.dependency_model_aliases;
+    let merged = models::merged_runtime_aliases(&dependency, consumer);
+    Ok(Aliases { merged, dependency })
 }
 
 fn layers<'a>(

@@ -1148,6 +1148,7 @@ mod tests {
                     entry: DisabledModel::Provider(provider.to_string()),
                     tier: ConfigFile::Project,
                     file: None,
+                    models: Default::default(),
                 })
                 .collect();
             let catalog = models::catalog::Catalog::default();

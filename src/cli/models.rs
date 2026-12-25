@@ -525,7 +525,11 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             auth: &native_auth,
             cache,
             catalog_model_slugs,
-            disabled: DisabledModels::new(disabled_entries, &cache.catalog, &merged),
+            disabled: DisabledModels::new(
+                disabled_entries,
+                &cache.catalog,
+                &lock.dependency_model_aliases,
+            ),
             outcome,
             installed: &installed,
             routing_settings: &routing_settings,
@@ -562,7 +566,11 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             provider_constraint: provider_constraint.as_deref(),
             installed: &installed,
             catalog_model_slugs: Some(catalog_slugs.as_slice()),
-            disabled: DisabledModels::new(disabled_entries, &cache.catalog, &merged),
+            disabled: DisabledModels::new(
+                disabled_entries,
+                &cache.catalog,
+                &lock.dependency_model_aliases,
+            ),
             routing_settings: &routing_settings,
         };
         let route_trace =
@@ -580,7 +588,11 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             .cloned()
             .unwrap_or(CachedProbeOutcome::Unavailable);
         if let Some(message) = disabled_message(
-            DisabledModels::new(disabled_entries, &cache.catalog, &merged),
+            DisabledModels::new(
+                disabled_entries,
+                &cache.catalog,
+                &lock.dependency_model_aliases,
+            ),
             &resolved.model_id,
             provider_constraint
                 .as_deref()
@@ -633,7 +645,11 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         installed: &installed,
         capability_session: &mut capability_session,
         catalog_model_slugs: passthrough_catalog_slugs.as_deref(),
-        disabled: DisabledModels::new(disabled_entries, &passthrough_cache.catalog, &merged),
+        disabled: DisabledModels::new(
+            disabled_entries,
+            &passthrough_cache.catalog,
+            &lock.dependency_model_aliases,
+        ),
         routing_settings: &routing_settings,
         cache_error: cache_error.as_deref(),
         routing_diagnostics: &routing_diagnostics,

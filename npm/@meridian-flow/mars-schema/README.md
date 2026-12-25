@@ -330,12 +330,16 @@ To set or remove one, use `editToml` with the spelling the file already has (`ap
 `matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to. An alias pattern with a `/` (`qwen/*`) reads the `id` behind that `provider`, so pass it when the `id` carries no prefix.
 
 ```ts
-const entries = read("config.toml", userText).settings?.["disabled-models"] ?? [];
-const aliases = read("mars.toml", projectText).models ?? {};
-matchDisabledModels({ id: "google/gemini-3-neon" }, entries, aliases); // [{ model: "neon" }]
+const { settings, models } = read("config.toml", userText);
+const entries = settings?.["disabled-models"] ?? [];
+const model = { id: "google/gemini-3-neon" };
+// packageAliases: the `[models]` of the installed packages, the first to define an alias winning.
+const disabled = [packageAliases, models ?? {}].some(
+  (aliases) => matchDisabledModels(model, entries, aliases).length > 0,
+);
 ```
 
-A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. Pass what a launch resolves through: the installed packages' aliases under the config files', and Mars's built-in ones where neither routes any. A higher entry that sets no `model` or `match` (a `note`, say) takes them from the entry below it, so spreading one whole table over another can empty an alias.
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table, and add up the results.** An entry covers what the installed packages say its alias is, plus what the `[models]` of the file that holds the entry says, so judge each file's entries with those two tables. Don't merge them: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. Another config file's table has no say. When no package sets an alias's `model` or `match`, the CLI reads Mars's built-in aliases in the packages' place.
 
 ### Versions and selection
 

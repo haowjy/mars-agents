@@ -12,7 +12,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::alias::ModelAlias;
+use crate::alias::{ModelAlias, package_aliases};
 use crate::models::{
     catalog_provider_canonical, glob_match, infer_provider_from_model_id, provider_family,
 };
@@ -23,7 +23,7 @@ use crate::models::{
 /// - `{ lab = "openai" }` — every model made by that lab, wherever it runs.
 /// - `{ provider = "deepinfra" }` — every call sent to that provider.
 /// - `{ model = "neon" }` — the model of that name, and every model the alias of that name
-///   [covers](ModelAlias::covers).
+///   [covers](ModelAlias::covers), read as [`Self::matches_in_file`] says.
 /// - `{ model-glob = "grok-*" }` — every model whose bare name (without lab prefix) matches;
 ///   without `*` it names one model.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -50,8 +50,21 @@ impl DisabledModel {
         }
     }
 
-    /// Whether this entry disables `target`. `aliases` are the ones a model token resolves
-    /// through, where a `model` entry finds what its name covers.
+    /// Whether an entry written in a config file disables `target`: read once with the
+    /// packages' aliases and once with the `[models]` of `file`, the entry's own. Merging the
+    /// two would let a pin in `file` shrink the entry to one version, and another config file's
+    /// `[models]` never changes what it covers.
+    pub fn matches_in_file(
+        &self,
+        target: &DisabledModelTarget<'_>,
+        dependency_aliases: &IndexMap<String, ModelAlias>,
+        file: &IndexMap<String, ModelAlias>,
+    ) -> bool {
+        self.matches(target, package_aliases(dependency_aliases)) || self.matches(target, file)
+    }
+
+    /// Whether this entry disables `target`, by the one table `aliases` for what a `model`
+    /// entry's name covers.
     pub fn matches(
         &self,
         target: &DisabledModelTarget<'_>,
@@ -211,7 +224,7 @@ pub struct DisabledModelTarget<'a> {
     pub maker: Option<&'a str>,
 }
 
-/// Every entry in `entries` that matches `target`, in the order given.
+/// Every entry in `entries` that matches `target` by the one table `aliases`, in the order given.
 pub fn matching_entries<'a>(
     target: &DisabledModelTarget<'_>,
     entries: &'a [DisabledModel],

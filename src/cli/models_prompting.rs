@@ -4,7 +4,7 @@ use clap::Parser;
 use indexmap::IndexMap;
 
 use super::models_common::{
-    catalog_providers, load_merged_aliases, load_project_config_layers_optional,
+    Aliases, catalog_providers, load_aliases, load_project_config_layers_optional,
     models_cache_ttl_hours,
 };
 use super::output;
@@ -32,7 +32,7 @@ pub struct PromptingArgs {
 
 pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, MarsError> {
     let project_config = load_project_config_layers_optional(&ctx.layout)?;
-    let merged = load_merged_aliases(
+    let Aliases { merged, dependency } = load_aliases(
         &ctx.layout,
         project_config
             .as_ref()
@@ -45,6 +45,7 @@ pub fn run(args: &PromptingArgs, ctx: &MarsContext, json: bool) -> Result<i32, M
         &args.reference,
         ctx,
         &merged,
+        &dependency,
         project_config.as_ref(),
         refresh,
     )?;
@@ -125,11 +126,19 @@ fn resolve_prompt_ref(
     input_ref: &str,
     ctx: &MarsContext,
     aliases: &IndexMap<String, ModelAlias>,
+    dependency_aliases: &IndexMap<String, ModelAlias>,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
     if let Some(agent) = resolve_prompt_agent(input_ref, ctx)? {
-        return prompt_target_for_agent(agent, ctx, aliases, project_config, refresh);
+        return prompt_target_for_agent(
+            agent,
+            ctx,
+            aliases,
+            dependency_aliases,
+            project_config,
+            refresh,
+        );
     }
 
     Ok(aliases
@@ -235,6 +244,7 @@ fn prompt_target_for_agent(
     agent: PromptAgent,
     ctx: &MarsContext,
     aliases: &IndexMap<String, ModelAlias>,
+    dependency_aliases: &IndexMap<String, ModelAlias>,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     refresh: models::ModelsRefreshControl,
 ) -> Result<PromptTarget, MarsError> {
@@ -243,9 +253,21 @@ fn prompt_target_for_agent(
         .unwrap_or_default();
     let list = ModelList::for_agent(&effective_config, Some(&agent.name), &agent.profile);
     let policy = resolve_policy_in(
-        &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true, aliases),
+        &mut RouteEnv::load(
+            &effective_config,
+            &ctx.layout,
+            refresh,
+            true,
+            dependency_aliases,
+        ),
         &effective_config,
-        PolicyInput::for_agent(&agent.name, &agent.profile, aliases, &[]),
+        PolicyInput::for_agent(
+            &agent.name,
+            &agent.profile,
+            aliases,
+            dependency_aliases,
+            &[],
+        ),
         &list,
     )?;
 

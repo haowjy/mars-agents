@@ -29,11 +29,19 @@ pub(crate) struct DiskTreeSource {
     preserve_local_src: bool,
     /// True when `root` itself is `.mars-src` (`PrepareContext::AuthoredLocal`).
     root_is_local_src: bool,
-    /// Each path already resolved inside the package: preparing asks for the same file many times,
-    /// and resolving it reads every component of its path. Only for asking what is there: contents
+    /// Each path already found inside the package: preparing asks for the same file many times, and
+    /// resolving it reads every component of its path. Only for asking what is there: contents
     /// come from [`PackageRoot::read`], which resolves again and cannot leave the package.
-    resolved: RefCell<HashMap<PathBuf, PathBuf>>,
+    found: RefCell<HashMap<PathBuf, Found>>,
     error: RefCell<Option<MarsError>>,
+}
+
+/// What a package path names, links followed.
+#[derive(Clone)]
+struct Found {
+    /// Where it really is, inside the package.
+    actual: PathBuf,
+    kind: fs::FileType,
 }
 
 impl DiskTreeSource {
@@ -80,7 +88,7 @@ impl DiskTreeSource {
             filter: RefCell::new(filter),
             preserve_local_src,
             root_is_local_src,
-            resolved: RefCell::default(),
+            found: RefCell::default(),
             error: RefCell::new(None),
         })
     }
@@ -155,33 +163,37 @@ impl DiskTreeSource {
         })
     }
 
-    /// Where `logical` really is; `None` when it is absent or refused, which is latched.
-    fn confined(&self, logical: &Path) -> Option<PathBuf> {
-        if let Some(path) = self.resolved.borrow().get(logical) {
-            return Some(path.clone());
+    /// What `logical` names; `None` when it is absent or refused, which is latched.
+    fn find(&self, logical: &Path) -> Option<Found> {
+        if let Some(found) = self.found.borrow().get(logical) {
+            return Some(found.clone());
+        }
+        // Most asks are for a file that isn't there (every folder's plugin marker), and one stat
+        // says so without resolving each folder above it. A path below a file
+        // (`agents/x.md/.mars-plugin.json`) is absent, as in `FileTree`: callers probe every
+        // prefix of a path they were given.
+        if logical
+            .symlink_metadata()
+            .is_err_and(|error| is_absent(&error))
+        {
+            return None;
         }
         match self.package.resolve(logical) {
-            Ok(path) => {
-                self.resolved
-                    .borrow_mut()
-                    .insert(logical.to_path_buf(), path.clone());
-                Some(path)
+            Ok(actual) => {
+                let kind = fs::metadata(&actual).ok()?.file_type();
+                Some(self.remember(logical.to_path_buf(), Found { actual, kind }))
             }
-            // A path below a file (`agents/x.md/.mars-plugin.json`) is absent, as in `FileTree`:
-            // callers probe every prefix of a path they were given.
-            Err(MarsError::Io { source, .. })
-                if matches!(
-                    source.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                None
-            }
+            Err(MarsError::Io { source, .. }) if is_absent(&source) => None,
             Err(error) => {
                 self.latch(error);
                 None
             }
         }
+    }
+
+    fn remember(&self, logical: PathBuf, found: Found) -> Found {
+        self.found.borrow_mut().insert(logical, found.clone());
+        found
     }
 
     fn latch(&self, error: MarsError) {
@@ -205,29 +217,27 @@ impl TreeSource for DiskTreeSource {
 
     fn is_file(&self, path: &str) -> bool {
         self.path(path)
-            .and_then(|path| self.confined(&path))
-            .and_then(|path| fs::metadata(path).ok())
-            .is_some_and(|metadata| metadata.is_file())
+            .and_then(|path| self.find(&path))
+            .is_some_and(|found| found.kind.is_file())
     }
 
     fn is_dir(&self, path: &str) -> bool {
         self.path(path)
-            .and_then(|path| self.confined(&path))
-            .and_then(|path| fs::metadata(path).ok())
-            .is_some_and(|metadata| metadata.is_dir())
+            .and_then(|path| self.find(&path))
+            .is_some_and(|found| found.kind.is_dir())
     }
 
     fn children(&self, dir: &str) -> Vec<String> {
         let Some(logical) = self.path(dir) else {
             return Vec::new();
         };
-        let Some(actual) = self.confined(&logical) else {
+        let Some(Found { actual, kind }) = self.find(&logical) else {
             return Vec::new();
         };
         // A file has no children, as in the in-memory tree the WASM build reads: discovery asks
         // for the children of every `skills/` entry, and a foreign tree's `skills/` can hold
         // files (`__init__.py`, `README.md`) beside the skill directories.
-        if !fs::metadata(&actual).is_ok_and(|metadata| metadata.is_dir()) {
+        if !kind.is_dir() {
             return Vec::new();
         }
         let entries = match fs::read_dir(&actual) {
@@ -247,7 +257,8 @@ impl TreeSource for DiskTreeSource {
             match entry {
                 Ok(entry) => {
                     let raw_name = entry.file_name();
-                    let is_dir = entry.file_type().ok().is_some_and(|ft| {
+                    let file_type = entry.file_type().ok();
+                    let is_dir = file_type.is_some_and(|ft| {
                         ft.is_dir()
                             || (ft.is_symlink()
                                 && fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()))
@@ -271,13 +282,20 @@ impl TreeSource for DiskTreeSource {
                     } else {
                         format!("{dir}/{name}")
                     };
+                    let Some(logical_child) = self.path(&child) else {
+                        continue;
+                    };
                     // Resolve now so an escaping symlink cannot masquerade as an
-                    // absent definition or payload entry.
-                    if self
-                        .path(&child)
-                        .and_then(|path| self.confined(&path))
-                        .is_some()
-                    {
+                    // absent definition or payload entry. An entry that is no link is where
+                    // `actual`, which has none left to resolve, says it is.
+                    let found = match file_type {
+                        Some(kind) if !kind.is_symlink() => {
+                            let actual = entry.path();
+                            Some(self.remember(logical_child, Found { actual, kind }))
+                        }
+                        _ => self.find(&logical_child),
+                    };
+                    if found.is_some() {
                         children.push(child);
                     }
                 }
@@ -291,6 +309,13 @@ impl TreeSource for DiskTreeSource {
         children.sort();
         children
     }
+}
+
+fn is_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
 }
 
 fn valid_relative(path: &str) -> bool {

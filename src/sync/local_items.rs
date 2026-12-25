@@ -27,6 +27,10 @@ pub(super) fn merge_local_items(
     target_state: &mut TargetState,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
+    // The ignore rules below ask `git` about the whole project.
+    if local_items.is_empty() {
+        return Ok(());
+    }
     let local_ignore_base = crate::fs::ignore::resolve_ignore_base_root(ctx.layout.root(), None);
     let local_filter = crate::fs::TreeIgnoreFilter::for_package(ctx.layout.root());
     let merge = LocalMerge {

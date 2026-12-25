@@ -255,12 +255,21 @@ pub fn auto_resolve_all<'a>(
                 .as_deref()
                 .is_none_or(|p| catalog_provider_canonical(&m.provider_key) == p)
         })
-        .filter(|m| !m.id.ends_with("-latest"))
-        .filter(|m| match_patterns.iter().all(|p| glob_match(p, &m.id)))
-        .filter(|m| !exclude_patterns.iter().any(|p| glob_match(p, &m.id)))
+        .filter(|m| id_selected(match_patterns, exclude_patterns, &m.id))
         .collect();
     sort_best_first(&mut candidates);
     candidates
+}
+
+/// Whether an `auto` alias with these globs takes a row with this id.
+pub(crate) fn id_selected(
+    match_patterns: &[String],
+    exclude_patterns: &[String],
+    id: &str,
+) -> bool {
+    !id.ends_with("-latest")
+        && match_patterns.iter().all(|p| glob_match(p, id))
+        && !exclude_patterns.iter().any(|p| glob_match(p, id))
 }
 
 pub fn sort_best_first(candidates: &mut [&CachedModel]) {

@@ -560,9 +560,18 @@ pub(crate) struct GitWorkTree {
     pub submodules: Vec<String>,
 }
 
-/// Canonicalized repository root (`git rev-parse --show-toplevel`) containing `dir`, or `None`
-/// when `dir` is not in a git work tree or `git` is unavailable.
+/// Canonicalized repository root (`git rev-parse --show-toplevel`) containing the canonical path
+/// `dir`, or `None` when `dir` is not in a git work tree or `git` is unavailable.
 pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    // `git` finds a work tree only by a `.git` at or above `dir`: a file naming the repository, or
+    // a folder with a `HEAD`. Most packages (the cache, the user level, a host's bundle) have
+    // none, and starting `git` to hear so costs milliseconds each time.
+    if !dir.ancestors().any(|folder| {
+        let dot_git = folder.join(".git");
+        dot_git.is_file() || dot_git.join("HEAD").symlink_metadata().is_ok()
+    }) {
+        return None;
+    }
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
     let output = command

@@ -15,7 +15,9 @@ use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
 use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
 use crate::model_rules::ModelName;
-use crate::models::{CachedModel, auto_resolve_all, glob_match, infer_provider_from_model_id};
+use crate::models::{
+    CachedModel, auto_resolve_all, glob_match, id_selected, infer_provider_from_model_id,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelAlias {
@@ -422,6 +424,24 @@ impl ModelAlias {
         ids
     }
 
+    /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
+    /// provider: the cheap half of [`Self::selected`], which reads every row.
+    fn may_select(&self, id: &str) -> bool {
+        match &self.spec {
+            ModelSpec::Inherit | ModelSpec::Pinned { .. } => false,
+            ModelSpec::PinnedWithMatch {
+                match_patterns,
+                exclude_patterns,
+                ..
+            }
+            | ModelSpec::AutoResolve {
+                match_patterns,
+                exclude_patterns,
+                ..
+            } => id_selected(match_patterns, exclude_patterns, id),
+        }
+    }
+
     /// The rows `match`, `exclude` and `provider` select; a pinned model's provider is inferred
     /// from its id when the alias names none.
     pub fn selected<'a>(&self, rows: &'a [CachedModel]) -> Vec<&'a CachedModel> {
@@ -520,7 +540,10 @@ pub fn resolving_alias_names<'a>(
             model.alias == Some(name.as_str())
                 || match alias.pinned_model_id() {
                     Some(id) => split_provider_constrained_model_token(id).0 == model.id,
-                    None => alias.resolve(rows).as_deref() == Some(model.id),
+                    None => {
+                        alias.may_select(model.id)
+                            && alias.resolve(rows).as_deref() == Some(model.id)
+                    }
                 }
         })
         .map(|(name, _)| name.as_str())

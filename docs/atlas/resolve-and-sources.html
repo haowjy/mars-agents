@@ -32,9 +32,10 @@ group io "src/resolve & src/source (I/O)"
   answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:62"
   outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:134"
   lsremote["ls_remote.rs\nTags & refs, some asked early"]:::teal file="src/source/ls_remote.rs:21"
+  github["github.rs\nDirect HTTPS to GitHub"]:::teal file="src/source/github.rs:22"
   gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:37"
-  archive["archive.rs\nShared Agent Tarballs"]:::teal file="src/source/archive.rs:192"
-  cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:53"
+  archive["archive.rs\nExtract & Publish"]:::teal file="src/source/archive.rs:12"
+  cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:38"
 end
 
 run -> ladder : "resolve_single_source"
@@ -43,8 +44,10 @@ ladder -> answers : "Outcome::Needs (tags/ref/tree)"
 outdated -> run : "Mode::Upgrade (all deps)"
 answers -> lsremote : "tags & refs"
 answers -> gitcli : "git URLs"
-answers -> archive : "github.com tarballs"
-archive -.-> gitcli : "401 / 403 / 404 fallback"
+answers -> github : "github.com tarballs"
+lsremote -> github : "github.com refs"
+github -> archive : "tar.gz bytes"
+github -.-> gitcli : "fallback: private, other proxy or CA"
 gitcli -> cache : "git/ + archives/<url>@<sha>"
 archive -> cache : "archives/<url>@<sha>"
 
@@ -65,24 +68,28 @@ Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:
 - File: src/resolve/answers.rs:62
 
 ## lsremote
-Runs `git ls-remote` for tags and refs. `mars_schema::resolve::lookups_ahead` guesses an upgrade's lookups from the locked graph, and `start_early` runs them in a `BackgroundGroup` (`src/platform/process.rs`) with no terminal and no askpass program. A lookup the resolver asks for waits for its early one, or runs again when that failed. `stop_early` kills the rest when resolving ends, and the group dies with Mars if Mars is killed first.
+The tags and refs of a repository. For public GitHub, one request (`github.rs`) returns `HEAD`, the branches and the tags, and every lookup of that repository reads it; `git ls-remote` answers the rest, and any ref GitHub's answer does not hold. A name is the exact ref, then the branch, then the tag, then the first ref git lists that ends in it. `mars_schema::resolve::lookups_ahead` guesses an upgrade's lookups from the locked graph, and `start_early` runs each on a thread nobody joins, with any `git` in a `BackgroundGroup` (`src/platform/process.rs`) that has no terminal and no askpass program. A lookup the resolver asks for waits for its early one, or runs again when that failed. `stop_early` kills the `git` processes when resolving ends, and the group dies with Mars if Mars is killed first.
 - File: src/source/ls_remote.rs:21
+
+## github
+What Mars asks GitHub without `git`, for `https://github.com/<owner>/<repo>`: the refs (a protocol 2 `ls-refs` POST, which leaves out `refs/pull/*`) and a commit's `.tar.gz`. `repo(url)` decides who may be asked: `git` keeps every URL that its `url.<base>.insteadOf`, its `http.proxy` or a SOCKS proxy sends another way. Requests share one `ureq::Agent`, have a time limit and are tried up to 3 times on a timeout, a dropped connection, HTTP 429 or 5xx; if that lasts, it is the error, because `git` has no time limit. Any other failure (401/403/404 for a private repository, an untrusted certificate, a response that is not a whole list) falls back to `git`.
+- File: src/source/github.rs:22
 
 ## outdated
 `src/cli/outdated.rs:134` drives the same `resolve::resolve` parallel frontier loop in `Mode::Upgrade` (with `TagCachingProvider` capturing tag lists), replacing the deleted `src/resolve/upgrade.rs` and `pending_upgrades` checker. Both `mars outdated` and `mars upgrade` share identical resolution, engine-fallback, and concurrency behavior.
 - File: src/cli/outdated.rs:134
 
 ## gitcli
-Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE` into a unique `.tmp-*` `TempDir` published atomically by `publish_archive_entry` (`src/source/archive.rs:39`). Serialized per repository by `entry_lock_path` (`src/source/git_cli.rs:10`), so concurrent clones on the same host never contend on a single `github.lock`.
+Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE` into a unique `.tmp-*` `TempDir` published atomically by `publish_archive_entry` (`src/source/archive.rs:12`). Serialized per repository by `entry_lock_path` (`src/source/git_cli.rs:10`), so concurrent clones on the same host never contend on a single `github.lock`.
 - File: src/source/git_cli.rs:37
 
 ## archive
-Fast path for `https://github.com/<owner>/<repo>` sources (`src/source/archive.rs:192`): downloads `<sha>.tar.gz` over a process-wide shared `ureq::Agent` (`shared_http_agent`, reusing TLS/HTTP connections across parallel workers and trying up to 3 times on a timeout, a dropped connection, HTTP 429 or 5xx), extracts into a unique `.tmp-*` `TempDir` via `publish_archive_entry` (`src/source/archive.rs:39`), and atomically publishes if absent without needing an `archives/` lock. In `src/source/git.rs:81`, HTTP 401/403/404 falls back to `git_cli` so private repositories authenticate via git credentials.
-- File: src/source/archive.rs:192
+Extracts a GitHub `.tar.gz` into a unique `.tmp-*` `TempDir` and publishes it if absent (`publish_archive_entry`), without needing an `archives/` lock. `git_cli` publishes its exports the same way.
+- File: src/source/archive.rs:12
 
 ## cache
 Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>`, so two dependencies on the same repository at different versions never collide.
-- File: src/source/git.rs:53
+- File: src/source/git.rs:38
 :::
 
 ## Package Resolution & Restart Loop
@@ -186,8 +193,8 @@ stateDiagram-v2
 - **Warm-cache `git_has_commit` shortcut**: When `git/` already has the requested commit locally (`src/source/git_cli.rs:87`), Mars skips `git fetch` and exports directly from the local object store.
 - **Option injection guard**: `not_an_option` guards every URL, tag, and SHA passed to `git` to block `--upload-pack` injection.
 
-### Archive Cache Entry (`archive.rs`)
-Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known (`src/source/archive.rs:192`). Downloads reuse a process-wide `ureq::Agent` (`shared_http_agent` in `src/source/archive.rs:27`), and HTTP 401/403/404 falls back to `git_cli` (`src/source/git.rs:81`) so private repos authenticate through git.
+### Archive Cache Entry (`github.rs`, `archive.rs`)
+Used for `https://github.com/<owner>/<repo>` URLs to avoid cloning large histories when a commit SHA is known. `fetch_content` (`src/source/git.rs:38`) downloads it with `github.rs`, and asks `git_cli` when GitHub's direct answer is `None`, so private repos authenticate through git.
 
 ```mermaid
 stateDiagram-v2
@@ -200,6 +207,6 @@ stateDiagram-v2
   Published --> [*]
 ```
 
-- **Lock-free unique `.tmp-*` staging & publish if absent**: Both `archive.rs` and `git_cli.rs` stage into a unique `.tmp-*` `TempDir` via `publish_archive_entry` (`src/source/archive.rs:39`), so concurrent processes or fallbacks never collide and need no `archives/` lock. A process that loses a concurrent race drops its temp directory and uses the winner's (`CachePublishResult` in `src/platform/fs.rs`).
+- **Lock-free unique `.tmp-*` staging & publish if absent**: Both `archive.rs` and `git_cli.rs` stage into a unique `.tmp-*` `TempDir` via `publish_archive_entry` (`src/source/archive.rs:12`), so concurrent processes or fallbacks never collide and need no `archives/` lock. A process that loses a concurrent race drops its temp directory and uses the winner's (`CachePublishResult` in `src/platform/fs.rs`).
 - **Crash note**: On normal error `TempDir::drop` removes the staging directory automatically; a hard kill between extraction and publish leaves a `.tmp-*` directory behind because nothing sweeps `archives/`.
 </script>

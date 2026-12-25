@@ -484,6 +484,31 @@ pub(crate) fn run_git_with_index(
     }
 }
 
+/// The entries of the user's git configuration whose key matches the regular expression `keys`, as
+/// `(key, value)`: none without git, and `None` when git cannot read its configuration. Git gives a
+/// key in lowercase, except the part between its first and last dots.
+pub(crate) fn git_config(keys: &str) -> Option<Vec<(String, String)>> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = match command
+        .args(["config", "--null", "--get-regexp", keys])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    // 1 is no match.
+    matches!(output.status.code(), Some(0 | 1)).then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .split_terminator('\0')
+            .map(|entry| entry.split_once('\n').unwrap_or((entry, "")))
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    })
+}
+
 /// Whether the repository at `cwd` has `commit` as a commit. `git rev-parse --verify --quiet`
 /// exits 1, and says nothing, for a name that is no commit there (absent, or not a name at all);
 /// any other failure (an unreadable repository, a spawn error) is an error, not an answer.

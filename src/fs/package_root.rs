@@ -83,13 +83,13 @@ impl PackageRoot {
     fn open_file(&self, path: &Path) -> Result<fs::File, MarsError> {
         let resolved = self.resolve(path)?;
         let error = |source| MarsError::io("read package file", path, source);
-        // Before the open, which would block on a FIFO.
-        if !fs::metadata(&resolved).map_err(error)?.is_file() {
-            return Err(self.refused(path, "is not a regular file"));
-        }
         let relative = resolved
             .strip_prefix(&self.canonical)
             .expect("a resolved path is inside the package");
+        // Before the open, which would block on a FIFO.
+        if !self.dir.metadata(relative).map_err(error)?.is_file() {
+            return Err(self.refused(path, "is not a regular file"));
+        }
         Ok(self.dir.open(relative).map_err(error)?.into_std())
     }
 

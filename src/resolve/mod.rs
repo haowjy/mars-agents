@@ -350,6 +350,7 @@ fn finish(
             && let crate::staging::HookSurfaceState::Unreadable { hook_names } =
                 crate::staging::detect_unreadable_hook_surface(
                     &node.rooted_ref.authored_root,
+                    name.as_str(),
                     diag,
                 )?
         {

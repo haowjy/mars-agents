@@ -387,12 +387,12 @@ pub(crate) fn consumer_contents(
 
     let bootstrap_docs =
         match discover_bootstrap_surfaces(package_root, source_name, clean_export, diag) {
-        Ok(items) => items.len(),
-        Err(error) => {
-            errors.push(error.to_string());
-            0
-        }
-    };
+            Ok(items) => items.len(),
+            Err(error) => {
+                errors.push(error.to_string());
+                0
+            }
+        };
 
     ConsumerContents {
         agents: count_kind(DefinitionKind::Agent),

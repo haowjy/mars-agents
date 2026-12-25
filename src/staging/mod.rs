@@ -59,7 +59,7 @@ pub(crate) fn materialize_prepared_rooted(
         clean_export,
         diag,
     )?;
-    let hook_surface = detect_unreadable_hook_surface(&destination, diag)?;
+    let hook_surface = detect_unreadable_hook_surface(&destination, source_name.as_str(), diag)?;
     Ok((
         RootedSourceRef {
             checkout_root: rooted.checkout_root,
@@ -366,13 +366,18 @@ fn staging_dir_for(staging_root: &Path, source_name: &SourceName) -> PathBuf {
 
 pub(crate) fn detect_unreadable_hook_surface(
     package_root: &Path,
+    source_name: &str,
     diag: &mut DiagnosticCollector,
 ) -> Result<HookSurfaceState, MarsError> {
     let hook_dirs = crate::discover::discover_hook_directories(package_root, diag)?;
+    if hook_dirs.is_empty() {
+        return Ok(HookSurfaceState::Readable);
+    }
+    let package = PackageRoot::open(package_root, source_name)?;
     let mut hook_names = std::collections::BTreeSet::new();
     for hook_dir in hook_dirs {
         let manifest = hook_dir.join("hook.toml");
-        let raw = fs::read_to_string(&manifest)?;
+        let raw = package.read_to_string(&manifest)?;
         if mars_schema::hooks::uses_removed_schema(&raw)
             && let Some(hook_name) = hook_dir.file_name().and_then(|name| name.to_str())
         {

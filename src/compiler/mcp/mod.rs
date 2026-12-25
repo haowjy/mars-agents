@@ -7,7 +7,6 @@
 /// - Parse `mcp/<name>/mcp.toml` from package roots
 /// - Preserve env references symbolically (mars never resolves secrets)
 /// - Warn (or error under `--strict`) when an env var is absent at sync time
-/// - Provide parsed MCP items for per-target collision resolution
 /// - Lower each item to a `McpServerEntry` per target for
 ///   adapter config writing
 use std::path::Path;
@@ -34,10 +33,6 @@ pub struct ParsedMcpItem {
     pub source_name: String,
     /// Authored definition used for content diagnostics.
     pub source_path: std::path::PathBuf,
-    /// Shortest dependency distance from the consumer package.
-    pub depth: usize,
-    /// Declaration order of the source package in the consumer graph.
-    pub decl_order: usize,
 }
 
 impl ParsedMcpItem {
@@ -59,15 +54,9 @@ impl ParsedMcpItem {
 ///
 /// Scans `<package_root>/mcp/<name>/mcp.toml` for each subdirectory.
 /// Returns the parsed items in directory-sorted order.
-///
-/// `depth` is the source's shortest graph distance from the consumer; the local
-/// package is 0, so the caller supplies the precedence rather than inferring it
-/// from `source_name`.
 pub(crate) fn discover_mcp_items(
     package_root: &Path,
     source_name: &str,
-    depth: usize,
-    decl_order: usize,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<ParsedMcpItem>, MarsError> {
     let definitions = discover_mcp_definition_paths(package_root, diag)?;
@@ -138,8 +127,6 @@ pub(crate) fn discover_mcp_items(
             def,
             source_name: source_name.to_string(),
             source_path: toml_path,
-            depth,
-            decl_order,
         });
     }
     Ok(items)
@@ -291,7 +278,7 @@ TOKEN = { from = "env", var = "SECRET_TOKEN" }
 "#,
         );
         let items =
-            discover_mcp_items(tmp.path(), "base", 1, 0, &mut DiagnosticCollector::new()).unwrap();
+            discover_mcp_items(tmp.path(), "base", &mut DiagnosticCollector::new()).unwrap();
         let McpTransport::Stdio { env, .. } =
             lower_transport(&items[0], &McpDirs::same("/installed/mcp/server"))
         else {

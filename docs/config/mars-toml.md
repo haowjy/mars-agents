@@ -875,7 +875,7 @@ A translated definition is never refused for its fields; only an authored schema
 
 ## Renaming
 
-Rename mappings let you change the installed name of an item from a source. This is useful for resolving naming collisions or for preferring shorter names.
+Rename mappings let you change the installed name of an item from a source. Use it to keep two items that share a name (without it, [one is installed](../packages.md#when-two-packages-ship-the-same-name)) or to prefer a shorter name.
 
 Renames are set via `mars rename` (which updates the dependency's `rename` field) or by editing `mars.toml` directly:
 

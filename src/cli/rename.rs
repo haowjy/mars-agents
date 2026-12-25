@@ -11,9 +11,9 @@ use crate::progress::ProgressSink;
 /// Arguments for `mars rename`.
 #[derive(Debug, clap::Args)]
 pub struct RenameArgs {
-    /// Current item path (e.g., agents/coder__meridian-flow_meridian-base.md).
+    /// Current item path (e.g., agents/coder.md).
     pub from: String,
-    /// New item path (e.g., agents/coder.md).
+    /// New item path (e.g., agents/base-coder.md).
     pub to: String,
 
     #[command(flatten)]

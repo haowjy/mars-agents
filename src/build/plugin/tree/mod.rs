@@ -7,7 +7,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
 use crate::sync::rewrite::RenameIndex;
-use crate::sync::target::{CollisionRename, TargetItem, TargetState};
+use crate::sync::target::{TargetItem, TargetState};
 use crate::target::McpServerEntry;
 use crate::types::SourceName;
 use mars_schema::item::ItemKind;
@@ -224,7 +224,6 @@ pub(super) struct TreeInput<'a> {
     pub target: &'a TargetState,
     pub kept_loadable: &'a crate::compiler::skills::kept_loadable::KeptLoadable,
     pub rename_index: &'a RenameIndex,
-    pub collision_renames: &'a [CollisionRename],
     pub dep_precedence: &'a [SourceName],
     pub terms: &'a TermSet,
     pub harnesses: &'a [&'static super::spec::PluginHarnessSpec],
@@ -256,7 +255,13 @@ pub(super) fn check_sources(
         }
     }
 
-    for hook in input.target.accepted_hooks() {
+    for hook in input.target.accepted_hooks().iter().filter(|hook| {
+        profiles.iter().any(|profile| {
+            !input
+                .target
+                .hook_yielded(hook, &profile.harness.target_dir())
+        })
+    }) {
         warn_terms_in_tree(
             &hook.hook_dir,
             &format!("hooks/{}", hook.def.name),
@@ -558,8 +563,7 @@ fn lower_agent(
     let source = mars_schema::frontmatter::parse(&content)
         .map_err(|error| invalid_item("agent", item, error.to_string()))?;
 
-    let overlay_name = (item.source_name == *input.root_source)
-        .then(|| agent_overlay_name(item, input.collision_renames));
+    let overlay_name = (item.source_name == *input.root_source).then_some(item.id.name.as_str());
     let raw_overlay = overlay_name.and_then(|name| input.agent_overlays.get(name));
     let composed = raw_overlay.map(crate::config::ComposedOverlay::from);
     let overlay = composed.as_ref();
@@ -781,21 +785,6 @@ fn body_reference_map(
     }
     references.retain(|from, to| from != to);
     references
-}
-
-fn agent_overlay_name<'a>(
-    item: &'a TargetItem,
-    collision_renames: &'a [CollisionRename],
-) -> &'a str {
-    collision_renames
-        .iter()
-        .find(|rename| {
-            rename.kind == ItemKind::Agent
-                && rename.source_name == item.source_name
-                && rename.new_name == item.id.name
-        })
-        .map(|rename| rename.original_name.as_str())
-        .unwrap_or(item.id.name.as_str())
 }
 
 fn emit_agent_parse_diagnostics(

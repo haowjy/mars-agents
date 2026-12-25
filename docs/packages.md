@@ -211,26 +211,52 @@ your own files alone. The name is the dependency's key in `mars.toml`, not its U
 
 ## When two packages ship the same name
 
-If `strict` and `team-agents` both ship an agent `reviewer`, Mars keeps both and renames each with
-its source's name:
+If `strict` and `team-agents` both ship an agent `reviewer`, Mars installs one and leaves the other
+out. The one that stays comes from, in this order:
+
+1. your own `.mars-src/`,
+2. the package nearest your project: one in your `mars.toml` before one that only another package
+   depends on,
+3. the package listed first in `mars.toml`,
+4. the package whose name in Mars (its `[dependencies]` key, or the name `mars list` gives it) sorts
+   first.
+
+The first sync that leaves an item out warns, with what to do about it. Later syncs stay quiet unless
+the reason changes:
 
 ```text
-  warning: auto-renamed agent `reviewer` from source `strict` → `reviewer__strict`
-  warning: auto-renamed agent `reviewer` from source `team-agents` → `reviewer__team-agents`
+  warning: agent `reviewer` from team-agents is not installed here: `strict` also provides it. Under `[dependencies.team-agents]` in mars.toml, `rename` it to keep both, or `exclude` it to silence this
 ```
 
-Other agents that name the skill or agent follow the new names. To pick the names yourself, rename
-one by its path inside its package:
+Any agent that names `reviewer`, whichever package it comes from, gets the installed one. So the
+packages' own agents also use a skill or agent you put in your `.mars-src/`. If both
+packages ship the same content, you lose nothing and Mars says nothing. `mars list` shows what was
+left out under NOT INSTALLED HERE, and `mars why reviewer` gives the reason.
+
+To install the other one instead, move its entry up in `mars.toml`, or exclude the one you don't
+want. To keep both, rename one by its path inside its package:
 
 ```toml
-[dependencies.strict.rename]
-"agents/reviewer.md" = "agents/strict-reviewer.md"
+[dependencies.team-agents.rename]
+"agents/reviewer.md" = "agents/team-reviewer.md"
 ```
 
-After a sync, `team-agents` keeps `reviewer` (no clash is left) and the other installs as
-`strict-reviewer`.
+After a sync, `strict` keeps `reviewer`, the other installs as `team-reviewer`, and
+`team-agents`'s own agents follow the new name. To leave out `team-agents`'s copy without the
+warning:
 
-To give an item another name when nothing clashes, `mars rename` writes the table and syncs:
+```toml
+[dependencies.team-agents]
+exclude = ["reviewer"]
+```
+
+A package that only another package depends on has no entry to write these in. Add it to
+`mars.toml` under the name the warning gives, with its `url` or `path`, and put `rename` or
+`exclude` there. Hooks follow the same order but can only be excluded, and an MCP server can be
+neither renamed nor excluded: put your own server of that name in `.mars-src/mcp/` to use it
+instead.
+
+To rename an installed item, `mars rename` writes the table and syncs:
 
 ```text
 $ mars rename agents/tester.md agents/test-writer.md
@@ -239,15 +265,13 @@ $ mars rename agents/tester.md agents/test-writer.md
   - agents/tester.md (agent)
 ```
 
-In a clash, write that table by hand: `mars rename` works only on a name with
-no clash, and refuses `agents/reviewer.md` here (`not a managed item`). Don't run it on the
-suffixed name (`agents/reviewer__strict.md`) either: it exits 0 and writes an entry that does
-nothing, and a later `[dependencies.strict.rename]` table then fails to load with `duplicate key
-'rename'`. If you ran it, delete that entry. If config names a
-renamed agent (`[agents.reviewer]`, a fanout list), sync warns `config-rename-dangle` and lists the
-new names; update the config.
+In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames the installed
+winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out
+copy instead, write `[dependencies.team-agents.rename]` in `mars.toml` as shown above. If config
+names a renamed agent (`[agents.reviewer]`, `[settings.meridian.fanout].agents`) and nothing else installs under that
+name, sync warns `config-rename-dangle` and lists the new names; update the config.
 
-Two items with one name inside a **single** package fail the sync. A file you made yourself at a
+Two items of one kind with one name inside a **single** package fail the sync. A file you made yourself at a
 path Mars wants is left alone with a warning that names it, and `mars sync --force` takes it over.
 Move your own agents to [`.mars-src/`](project-items.md), which is yours.
 

@@ -65,7 +65,10 @@ pub(crate) fn join(mut committed: LockFile, mut local: LockFile) -> LockFile {
 
 impl LockFile {
     pub(super) fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.dependencies.is_empty() && self.config_entries.is_empty()
+        self.items.is_empty()
+            && self.dependencies.is_empty()
+            && self.config_entries.is_empty()
+            && self.yielded.is_empty()
     }
 }
 

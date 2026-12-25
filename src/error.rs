@@ -209,7 +209,8 @@ pub enum MarsError {
     #[error("resolution failed: {0}")]
     Resolution(#[from] ResolutionError),
 
-    #[error("{item} is provided by both `{source_a}` and `{source_b}`")]
+    /// Two items at one destination that no order settles (`sync::target`).
+    #[error("{}", collision_message(item, source_a, source_b))]
     Collision {
         item: String,
         source_a: String,
@@ -249,8 +250,8 @@ pub enum MarsError {
     )]
     ModelCacheUnavailable { reason: String },
 
-    /// A name matched no content layer; `code` (`agent_not_found`, `agent_renamed`,
-    /// `skill_not_found`, `skill_renamed`) is the JSON error code a caller tells a missing item
+    /// A name matched no content layer; `code` (`agent_not_found`,
+    /// `skill_not_found`) is the JSON error code a caller tells a missing item
     /// from other failures by.
     #[error("{message}")]
     NotFound { code: &'static str, message: String },
@@ -285,6 +286,20 @@ pub enum MarsError {
 
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+fn collision_message(item: &str, source_a: &str, source_b: &str) -> String {
+    if source_a == source_b {
+        format!(
+            "two items of `{source_a}` install as {item}; if a `rename` in mars.toml gives one that \
+             name, change it, or else the package has to rename one"
+        )
+    } else {
+        format!(
+            "`{source_a}` and `{source_b}` both install as {item} by a `rename` in mars.toml; \
+             change one"
+        )
+    }
 }
 
 impl MarsError {

@@ -5,7 +5,7 @@
 //! requests and from the manifest entries of the packages taken whole, then closes over the skills
 //! the selected Agents name. Nothing here reads the filesystem, so the answer does not depend on the order the
 //! resolver met the packages in. Items are identified by package, kind and slug; the names they
-//! install under (renames, collision suffixes) are the caller's.
+//! install under (renames), and which package installs a shared name, are the caller's.
 //!
 //! The rule, in three steps:
 //!
@@ -205,8 +205,8 @@ pub struct SelectionResult {
     /// In package order of the graph, then the package's own item order.
     pub items: Vec<SelectedItem>,
     pub missing_skills: Vec<MissingSkill>,
-    /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, which
-    /// installs under one name only after a rename or a collision suffix. [`ITEM_MISSING`]: a
+    /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, of
+    /// which the caller installs one unless a rename parts them. [`ITEM_MISSING`]: a
     /// name in the consumer's own request that no item of the package has; its path is
     /// `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`.
     pub diagnostics: Vec<SchemaDiagnostic>,

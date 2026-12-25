@@ -2,13 +2,13 @@
 //! project's (`crate::layer`: the user level's `_user-*`, a host's `_provided-*`), and whatever
 //! serves a target only `mars.local.toml` names.
 //!
-//! - **literal-header guard**: [`filter_literal_headers`] runs before `layer::yielded` so a
+//! - **literal-header guard**: [`filter_literal_headers`] runs before the claim rule so a
 //!   machine-local remote MCP server with a literal `headers` value (such as an `Authorization`
 //!   token) is skipped before ranking and never written into a project config file or allowed to
 //!   displace a project package.
-//! - **yield**: the project claims the name, or a better-ranked layer wins (`layer::yielded`,
-//!   applied in `sync::target`). [`ProjectClaims`] is what the claim rule reads. An unmanaged file
-//!   on disk at a target path blocks only that one path, through `surface_ownership`.
+//! - **yield**: the project claims the name, or another source ranks before it (`layer::ClaimOrder`,
+//!   applied in `sync::target`). An unmanaged file on disk at a target path blocks only that one
+//!   path, through `surface_ownership`.
 //! - **install and exclude**: sync writes the winning content to every target path and shared
 //!   config file whether or not git tracks it, and [`settled`] lists the machine-local outputs
 //!   outside `.mars/` (plus shared config files holding only machine-local entries) in this work
@@ -18,7 +18,7 @@
 //! What this work tree's exclude block lists ([`Facts`]) is read once per sync; without git
 //! nothing is excluded.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use mars_schema::item::ItemKind;
@@ -27,7 +27,7 @@ use mars_schema::mcp_server::{HeaderValue, McpTransport};
 use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layout::Layout;
 use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, RecordRef};
-use crate::sync::target::SelectedMcp;
+use crate::sync::target::Candidate;
 use crate::target::HOOK_KEY_PREFIX;
 
 /// What this work tree's Mars exclude block lists, read once per sync.
@@ -54,61 +54,19 @@ impl Facts {
 /// kinds that install one item for every target (agents, skills, bootstrap docs).
 pub(crate) type ClaimKey = (ItemKind, String, String);
 
-/// The project's rank-0 claims in the claim rule: the names its own `.mars-src` items take.
-#[derive(Default)]
-pub(crate) struct ProjectClaims {
-    names: HashSet<ClaimKey>,
-}
-
-impl ProjectClaims {
-    pub(crate) fn new(
-        local_items: &[crate::local_source::LocalDiscoveredItem],
-        managed_targets: &[String],
-    ) -> Self {
-        use crate::local_source::LocalItemContent;
-        let mut names = HashSet::new();
-        let mcp_targets = crate::sync::target::mcp_config_targets(managed_targets);
-        for item in local_items {
-            match &item.content {
-                LocalItemContent::Hook(hook) => {
-                    for target in hook.def.select(managed_targets) {
-                        names.insert((ItemKind::Hook, target.to_string(), hook.def.name.clone()));
-                    }
-                }
-                LocalItemContent::Mcp(mcp) => {
-                    for target in &mcp_targets {
-                        if mcp.def.targets.is_empty() || mcp.def.targets.contains(target) {
-                            names.insert((ItemKind::McpServer, target.clone(), mcp.name.clone()));
-                        }
-                    }
-                }
-                _ => {
-                    names.insert((
-                        item.discovered.id.kind,
-                        CANONICAL_TARGET_ROOT.to_string(),
-                        item.discovered.id.name.to_string(),
-                    ));
-                }
-            }
-        }
-        Self { names }
-    }
-
-    pub(crate) fn names(&self) -> impl Iterator<Item = &ClaimKey> {
-        self.names.iter()
-    }
-}
-
 /// Skip remote MCP servers from a machine-local layer (user level or host) whose `headers` hold a
 /// literal value, so personal credentials are never written into a project config file. Runs
-/// before `layer::yielded` so a skipped server never displaces a project package's server of the
+/// before the claim rule so a skipped server never displaces a project package's server of the
 /// same name.
 pub(super) fn filter_literal_headers(
-    selected_mcp: &mut Vec<SelectedMcp>,
+    candidates: &mut Vec<Candidate>,
     diag: &mut DiagnosticCollector,
 ) -> Vec<crate::lock::YieldedRecord> {
     let mut records = Vec::new();
-    selected_mcp.retain(|sel| {
+    candidates.retain(|candidate| {
+        let Candidate::Mcp(sel) = candidate else {
+            return true;
+        };
         if !crate::layer::is_machine_local(&sel.item.source_name) {
             return true;
         }

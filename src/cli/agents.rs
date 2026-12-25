@@ -859,7 +859,7 @@ fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
         .agent(name)
         .require(ItemKind::Agent, name)
         .err()
-        .unwrap_or_else(|| crate::content::not_found(ItemKind::Agent, name, &[]))
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Agent, name))
 }
 
 #[cfg(test)]

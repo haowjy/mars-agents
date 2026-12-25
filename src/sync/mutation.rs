@@ -125,10 +125,33 @@ pub(crate) fn apply_mutation(
             }
             let dep = &mut config.dependencies[source_name];
             let rename_map = dep.filter.rename.get_or_insert_with(RenameMap::new);
-            rename_map.insert(ItemName::from(from.as_str()), ItemName::from(to.as_str()));
+            let key = package_path(rename_map, source_name, from)?;
+            rename_map.insert(ItemName::from(key), ItemName::from(to.as_str()));
             Ok(Vec::new())
         }
     }
+}
+
+/// The key in `renames` for the item installed at `installed`, or `installed` itself if no rule
+/// moved it there. Keeping the existing key replaces a short-form entry in place instead of
+/// leaving a duplicate beside it.
+fn package_path(
+    renames: &RenameMap,
+    source: &SourceName,
+    installed: &str,
+) -> Result<String, MarsError> {
+    use crate::sync::target::{RenamableKind, parse_rename_dest};
+    let kind = match installed.split('/').next() {
+        Some("skills") => RenamableKind::Skill,
+        Some("bootstrap") => RenamableKind::BootstrapDoc,
+        _ => RenamableKind::Agent,
+    };
+    for (from, to) in renames.iter() {
+        if parse_rename_dest(kind, to.as_str(), source)?.as_str() == installed {
+            return Ok(from.to_string());
+        }
+    }
+    Ok(installed.to_string())
 }
 
 /// The first Mars where a local `targets` list adds to the project's. Mars 0.38.0 reads it as

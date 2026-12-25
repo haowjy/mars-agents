@@ -1,8 +1,7 @@
-//! Project-local (`_self`) items joining the dependency target state.
+//! Project-local (`_self`) items joining what the dependencies offer.
 //!
 //! A consumer's `.mars-src/`, or a package repo's own items, never pass through the resolver:
-//! they are folded into the target state here after `select_and_yield` has already dropped any
-//! worse-ranked layer's item at the same name. A local item whose destination exists and is not
+//! they are offered here, and `TargetState::select` ranks them first for every name. A local item whose destination exists and is not
 //! Mars-owned is blocked (agents, skills) or skipped (hooks) rather than overwritten.
 
 use std::path::Path;
@@ -15,16 +14,16 @@ use crate::error::MarsError;
 use crate::hash;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
-use crate::sync::target::{self, RenamableKind, TargetItem, TargetState, default_dest_path};
+use crate::sync::target::{self, Offered, RenamableKind, TargetItem, default_dest_path};
 use crate::types::{ContentHash, MarsContext, SourceName, SourceOrigin};
 
-/// Fold every discovered local item into `target_state`.
-pub(super) fn merge_local_items(
+/// Offer every discovered local item.
+pub(super) fn offer_local_items(
     ctx: &MarsContext,
     resolved: &ResolvedState,
     local_items: &[LocalDiscoveredItem],
     request: &SyncRequest,
-    target_state: &mut TargetState,
+    offered: &mut Offered,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     // The ignore rules below ask `git` about the whole project.
@@ -80,18 +79,18 @@ pub(super) fn merge_local_items(
                 } else {
                     authored_dir.clone()
                 };
-                target_state.select_mcp(
+                offered.mcp(
                     mcp.as_ref().clone(),
                     &mcp_targets,
-                    staged_dir,
-                    authored_dir,
-                    merge.ignore_base.clone(),
-                );
+                    &staged_dir,
+                    &authored_dir,
+                    &merge.ignore_base,
+                )?;
             }
             LocalItemContent::Hook(hook) => {
-                merge.hook(&item.root, hook, &managed_targets, target_state, diag)?;
+                merge.hook(&item.root, hook, &managed_targets, offered, diag)?;
             }
-            _ => merge.item(item, target_state, diag)?,
+            _ => merge.item(item, offered, diag)?,
         }
     }
     Ok(())
@@ -117,10 +116,10 @@ impl LocalMerge<'_> {
         source_root: &Path,
         hook: &crate::compiler::hooks::ParsedHookItem,
         managed_targets: &[String],
-        target_state: &mut TargetState,
+        offered: &mut Offered,
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
-        target_state.accept_hook(hook);
+        offered.accept_hook(hook);
         let staged_dir = crate::staging::materialize_local_dir(
             self.ctx.layout.root(),
             source_root,
@@ -143,13 +142,12 @@ impl LocalMerge<'_> {
             managed_targets,
             ignore_meta.as_ref(),
         )? {
-            target_state.select_hook(&target_name, &target_item, hook.clone());
             let disk_path = dest_path.resolve(self.ctx.layout.store());
-            if !self
+            let blocked = !self
                 .owns
                 .contains_installed_output(CANONICAL_TARGET_ROOT, &dest_path)
-                && disk_path.symlink_metadata().is_ok()
-            {
+                && disk_path.symlink_metadata().is_ok();
+            if blocked {
                 diag.warn(
                     "unmanaged-collision",
                     format!(
@@ -159,9 +157,8 @@ impl LocalMerge<'_> {
                         self.ctx.layout.store_label(),
                     ),
                 );
-                continue;
             }
-            target_state.items.insert(dest_path, target_item);
+            offered.hook(&target_name, target_item, hook.clone(), blocked);
         }
         Ok(())
     }
@@ -170,7 +167,7 @@ impl LocalMerge<'_> {
     fn item(
         &self,
         item: &LocalDiscoveredItem,
-        target_state: &mut TargetState,
+        offered: &mut Offered,
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
         let kind = item.discovered.id.kind;
@@ -283,22 +280,19 @@ impl LocalMerge<'_> {
             &self.ignore_base,
             is_flat_skill,
         )?;
-        target_state.items.insert(
-            dest_path.clone(),
-            TargetItem {
-                id: ItemId {
-                    kind,
-                    name: item.discovered.id.name.clone(),
-                },
-                source_name: self.local_source_name.clone(),
-                source_path,
-                dest_path,
-                source_hash,
-                is_flat_skill,
-                rewritten_content: None,
-                ignore_meta,
+        offered.item(TargetItem {
+            id: ItemId {
+                kind,
+                name: item.discovered.id.name.clone(),
             },
-        );
+            source_name: self.local_source_name.clone(),
+            source_path,
+            dest_path,
+            source_hash,
+            is_flat_skill,
+            rewritten_content: None,
+            ignore_meta,
+        });
         Ok(())
     }
 }

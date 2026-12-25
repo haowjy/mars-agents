@@ -150,7 +150,7 @@ Graph resolution, source caches, catalog/probe caches, auth evidence, routing, c
 | Engine-requirement fallback | Candidates excluded for `requires-mars` / `requires-meridian` | `src/resolve/.context/state-machines.md` |
 | Source version and commit | Which rung of the pin / lock / tag / HEAD ladder answered | `crates/mars-schema/src/resolve/version.rs:102` |
 | Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:37` · `src/source/.context/state-machines.md` |
-| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:189` · `src/source/.context/state-machines.md` |
+| Archive cache entry | GitHub tarball download and extraction under `archives/` | `src/source/archive.rs:192` · `src/source/.context/state-machines.md` |
 | Model catalog & refresh lock | Machine-shared catalog snapshot, `.models-cache.lock` OS flock, and 300s cooldown | `src/models/catalog_cache.rs:284` · `src/models/.context/state-machines.md` |
 | Probe cache | Per-harness model listing (`pi`, `opencode`, `agy`) | `src/models/probes/cache.rs:23` · `src/models/probes/.context/state-machines.md` |
 | Harness auth evidence | Six-state `AuthState` computed per command | `src/harness/host.rs:228` · `src/harness/.context/state-machines.md` |

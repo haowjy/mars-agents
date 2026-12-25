@@ -63,49 +63,52 @@ where
 }
 
 pub(crate) fn download_archive_bytes(archive_url: &str) -> Result<Vec<u8>, MarsError> {
-    const MAX_ATTEMPTS: usize = 3;
-    let agent = shared_http_agent();
+    const MAX_ATTEMPTS: u64 = 3;
 
-    for attempt in 1..=MAX_ATTEMPTS {
-        match agent.get(archive_url).call() {
-            Ok(mut response) => {
-                return response
-                    .body_mut()
-                    .with_config()
-                    .limit(200 * 1024 * 1024)
-                    .read_to_vec()
-                    .map_err(|err| MarsError::Http {
-                        url: archive_url.to_string(),
-                        status: 0,
-                        message: err.to_string(),
-                    });
+    let mut attempt = 1;
+    loop {
+        match try_download(archive_url) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) if attempt < MAX_ATTEMPTS && is_transient(&err) => {
+                std::thread::sleep(Duration::from_millis(150 * attempt));
+                attempt += 1;
             }
-            Err(ureq::Error::StatusCode(status)) => {
-                if status == 429 && attempt < MAX_ATTEMPTS {
-                    std::thread::sleep(Duration::from_millis(150 * attempt as u64));
-                    continue;
-                }
+            Err(err) => {
+                let (status, message) = match err {
+                    ureq::Error::StatusCode(status) => {
+                        (status, format!("request failed with HTTP status {status}"))
+                    }
+                    err => (0, err.to_string()),
+                };
                 return Err(MarsError::Http {
                     url: archive_url.to_string(),
                     status,
-                    message: format!("request failed with HTTP status {status}"),
-                });
-            }
-            Err(err) => {
-                return Err(MarsError::Http {
-                    url: archive_url.to_string(),
-                    status: 0,
-                    message: err.to_string(),
+                    message,
                 });
             }
         }
     }
+}
 
-    Err(MarsError::Http {
-        url: archive_url.to_string(),
-        status: 429,
-        message: "request failed after retrying HTTP 429".to_string(),
-    })
+fn try_download(archive_url: &str) -> Result<Vec<u8>, ureq::Error> {
+    shared_http_agent()
+        .get(archive_url)
+        .call()?
+        .body_mut()
+        .with_config()
+        .limit(200 * 1024 * 1024)
+        .read_to_vec()
+}
+
+/// Whether the same request may succeed if sent again.
+fn is_transient(err: &ureq::Error) -> bool {
+    matches!(
+        err,
+        ureq::Error::StatusCode(429 | 500..=599)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::Io(_)
+            | ureq::Error::ConnectionFailed
+    )
 }
 
 pub(crate) fn extract_and_strip_archive(

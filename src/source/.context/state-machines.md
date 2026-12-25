@@ -77,7 +77,7 @@ credentials are tried and `git_cli` confirms whether the commit truly doesn't ex
 stateDiagram-v2
   [*] --> Published: cache path already present
   [*] --> Missing: cache path absent
-  Missing --> Downloaded: GET the tarball via shared Agent, 429 retried up to 3 times
+  Missing --> Downloaded: GET the tarball via shared Agent, up to 3 tries on a timeout, dropped connection, 429 or 5xx
   Missing --> [*]: HTTP 401/403/404, caller falls back to git_cli
   Downloaded --> Extracting: extract into unique .tmp-* TempDir (publish_archive_entry)
   Extracting --> Published: rename into place if absent

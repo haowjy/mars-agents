@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use indexmap::IndexMap;
 
@@ -149,16 +148,12 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
             layer.models,
             layer.agents,
         );
-        if !layer.settings.disabled_models.is_empty() {
-            let models = Arc::new(layer.models.clone());
-            for entry in &layer.settings.disabled_models {
-                composed.disabled_model_sources.push(DisabledModelSource {
-                    entry: entry.clone(),
-                    tier: layer.tier,
-                    file: layer.file.clone(),
-                    models: Arc::clone(&models),
-                });
-            }
+        for entry in &layer.settings.disabled_models {
+            composed.disabled_model_sources.push(DisabledModelSource {
+                entry: entry.clone(),
+                tier: layer.tier,
+                file: layer.file.clone(),
+            });
         }
         if layer.settings.agent_emission.is_some() {
             composed
@@ -170,6 +165,7 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
                 .agent_copy_sources
                 .push((layer.tier, layer.file.clone()));
         }
+        composed.file_models.push(layer.models.clone());
         composed.models = overlay_aliases(&composed.models, layer.models);
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();

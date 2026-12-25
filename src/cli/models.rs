@@ -457,20 +457,15 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     let refresh =
         models::resolve_models_refresh_control(args.refresh_models, args.no_refresh_models)?;
     let mode = refresh.catalog_mode;
-    let default_settings = crate::config::Settings::default();
-    let settings = project_config
+    let no_config = crate::config::EffectiveProjectConfig::default();
+    let effective = project_config
         .as_ref()
-        .map(|loaded| &loaded.effective.settings)
-        .unwrap_or(&default_settings);
-    let disabled_entries = project_config
-        .as_ref()
-        .map(|loaded| loaded.effective.disabled_model_sources.as_slice())
-        .unwrap_or_default();
+        .map_or(&no_config, |loaded| &loaded.effective);
+    let settings = &effective.settings;
+    let disabled_in =
+        |catalog| DisabledModels::new(effective, catalog, &lock.dependency_model_aliases);
     let mut routing_settings = ResolvedRoutingSettings::from_settings(settings);
-    routing_settings.target_source = project_config
-        .as_ref()
-        .map(|config| config.effective.target_source.clone())
-        .unwrap_or_default();
+    routing_settings.target_source = effective.target_source.clone();
     let routing_diagnostics = routing_settings.diagnostic_messages();
     if !json {
         print_routing_settings_warnings(&routing_diagnostics);
@@ -525,11 +520,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             auth: &native_auth,
             cache,
             catalog_model_slugs,
-            disabled: DisabledModels::new(
-                disabled_entries,
-                &cache.catalog,
-                &lock.dependency_model_aliases,
-            ),
+            disabled: disabled_in(&cache.catalog),
             outcome,
             installed: &installed,
             routing_settings: &routing_settings,
@@ -566,11 +557,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             provider_constraint: provider_constraint.as_deref(),
             installed: &installed,
             catalog_model_slugs: Some(catalog_slugs.as_slice()),
-            disabled: DisabledModels::new(
-                disabled_entries,
-                &cache.catalog,
-                &lock.dependency_model_aliases,
-            ),
+            disabled: disabled_in(&cache.catalog),
             routing_settings: &routing_settings,
         };
         let route_trace =
@@ -588,11 +575,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
             .cloned()
             .unwrap_or(CachedProbeOutcome::Unavailable);
         if let Some(message) = disabled_message(
-            DisabledModels::new(
-                disabled_entries,
-                &cache.catalog,
-                &lock.dependency_model_aliases,
-            ),
+            disabled_in(&cache.catalog),
             &resolved.model_id,
             provider_constraint
                 .as_deref()
@@ -645,11 +628,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         installed: &installed,
         capability_session: &mut capability_session,
         catalog_model_slugs: passthrough_catalog_slugs.as_deref(),
-        disabled: DisabledModels::new(
-            disabled_entries,
-            &passthrough_cache.catalog,
-            &lock.dependency_model_aliases,
-        ),
+        disabled: disabled_in(&passthrough_cache.catalog),
         routing_settings: &routing_settings,
         cache_error: cache_error.as_deref(),
         routing_diagnostics: &routing_diagnostics,

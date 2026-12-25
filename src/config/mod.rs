@@ -1,7 +1,6 @@
 // qa-validated: harness-order-settings-audit
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
@@ -246,13 +245,11 @@ pub struct EffectiveConfig {
 }
 
 /// One `[settings] disabled-models` entry together with the config file that declared it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisabledModelSource {
     pub entry: mars_schema::disabled_models::DisabledModel,
     pub tier: ConfigFile,
     pub file: Option<PathBuf>,
-    /// The `[models]` of that file alone, shared by its entries.
-    pub models: Arc<IndexMap<String, crate::models::ModelAlias>>,
 }
 
 impl std::fmt::Display for DisabledModelSource {
@@ -274,6 +271,8 @@ pub struct EffectiveProjectConfig {
     pub settings: Settings,
     pub target_source: targets::TargetSource,
     pub models: IndexMap<String, crate::models::ModelAlias>,
+    /// Each file's own `[models]`, lowest first, for what a `disabled-models` entry covers.
+    pub file_models: Vec<IndexMap<String, crate::models::ModelAlias>>,
     /// Each file's rules and `append_instructions`, for what a launch on a model runs with.
     pub layers: mars_schema::config_layers::ConfigLayers,
     /// Every field but the model lines, which stay with their file in `agent_list_layers`.

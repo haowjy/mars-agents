@@ -2,32 +2,33 @@
 
 use indexmap::IndexMap;
 use mars_schema::HarnessId;
-use mars_schema::alias::package_aliases;
+use mars_schema::alias::alias_meanings;
 use mars_schema::disabled_models::{DisabledModel, DisabledModelTarget};
 
 use super::catalog::Catalog;
 use super::{ModelAlias, slug_tiers};
-use crate::config::DisabledModelSource;
+use crate::config::{DisabledModelSource, EffectiveProjectConfig};
 use crate::harness::registry;
 
-/// Every config file's entries, the catalog that says which lab made a model, and the installed
-/// packages' aliases, which say what a `model` entry covers beside its own file's
-/// ([`DisabledModel::matches_in_file`]).
+/// Every config file's entries, the catalog that says which lab made a model, and the alias
+/// tables that say what a `model` entry covers ([`alias_meanings`]).
 #[derive(Debug, Clone, Copy)]
 pub struct DisabledModels<'a> {
     entries: &'a [DisabledModelSource],
+    file_models: &'a [IndexMap<String, ModelAlias>],
     catalog: &'a Catalog,
     dependency_aliases: &'a IndexMap<String, ModelAlias>,
 }
 
 impl<'a> DisabledModels<'a> {
     pub(crate) fn new(
-        entries: &'a [DisabledModelSource],
+        config: &'a EffectiveProjectConfig,
         catalog: &'a Catalog,
         dependency_aliases: &'a IndexMap<String, ModelAlias>,
     ) -> Self {
         Self {
-            entries,
+            entries: &config.disabled_model_sources,
+            file_models: &config.file_models,
             catalog,
             dependency_aliases,
         }
@@ -115,9 +116,15 @@ impl<'a> DisabledModels<'a> {
     }
 
     fn covers(&self, source: &DisabledModelSource, target: &DisabledModelTarget<'_>) -> bool {
-        source
-            .entry
-            .matches_in_file(target, self.dependency_aliases, &source.models)
+        source.entry.matches(target, self.aliases(source))
+    }
+
+    fn aliases(&self, source: &DisabledModelSource) -> impl Iterator<Item = &'a ModelAlias> {
+        alias_meanings(
+            source.entry.value(),
+            self.dependency_aliases,
+            self.file_models,
+        )
     }
 
     /// What `of_route` could not judge about a route it let through.
@@ -185,20 +192,17 @@ impl<'a> DisabledModels<'a> {
                         }
                     }
                     DisabledModel::Model(name) => {
-                        let tables = [package_aliases(self.dependency_aliases), &*source.models];
-                        let mut aliases = tables.iter().filter_map(|table| table.get(name));
-                        let is_alias = aliases.clone().next().is_some();
                         // A pinned alias covers its model whether or not the catalog lists it.
-                        if aliases.any(|alias| alias.pinned_model_id().is_some())
+                        if self.aliases(source).any(|alias| alias.pinned_model_id().is_some())
                             || self.covers_a_listed_model(source)
                         {
                             return None;
                         }
-                        if is_alias {
+                        if self.aliases(source).next().is_some() {
                             format!("alias `{name}` covers no model Mars knows")
                         } else {
                             format!(
-                                "no installed package and no `[models]` in that file defines `{name}`, and Mars knows no model of that name"
+                                "`{name}` is not an alias here, and Mars knows no model of that name"
                             )
                         }
                     }

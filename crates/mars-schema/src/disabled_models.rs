@@ -12,7 +12,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::alias::{ModelAlias, package_aliases};
+use crate::alias::ModelAlias;
 use crate::models::{
     catalog_provider_canonical, glob_match, infer_provider_from_model_id, provider_family,
 };
@@ -22,8 +22,8 @@ use crate::models::{
 /// Each entry names one thing:
 /// - `{ lab = "openai" }` — every model made by that lab, wherever it runs.
 /// - `{ provider = "deepinfra" }` — every call sent to that provider.
-/// - `{ model = "neon" }` — the model of that name, and every model the alias of that name
-///   [covers](ModelAlias::covers), read as [`Self::matches_in_file`] says.
+/// - `{ model = "neon" }` — the model of that name, and every model an alias of that name
+///   [covers](ModelAlias::covers).
 /// - `{ model-glob = "grok-*" }` — every model whose bare name (without lab prefix) matches;
 ///   without `*` it names one model.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -50,25 +50,12 @@ impl DisabledModel {
         }
     }
 
-    /// Whether an entry written in a config file disables `target`: read once with the
-    /// packages' aliases and once with the `[models]` of `file`, the entry's own. Merging the
-    /// two would let a pin in `file` shrink the entry to one version, and another config file's
-    /// `[models]` never changes what it covers.
-    pub fn matches_in_file(
+    /// Whether this entry disables `target`. `aliases` is every meaning the entry's value has as
+    /// an alias ([`crate::alias::alias_meanings`]): any one that covers `target` is enough.
+    pub fn matches<'a>(
         &self,
         target: &DisabledModelTarget<'_>,
-        dependency_aliases: &IndexMap<String, ModelAlias>,
-        file: &IndexMap<String, ModelAlias>,
-    ) -> bool {
-        self.matches(target, package_aliases(dependency_aliases)) || self.matches(target, file)
-    }
-
-    /// Whether this entry disables `target`, by the one table `aliases` for what a `model`
-    /// entry's name covers.
-    pub fn matches(
-        &self,
-        target: &DisabledModelTarget<'_>,
-        aliases: &IndexMap<String, ModelAlias>,
+        aliases: impl IntoIterator<Item = &'a ModelAlias>,
     ) -> bool {
         match self {
             Self::Lab(lab) => target.lab.is_some_and(|made_by| names(lab, made_by)),
@@ -76,9 +63,9 @@ impl DisabledModel {
             // The name counts even when it is an alias: a harness takes `opus` as a model name.
             Self::Model(name) => {
                 name_matches(name, target.id)
-                    || aliases.get(name).is_some_and(|alias| {
-                        alias.covers(target.id, target.maker.or(target.provider))
-                    })
+                    || aliases
+                        .into_iter()
+                        .any(|alias| alias.covers(target.id, target.maker.or(target.provider)))
             }
             Self::ModelGlob(pattern) => name_matches(pattern, target.id),
         }
@@ -232,7 +219,7 @@ pub fn matching_entries<'a>(
 ) -> Vec<&'a DisabledModel> {
     entries
         .iter()
-        .filter(|entry| entry.matches(target, aliases))
+        .filter(|entry| entry.matches(target, aliases.get(entry.value())))
         .collect()
 }
 
@@ -531,7 +518,7 @@ mod tests {
                     id,
                     ..Default::default()
                 },
-                &IndexMap::new(),
+                None,
             )
         };
         assert!(glob("glm-*", "zai-org/GLM-5"));
@@ -548,7 +535,7 @@ mod tests {
                     provider: Some(provider),
                     ..Default::default()
                 },
-                &IndexMap::new(),
+                None,
             )
         };
         assert!(host("OpenAI", "openai-codex"));
@@ -579,7 +566,7 @@ mod tests {
                     maker: maker.as_deref(),
                     ..Default::default()
                 },
-                &aliases,
+                aliases.get(value),
             )
         };
         for (value, id) in [

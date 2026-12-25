@@ -7,8 +7,8 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::alias::{
-    ModelAlias, merged_runtime_aliases, name_literal_model, name_model, overlay_aliases,
-    resolving_alias_names,
+    ModelAlias, alias_meanings, merged_runtime_aliases, name_literal_model, name_model,
+    overlay_aliases, resolving_alias_names,
 };
 use crate::append_instructions::{
     AppendInstructionPiece, AppendInstructions, Layer, ResolvedInstructions,
@@ -270,6 +270,7 @@ pub fn resolve_append_instructions(
     let mut layers = ConfigLayers::default();
     let mut consumer = IndexMap::new();
     let mut providers = None;
+    let mut disabled = Vec::new();
     for layer in &launch.layers {
         let settings = &layer.settings;
         layers.push(
@@ -281,9 +282,9 @@ pub fn resolve_append_instructions(
         );
         consumer = overlay_aliases(&consumer, &layer.models);
         providers = settings.catalog_providers.clone().or(providers);
+        disabled.extend(settings.disabled_models.iter().cloned());
     }
-    let disables = |layer: &LaunchLayer| !layer.settings.disabled_models.is_empty();
-    let labs = launch.layers.iter().any(disables).then(|| {
+    let labs = (!disabled.is_empty()).then(|| {
         LabIndex::from_rows(
             rows.iter()
                 .map(|row| (row.id.as_str(), row.canonical_model_id.as_deref())),
@@ -322,12 +323,11 @@ pub fn resolve_append_instructions(
             provider: None,
             maker,
         };
-        let disabled = launch.layers.iter().any(|layer| {
-            layer.settings.disabled_models.iter().any(|entry| {
-                entry.matches_in_file(&target, &launch.dependency_aliases, &layer.models)
-            })
-        });
-        if disabled {
+        let files = || launch.layers.iter().map(|layer| &layer.models);
+        if disabled.iter().any(|entry| {
+            let aliases = alias_meanings(entry.value(), &launch.dependency_aliases, files());
+            entry.matches(&target, aliases)
+        }) {
             return Ok(Vec::new());
         }
     }

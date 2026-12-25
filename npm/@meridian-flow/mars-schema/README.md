@@ -339,7 +339,9 @@ const disabled = [packageAliases, models ?? {}].some(
 );
 ```
 
-A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table, and add up the results.** An entry covers what the installed packages say its alias is, plus what the `[models]` of the file that holds the entry says, so judge each file's entries with those two tables. Don't merge them: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. Another config file's table has no say. When no package sets an alias's `model` or `match`, the CLI reads Mars's built-in aliases in the packages' place.
+A `{ model: "neon" }` entry disables a model called `neon` and, through `aliases`, everything the `neon` alias can name. A call with a `model` entry must pass `aliases`, `{}` for none, and throws `input.invalid` without them. **Call it once per table that applies, and add up the results**; which tables apply is yours to decide. The CLI reads the packages' aliases and the `[models]` of every config file, for an entry in any of them. Don't merge the tables: a `[models.neon] model = "gemini-4-neon"` laid over the package's `neon` would shrink the entry to that one version. `matchDisabledModels` knows only the aliases you pass, never Mars's built-in ones (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`), which the CLI reads for a name no package defines.
+
+`resolveAppendInstructions` judges `disabled-models` as the CLI does: every layer's entries against `dependencyAliases` (or the built-in alias) and every layer's `models`. For a model an entry covers it returns `[]`.
 
 ### Versions and selection
 

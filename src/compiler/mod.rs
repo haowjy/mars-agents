@@ -150,7 +150,7 @@ fn compile_inner(
     let (model_aliases, dependency_model_aliases) =
         native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let disabled = crate::models::disabled::DisabledModels::new(
-        &effective_project.disabled_model_sources,
+        effective_project,
         &models_cache.catalog,
         &dependency_model_aliases,
     );

@@ -234,7 +234,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     fn disabled(&self, token: &str) -> bool {
         let (model, provider) = crate::models::split_provider_constrained_model_token(token);
         !crate::models::disabled::DisabledModels::new(
-            &self.config.disabled_model_sources,
+            &self.config,
             &self.env.cache().catalog,
             self.dependency_aliases,
         )

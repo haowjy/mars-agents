@@ -420,12 +420,8 @@ impl RouteEnv {
                 .map(|diagnostic| diagnostic.message),
         );
         warnings.extend(
-            DisabledModels::new(
-                &effective_config.disabled_model_sources,
-                &cache.catalog,
-                dependency_aliases,
-            )
-            .unknown_entries(),
+            DisabledModels::new(effective_config, &cache.catalog, dependency_aliases)
+                .unknown_entries(),
         );
         Self {
             harness_scope,
@@ -650,7 +646,7 @@ impl<'a> Routes<'a> {
             ));
         }
         let disabled = DisabledModels::new(
-            &self.config.disabled_model_sources,
+            self.config,
             &self.env.cache.catalog,
             input.dependency_aliases,
         );
@@ -1262,17 +1258,13 @@ impl Routes<'_> {
                 .and_then(|assessment| assessment.chosen_slug.as_deref())
                 .and_then(routing::slug::parse);
             warnings.extend(
-                DisabledModels::new(
-                    &effective_config.disabled_model_sources,
-                    &cache.catalog,
-                    input.dependency_aliases,
-                )
-                .unchecked(
-                    harness,
-                    slug.map(|slug| slug.provider)
-                        .or(resolved_model.provider_constraint.as_deref()),
-                    resolved_model.model.trim(),
-                ),
+                DisabledModels::new(effective_config, &cache.catalog, input.dependency_aliases)
+                    .unchecked(
+                        harness,
+                        slug.map(|slug| slug.provider)
+                            .or(resolved_model.provider_constraint.as_deref()),
+                        resolved_model.model.trim(),
+                    ),
             );
         }
         provenance.insert(

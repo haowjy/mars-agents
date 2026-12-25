@@ -1372,9 +1372,9 @@ export interface DisabledModelTarget {
  * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Such
  * an entry needs `aliases` (`{}` for none) and throws `input.invalid` without them.
  *
- * `aliases` is one table. An entry covers what the installed packages say its alias is, plus what
- * the `[models]` of its own file says, so call this with each of the two and add up the results.
- * Merged, a pin in the file would shrink the entry to one version.
+ * `aliases` is one table. Call this once per table that applies (the installed packages' aliases, a
+ * config file's `[models]`) and add up the results. Merged, a pin in one would shrink the entry to
+ * one version. Mars's built-in aliases are not added.
  */
 export function matchDisabledModels(
   model: DisabledModelTarget,

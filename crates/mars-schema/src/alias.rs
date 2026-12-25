@@ -621,23 +621,21 @@ pub fn merged_runtime_aliases(
     overlay_aliases(&merged, &project)
 }
 
-/// What an alias means before any config file: the installed packages' aliases, or the built-in
-/// ones when no package sets routing.
-pub fn package_aliases(
-    dependency_aliases: &IndexMap<String, ModelAlias>,
-) -> &IndexMap<String, ModelAlias> {
+/// Every meaning `name` has as an alias, each table read by itself: the installed packages'
+/// `packages` (or the built-in alias, where no package defines `name`), then each config file's
+/// `[models]` in `files`. A token resolves through the merged tables instead, where a pin
+/// replaces what lies below it.
+pub fn alias_meanings<'a>(
+    name: &str,
+    packages: &'a IndexMap<String, ModelAlias>,
+    files: impl IntoIterator<Item = &'a IndexMap<String, ModelAlias>>,
+) -> impl Iterator<Item = &'a ModelAlias> {
     static BUILTIN: LazyLock<IndexMap<String, ModelAlias>> = LazyLock::new(builtin_aliases);
-    if routes(dependency_aliases) {
-        dependency_aliases
-    } else {
-        &BUILTIN
-    }
-}
-
-fn routes(aliases: &IndexMap<String, ModelAlias>) -> bool {
-    aliases
-        .values()
-        .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
+    packages
+        .get(name)
+        .or_else(|| BUILTIN.get(name))
+        .into_iter()
+        .chain(files.into_iter().filter_map(move |file| file.get(name)))
 }
 
 /// What sits below the layers: every built-in when no layer sets routing, else only the
@@ -646,6 +644,11 @@ pub fn builtin_floor(
     dependency_aliases: &IndexMap<String, ModelAlias>,
     consumer: &IndexMap<String, ModelAlias>,
 ) -> IndexMap<String, ModelAlias> {
+    let routes = |aliases: &IndexMap<String, ModelAlias>| {
+        aliases
+            .values()
+            .any(|alias| !matches!(alias.spec, ModelSpec::Inherit))
+    };
     let builtins = builtin_aliases();
     if !routes(dependency_aliases) && !routes(consumer) {
         return builtins;

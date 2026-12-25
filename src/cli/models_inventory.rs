@@ -132,12 +132,12 @@ pub(super) fn run_aliases(
             if count == 1 { "its" } else { "their" },
         )
     });
-    let disabled_entries = config
+    let no_config = crate::config::EffectiveProjectConfig::default();
+    let effective = config
         .as_ref()
-        .map(|config| config.effective.disabled_model_sources.as_slice())
-        .unwrap_or_default();
+        .map_or(&no_config, |config| &config.effective);
     let disabled = models::disabled::DisabledModels::new(
-        disabled_entries,
+        effective,
         &cache.catalog,
         &lock.dependency_model_aliases,
     );
@@ -333,15 +333,12 @@ pub(super) fn run_list(args: &ListArgs, ctx: &MarsContext, json: bool) -> Result
         }
         routing_diagnostics.extend(unknown);
     }
-    let disabled_entries = config
+    let no_config = crate::config::EffectiveProjectConfig::default();
+    let effective = config
         .as_ref()
-        .map(|config| config.effective.disabled_model_sources.as_slice())
-        .unwrap_or_default();
-    let disabled = models::disabled::DisabledModels::new(
-        disabled_entries,
-        &cache.catalog,
-        &dependency_aliases,
-    );
+        .map_or(&no_config, |config| &config.effective);
+    let disabled =
+        models::disabled::DisabledModels::new(effective, &cache.catalog, &dependency_aliases);
     let unknown_disabled = disabled.unknown_entries();
     if !json {
         print_warnings(&unknown_disabled);

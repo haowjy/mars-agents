@@ -1312,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "mars-agents"
-version = "0.52.3"
+version = "0.53.0"
 dependencies = [
  "assert_cmd",
  "assert_fs",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "mars-schema"
-version = "0.52.3"
+version = "0.53.0"
 dependencies = [
  "ignore",
  "indexmap",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "mars-schema-wasm"
-version = "0.52.3"
+version = "0.53.0"
 dependencies = [
  "indexmap",
  "js-sys",

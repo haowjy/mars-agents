@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-25
+
+### Changed
+- Mars now follows every covering `.gitignore` in a package's source tree (each `.gitignore` from the repository or package root down to the item, plus any `.gitignore` inside the item) using real gitignore semantics (negations, nested files, directory patterns, literal braces) and removes all built-in default skip lists from discovery, packaging, and hashing. Files shipped by a package (tracked in git or present in a clean commit export) always install and publish regardless of `.gitignore` rules.
+- `@meridian-flow/mars-schema` (WASM) adds `matchIgnored` so JavaScript callers share the same `.gitignore` matcher.
+
+### Fixed
+- Running scripts inside an installed skill, hook, or MCP server (such as Python generating `__pycache__/*.pyc`) no longer marks the item locally modified or emits target-divergence warnings when covered by a `.gitignore`. When an unignored file appears in an installed item, Mars emits a single warning naming the path and the `.gitignore` line that silences it, and adding that line takes effect on the next `mars sync` without `--force`.
+
 ## [0.52.3] - 2026-12-25
 
 ### Added

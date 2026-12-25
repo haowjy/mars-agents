@@ -376,6 +376,7 @@ fn unmanaged_disk_path_collision_reported() {
         install_root.path(),
         &LockIndex::new(&LockFile::empty()),
         &target,
+        &Default::default(),
         false,
     );
     assert_eq!(collisions.len(), 1);
@@ -413,6 +414,7 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         install_root.path(),
         &LockIndex::new(&LockFile::empty()),
         &target,
+        &Default::default(),
         false,
     );
     assert!(collisions.is_empty());
@@ -447,6 +449,7 @@ fn unmanaged_collision_reported_on_different_content() {
         install_root.path(),
         &LockIndex::new(&LockFile::empty()),
         &target,
+        &Default::default(),
         false,
     );
     assert_eq!(collisions.len(), 1);
@@ -483,6 +486,7 @@ fn unmanaged_collision_skipped_under_force() {
         install_root.path(),
         &LockIndex::new(&LockFile::empty()),
         &target,
+        &Default::default(),
         true,
     );
     assert!(collisions.is_empty());

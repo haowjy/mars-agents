@@ -41,7 +41,12 @@
       }
     }
   ],
-  "payload": [],
+  "payload": [
+    {
+      "source_path": "skills/s/node_modules/m/i.js",
+      "output_path": "skills/s/node_modules/m/i.js"
+    }
+  ],
   "selection": {
     "definitions": [
       {

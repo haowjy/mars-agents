@@ -1394,3 +1394,27 @@ export type TomlEditOp =
  * `toml.integer-too-large`, `toml.non-finite-float`, `toml.type-mismatch`, or `input.*`.
  */
 export function editToml(text: string, ops: TomlEditOp[]): string;
+
+/** One `.gitignore` file in a repository or package tree. */
+export interface IgnoreFile {
+  /** Repository-relative POSIX directory holding this `.gitignore` (`""` for the root). */
+  dir: string;
+  /** Raw text of the `.gitignore` file. */
+  content: string;
+}
+
+export interface MatchIgnoredInput {
+  /** Covering `.gitignore` files. */
+  ignoreFiles: IgnoreFile[];
+  /** Repository-relative POSIX paths to check. A trailing `/` checks a directory; all other paths check a file (and every parent directory prefix). */
+  paths: string[];
+  /** Optional directory prefix at or above which parent rules are not applied (so an item whose own folder is gitignored still evaluates rules for files inside it). */
+  scopeRoot?: string;
+}
+
+/**
+ * Evaluate `paths` against `ignoreFiles` using git's `.gitignore` rules (negations, nested
+ * `.gitignore` files, directory-only patterns, parent-directory lockout) with no built-in default
+ * ignore list. Returns a parallel boolean array (`true` = ignored).
+ */
+export function matchIgnored(input: MatchIgnoredInput): boolean[];

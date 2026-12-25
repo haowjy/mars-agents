@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::manifest::{Component, PLUGIN_MANIFEST, PluginSpec, SkillSources};
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::discover::{
-    Boundary, Discovery, DroppedItem, RECURSIVE_SKIP_DIRS, SelectedDefinition, basename, file_stem,
-    finish, is_hidden, join, root_skill_slug, walk,
+    Boundary, Discovery, DroppedItem, SelectedDefinition, basename, file_stem, finish, is_hidden,
+    join, root_skill_slug, walk,
 };
 use crate::item::DefinitionKind;
 use crate::tree::TreeSource;
@@ -133,7 +133,6 @@ fn default_skills(
     }
     for child in source.children("skills") {
         if !is_hidden(&child)
-            && !RECURSIVE_SKIP_DIRS.contains(&basename(&child))
             && source.is_dir(&child)
             && boundary.admits(source, &child, generated)
             && source.is_file(&join(&child, "SKILL.md"))

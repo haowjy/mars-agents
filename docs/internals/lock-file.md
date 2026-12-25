@@ -54,9 +54,27 @@ never sees those records, so their sync neither warns about nor removes them.
   does not know the user level: its sync of a project removes the `_user-*` items as orphans
   (only what Mars installed, unedited), and the next sync of this version installs them again.
 
+## `.mars/ignore-rules.json`
+
+A machine-local sidecar under `.mars/` (never committed; covered by `.mars/.gitignore`) keyed by
+canonical destination path (`skills/<name>`, `hooks/<target>/<name>`, `mcp/<target>/<name>`,
+`bootstrap/<name>`). For each installed directory item, it stores:
+
+- `item_rel` and `ancestor_ignores`: the `.gitignore` files from the source repository (or package)
+  root down to the item's parent directory, because an installed copy under `.mars/` no longer sits
+  under those ancestor folders.
+- `shipped`: the sorted list of item-relative POSIX paths the package shipped for that item.
+
+Sync reads the sidecar once at startup, carries updates in memory through target sync, and writes it
+atomically once during finalization alongside `mars.lock`, pruning entries for removed items.
+`list`, `doctor`, `resolve`, and target removal read it to evaluate the same ignore rules. Installs
+without `.mars/ignore-rules.json` first hash the whole installed directory against `mars.lock`; if
+that differs, Mars falls back to `.gitignore` files inside the installed directory and writes the
+sidecar on the next sync.
+
 ## Format
 
-TOML format with deterministically sorted keys for clean git diffs.
+The rest of this page describes `mars.lock`. TOML format with deterministically sorted keys for clean git diffs.
 
 ```toml
 version = 3
@@ -180,7 +198,7 @@ This dual-checksum design enables the [conflict diff](conflicts.md#diff-matrix):
 
 ## Checksums
 
-Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For skills (directories), `source_checksum` and the canonical `.mars` `installed_checksum` are a deterministic hash of the directory tree; a linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
+Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For directory items (skills, hooks, MCP servers, bootstrap docs), `source_checksum` is a deterministic hash of the prepared directory tree; canonical `.mars` and linked-target hook/MCP `installed_checksum` hashes include every shipped file plus any unignored local file while skipping unshipped runtime files matched by a covering `.gitignore`. A linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
 
 ## The `_self` Source
 

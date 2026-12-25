@@ -58,6 +58,9 @@ struct SelectedHook {
 pub(super) struct SelectedMcp {
     pub(super) dir: PackageDir,
     pub(super) item: crate::compiler::mcp::ParsedMcpItem,
+    pub(super) staged_dir: PathBuf,
+    pub(super) authored_dir: PathBuf,
+    pub(super) ignore_base: PathBuf,
 }
 
 impl TargetState {
@@ -245,8 +248,7 @@ impl TargetState {
         // What the project's packages install, by content: a user-level copy that yields to the
         // same content loses nothing.
         let mcp_hash = |selected: &SelectedMcp| {
-            hash::compute_hash(selected.item.server_dir(), ItemKind::McpServer)
-                .map(ContentHash::from)
+            hash::compute_hash(&selected.staged_dir, ItemKind::McpServer).map(ContentHash::from)
         };
         let mut project_copies: HashSet<(ClaimKey, ContentHash)> = HashSet::new();
         for item in collected.iter() {
@@ -376,11 +378,19 @@ impl TargetState {
                 && selected.item.uses_dir_token()
             {
                 let source_name = SourceName::from(selected.item.source_name.clone());
+                let ignore_meta = build_item_ignore_meta(
+                    ItemKind::McpServer,
+                    &selected.staged_dir,
+                    &selected.authored_dir,
+                    &selected.ignore_base,
+                    false,
+                )?;
                 self.displaced_items.push(package_dir_target_item(
                     &selected.dir,
-                    selected.item.server_dir(),
+                    &selected.staged_dir,
                     &source_name,
                     &source_hash,
+                    ignore_meta,
                 ));
             }
         }
@@ -472,6 +482,8 @@ impl TargetState {
         let candidates = std::mem::take(&mut self.selected_mcp);
         let mut resolved = Vec::with_capacity(candidates.len());
         let mut source_hashes: HashMap<PathBuf, ContentHash> = HashMap::new();
+        let mut ignore_metas: HashMap<PathBuf, Option<crate::fs::ignore::InstalledItemIgnore>> =
+            HashMap::new();
         for target_root in managed_targets {
             let winners = resolve_mcp_collisions_for_target(
                 candidates
@@ -485,30 +497,62 @@ impl TargetState {
             for winner in winners {
                 let dir = PackageDir::new(ItemKind::McpServer, target_root, &winner.name)
                     .expect("an MCP server installs one directory per target");
+                let selected_origin = candidates.iter().find(|selected| {
+                    selected.dir.belongs_to(target_root)
+                        && selected.item.source_name == winner.source_name
+                        && selected.item.name == winner.name
+                });
+                let staged_dir = selected_origin
+                    .map(|s| s.staged_dir.clone())
+                    .unwrap_or_else(|| winner.server_dir().to_path_buf());
+                let authored_dir = selected_origin
+                    .map(|s| s.authored_dir.clone())
+                    .unwrap_or_else(|| winner.server_dir().to_path_buf());
+                let ignore_base = selected_origin
+                    .map(|s| s.ignore_base.clone())
+                    .unwrap_or_else(|| authored_dir.clone());
                 if winner.uses_dir_token() {
-                    let source_hash = match source_hashes.get(winner.server_dir()) {
+                    let source_hash = match source_hashes.get(&staged_dir) {
                         Some(hash) => hash.clone(),
                         None => {
                             let hash = ContentHash::from(hash::compute_hash(
-                                winner.server_dir(),
+                                &staged_dir,
                                 ItemKind::McpServer,
                             )?);
-                            source_hashes.insert(winner.server_dir().to_path_buf(), hash.clone());
+                            source_hashes.insert(staged_dir.clone(), hash.clone());
                             hash
+                        }
+                    };
+                    let ignore_meta = match ignore_metas.get(&staged_dir) {
+                        Some(meta) => meta.clone(),
+                        None => {
+                            let meta = build_item_ignore_meta(
+                                ItemKind::McpServer,
+                                &staged_dir,
+                                &authored_dir,
+                                &ignore_base,
+                                false,
+                            )?;
+                            ignore_metas.insert(staged_dir.clone(), meta.clone());
+                            meta
                         }
                     };
                     let source_name = SourceName::from(winner.source_name.clone());
                     let item = package_dir_target_item(
                         &dir,
-                        winner.server_dir(),
+                        &staged_dir,
                         &source_name,
                         &source_hash,
+                        ignore_meta,
                     );
                     self.items.insert(dir.canonical(), item);
                 }
                 resolved.push(SelectedMcp {
                     dir,
                     item: winner.clone(),
+                    staged_dir,
+                    authored_dir,
+                    ignore_base,
                 });
             }
         }
@@ -520,6 +564,9 @@ impl TargetState {
         &mut self,
         item: crate::compiler::mcp::ParsedMcpItem,
         targets: &[String],
+        staged_dir: PathBuf,
+        authored_dir: PathBuf,
+        ignore_base: PathBuf,
     ) {
         for target_root in targets {
             if !item.def.targets.is_empty() && !item.def.targets.contains(target_root) {
@@ -530,6 +577,9 @@ impl TargetState {
             self.selected_mcp.push(SelectedMcp {
                 dir,
                 item: item.clone(),
+                staged_dir: staged_dir.clone(),
+                authored_dir: authored_dir.clone(),
+                ignore_base: ignore_base.clone(),
             });
         }
     }
@@ -559,6 +609,8 @@ pub struct TargetItem {
     pub source_hash: ContentHash,
     pub is_flat_skill: bool,
     pub rewritten_content: Option<String>,
+    /// Covering ancestor `.gitignore` layers and shipped file list for directory items.
+    pub(crate) ignore_meta: Option<crate::fs::ignore::InstalledItemIgnore>,
 }
 
 impl TargetItem {
@@ -695,6 +747,12 @@ pub(crate) fn build_with_collisions_and_diag(
 
     for source_name in &graph.order {
         let node = &graph.nodes[source_name];
+        let stop_root = node
+            .fetch_url
+            .is_some()
+            .then_some(node.rooted_ref.checkout_root.as_path());
+        let ignore_base =
+            crate::fs::ignore::resolve_ignore_base_root(&node.rooted_ref.authored_root, stop_root);
         let source_config = config.dependencies.get(source_name);
         let offered_hook_targets: Vec<String> = managed_target_roots
             .iter()
@@ -788,7 +846,18 @@ pub(crate) fn build_with_collisions_and_diag(
                 for item in items {
                     if is_direct || item.visibility == mars_schema::visibility::Visibility::Exported
                     {
-                        target.select_mcp(item, &offered_mcp_targets);
+                        let staged_dir = item.server_dir().to_path_buf();
+                        let authored_dir = staged_dir
+                            .strip_prefix(&node.rooted_ref.package_root)
+                            .map(|rel| node.rooted_ref.authored_root.join(rel))
+                            .unwrap_or_else(|_| staged_dir.clone());
+                        target.select_mcp(
+                            item,
+                            &offered_mcp_targets,
+                            staged_dir,
+                            authored_dir,
+                            ignore_base.clone(),
+                        );
                     }
                 }
             }
@@ -825,9 +894,25 @@ pub(crate) fn build_with_collisions_and_diag(
                     continue;
                 }
                 target.accepted_hooks.push(parsed.clone());
-                for (target_name, _dest_path, target_item) in
-                    hook_target_items(parsed, source_name, &offered_hook_targets)?
-                {
+                let authored_dir = parsed
+                    .hook_dir
+                    .strip_prefix(&node.rooted_ref.package_root)
+                    .map(|rel| node.rooted_ref.authored_root.join(rel))
+                    .unwrap_or_else(|_| parsed.hook_dir.clone());
+                let ignore_meta = build_item_ignore_meta(
+                    ItemKind::Hook,
+                    &parsed.hook_dir,
+                    &authored_dir,
+                    &ignore_base,
+                    false,
+                )?;
+                for (target_name, _dest_path, target_item) in hook_target_items(
+                    parsed,
+                    &parsed.hook_dir,
+                    source_name,
+                    &offered_hook_targets,
+                    ignore_meta.as_ref(),
+                )? {
                     hook_claims.push(HookClaim {
                         target_name,
                         item: target_item,
@@ -880,6 +965,39 @@ pub(crate) fn build_with_collisions_and_diag(
                 });
             }
 
+            let authored_item_dir = if item.id.kind == ItemKind::Skill {
+                if is_flat_skill {
+                    node.rooted_ref.authored_root.clone()
+                } else {
+                    let expected_output = format!(
+                        "{}/SKILL.md",
+                        crate::fs::ignore::slash_relative(&item.source_path)
+                    );
+                    node.prepared
+                        .definitions
+                        .iter()
+                        .find(|def| def.output_path == expected_output)
+                        .and_then(|def| def.skill_root.as_deref())
+                        .map(|root| {
+                            if root.is_empty() {
+                                node.rooted_ref.authored_root.clone()
+                            } else {
+                                node.rooted_ref.authored_root.join(root)
+                            }
+                        })
+                        .unwrap_or_else(|| node.rooted_ref.authored_root.join(&item.source_path))
+                }
+            } else {
+                node.rooted_ref.authored_root.join(&item.source_path)
+            };
+            let ignore_meta = build_item_ignore_meta(
+                item.id.kind,
+                &source_content_path,
+                &authored_item_dir,
+                &ignore_base,
+                is_flat_skill,
+            )?;
+
             let target_item = TargetItem {
                 id: ItemId {
                     kind: item.id.kind,
@@ -891,6 +1009,7 @@ pub(crate) fn build_with_collisions_and_diag(
                 source_hash,
                 is_flat_skill,
                 rewritten_content: None,
+                ignore_meta,
             };
 
             collected_items.push(target_item);
@@ -1030,8 +1149,10 @@ pub(crate) fn hook_checksum(
 
 pub(crate) fn hook_target_items(
     parsed: &crate::compiler::hooks::ParsedHookItem,
+    staged_dir: &Path,
     source_name: &SourceName,
     managed_targets: &[String],
+    ignore_meta: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<Vec<(String, DestPath, TargetItem)>, MarsError> {
     let target_roots = parsed
         .def
@@ -1039,18 +1160,48 @@ pub(crate) fn hook_target_items(
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let source_hash = hook_checksum(parsed)?;
+    let source_hash = ContentHash::from(hash::compute_hash(staged_dir, ItemKind::Hook)?);
     Ok(target_roots
         .into_iter()
         .map(|target_root| {
             let dir = PackageDir::new(ItemKind::Hook, &target_root, &parsed.def.name)
                 .expect("a hook installs one directory per target");
             let dest_path = dir.canonical();
-            let target_item =
-                package_dir_target_item(&dir, &parsed.hook_dir, source_name, &source_hash);
+            let target_item = package_dir_target_item(
+                &dir,
+                staged_dir,
+                source_name,
+                &source_hash,
+                ignore_meta.cloned(),
+            );
             (target_root, dest_path, target_item)
         })
         .collect())
+}
+
+pub(crate) fn build_item_ignore_meta(
+    kind: ItemKind,
+    staged_dir: &Path,
+    authored_dir: &Path,
+    ignore_base: &Path,
+    is_flat_skill: bool,
+) -> Result<Option<crate::fs::ignore::InstalledItemIgnore>, MarsError> {
+    if kind == ItemKind::Agent || !staged_dir.is_dir() {
+        return Ok(None);
+    }
+    let excluded = if is_flat_skill {
+        crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
+    } else {
+        &[]
+    };
+    let shipped = crate::fs::ignore::collect_shipped_files(staged_dir, excluded)?;
+    let (item_rel, ancestor_ignores) =
+        crate::fs::ignore::collect_ancestor_ignores_from_base(authored_dir, ignore_base);
+    Ok(Some(crate::fs::ignore::InstalledItemIgnore::new(
+        item_rel,
+        ancestor_ignores,
+        shipped,
+    )))
 }
 
 pub(crate) fn package_dir_target_item(
@@ -1058,6 +1209,7 @@ pub(crate) fn package_dir_target_item(
     source_dir: &Path,
     source_name: &SourceName,
     source_hash: &ContentHash,
+    ignore_meta: Option<crate::fs::ignore::InstalledItemIgnore>,
 ) -> TargetItem {
     TargetItem {
         id: ItemId {
@@ -1070,6 +1222,7 @@ pub(crate) fn package_dir_target_item(
         source_hash: source_hash.clone(),
         is_flat_skill: false,
         rewritten_content: None,
+        ignore_meta,
     }
 }
 
@@ -1168,12 +1321,15 @@ pub(crate) fn check_unmanaged_collisions(
     install_target: &Path,
     owns: &LockIndex,
     target: &TargetState,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
 ) -> Vec<UnmanagedCollision> {
     target
         .items
         .values()
-        .filter(|target_item| unmanaged_collision(install_target, owns, target_item, force))
+        .filter(|target_item| {
+            unmanaged_collision(install_target, owns, target_item, ignore_rules, force)
+        })
         .map(|target_item| UnmanagedCollision {
             source_name: target_item.source_name.clone(),
             path: target_item.dest_path.clone(),
@@ -1185,6 +1341,7 @@ fn unmanaged_collision(
     install_target: &Path,
     owns: &LockIndex,
     target_item: &TargetItem,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
 ) -> bool {
     if owns.contains_installed_output(CANONICAL_TARGET_ROOT, &target_item.dest_path) {
@@ -1197,10 +1354,22 @@ fn unmanaged_collision(
     }
     // Disk content matching what we'd install is a partial prior install (crash
     // recovery), not an unmanaged user file. Safe to overwrite.
-    let matches_install = hash::compute_hash(&disk_path, target_item.id.kind).is_ok_and(|hash| {
+    let incoming = target_item
+        .ignore_meta
+        .as_ref()
+        .map(|meta| (meta, target_item.source_path.as_path()));
+    let matches_install = hash::compute_installed_hash(
+        target_item.dest_path.as_str(),
+        &disk_path,
+        target_item.id.kind,
+        ignore_rules,
+        incoming,
+        None,
+    )
+    .is_ok_and(|hash| {
         target_item
             .expected_installed_hash()
-            .is_ok_and(|expected| hash == expected.as_str())
+            .is_ok_and(|expected| hash == expected)
     });
     !matches_install
 }

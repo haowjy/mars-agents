@@ -8,6 +8,7 @@ repository = "https://github.com/haowjy/mars-agents"
 homepage = "https://github.com/haowjy/mars-agents"
 
 [dependencies]
+ignore = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 regex-syntax = { version = "0.8", default-features = false, features = ["unicode"] }
 semver = "1"

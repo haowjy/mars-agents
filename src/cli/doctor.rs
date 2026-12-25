@@ -51,6 +51,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     };
 
     let mars_dir = ctx.layout.store();
+    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
     for (dest_path_str, item) in lock.canonical_flat_items() {
         let disk_path = dest_path_str.resolve(mars_dir);
 
@@ -76,7 +77,14 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
 
         // A differing checksum is a local modification, not a fault; only an unreadable item is.
-        if let Err(e) = hash::compute_hash(&disk_path, item.kind) {
+        if let Err(e) = hash::compute_installed_hash(
+            dest_path_str.as_str(),
+            &disk_path,
+            item.kind,
+            &ignore_rules,
+            None,
+            Some(&item.installed_checksum),
+        ) {
             diag.error(
                 "item-unreadable",
                 format!("can't hash {dest_path_str}: {e}"),
@@ -154,6 +162,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         let divergence = check_target_divergence(
             &ctx.layout,
             &lock,
+            &ignore_rules,
             &crate::config::targets::managed_targets(&project_config.effective.settings),
             &mut diag,
         );
@@ -309,6 +318,7 @@ impl TargetDivergence {
 fn check_target_divergence(
     layout: &crate::layout::Layout,
     lock: &crate::lock::LockFile,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     targets: &[String],
     diag: &mut DiagnosticCollector,
 ) -> TargetDivergence {
@@ -334,6 +344,7 @@ fn check_target_divergence(
                     layout,
                     &pending,
                     lock,
+                    ignore_rules,
                     target_name,
                     dest_path.as_str(),
                 )
@@ -362,7 +373,19 @@ fn check_target_divergence(
                     TargetDest::Absent | TargetDest::Unclaimed { .. } => {}
                 }
             }
-            match hash::compute_output_hash(&target_path, item.kind, dest_path.as_str()) {
+            let target_hash_result = if item.kind != mars_schema::item::ItemKind::Agent
+                && !crate::lock::is_generated_hook_file(item.kind, dest_path.as_str())
+                && target_path.is_dir()
+            {
+                let item_ignore =
+                    ignore_rules.get_for_target(item.kind, target_name, dest_path.as_str());
+                let dir = hash::normalize_item_dir(&target_path, item.kind);
+                hash::compute_installed_dir_hash(dir, item_ignore, Some(&item.installed_checksum))
+                    .map(|hash| hash.to_string())
+            } else {
+                hash::compute_output_hash(&target_path, item.kind, dest_path.as_str())
+            };
+            match target_hash_result {
                 Ok(target_hash) if target_hash == item.installed_checksum => {}
                 Ok(_) => {
                     // What plain sync does with the edit, by kind (see `target_sync` for
@@ -563,6 +586,7 @@ mod tests {
         let divergence = check_target_divergence(
             &crate::layout::Layout::project(root),
             &lock,
+            &Default::default(),
             &[".agents".to_string()],
             &mut diag,
         );
@@ -604,6 +628,7 @@ mod tests {
         let divergence = check_target_divergence(
             &crate::layout::Layout::project(root),
             &lock,
+            &Default::default(),
             &[".agents".to_string(), ".claude".to_string()],
             &mut diag,
         );
@@ -726,6 +751,7 @@ mod tests {
         check_target_divergence(
             &crate::layout::Layout::project(root),
             &lock,
+            &Default::default(),
             &targets,
             &mut diag,
         );

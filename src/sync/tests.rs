@@ -208,6 +208,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
         graph,
@@ -269,6 +270,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
         graph,
@@ -480,7 +482,7 @@ fn local_modification_preserved() {
     )
     .unwrap();
     let lock = LockFile::empty();
-    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target).unwrap();
+    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
     let options = SyncOptions::default();
     let sync_plan = plan::create(&sync_diff, &options);
     let result = apply::execute(fixture.mars_dir(), &sync_plan, &options).unwrap();
@@ -508,7 +510,13 @@ fn local_modification_preserved() {
         &mut DiagnosticCollector::new(),
     )
     .unwrap();
-    let sync_diff2 = diff::compute(fixture.mars_dir(), &first_lock, &target2).unwrap();
+    let sync_diff2 = diff::compute(
+        fixture.mars_dir(),
+        &first_lock,
+        &target2,
+        &Default::default(),
+    )
+    .unwrap();
 
     assert_eq!(sync_diff2.items.len(), 1);
     assert!(matches!(
@@ -539,7 +547,7 @@ fn dry_run_produces_plan_without_changes() {
     )
     .unwrap();
     let lock = LockFile::empty();
-    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target).unwrap();
+    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
 
     let dry_options = SyncOptions {
         dry_run: true,

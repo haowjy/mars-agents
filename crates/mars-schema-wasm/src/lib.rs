@@ -963,3 +963,33 @@ pub fn edit_toml(text: JsValue, ops: JsValue) -> Result<String, JsValue> {
     let ops: Vec<mars_schema::toml_patch::TomlEditOp> = parse_input(ops)?;
     mars_schema::toml_patch::edit_toml(&text, &ops).map_err(|error| fail(error.code(), error))
 }
+
+/// Evaluate paths against covering `.gitignore` files:
+/// `{ ignoreFiles: { dir, content }[], paths: string[], scopeRoot?: string }` -> `boolean[]`.
+/// A path with a trailing `/` is matched as a directory; all other paths are matched as files
+/// (checking every parent directory prefix top-down). No built-in default ignore list is applied.
+#[wasm_bindgen(js_name = matchIgnored)]
+pub fn match_ignored(argument: JsValue) -> Result<JsValue, JsValue> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Input {
+        ignore_files: Vec<mars_schema::ignore::IgnoreFile>,
+        paths: Vec<String>,
+        scope_root: Option<String>,
+    }
+    check_keys::<Input>(&argument)?;
+    let ignore_files =
+        js_sys::Reflect::get(&argument, &"ignoreFiles".into()).unwrap_or(JsValue::UNDEFINED);
+    if js_sys::Array::is_array(&ignore_files) {
+        js_sys::Array::from(&ignore_files)
+            .iter()
+            .try_for_each(|entry| check_keys::<mars_schema::ignore::IgnoreFile>(&entry))?;
+    }
+    let input: Input = parse_input(argument)?;
+    let matched = mars_schema::ignore::match_ignored(
+        &input.ignore_files,
+        &input.paths,
+        input.scope_root.as_deref(),
+    );
+    to_js(&matched)
+}

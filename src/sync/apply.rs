@@ -317,6 +317,7 @@ mod tests {
             source_hash: hash::hash_bytes(content).into(),
             is_flat_skill: false,
             rewritten_content: None,
+            ignore_meta: None,
         }
     }
 
@@ -334,6 +335,7 @@ mod tests {
             dest_path: format!("bootstrap/{name}/BOOTSTRAP.md").into(),
             is_flat_skill: false,
             rewritten_content: None,
+            ignore_meta: None,
         }
     }
 
@@ -658,6 +660,7 @@ mod tests {
             source_hash: skill_hash.into(),
             is_flat_skill: false,
             rewritten_content: None,
+            ignore_meta: None,
         };
 
         let plan = SyncPlan {
@@ -710,6 +713,7 @@ mod tests {
             source_hash: source_hash.into(),
             is_flat_skill: true,
             rewritten_content: None,
+            ignore_meta: None,
         };
 
         let plan = SyncPlan {
@@ -725,6 +729,6 @@ mod tests {
         assert!(installed.join("resources/guide.md").exists());
         assert!(!installed.join(".git").exists());
         assert!(!installed.join("mars.toml").exists());
-        assert!(!installed.join(".gitignore").exists());
+        assert!(installed.join(".gitignore").exists());
     }
 }

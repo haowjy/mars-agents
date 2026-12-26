@@ -892,6 +892,17 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
+The short form `coder = "base-coder"` does the same, unless the package also has a skill `coder`, which
+it would rename too. Only the name counts: an item always installs in its kind's own folder, so for
+`"custom/base-coder.md"` each sync warns that `custom/` isn't used and gives the line to write.
+Under another folder, a skill's name also loses a `.md` ending: `"custom/y.md"` installs skill `y`.
+Mars 0.54.0 called that skill `y.md`, so after upgrading, write `y` in any `skills:` list that names
+it (`mars validate` lists them).
+
+A `rename` in a package's own `mars.toml` applies in every project that installs the package. When
+several rename one item, yours wins, then the one from the package
+[nearest your project](../packages.md#when-two-packages-ship-the-same-name). See [Rename a dependency's skill for your users](../publishing.md#rename-a-dependencys-skill-for-your-users).
+
 ## `[models]`
 
 Model aliases map short names (e.g. `opus`, `sonnet`) to concrete model IDs or resolution patterns. Packages distribute aliases in their `mars.toml` under `[models]`; consumers can define their own to override or supplement.

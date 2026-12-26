@@ -234,6 +234,17 @@ packages install the same content, you lose nothing and Mars says nothing. The s
 `[package.tools]` rules, or naming a skill one package renamed, is not the same content. `mars list` shows what was
 left out under NOT INSTALLED HERE, and `mars why reviewer` gives the reason.
 
+A program that starts Mars, such as Meridian, can ship skills of its own, and its skill beats a
+package's skill of the same name. Its skills go only to some targets (`.agy`), so a project that also
+links `.claude` gets no copy there, and the sync says so:
+
+```text
+  warning: skill `planning` from base is not installed here: meridian provides it, but not to `.claude`, so no copy is installed there. Under `[dependencies.base]` in mars.toml, `rename` it to keep both, or `exclude` it to silence this
+```
+
+Rename the package's skill as shown below, and every target gets it under the new name, `.claude`
+included.
+
 To install the other one instead, move its entry up in `mars.toml`, or exclude the one you don't
 want. To keep both, rename one by its path inside its package:
 
@@ -245,6 +256,8 @@ want. To keep both, rename one by its path inside its package:
 After a sync, `strict` keeps `reviewer` and the other installs as `team-reviewer`.
 `team-agents`'s own agents follow the new name; every other agent that names `reviewer`, yours
 included, keeps `strict`'s. To use the renamed one in your own agent, write `team-reviewer` there.
+Only the name counts: `reviewer = "team-reviewer"` does the same, and another folder
+(`"custom/team-reviewer.md"`) isn't used.
 To leave out `team-agents`'s copy without the
 warning:
 
@@ -253,9 +266,17 @@ warning:
 exclude = ["reviewer"]
 ```
 
+A package can also rename its own dependency's items
+([Rename a dependency's skill for your users](publishing.md#rename-a-dependencys-skill-for-your-users)),
+so `mars list` can show a name you didn't choose: `base-planning` for `base`'s `planning`. A `rename`
+in your own `mars.toml` for the same item wins, and the agents that used the package's name follow
+yours. If several packages rename one item, the first in the order above decides. The item installs
+once, under one name.
+
 A package that only another package depends on has no entry to write these in. Add it to
 `mars.toml` under the name the warning gives, with its `url` or `path`, and put `rename` or
-`exclude` there. Hooks and MCP servers follow the same order but can only be excluded, not renamed;
+`exclude` there. An entry installs the whole package; to add nothing but the renamed item, pick it
+too: `skills = ["planning"]`. Hooks and MCP servers follow the same order but can only be excluded, not renamed;
 exclude a server by its path, `exclude = ["mcp/context7"]`.
 To use a server of your own instead of either package's, put it in `.mars-src/mcp/`.
 
@@ -272,8 +293,8 @@ The new name must be free, and the item must be as the last sync left it; otherw
 and changes nothing ([`mars rename`](cli/commands.md#mars-rename)).
 
 When nothing else in your project installs under the old name, every agent that names it follows
-the rename. Your project's agents follow only the project's own renames, whatever you have installed
-at the [user level](cli/user-level.md), so a teammate gets the same agents.
+the rename. Your project's agents follow the renames in your `mars.toml` and in your packages, never
+the ones at your [user level](cli/user-level.md), so a teammate gets the same agents.
 
 In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames the installed
 winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out

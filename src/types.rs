@@ -21,11 +21,6 @@ pub enum DestPathError {
     Escaping { input: String },
 }
 
-fn is_windows_drive_relative(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
 /// Where an item came from — used for lock provenance and display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceOrigin {
@@ -71,7 +66,7 @@ impl DestPath {
     /// Create from any string, normalizing separators and rejecting invalid paths.
     pub fn new(value: impl AsRef<str>) -> Result<Self, DestPathError> {
         let raw = value.as_ref();
-        if is_windows_drive_relative(&raw.replace('\\', "/")) {
+        if mars_schema::names::is_windows_drive_relative(&raw.replace('\\', "/")) {
             return Err(DestPathError::Absolute {
                 input: raw.to_string(),
             });
@@ -113,22 +108,7 @@ impl DestPath {
     /// because their canonical path is `bootstrap/<name>/BOOTSTRAP.md`; all other
     /// directory-based kinds use the leaf name.
     pub fn item_name(&self, kind: ItemKind) -> String {
-        match kind {
-            ItemKind::BootstrapDoc => self
-                .0
-                .strip_suffix("/BOOTSTRAP.md")
-                .and_then(|path| path.rsplit('/').next())
-                .unwrap_or_else(|| self.0.rsplit('/').next().unwrap_or(""))
-                .to_string(),
-            _ => {
-                let last = self.0.rsplit('/').next().unwrap_or("");
-                match kind {
-                    ItemKind::Agent => last.strip_suffix(".md").unwrap_or(last).to_string(),
-                    ItemKind::Skill | ItemKind::Hook | ItemKind::McpServer => last.to_string(),
-                    ItemKind::BootstrapDoc => unreachable!("handled above"),
-                }
-            }
-        }
+        mars_schema::names::name_at(kind, &self.0).to_string()
     }
 }
 

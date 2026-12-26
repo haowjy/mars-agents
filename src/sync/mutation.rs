@@ -9,13 +9,14 @@ use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
 use crate::lock::CANONICAL_TARGET_ROOT;
 use crate::resolve::ResolvedGraph;
-use crate::sync::target::{RenamableKind, apply_item_rename, default_dest_path};
+use crate::sync::target::default_dest_path;
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
-use crate::types::{ContentHash, DestPath, SourceName, SourceOrigin};
-use mars_schema::dependency::{Entry, RawEntry};
+use crate::types::{ContentHash, DestPath, SourceId, SourceName, SourceOrigin};
+use mars_schema::dependency::{Entry, RawEntry, Source};
 use mars_schema::filter::FilterConfig;
 use mars_schema::item::ItemKind;
 use mars_schema::names::{ItemName, RenameMap};
+use mars_schema::selection::Rename;
 
 #[derive(Debug, Clone)]
 pub enum ConfigMutation {
@@ -122,24 +123,16 @@ pub(crate) fn apply_mutation(
             Ok(Vec::new())
         }
         ConfigMutation::LinkTarget { local: true, .. } => Ok(Vec::new()),
-        ConfigMutation::SetRename { source_name, .. } => {
-            if !config.dependencies.contains_key(source_name) {
-                return Err(dependency_not_found(
-                    config.dependencies.keys(),
-                    source_name,
-                    "mars.toml",
-                ));
-            }
-            Ok(Vec::new())
-        }
+        // Written once the graph is known: [`set_rename`].
+        ConfigMutation::SetRename { .. } => Ok(Vec::new()),
     }
 }
 
 /// Write a [`ConfigMutation::SetRename`] into `mars.toml`'s entry, naming the item its package
-/// installs at `from` today by its path in the package.
+/// installs at `from` today by its path in the package. The graph then names the item so too.
 pub(crate) fn set_rename(
     loaded: &mut LoadedConfig,
-    graph: &ResolvedGraph,
+    graph: &mut ResolvedGraph,
     request: &SyncRequest,
 ) -> Result<(), MarsError> {
     let Some(ConfigMutation::SetRename {
@@ -152,29 +145,108 @@ pub(crate) fn set_rename(
     else {
         return Ok(());
     };
-    let renames = loaded
-        .config
-        .dependencies
-        .get_mut(source_name)
-        .expect("`apply_mutation` found the entry")
-        .filter
-        .rename
-        .get_or_insert_with(RenameMap::new);
-    let kind = RenamableKind::of(*kind).expect("the caller renames only agents, skills and docs");
-    let mut path = None;
-    for item in &graph.selection.items {
-        if item.package.as_deref() == Some(source_name.as_str())
-            && RenamableKind::of(item.kind) == Some(kind)
-            && apply_item_rename(kind, &item.slug, renames, source_name)?.1 == *from
-        {
-            path = Some(default_dest_path(kind, &item.slug));
-        }
+    let kind = *kind;
+    let shipped = || {
+        graph.selection.items.iter().filter(|item| {
+            item.package.as_deref() == Some(source_name.as_str()) && item.kind == kind
+        })
+    };
+    // Two of the package's items can have one name when a package gave it: the first in claim
+    // order is installed.
+    let order = ClaimOrder::new(graph, &loaded.effective.dependencies, source_name.as_str());
+    let found = shipped()
+        .filter(|item| item.installed_name() == from.item_name(kind))
+        .min_by_key(|item| {
+            let by = item
+                .renamed
+                .as_ref()
+                .and_then(|rename| rename.by.as_deref());
+            by.map(|by| order.rank(by))
+        })
+        .map(|item| item.slug.clone());
+    let Some(entry) = loaded.config.dependencies.get_mut(source_name) else {
+        return Err(match found {
+            Some(slug) => no_entry_to_rename_in(source_name, kind, &slug, to, graph),
+            None => {
+                dependency_not_found(loaded.config.dependencies.keys(), source_name, "mars.toml")
+            }
+        });
+    };
+    let slug = found.ok_or_else(|| stale_rename(from))?;
+    let name = to.item_name(kind);
+    if shipped().any(|item| item.slug != slug && item.installed_name() == name) {
+        return Err(taken(from, to, &holds(source_name)));
     }
-    let path = path.ok_or_else(|| stale_rename(from))?;
+    let renames = entry.filter.rename.get_or_insert_with(RenameMap::new);
     // The path wins over a bare name in the table, which keeps renaming the other kinds' items.
-    renames.insert(ItemName::from(path.as_str()), ItemName::from(to.as_str()));
+    renames.insert(
+        ItemName::from(default_dest_path(kind, &slug).as_str()),
+        ItemName::from(to.as_str()),
+    );
     loaded.effective.dependencies[source_name].rename = renames.clone();
+    graph.selection.set_rename(Rename {
+        by: None,
+        package: source_name.to_string(),
+        kind,
+        slug,
+        value: to.to_string(),
+        name: Ok(name),
+    });
     Ok(())
+}
+
+/// The error for renaming an item whose package only another package depends on, with the entry to
+/// add: the nearest package's own for it, picking just this item.
+fn no_entry_to_rename_in(
+    source_name: &SourceName,
+    kind: ItemKind,
+    slug: &str,
+    to: &DestPath,
+    graph: &ResolvedGraph,
+) -> MarsError {
+    let declared = graph.nodes.values().find_map(|node| {
+        let manifest = node.prepared.manifest.as_ref()?;
+        let dependencies = &manifest.reading.dependencies.dependencies;
+        dependencies.get(source_name.as_str()).cloned()
+    });
+    let entry = declared.map(|mut entry| {
+        if let Some(SourceId::Path { canonical, .. }) =
+            graph.nodes.get(source_name).map(|node| &node.source_id)
+        {
+            entry.source = Source::Path {
+                path: canonical.clone(),
+            };
+        }
+        let only = Some(vec![ItemName::from(slug)]);
+        let mut rename = RenameMap::new();
+        rename.insert(
+            ItemName::from(default_dest_path(kind, slug).as_str()),
+            ItemName::from(to.as_str()),
+        );
+        entry.filter = FilterConfig {
+            rename: Some(rename),
+            ..FilterConfig::default()
+        };
+        match kind {
+            ItemKind::Agent => entry.filter.agents = only,
+            // A package's docs come with any part of it, so picking nothing else leaves only them.
+            ItemKind::BootstrapDoc => entry.filter.skills = Some(Vec::new()),
+            _ => entry.filter.skills = only,
+        }
+        let table = std::collections::BTreeMap::from([(
+            "dependencies",
+            std::collections::BTreeMap::from([(source_name.as_str(), entry)]),
+        )]);
+        toml::to_string(&table).unwrap_or_default()
+    });
+    MarsError::InvalidRequest {
+        message: format!(
+            "only another package depends on `{source_name}`, so {} has no entry to write this rename in. Add one, which takes nothing else from `{source_name}`, and run `{}`:\n\n{}",
+            crate::layout::CONFIG_FILE,
+            crate::layout::root_cmd("sync"),
+            entry.unwrap_or_default().trim_end(),
+        ),
+    }
 }
 
 /// Refuse a rename unless the renamed item is the one the lock records at `from`, still the one to
@@ -205,17 +277,11 @@ pub(crate) fn check_rename(
         .into_iter()
         .chain(left_out.map(|other| &other.source))
         .find(|source| *source != source_name);
-    const HOLDS: &str = " has an item of that name";
-    let taken = match other.map(|source| (Layer::of(source), source)) {
-        Some((Layer::Own, _)) => Some(crate::layout::root_noun().to_string() + HOLDS),
-        Some((_, source)) => Some(crate::layer::source_label(source) + HOLDS),
-        None if winner.is_none() => Some("a file Mars does not manage is there".to_string()),
-        None => None,
-    };
-    if let Some(taken) = taken {
-        return Err(MarsError::InvalidRequest {
-            message: format!("`{from}` can't be renamed to `{to}`: {taken}. Choose another name"),
-        });
+    if let Some(source) = other {
+        return Err(taken(from, to, &holds(source)));
+    }
+    if winner.is_none() {
+        return Err(taken(from, to, "a file Mars does not manage is there"));
     }
 
     // What is left at `from` was behind the item, or was already over it.
@@ -238,6 +304,20 @@ pub(crate) fn check_rename(
         return Err(stale_rename(from));
     }
     Ok(())
+}
+
+fn holds(source: &SourceName) -> String {
+    let source = match Layer::of(source) {
+        Layer::Own => crate::layout::root_noun().to_string(),
+        _ => crate::layer::source_label(source),
+    };
+    format!("{source} has an item of that name")
+}
+
+fn taken(from: &DestPath, to: &DestPath, why: &str) -> MarsError {
+    MarsError::InvalidRequest {
+        message: format!("`{from}` can't be renamed to `{to}`: {why}. Choose another name"),
+    }
 }
 
 fn stale_rename(from: &DestPath) -> MarsError {

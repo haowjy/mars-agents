@@ -210,21 +210,11 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
     Ok(())
 }
 
-/// Check every action before config or output mutations, including dry runs.
+/// Check every action before config or output mutations, including dry runs. No name puts an item at
+/// one of these paths, but a removal goes by the path an old or edited lock records.
 pub(super) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
     for action in &plan.actions {
-        let (dest, kind) = match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } => {
-                (&target.dest_path, target.id.kind)
-            }
-            PlannedAction::Remove { locked, .. } => (&locked.dest_path, locked.kind),
-            PlannedAction::Skip {
-                item_id, dest_path, ..
-            }
-            | PlannedAction::KeepLocal {
-                item_id, dest_path, ..
-            } => (dest_path, item_id.kind),
-        };
+        let (dest, kind) = action.dest();
         validate_destination(dest, kind)?;
     }
     Ok(())

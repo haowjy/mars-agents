@@ -3,6 +3,7 @@ use crate::sync::diff::{DiffEntry, SyncDiff};
 use crate::sync::target::TargetItem;
 use crate::sync::types::SyncOptions;
 use crate::types::{ContentHash, DestPath, SourceName};
+use mars_schema::item::ItemKind;
 
 #[derive(Debug, Clone)]
 pub struct SyncPlan {
@@ -38,6 +39,22 @@ pub enum PlannedAction {
 }
 
 impl PlannedAction {
+    /// The path in `.mars` it acts on, and the kind of the item there.
+    pub fn dest(&self) -> (&DestPath, ItemKind) {
+        match self {
+            Self::Install { target } | Self::Overwrite { target, .. } => {
+                (&target.dest_path, target.id.kind)
+            }
+            Self::Remove { locked, .. } => (&locked.dest_path, locked.kind),
+            Self::Skip {
+                item_id, dest_path, ..
+            }
+            | Self::KeepLocal {
+                item_id, dest_path, ..
+            } => (dest_path, item_id.kind),
+        }
+    }
+
     pub fn source_name(&self) -> &SourceName {
         match self {
             Self::Install { target } | Self::Overwrite { target, .. } => &target.source_name,

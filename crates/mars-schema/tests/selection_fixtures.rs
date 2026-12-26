@@ -65,6 +65,7 @@ fn selection_fixtures_match() {
                 .map(|request| Request {
                     name: request.name.clone(),
                     filter: request.filter.to_mode(),
+                    rename: request.filter.rename.clone().unwrap_or_default(),
                 })
                 .collect(),
             root: case.root.as_ref().map(package_view),

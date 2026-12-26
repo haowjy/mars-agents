@@ -37,12 +37,21 @@ when the installed copies would be the same (compared after `[package.tools]` an
 different restrictions from two packages), when the user level's `.mars-src` or a host stands in for a package,
 or when a host's own item gives way.
 
+One case under a host is a warning: a host's skill wins the name in `.mars/` for every target but is written
+only to targets that take the host's skills (`.agy`). If the project also links one that doesn't
+(`.claude`), the best other copy that is written there would have been there, so its record names the
+targets left without a copy, identical content included. A second host's copy isn't written there
+either, so between hosts nothing is lost.
+
 When this machine's own content wins (the user level's `.mars-src`, a host's), `mars.lock` still
 records the package that would have won without it, so the same package is recorded on every
 machine.
 
-Three clashes have no order and stop the sync with a collision error: two items of one source at
-one destination, two kinds at one destination, and two `rename`s in one layer to the same name.
+Two clashes have no order and stop the sync with a collision error: two items of one source with
+one name, and two of the consumer's own `rename`s in one layer to the same name. A package's `rename`
+never stops the sync: when one gives an item the name of another from the same source, the item no
+package renamed comes first, then the one the nearest package renamed, and the other is left out with
+the usual warning.
 
 A project synced by an older Mars, which renamed both sides, can hold `reviewer__a` and `reviewer__b`. Its next sync
 installs `reviewer` and removes both, as it does any item a package no longer ships: edited copies
@@ -58,17 +67,49 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
+An item takes one name. The consumer's own `rename` decides it, or else that of the nearest package
+whose `[dependencies]` entry renames the item (steps 2 to 4 of the order above). The user level's
+packages are settled the same way among themselves, and nothing at the user level renames a project's
+package, so `mars.lock` is the same on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
+`mars rename`, `mars check`, plugin builds and `selectItems` all read it there.
+
+Only the name in a value counts. An item keeps its kind and installs in that kind's folder, because
+nothing looks for it anywhere else: `rev`, `rev.md`, `agents/rev.md` and `custom/rev.md` all make an
+agent `agents/rev.md`. When a value writes another folder, each sync says that the folder isn't used
+(`rename-folder-unused`), with the line to write instead. Mars 0.54.0 and earlier installed such an
+item in that folder, where no harness found it; the next sync moves it. A skill it had at
+`custom/y.md` was named `y.md` and is now `y`, and references to `y.md` don't follow.
+
+A value with no usable name stops the sync when it is the consumer's own: a path outside `.mars/`, one
+with no name in it (`agents/.md`, `skills/`, `custom/..md`), or a name too long to write (over 250 bytes, or 252 for
+an agent). A package's is ignored, and the next package's applies. A package's has to be good on every
+machine, so it is also ignored when it isn't a filename on Windows, has a control character, is over
+250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item away.
+
+Each sync lists a package's ignored entries and unused folders in one `package-rename-not-as-written`
+warning per package. An entry leaves it when it is fixed or a nearer `rename` of the item, such as the
+consumer's own, replaces it. Neither warning is held against the lock: an edit to a path package, or an
+upgrade of Mars, can break an entry and change nothing there.
+
+A name a package gives means one item. If its `rename`s give one name to two items of a kind, from one
+dependency or two, the first in the file counts and the later is ignored with the same warning, so its
+agents' references to that name have one meaning.
+
+A `rename` brings an item into the install only for the agents of the package that wrote it, never for
+another package's and never when the consumer excludes the item.
+
 A renamed agent's or skill's `name:` becomes the new name. Each name in an agent's `skills:` and
 `subagents:` is then settled by the first of these that applies (`RenameIndex`,
 `src/sync/rewrite.rs`):
 
-1. The agent's own package had that item renamed: the reference follows the rename.
+1. The item is from the agent's own package, or the agent's package wrote a `rename` to the name it
+   uses: the reference follows the item to its installed name, even when another `rename` won.
 2. Something is installed under the plain name: the reference stays as written.
 3. Otherwise it follows the renamed copy, the first in the order above if there are several.
 
 So with `planning` from `other` installed beside `base-planning`, `base`'s agents use
 `base-planning` and every other agent keeps `planning`. Without `other`, they all use
-`base-planning`. Which package depends on which makes no difference.
+`base-planning`. Which package depends on which makes no other difference.
 
 For an agent of the project or its packages, "installed" and "renamed" mean by the project itself:
 its own items and its packages, including a copy that this machine's user level or host displaces.
@@ -112,6 +153,10 @@ warning: source `base` collides with 1 unmanaged path in `.mars/`: `agents/custo
 ```
 
 One line per source lists its colliding paths (three names, then a count; `--verbose` lists all). A path can be the user's own copy, or a file Mars wrote and lost track of (a lock that was reset or an older Mars). A skill held back this way is not also reported as missing from the agents that name it.
+
+A folder can be in the way because an item of Mars's own is still in it: Mars 0.54.0 could put a skill at
+`skills/team/a`, where a skill `team` now goes. The sync that moves the old item leaves the new one out
+and says to run `mars sync` again (`install-next-sync`); the second sync installs it.
 
 The item is removed from the target state, so the unmanaged file is preserved. This protects user-created local agents and skills from being overwritten.
 

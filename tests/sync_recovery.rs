@@ -388,47 +388,30 @@ fn recovered_install_replaces_pending_deletion_for_the_same_path() {
 }
 
 #[test]
-fn recovery_journal_path_is_reserved_before_any_canonical_writes() {
-    for (kind, destination) in [
-        ("agent", "./pending-canonical.json"),
-        ("agent", "./PENDING-CANONICAL.JSON"),
-        ("agent", "./pending-canonical.json. "),
-        ("agent", "Pending-Canonical.Json/child.md"),
-        ("agent", "pending-canonical.json/child.md"),
-        ("skill", "./pending-canonical.json"),
-        ("bootstrap", "./BOOTSTRAP.md"),
+fn an_edited_lock_cannot_have_a_sync_remove_the_recovery_journal() {
+    for reserved in [
+        "pending-canonical.json",
+        "PENDING-CANONICAL.JSON",
+        "pending-targets.json",
     ] {
-        let dir = TempDir::new().unwrap();
-        dir.child("mars.toml").write_str(&format!("[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{reserved='{destination}'}}\n")).unwrap();
-        dir.child("source/mars.toml")
-            .write_str("[package]\nname='dep'\nversion='1.0.0'\nschema=1\n")
-            .unwrap();
-        // Also ensure a preceding valid item cannot be partially installed.
-        dir.child("source/agents/a-first.md")
-            .write_str("---\n---\n# First\n")
-            .unwrap();
-        let path = match kind {
-            "agent" => "source/agents/reserved.md",
-            "skill" => "source/skills/reserved/SKILL.md",
-            _ => "source/bootstrap/reserved/BOOTSTRAP.md",
-        };
-        dir.child(path).write_str("# Reserved\n").unwrap();
-        dir.child(".mars/user-content.txt")
-            .write_str("user content\n")
-            .unwrap();
-        for dry in [true, false] {
-            let mut cmd = sync(dir.path());
-            if dry {
-                cmd.arg("--diff");
-            }
-            cmd.assert().failure();
-            assert!(!dir.path().join("mars.lock").exists());
-            assert!(!dir.path().join(INTENT).exists());
-            assert!(!dir.path().join(".mars/agents/a-first.md").exists());
-            assert_eq!(
-                fs::read_to_string(dir.path().join(".mars/user-content.txt")).unwrap(),
-                "user content\n"
-            );
+        let dir = interrupted_package();
+        fs::remove_file(dir.path().join(".mars/skills")).unwrap();
+        sync(dir.path()).assert().success();
+        let lock_path = dir.path().join("mars.lock");
+        let edited = fs::read_to_string(&lock_path)
+            .unwrap()
+            .replace("agents/muse.md", reserved);
+        assert!(edited.contains(reserved));
+        fs::write(&lock_path, &edited).unwrap();
+        fs::remove_file(dir.path().join(".mars/agents/muse.md")).unwrap();
+        for args in [&["--diff"][..], &[], &["--force"]] {
+            sync(dir.path())
+                .args(args)
+                .assert()
+                .failure()
+                .stderr(predicates::str::contains("reserved recovery state"));
+            assert_eq!(fs::read_to_string(&lock_path).unwrap(), edited);
+            assert!(!dir.path().join(".mars/agents/muse.md").exists());
         }
     }
 }
@@ -507,38 +490,11 @@ fn recovered_output_is_pruned_when_source_was_removed() {
 }
 
 #[test]
-fn dependency_rename_to_custom_canonical_path_survives_interrupted_apply() {
-    let dir = TempDir::new().unwrap();
-    dir.child("mars.toml").write_str("[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n[dependencies.dep]\npath='./source'\nrename={muse='custom/muse.md'}\n").unwrap();
-    dir.child("source/mars.toml")
-        .write_str("[package]\nname='dep'\nversion='1.0.0'\nschema=1\n")
-        .unwrap();
-    dir.child("source/agents/muse.md")
-        .write_str("---\n---\n# Muse\n")
-        .unwrap();
-    dir.child(".mars-src/skills/craft/SKILL.md")
-        .write_str("# Craft\n")
-        .unwrap();
-    dir.child(".mars/skills")
-        .write_str("obstruction\n")
-        .unwrap();
-    sync(dir.path()).assert().failure();
-    assert!(dir.path().join(".mars/custom/muse.md").is_file());
-    fs::remove_file(dir.path().join(".mars/skills")).unwrap();
-    sync(dir.path()).assert().success();
-    assert!(
-        lock::load(&mars_agents::layout::Layout::project(dir.path()))
-            .unwrap()
-            .contains_output(".mars", "custom/muse.md")
-    );
-}
-
-#[test]
 fn interrupted_destination_move_preserves_old_claim_until_removal() {
     let dir = TempDir::new().unwrap();
     let config = |dest: &str| {
         format!(
-            "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+            "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='agents/{dest}.md'}}\n"
         )
     };
     dir.child("mars.toml").write_str(&config("old")).unwrap();
@@ -558,15 +514,15 @@ fn interrupted_destination_move_preserves_old_claim_until_removal() {
         .write_str("obstruction\n")
         .unwrap();
     sync(dir.path()).assert().failure();
-    assert!(dir.path().join(".mars/new/muse.md").is_file());
-    assert!(dir.path().join(".mars/old/muse.md").is_file());
+    assert!(dir.path().join(".mars/agents/new.md").is_file());
+    assert!(dir.path().join(".mars/agents/old.md").is_file());
     assert_eq!(fs::read(dir.path().join("mars.lock")).unwrap(), old_lock);
     fs::remove_file(dir.path().join(".mars/skills")).unwrap();
     sync(dir.path()).assert().success();
-    assert!(!dir.path().join(".mars/old/muse.md").exists());
+    assert!(!dir.path().join(".mars/agents/old.md").exists());
     let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
-    assert!(recovered.contains_output(".mars", "new/muse.md"));
-    assert!(!recovered.contains_output(".mars", "old/muse.md"));
+    assert!(recovered.contains_output(".mars", "agents/new.md"));
+    assert!(!recovered.contains_output(".mars", "agents/old.md"));
     let bytes = fs::read(dir.path().join("mars.lock")).unwrap();
     sync(dir.path()).assert().success();
     assert_eq!(fs::read(dir.path().join("mars.lock")).unwrap(), bytes);
@@ -578,7 +534,7 @@ fn repeated_interrupted_destination_moves_keep_every_uncommitted_path_owned() {
         let dir = TempDir::new().unwrap();
         let config = |dest: &str| {
             format!(
-                "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+                "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='agents/{dest}.md'}}\n"
             )
         };
         dir.child("source/mars.toml")
@@ -606,20 +562,20 @@ fn repeated_interrupted_destination_moves_keep_every_uncommitted_path_owned() {
                 .write_str(&format!("---\n---\n# {dest}\n"))
                 .unwrap();
             sync(dir.path()).assert().failure();
-            assert!(dir.path().join(format!(".mars/{dest}/muse.md")).is_file());
+            assert!(dir.path().join(format!(".mars/agents/{dest}.md")).is_file());
             assert_eq!(fs::read(dir.path().join("mars.lock")).ok(), old_lock);
         }
         fs::remove_file(dir.path().join(".mars/skills")).unwrap();
         sync(dir.path()).assert().success();
         let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
         for dest in ["committed", "z-first", "a-second"] {
-            assert!(!dir.path().join(format!(".mars/{dest}/muse.md")).exists());
-            assert!(!recovered.contains_output(".mars", &format!("{dest}/muse.md")));
+            assert!(!dir.path().join(format!(".mars/agents/{dest}.md")).exists());
+            assert!(!recovered.contains_output(".mars", &format!("agents/{dest}.md")));
         }
-        assert!(recovered.contains_output(".mars", "m-third/muse.md"));
+        assert!(recovered.contains_output(".mars", "agents/m-third.md"));
         assert_eq!(
-            fs::read_to_string(dir.path().join(".mars/m-third/muse.md")).unwrap(),
-            "---\n---\n# m-third\n"
+            fs::read_to_string(dir.path().join(".mars/agents/m-third.md")).unwrap(),
+            "---\nname: m-third\n---\n# m-third\n"
         );
         let bytes = fs::read(dir.path().join("mars.lock")).unwrap();
         sync(dir.path()).assert().success();
@@ -633,7 +589,7 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
         let dir = TempDir::new().unwrap();
         let config = |dest: &str| {
             format!(
-                "[settings]\ntargets=['.claude']\nnative_agents = {{ every_agent = true }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+                "[settings]\ntargets=['.claude']\nnative_agents = {{ every_agent = true }}\n[dependencies.dep]\npath='./source'\nrename={{muse='agents/{dest}.md'}}\n"
             )
         };
         let agent = |body: &str| format!("---\nname: muse\ndescription: Muse\n---\n{body}\n");
@@ -643,7 +599,7 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
         dir.child("source/agents/muse.md")
             .write_str(&agent("---\n---\n# Original"))
             .unwrap();
-        dir.child("mars.toml").write_str(&config("agents")).unwrap();
+        dir.child("mars.toml").write_str(&config("muse")).unwrap();
         sync(dir.path()).assert().success();
         let native = dir.path().join(".claude/agents/muse.md");
         assert!(native.is_file());
@@ -661,9 +617,9 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
             .write_str("obstruction\n")
             .unwrap();
         sync(dir.path()).assert().failure();
-        assert!(dir.path().join(".mars/old/muse.md").is_file());
+        assert!(dir.path().join(".mars/agents/old.md").is_file());
 
-        dir.child("mars.toml").write_str(&config("agents")).unwrap();
+        dir.child("mars.toml").write_str(&config("muse")).unwrap();
         let expected = if updated { "# Final" } else { "# Original" };
         dir.child("source/agents/muse.md")
             .write_str(&agent(expected))
@@ -675,11 +631,11 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
             "first successful retry must retain native muse"
         );
         assert!(fs::read_to_string(&native).unwrap().contains(expected));
-        assert!(!dir.path().join(".mars/old/muse.md").exists());
+        assert!(!dir.path().join(".mars/agents/old.md").exists());
         let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
         assert!(recovered.contains_output(".mars", "agents/muse.md"));
         assert!(recovered.contains_output(".claude", "agents/muse.md"));
-        assert!(!recovered.contains_output(".mars", "old/muse.md"));
+        assert!(!recovered.contains_output(".mars", "agents/old.md"));
         let before = fs::read(dir.path().join("mars.lock")).unwrap();
         sync(dir.path()).assert().success();
         assert_eq!(fs::read(dir.path().join("mars.lock")).unwrap(), before);

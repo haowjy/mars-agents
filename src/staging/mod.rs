@@ -25,9 +25,8 @@ use crate::resolve::RootedSourceRef;
 use crate::types::SourceName;
 use mars_schema::frontmatter::Frontmatter;
 use mars_schema::item::ItemKind;
-use mars_schema::names::RenameMap;
 
-pub(crate) use overlay::{apply_skill_overlay, skill_overlay_lookup_name};
+pub(crate) use overlay::{apply_skill_overlay, skill_source_name};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HookSurfaceState {
@@ -43,7 +42,7 @@ pub(crate) fn materialize_prepared_rooted(
     rooted: RootedSourceRef,
     prepared: Arc<mars_schema::prepare::Prepared>,
     skill_overrides: &IndexMap<String, SkillOverlay>,
-    renames: &RenameMap,
+    installed_name: &dyn Fn(&str) -> String,
     staging_root: &Path,
     clean_export: bool,
     diag: &mut DiagnosticCollector,
@@ -55,7 +54,7 @@ pub(crate) fn materialize_prepared_rooted(
         &destination,
         &prepared,
         skill_overrides,
-        renames,
+        installed_name,
         clean_export,
         diag,
     )?;
@@ -77,21 +76,24 @@ pub(crate) fn materialize_prepared_graph(
     staging_root: &Path,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    let empty_renames = RenameMap::new();
     for (source_name, node) in &mut graph.nodes {
         let prepared = &node.prepared;
-        let renames = effective
-            .dependencies
-            .get(source_name)
-            .map(|dependency| &dependency.rename)
-            .unwrap_or(&empty_renames);
+        let installed_name = |slug: &str| {
+            let mut items = graph.selection.items.iter();
+            let item = items.find(|item| {
+                item.package.as_deref() == Some(source_name.as_str())
+                    && item.kind == mars_schema::item::ItemKind::Skill
+                    && item.slug == slug
+            });
+            item.map_or(slug, |item| item.installed_name()).to_string()
+        };
         let clean_export = node.fetch_url.is_some();
         let (rooted, _) = materialize_prepared_rooted(
             source_name,
             node.rooted_ref.clone(),
             Arc::clone(prepared),
             &effective.project.skills,
-            renames,
+            &installed_name,
             staging_root,
             clean_export,
             diag,
@@ -114,7 +116,7 @@ pub(crate) fn try_materialize(
         &staging.path().join("package"),
         prepared,
         &IndexMap::new(),
-        &RenameMap::new(),
+        &str::to_owned,
         false,
         &mut DiagnosticCollector::new(),
     )
@@ -127,7 +129,7 @@ fn materialize_prepared_tree(
     destination: &Path,
     prepared: &mars_schema::prepare::Prepared,
     skill_overrides: &IndexMap<String, SkillOverlay>,
-    renames: &RenameMap,
+    installed_name: &dyn Fn(&str) -> String,
     clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
@@ -146,15 +148,10 @@ fn materialize_prepared_tree(
         let mut bytes = definition.normalized_bytes.clone();
         if definition.kind == mars_schema::item::DefinitionKind::Skill {
             let logical = authored_root.join(&definition.source_path);
-            let installed_name = skill_overlay_lookup_name(
-                &logical,
-                authored_root,
-                renames,
-                Some(source_name.as_ref()),
-            );
-            if let Some(overlay) = installed_name
-                .as_deref()
-                .and_then(|name| skill_overrides.get(name))
+            // Keys are the names the user sees installed, after any rename.
+            if let Some(overlay) =
+                skill_source_name(&logical, authored_root, Some(source_name.as_ref()))
+                    .and_then(|slug| skill_overrides.get(&installed_name(&slug)))
                 && let Ok(text) = std::str::from_utf8(&bytes)
                 && let Ok(frontmatter) = Frontmatter::parse(text)
             {

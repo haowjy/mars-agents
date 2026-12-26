@@ -19,6 +19,7 @@ use super::targets::{self, Profile};
 use super::typescript::{GroupRules, surviving_groups};
 use super::{HOOK_DIR_TOKEN, Tokens};
 use crate::harness::HarnessId;
+use crate::tool_natives::{self, Native};
 
 /// The data file's format version. Under Meridian the file's writer (the `mars` of whatever
 /// venv ran the sync) and its reader (the `mars` bundled with the `meridian` on `PATH`) are
@@ -122,44 +123,48 @@ impl Translation {
     }
 }
 
-/// A Claude tool name and the `agy` tools it stands for: `current` in the `agy` release
-/// `targets::AGY` is verified against, `legacy` in older releases, whose payloads and matchers
-/// a hook still meets. Every `current` name is in the `agy` row of `tool_natives`, which a test
-/// pins. `Edit` takes `write_file` too, as the `edit` capability does, but a payload's tool
-/// resolves to `Write` first ([`claude_tool`]).
+/// A Claude tool name, the canonical capability whose `agy` row in [`tool_natives`] holds the
+/// current `agy` tools, and the `legacy` names older `agy` releases used. `Edit` takes
+/// `write_file` too, as the `edit` capability does, but a payload's tool resolves to `Write`
+/// first ([`claude_tool`]).
 struct Tool {
     claude: &'static str,
-    current: &'static [&'static str],
+    capability: &'static str,
     legacy: &'static [&'static str],
 }
 
 impl Tool {
+    fn current(&self) -> &'static [&'static str] {
+        tool_natives::lookup(self.capability, HarnessId::Agy).map_or(&[], Native::native_tools)
+    }
+
     fn agy(&self) -> impl Iterator<Item = &'static str> {
-        self.current.iter().chain(self.legacy).copied()
+        self.current().iter().chain(self.legacy).copied()
     }
 }
 
-/// `agy` 1.6.4 names, then the 1.5.x names it replaced. Glob and Grep have no current name:
-/// 1.6.4 finds and searches through its shell.
+/// Current `agy` names come from `tool_natives::AGY`; `legacy` holds the 1.5.x names it
+/// replaced. Glob and Grep have no current name (`NoSwitch` in `tool_natives::AGY`): 1.6.4
+/// finds and searches through its shell.
 const TOOLS: &[Tool] = &[
     Tool {
         claude: "Bash",
-        current: &["run_command"],
+        capability: "bash",
         legacy: &[],
     },
     Tool {
         claude: "Read",
-        current: &["read_file"],
+        capability: "read",
         legacy: &["view_file"],
     },
     Tool {
         claude: "Write",
-        current: &["write_file"],
+        capability: "write",
         legacy: &["write_to_file"],
     },
     Tool {
         claude: "Edit",
-        current: &["edit_file", "write_file"],
+        capability: "edit",
         legacy: &[
             "replace_file_content",
             "multi_replace_file_content",
@@ -168,17 +173,17 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         claude: "Glob",
-        current: &[],
+        capability: "glob",
         legacy: &["find_by_name"],
     },
     Tool {
         claude: "Grep",
-        current: &[],
+        capability: "grep",
         legacy: &["grep_search"],
     },
     Tool {
         claude: "WebSearch",
-        current: &["search_web"],
+        capability: "web_search",
         legacy: &[],
     },
 ];
@@ -286,7 +291,7 @@ fn retired_tools(groups: &[Value]) -> Vec<&'static Tool> {
         .collect();
     TOOLS
         .iter()
-        .filter(|tool| tool.current.is_empty() && named.contains(&tool.claude))
+        .filter(|tool| tool.current().is_empty() && named.contains(&tool.claude))
         .collect()
 }
 
@@ -441,17 +446,19 @@ pub(super) fn render(
                     reason: (*limit).to_owned(),
                 });
             }
-            for tool in retired_tools(&groups) {
-                answer_limits.push(Skip {
-                    event: Some(claude_name.to_owned()),
-                    reason: format!(
-                        "{} has no `{}` tool (it searches through `run_command`), so the `{}` matcher fires only on older agy releases, as `{}`",
-                        profile.verified_against.unwrap_or("agy"),
-                        tool.claude,
-                        tool.claude,
-                        tool.legacy.join("|"),
-                    ),
-                });
+            if row.is_tool_event() {
+                for tool in retired_tools(&groups) {
+                    answer_limits.push(Skip {
+                        event: Some(claude_name.to_owned()),
+                        reason: format!(
+                            "{} has no `{}` tool (it searches through `run_command`), so the `{}` matcher fires only on older agy releases, as `{}`",
+                            profile.verified_against.unwrap_or("agy"),
+                            tool.claude,
+                            tool.claude,
+                            tool.legacy.join("|"),
+                        ),
+                    });
+                }
             }
             kept.push((claude_name, groups));
         }
@@ -514,22 +521,25 @@ mod tests {
     use crate::HarnessId;
     use crate::tool_natives::lookup;
 
-    /// Every `agy` tool the table names is one the `agy` row of `tool_natives` knows, so a
-    /// tool renamed there cannot silently stop matching here.
+    /// Every hook tool row names a canonical capability in `tool_natives` whose Claude row
+    /// includes its `claude` name, so `current()` always tracks `tool_natives::AGY`.
     #[test]
-    fn every_agy_tool_is_in_the_native_tool_table() {
-        let known: Vec<&str> = crate::tool_names::canonical_capabilities()
-            .filter_map(|capability| lookup(capability, HarnessId::Agy))
-            .flat_map(|native| native.native_tools().iter().copied())
-            .collect();
+    fn every_hook_tool_matches_the_native_tool_table() {
         for tool in TOOLS {
-            for name in tool.current {
-                assert!(
-                    known.contains(name),
-                    "{}: `{name}` is not an agy tool",
-                    tool.claude
-                );
-            }
+            assert!(
+                lookup(tool.capability, HarnessId::Agy).is_some(),
+                "{}: `{}` has no agy row in tool_natives",
+                tool.claude,
+                tool.capability
+            );
+            let claude =
+                lookup(tool.capability, HarnessId::Claude).expect("Claude row for capability");
+            assert!(
+                claude.native_tools().contains(&tool.claude),
+                "{}: not in Claude's `{}` row",
+                tool.claude,
+                tool.capability
+            );
         }
     }
 

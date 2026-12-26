@@ -666,12 +666,10 @@ fn lower_agent_skills(
         .into_iter()
         .filter(|skill| !load.contains(skill))
         .collect::<Vec<_>>();
-    let body_load = Some(load.as_slice()).filter(|skills| !skills.is_empty());
-
     // Each its own paragraph: a sentence about optional skills read beside the startup list
     // reads as part of it.
     let mut body = body.to_string();
-    if let Some(load) = body_load {
+    if !load.is_empty() {
         body = append_guidance(
             &body,
             &format!(

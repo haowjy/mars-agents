@@ -10,8 +10,8 @@ use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticLevel};
 use crate::error::{ConfigError, MarsError};
 use crate::types::{SourceId, SourceName, SourceOrigin, SourceUrl};
 pub use mars_schema::config::{
-    AgentCopyConfig, AgentEmission, AgentOverlay, Config, FanoutConfig, MeridianSettings,
-    NativeAgentsConfig, Settings, SkillOverlay,
+    AgentOverlay, Config, FanoutConfig, MeridianSettings, NativeAgentsConfig, Settings,
+    SkillOverlay,
 };
 use mars_schema::dependency::{Entry, Source, Strictness};
 use mars_schema::diagnostic::SchemaDiagnostic;
@@ -186,8 +186,6 @@ pub struct LocalSettings {
         skip_serializing_if = "Option::is_none"
     )]
     pub native_agents: Option<NativeAgentsConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_emission: Option<AgentEmission>,
     #[serde(default, skip_serializing_if = "MeridianSettings::is_empty")]
     pub meridian: MeridianSettings,
     #[serde(default, rename = "model-policies")]
@@ -287,10 +285,6 @@ pub struct EffectiveProjectConfig {
     pub cross_family_file: Option<PathBuf>,
     /// Every `[settings] disabled-models` entry across user, project and local files, lowest first.
     pub disabled_model_sources: Vec<DisabledModelSource>,
-    /// Config layers (lowest first) that set deprecated `settings.agent_emission`.
-    pub agent_emission_sources: Vec<(ConfigFile, Option<PathBuf>)>,
-    /// Config layers (lowest first) that set deprecated `settings.meridian.agent_copy`.
-    pub agent_copy_sources: Vec<(ConfigFile, Option<PathBuf>)>,
     /// Each layer's file as the loader read it, by [`ConfigFile`]; `None` for one with no file.
     pub files: [Option<PathBuf>; 3],
     /// What the files hold that Mars noticed: unread keys (`Info`) and a missing version floor.
@@ -1592,7 +1586,7 @@ override = { effort = "high" }
         let config = parse_config(
             "[agents.a]\nmodel_invocable = false\nnetwork_deny = ['x.test']\nautocompact = 50\n\
              [skills.s]\nuser_invocable = true\n[settings]\nnetwork_allow = ['y.test']\n\
-             [settings.meridian.agent_copy]\nfanout_agents = ['a']\n",
+             [settings.meridian.fanout]\nfanout_agents = ['a']\n",
             Path::new("mars.toml"),
         )
         .unwrap();

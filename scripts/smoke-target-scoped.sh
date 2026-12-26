@@ -19,7 +19,7 @@ mkdir -p "$PROJ1"
 cat > "$PROJ1/mars.toml" << EOF
 [settings]
 targets = [".opencode"]
-agent_emission = "never"
+native_agents = { harnesses = [], every_agent = false }
 
 [dependencies.src]
 path = "../src"

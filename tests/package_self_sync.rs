@@ -6,7 +6,8 @@ use mars_schema::frontmatter::Frontmatter;
 use std::{fs, path::Path};
 
 const PACKAGE: &str = "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n";
-const SETTINGS: &str = "[settings]\ntargets = ['.codex']\nagent_emission = 'never'\n";
+const SETTINGS: &str =
+    "[settings]\ntargets = ['.codex']\nnative_agents = { harnesses = [], every_agent = false }\n";
 
 fn sync(root: &Path) -> assert_cmd::Command {
     let mut cmd = offline_mars(root);
@@ -112,7 +113,7 @@ fn flat_package_uses_declared_name_and_filters_before_staging() {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml")
         .write_str(&format!(
-            "{PACKAGE}[settings]\ntargets = ['.native/custom']\nagent_emission = 'never'\n"
+            "{PACKAGE}[settings]\ntargets = ['.native/custom']\nnative_agents = {{ harnesses = [], every_agent = false }}\n"
         ))
         .unwrap();
     dir.child("SKILL.md")
@@ -190,7 +191,7 @@ fn nonhidden_output_promotion_remains_an_explicit_discovery_limitation() {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml")
         .write_str(&format!(
-            "{PACKAGE}[settings]\ntargets = ['out/native']\nagent_emission = 'never'\n"
+            "{PACKAGE}[settings]\ntargets = ['out/native']\nnative_agents = {{ harnesses = [], every_agent = false }}\n"
         ))
         .unwrap();
     dir.child("SKILL.md")

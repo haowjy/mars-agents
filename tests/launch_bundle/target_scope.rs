@@ -15,7 +15,7 @@ fn launch_with_scope(
     let log = temp.path().join("commands.log");
     let config = format!(
         r#"[settings]
-agent_emission = "never"
+native_agents = {{ harnesses = [], every_agent = false }}
 {settings}
 [models.primary]
 model = "claude-opus-4-6"

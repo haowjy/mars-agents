@@ -159,16 +159,6 @@ pub(crate) fn fold(layers: &[Layer<'_>]) -> EffectiveProjectConfig {
                 file: layer.file.clone(),
             });
         }
-        if layer.settings.agent_emission.is_some() {
-            composed
-                .agent_emission_sources
-                .push((layer.tier, layer.file.clone()));
-        }
-        if layer.settings.meridian.agent_copy.is_some() {
-            composed
-                .agent_copy_sources
-                .push((layer.tier, layer.file.clone()));
-        }
         composed.models = overlay_aliases(&composed.models, layer.models);
         for (name, overlay) in layer.agents {
             let entry = composed.agents.entry(name.clone()).or_default();
@@ -207,7 +197,6 @@ impl From<&Settings> for LocalSettings {
             provider_order,
             catalog_providers,
             native_agents,
-            agent_emission,
             meridian,
             model_policies,
             cross_family,
@@ -229,7 +218,6 @@ impl From<&Settings> for LocalSettings {
             provider_order,
             catalog_providers,
             native_agents,
-            agent_emission,
             meridian,
             model_policies,
             cross_family,
@@ -255,7 +243,6 @@ impl LocalSettings {
             && self.provider_order.is_none()
             && self.catalog_providers.is_none()
             && self.native_agents.is_none()
-            && self.agent_emission.is_none()
             && self.meridian.is_empty()
             && self.model_policies.is_none()
             && self.cross_family.is_none()
@@ -337,12 +324,6 @@ impl LocalSettings {
             if let Some(every_agent) = value.every_agent {
                 target.every_agent = Some(every_agent);
             }
-        }
-        if let Some(value) = &self.agent_emission {
-            merged.agent_emission = Some(value.clone());
-        }
-        if let Some(value) = &self.meridian.agent_copy {
-            merged.meridian.agent_copy = Some(value.clone());
         }
         if let Some(value) = &self.meridian.fanout {
             merged.meridian.fanout = Some(value.clone());

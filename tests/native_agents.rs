@@ -128,28 +128,7 @@ fn delivered_agy_follows_harnesses() {
 }
 
 #[test]
-fn old_keys_are_ignored_when_any_file_sets_the_new_table() {
-    let dir = TempDir::new().unwrap();
-    let project = project(
-        &dir,
-        &format!("{TARGETS}agent_emission = \"always\"\n"),
-        Some("[settings.native_agents]\nharnesses = [\"claude\"]\n"),
-    );
-    let stderr = sync(&project, &[("MERIDIAN_MANAGED", "1")]);
-    assert!(
-        stderr.contains(
-            "settings.agent_emission is deprecated (removed in Mars 0.53) and ignored because \
-             [settings.native_agents] is set"
-        ),
-        "{stderr}"
-    );
-    assert!(has(&project, ".claude/agents/coder.md"));
-    assert!(!has(&project, ".claude/agents/lead.md"));
-    assert!(!has(&project, ".codex/agents/coder.toml"));
-}
-
-#[test]
-fn old_keys_merge_across_files_then_convert() {
+fn a_retired_key_has_no_effect_and_names_its_replacement() {
     let dir = TempDir::new().unwrap();
     let project = project(
         &dir,
@@ -157,16 +136,13 @@ fn old_keys_merge_across_files_then_convert() {
         Some("[settings.meridian.agent_copy]\nharnesses = [\"claude\"]\n"),
     );
     let stderr = sync(&project, &[]);
-    assert!(
-        stderr.contains(
-            "settings.agent_emission and mars.local.toml: settings.meridian.agent_copy are \
-             deprecated and will be removed in Mars 0.53; replace them with \
-             [settings.native_agents] harnesses = [\"claude\"] and every_agent = false."
-        ),
-        "{stderr}"
-    );
-    assert!(has(&project, ".claude/agents/coder.md"));
-    assert!(!has(&project, ".claude/agents/lead.md"));
-    assert!(!has(&project, ".codex/agents/coder.toml"));
-    assert!(has(&project, ".agy/agents/lead.md"));
+    for replacement in [
+        "native_agents = { harnesses = [], every_agent = false }",
+        "native_agents = { harnesses = [\"claude\"] }",
+    ] {
+        assert!(stderr.contains(replacement), "{stderr}");
+    }
+    assert!(!stderr.contains("unknown key"), "{stderr}");
+    assert!(has(&project, ".claude/agents/lead.md"));
+    assert!(has(&project, ".codex/agents/coder.toml"));
 }

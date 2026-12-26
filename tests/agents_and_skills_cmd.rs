@@ -138,7 +138,7 @@ fn agents_list_json_reports_routing_fields() {
 
     let worker = entry("worker");
     assert_eq!(worker["model-invocable"], true, "{stdout}");
-    // A fan-out agent is spawned through Meridian even where `agent_emission = "always"`
+    // A fan-out agent is spawned through Meridian even where `every_agent = true`
     // wrote its file.
     assert_eq!(
         worker["native-harnesses"],

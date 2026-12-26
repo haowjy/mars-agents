@@ -333,9 +333,7 @@ export interface Settings {
   provider_order?: string[];
   catalog_providers?: string[];
   native_agents?: { harnesses?: string[]; every_agent?: boolean };
-  agent_emission?: "auto" | "always" | "never";
   meridian?: {
-    agent_copy?: { harnesses: string[] };
     fanout?: { agents: string[] };
   };
   "model-policies"?: ModelPolicyRule[];

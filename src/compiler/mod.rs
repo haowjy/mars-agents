@@ -46,7 +46,6 @@ pub use native_agent_manifest::persist_lock_then_native_agent_manifest;
 pub use native_agents::native_agent_orphan_preserve_paths;
 pub(crate) use native_agents::{NativeRemovals, effective_native_profile, installed_agent_tools};
 
-use crate::config::AgentEmission;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::model::ReaderIr;
@@ -341,8 +340,8 @@ fn compile_inner(
 /// What happens to agent artifacts on target surfaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeAgentsPolicy {
-    /// Harnesses selected by `[settings.native_agents].harnesses` (or its default, or mapped
-    /// from legacy keys), validated against `settings.targets`.
+    /// Harnesses selected by `[settings.native_agents].harnesses` (or its default),
+    /// validated against `settings.targets`.
     pub selected: Vec<mars_schema::HarnessId>,
     /// When `true`, every agent (including `mode: primary` and `fanout`) is written to every
     /// harness in `selected`, and generic (non-harness) targets receive canonical agent copies.
@@ -386,8 +385,8 @@ impl NativeAgentsPolicy {
     }
 }
 
-/// Build the effective native-agent policy from `[settings.native_agents]` or, when no config
-/// layer sets it, from the merged legacy `agent_emission` / `meridian.agent_copy` keys.
+/// Build the effective native-agent policy from `[settings.native_agents]` and, for each field it
+/// leaves unset, the default for running under Meridian or outside it.
 pub fn native_agents_policy(
     effective: &crate::config::EffectiveProjectConfig,
     meridian: Option<&crate::types::MeridianManaged>,
@@ -402,62 +401,27 @@ pub fn native_agents_policy(
         .unwrap_or_default();
     let fanout = settings.meridian_fanout_agents().to_vec();
 
-    let (selected, every_agent) = if let Some(native) = &settings.native_agents {
-        for source in &effective.agent_emission_sources {
-            let prefix = legacy_source_prefix(source);
-            diag.warn_advisory(
-                "agent-emission-deprecated",
-                format!(
-                    "{prefix}settings.agent_emission is deprecated (removed in Mars 0.53) and \
-                     ignored because [settings.native_agents] is set; delete it."
-                ),
-            );
-        }
-        for source in &effective.agent_copy_sources {
-            let prefix = legacy_source_prefix(source);
-            diag.warn_advisory(
-                "agent-copy-deprecated",
-                format!(
-                    "{prefix}settings.meridian.agent_copy is deprecated (removed in Mars 0.53) and \
-                     ignored because [settings.native_agents] is set; delete it."
-                ),
-            );
-        }
-        let selected = match &native.harnesses {
-            Some(raw) => validate_native_harnesses(
-                "settings.native_agents.harnesses",
-                raw,
-                &managed_targets,
-                diag,
-            ),
-            None if under_meridian => Vec::new(),
-            None => configured_harnesses.clone(),
-        };
-        let every_agent = native.every_agent.unwrap_or(!under_meridian);
-        let has_generic_target = managed_targets
-            .iter()
-            .any(|target| crate::harness::registry::harness_for_target(target).is_none());
-        if native.every_agent == Some(true) && selected.is_empty() && !has_generic_target {
-            let message = if native.harnesses.is_none() && under_meridian {
-                "settings.native_agents.every_agent = true has no harnesses selected \
-                 (harnesses defaults to [] under Meridian); set harnesses = [...] to write \
-                 native agent files."
-            } else {
-                "settings.native_agents.every_agent = true has no harnesses selected; \
-                 set harnesses = [...] to write native agent files."
-            };
-            diag.warn_advisory("native-agents-no-harnesses", message);
-        }
-        (selected, every_agent)
-    } else {
-        legacy_native_agents_policy(
-            effective,
-            &managed_targets,
-            &configured_harnesses,
-            under_meridian,
-            diag,
-        )
+    let native = settings.native_agents.clone().unwrap_or_default();
+    let selected = match &native.harnesses {
+        Some(raw) => validate_native_harnesses(raw, &managed_targets, diag),
+        None if under_meridian => Vec::new(),
+        None => configured_harnesses,
     };
+    let every_agent = native.every_agent.unwrap_or(!under_meridian);
+    let has_generic_target = managed_targets
+        .iter()
+        .any(|target| crate::harness::registry::harness_for_target(target).is_none());
+    if native.every_agent == Some(true) && selected.is_empty() && !has_generic_target {
+        let message = if native.harnesses.is_none() && under_meridian {
+            "settings.native_agents.every_agent = true has no harnesses selected \
+             (harnesses defaults to [] under Meridian); set harnesses = [...] to write \
+             native agent files."
+        } else {
+            "settings.native_agents.every_agent = true has no harnesses selected; \
+             set harnesses = [...] to write native agent files."
+        };
+        diag.warn_advisory("native-agents-no-harnesses", message);
+    }
 
     NativeAgentsPolicy {
         selected,
@@ -467,45 +431,7 @@ pub fn native_agents_policy(
     }
 }
 
-fn legacy_source_prefix(
-    source: &(crate::config::ConfigFile, Option<std::path::PathBuf>),
-) -> String {
-    match source {
-        (crate::config::ConfigFile::Project, _) => String::new(),
-        (crate::config::ConfigFile::Local, _) => {
-            format!("{}: ", crate::layout::LOCAL_CONFIG_FILE)
-        }
-        (crate::config::ConfigFile::User, Some(path)) => format!("{}: ", path.display()),
-        (crate::config::ConfigFile::User, None) => "~/.mars/config.toml: ".to_string(),
-    }
-}
-
-fn warn_shadowed_legacy_sources(
-    sources: &[(crate::config::ConfigFile, Option<std::path::PathBuf>)],
-    code: &'static str,
-    key: &str,
-    diag: &mut DiagnosticCollector,
-) {
-    for source in sources.iter().take(sources.len().saturating_sub(1)) {
-        let prefix = legacy_source_prefix(source);
-        diag.warn_advisory(
-            code,
-            format!("{prefix}{key} is deprecated and will be removed in Mars 0.53; delete it."),
-        );
-    }
-}
-
-fn format_toml_string_list(items: &[String]) -> String {
-    let inner = items
-        .iter()
-        .map(|item| format!("\"{}\"", item.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("[{inner}]")
-}
-
 fn validate_native_harnesses(
-    key_path: &str,
     raw: &[String],
     managed_targets: &[String],
     diag: &mut DiagnosticCollector,
@@ -520,7 +446,7 @@ fn validate_native_harnesses(
             diag.warn_advisory(
                 "native-agents-invalid-harness",
                 format!(
-                    "{key_path}: unknown harness '{trimmed}'; valid harnesses: {}",
+                    "settings.native_agents.harnesses: unknown harness '{trimmed}'; valid harnesses: {}",
                     mars_schema::harness::names()
                 ),
             );
@@ -531,7 +457,7 @@ fn validate_native_harnesses(
             diag.warn_advisory(
                 "native-agents-harness-not-in-targets",
                 format!(
-                    "{key_path}: harness '{trimmed}' maps to target `{target}` which is not in \
+                    "settings.native_agents.harnesses: harness '{trimmed}' maps to target `{target}` which is not in \
                      settings.targets; add `{target}` to settings.targets to emit native agents \
                      there"
                 ),
@@ -543,186 +469,6 @@ fn validate_native_harnesses(
         }
     }
     harnesses
-}
-
-fn legacy_native_agents_policy(
-    effective: &crate::config::EffectiveProjectConfig,
-    managed_targets: &[String],
-    configured_harnesses: &[mars_schema::HarnessId],
-    under_meridian: bool,
-    diag: &mut DiagnosticCollector,
-) -> (Vec<mars_schema::HarnessId>, bool) {
-    let settings = &effective.settings;
-    let emission = settings.agent_emission.as_ref();
-    let agent_copy = settings.meridian_agent_copy();
-
-    warn_shadowed_legacy_sources(
-        &effective.agent_emission_sources,
-        "agent-emission-deprecated",
-        "settings.agent_emission",
-        diag,
-    );
-    warn_shadowed_legacy_sources(
-        &effective.agent_copy_sources,
-        "agent-copy-deprecated",
-        "settings.meridian.agent_copy",
-        diag,
-    );
-
-    let em_prefix = effective
-        .agent_emission_sources
-        .last()
-        .map(legacy_source_prefix)
-        .unwrap_or_default();
-    let ac_prefix = effective
-        .agent_copy_sources
-        .last()
-        .map(legacy_source_prefix)
-        .unwrap_or_default();
-
-    let default_pair = || {
-        if under_meridian {
-            (Vec::new(), false)
-        } else {
-            (configured_harnesses.to_vec(), true)
-        }
-    };
-
-    match emission {
-        Some(AgentEmission::Always) => {
-            let configured_names: Vec<String> = configured_harnesses
-                .iter()
-                .map(|harness| harness.as_str().to_string())
-                .collect();
-            let list = format_toml_string_list(&configured_names);
-            diag.warn_advisory(
-                "agent-emission-deprecated",
-                format!(
-                    "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                     Mars 0.53; replace it with [settings.native_agents] harnesses = {list} \
-                     and every_agent = true."
-                ),
-            );
-            if let Some(ac) = agent_copy {
-                if !ac.harnesses.is_empty() {
-                    let _ = validate_native_harnesses(
-                        "settings.meridian.agent_copy.harnesses",
-                        &ac.harnesses,
-                        managed_targets,
-                        diag,
-                    );
-                }
-                diag.warn_advisory(
-                    "agent-copy-deprecated",
-                    format!(
-                        "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                         removed in Mars 0.53; delete it (ignored while \
-                         agent_emission = \"always\")."
-                    ),
-                );
-            }
-            (configured_harnesses.to_vec(), true)
-        }
-        Some(AgentEmission::Never) => {
-            if let Some(ac) = agent_copy
-                && !ac.harnesses.is_empty()
-            {
-                let validated = validate_native_harnesses(
-                    "settings.meridian.agent_copy.harnesses",
-                    &ac.harnesses,
-                    managed_targets,
-                    diag,
-                );
-                let list = format_toml_string_list(&ac.harnesses);
-                let subject = if em_prefix == ac_prefix {
-                    format!("{em_prefix}settings.agent_emission and settings.meridian.agent_copy")
-                } else {
-                    format!(
-                        "{em_prefix}settings.agent_emission and \
-                         {ac_prefix}settings.meridian.agent_copy"
-                    )
-                };
-                diag.warn_advisory(
-                    "agent-emission-deprecated",
-                    format!(
-                        "{subject} are deprecated and will be removed in Mars 0.53; replace \
-                         them with [settings.native_agents] harnesses = {list} and \
-                         every_agent = false."
-                    ),
-                );
-                (validated, false)
-            } else {
-                diag.warn_advisory(
-                    "agent-emission-deprecated",
-                    format!(
-                        "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.53; replace it with [settings.native_agents] harnesses = [] and \
-                         every_agent = false."
-                    ),
-                );
-                if agent_copy.is_some() {
-                    diag.warn_advisory(
-                        "agent-copy-deprecated",
-                        format!(
-                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.53; delete it; no native copies under Meridian is \
-                             the default."
-                        ),
-                    );
-                }
-                (Vec::new(), false)
-            }
-        }
-        Some(AgentEmission::Auto) | None => {
-            if emission.is_some() {
-                diag.warn_advisory(
-                    "agent-emission-deprecated",
-                    format!(
-                        "{em_prefix}settings.agent_emission is deprecated and will be removed in \
-                         Mars 0.53; delete it (\"auto\" is the default)."
-                    ),
-                );
-            }
-            match agent_copy {
-                Some(ac) if ac.harnesses.is_empty() => {
-                    diag.warn_advisory(
-                        "agent-copy-deprecated",
-                        format!(
-                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.53; delete it; no native copies under Meridian is \
-                             the default."
-                        ),
-                    );
-                    default_pair()
-                }
-                Some(ac) => {
-                    let validated = validate_native_harnesses(
-                        "settings.meridian.agent_copy.harnesses",
-                        &ac.harnesses,
-                        managed_targets,
-                        diag,
-                    );
-                    let list = format_toml_string_list(&ac.harnesses);
-                    diag.warn_advisory(
-                        "agent-copy-deprecated",
-                        format!(
-                            "{ac_prefix}settings.meridian.agent_copy is deprecated and will be \
-                             removed in Mars 0.53; replace it with [settings.native_agents] \
-                             harnesses = {list} (note: harnesses applies outside Meridian too)."
-                        ),
-                    );
-                    if under_meridian {
-                        (validated, false)
-                    } else {
-                        // Preserve 0.49 behavior during the deprecation window: outside Meridian,
-                        // `agent_copy` did not restrict standalone emission.
-                        (configured_harnesses.to_vec(), true)
-                    }
-                }
-                None => default_pair(),
-            }
-        }
-    }
 }
 
 /// Convert agent outcomes into removals so target sync removes canonical agent

@@ -201,10 +201,19 @@ const isTestOnly = (attribute) =>
 /** `tokens` without anything that only a test build compiles. */
 function withoutTests(tokens) {
   const kept = [];
+  const blocks = [];
   for (let i = 0; i < tokens.length; ) {
     if (is(tokens[i], "#") && is(tokens[i + 1], "!") && is(tokens[i + 2], "[")) {
       const end = groupEnd(tokens, i + 2);
-      if (isTestOnly(tokens.slice(i + 3, end - 1))) return [];
+      if (isTestOnly(tokens.slice(i + 3, end - 1))) {
+        if (blocks.length === 0) return [];
+        const { open, keptStart } = blocks.pop();
+        kept.length = keptStart;
+        const close = groupEnd(tokens, open);
+        kept.push(tokens[close - 1]);
+        i = close;
+        continue;
+      }
     }
     if (is(tokens[i], "#") && is(tokens[i + 1], "[")) {
       const item = readItem(tokens, i);
@@ -213,7 +222,14 @@ function withoutTests(tokens) {
         continue;
       }
     }
-    kept.push(tokens[i++]);
+    const token = tokens[i++];
+    if (token.kind === "punct" && token.text === "{") {
+      kept.push(token);
+      blocks.push({ open: i - 1, keptStart: kept.length });
+    } else {
+      if (token.kind === "punct" && token.text === "}" && blocks.length > 0) blocks.pop();
+      kept.push(token);
+    }
   }
   return kept;
 }
@@ -266,6 +282,18 @@ export function readPaths(tokens) {
           if (is(tokens[i], ",")) i++;
         }
         return end;
+      }
+      if (is(tokens[i], "$")) {
+        if (segments.length > 1) {
+          paths.push({
+            segments: segments.map((token) => token.text),
+            scope,
+            start: segments.at(-1).start,
+          });
+        }
+        while (i < tokens.length && !is(tokens[i], ";") && !is(tokens[i], ",") && !is(tokens[i], "}"))
+          i = tokens[i].kind === "punct" && tokens[i].text in CLOSER ? groupEnd(tokens, i) : i + 1;
+        return i;
       }
       if (tokens[i]?.kind !== "ident" && !is(tokens[i], "*")) {
         throw new SyntaxError(`unreadable use at offset ${tokens[i]?.start}`);

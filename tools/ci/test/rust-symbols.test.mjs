@@ -120,7 +120,21 @@ test("paths come from use trees and expressions, not strings, comments or tests"
       #[cfg(test)] use crate::testing::T;
       fn g(#[cfg(test)] x: crate::testing::U, y: V) {}
       mod tests_support { use super::h::H; }
+      mod inline_tests { #![cfg(test)] use std::env; }
+      macro_rules! m { ($x:ident) => { use crate::$x; use std::fs::$x; }; }
     `),
-    ["crate::a::self", "crate::a::B", "crate::d::*", "crate::e::E", "std::fs::read", "super::h::H"],
+    [
+      "crate::a::self",
+      "crate::a::B",
+      "crate::d::*",
+      "crate::e::E",
+      "std::fs::read",
+      "super::h::H",
+      "std::fs",
+    ],
+  );
+  assert.deepEqual(
+    [...extractSymbols(`pub fn kept() {}\nmod t { #![cfg(test)] fn hidden() {} }\npub fn also() {}`).keys()],
+    ["kept", "also"],
   );
 });

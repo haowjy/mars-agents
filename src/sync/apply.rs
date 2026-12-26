@@ -264,27 +264,21 @@ fn install_item(target: &TargetItem, dest: &Path) -> Result<ContentHash, MarsErr
                     dest.display()
                 ))
             })?;
-            atomic_install_dir(&target.source_path, doc_dest)?;
+            atomic_install_dir(&target.source_path, doc_dest, &[], None)?;
             crate::hash::compute_hash(doc_dest, ItemKind::BootstrapDoc).map(ContentHash::from)
         }
         ItemKind::Skill | ItemKind::Hook | ItemKind::McpServer => {
-            if target.is_flat_skill {
-                crate::fs::atomic_install_dir_filtered(
-                    &target.source_path,
-                    dest,
-                    crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL,
-                )?;
+            let excluded = if target.is_flat_skill {
+                crate::fs::FLAT_SKILL_EXCLUDED_TOP_LEVEL
             } else {
-                atomic_install_dir(&target.source_path, dest)?;
-            }
-            if target.id.kind == ItemKind::Skill
-                && let Some(content) = &target.rewritten_content
-            {
-                crate::fs::atomic_write_preserving_permissions(
-                    &dest.join("SKILL.md"),
-                    content.as_bytes(),
-                )?;
-            }
+                &[]
+            };
+            let rewritten = target
+                .rewritten_content
+                .as_deref()
+                .filter(|_| target.id.kind == ItemKind::Skill)
+                .map(|content| ("SKILL.md", content));
+            atomic_install_dir(&target.source_path, dest, excluded, rewritten)?;
             crate::hash::compute_hash(dest, target.id.kind).map(ContentHash::from)
         }
     }

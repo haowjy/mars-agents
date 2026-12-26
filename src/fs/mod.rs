@@ -179,16 +179,26 @@ pub fn atomic_write_if_changed(dest: &Path, content: &[u8]) -> Result<bool, Mars
 /// doesn't exist. If `dest` already exists, it's renamed to `.{name}.old`
 /// before the new content takes its place. Stale `.old` from prior crashes
 /// is cleaned up automatically.
-pub fn atomic_install_dir(src: &Path, dest: &Path) -> Result<(), MarsError> {
-    atomic_install_dir_impl(src, dest, &[])
-}
-
-pub fn atomic_install_dir_filtered(
+///
+/// `rewritten` is `(file, content)`: that file of `src` installs with `content` instead. It is
+/// written before the rename, so a kill never leaves `dest` holding the source's text.
+pub(crate) fn atomic_install_dir(
     src: &Path,
     dest: &Path,
     excluded_top_level: &[&str],
+    rewritten: Option<(&str, &str)>,
 ) -> Result<(), MarsError> {
-    atomic_install_dir_impl(src, dest, excluded_top_level)
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let tmp_dir = tempfile::TempDir::new_in(parent)?;
+    copy_dir_recursive(src, tmp_dir.path(), src, &|relative| {
+        is_excluded_top_level(relative, excluded_top_level)
+    })?;
+    if let Some((file, content)) = rewritten {
+        atomic_write_preserving_permissions(&tmp_dir.path().join(file), content.as_bytes())?;
+    }
+    install_prepared_temp_dir(tmp_dir, dest)
 }
 
 /// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
@@ -235,21 +245,6 @@ fn copy_dir_projected(
         }
     }
     Ok(())
-}
-
-fn atomic_install_dir_impl(
-    src: &Path,
-    dest: &Path,
-    excluded_top_level: &[&str],
-) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-
-    let tmp_dir = tempfile::TempDir::new_in(parent)?;
-    copy_dir_recursive(src, tmp_dir.path(), src, &|relative| {
-        is_excluded_top_level(relative, excluded_top_level)
-    })?;
-    install_prepared_temp_dir(tmp_dir, dest)
 }
 
 fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<(), MarsError> {
@@ -493,7 +488,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn atomic_install_dir_filtered_excludes_top_level_entries() {
+    fn atomic_install_dir_excludes_top_level_entries() {
         let dir = TempDir::new().unwrap();
         let src = dir.path().join("src_dir");
         let dest = dir.path().join("dest_dir");
@@ -508,7 +503,7 @@ mod tests {
         fs::write(src.join(".git").join("config"), "ignored").unwrap();
         fs::write(src.join("resources").join("guide.md"), "kept").unwrap();
 
-        atomic_install_dir_filtered(&src, &dest, FLAT_SKILL_EXCLUDED_TOP_LEVEL).unwrap();
+        atomic_install_dir(&src, &dest, FLAT_SKILL_EXCLUDED_TOP_LEVEL, None).unwrap();
 
         assert!(dest.join("SKILL.md").exists());
         assert!(dest.join("resources").join("guide.md").exists());

@@ -1,6 +1,7 @@
 //! Canonical authored tool-policy values and frontmatter parsing.
 
 use crate::frontmatter::Frontmatter;
+use crate::mcp::parse_mcp_ref;
 use crate::tool_names::{Capability, ParsedToolName, parse_mars_tool_name, render_scoped};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_yaml::Value;
@@ -112,10 +113,11 @@ impl ToolRule {
         pattern: Option<&str>,
         action: ToolAction,
     ) -> Result<Self, crate::tool_names::ToolNameParseError> {
-        Ok(Self::from_parsed(
-            parse_mars_tool_name(&wire_key(capability, pattern))?,
-            action,
-        ))
+        let key = match (capability, pattern) {
+            ("mcp", Some(pattern)) => format!("mcp({pattern})"),
+            _ => render_scoped(capability, pattern),
+        };
+        Ok(Self::from_parsed(parse_mars_tool_name(&key)?, action))
     }
 
     pub fn with_origin(mut self, origin: RuleOrigin) -> Self {
@@ -162,6 +164,9 @@ impl Serialize for ToolRule {
     }
 }
 
+/// The inverse of [`Serialize`]: the rule as Mars settled it, never parsed as an authored name
+/// again. Parsing would rename a tool (`FileRead` is written as `file_read`, itself a spelling of
+/// `read`) and tie what a bundle says to the reader's own vocabulary.
 impl<'de> serde::Deserialize<'de> for ToolRule {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
@@ -172,20 +177,21 @@ impl<'de> serde::Deserialize<'de> for ToolRule {
             origin: RuleOrigin,
         }
         let wire = <Wire as serde::Deserialize>::deserialize(deserializer)?;
-        let key = wire_key(&wire.capability, wire.pattern.as_deref());
-        Self::from_wire(&wire.capability, wire.pattern.as_deref(), wire.action)
-            .map(|rule| rule.with_origin(wire.origin))
-            .map_err(|_| {
-                serde::de::Error::custom(format!("`{key}` is not a tool name Mars accepts"))
-            })
-    }
-}
-
-/// The authored tool name a wire `{capability, pattern}` pair came from.
-fn wire_key(capability: &str, pattern: Option<&str>) -> String {
-    match (capability, pattern) {
-        ("mcp", Some(pattern)) => format!("mcp({pattern})"),
-        _ => render_scoped(capability, pattern),
+        let (capability, pattern) = if wire.capability == "mcp" {
+            let server_tool = wire.pattern.unwrap_or_default();
+            let mcp_ref = parse_mcp_ref(&server_tool).map_err(|_| {
+                serde::de::Error::custom(format!("`{server_tool}` is not an MCP `server/tool`"))
+            })?;
+            (Capability::Mcp(mcp_ref), None)
+        } else {
+            (Capability::from_name(wire.capability), wire.pattern)
+        };
+        Ok(Self {
+            capability,
+            pattern,
+            action: wire.action,
+            origin: wire.origin,
+        })
     }
 }
 

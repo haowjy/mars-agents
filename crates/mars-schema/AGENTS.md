@@ -134,13 +134,14 @@ Target links (`targets.rs`) stay in the binary: they need its harness registry.
 (its route report is also printed by the agents and models views). Every type derives
 `Serialize` and `Deserialize`; the binary builds those same types and keeps no second copy.
 `read` checks `version` before reading the rest and refuses any version but
-`LAUNCH_BUNDLE_VERSION`, naming the version found and the one supported. Bump it when a field a
-launcher must act on (a restriction, instructions, a setting) is added, removed or changed: a
-reader that ignores it launches an agent with less than its author wrote. A field that is only
-informative does not bump it, and a reader ignores unknown fields. A `&'static str` field that is
-a closed set is an enum with the same spellings; open text is `String` or `Cow`. Conversions from
-binary types (routing trace, config scope, layout root) stay in the binary. Keep the module
-usable on `wasm32-unknown-unknown`; it has no JS export.
+`LAUNCH_BUNDLE_VERSION`, naming the version found and the one supported. When to bump it is
+written on the constant: read that before adding, removing or changing a field or an enum value
+here or in a type it holds (`ToolRule`, `CoveredBy`, `AppendInstructionPiece`, `NetworkPolicy`,
+`Severity`). Reading takes a tool rule as Mars settled it and never parses it as an authored name
+(`ToolRule`'s `Deserialize`); `ToolRule::from_wire` parses, for callers that pass rules in.
+Every key the command prints has a field here, those the CLI's printer adds included (`root`,
+`diagnostics`). Conversions from binary types (routing trace, config scope, layout root) stay in
+the binary. Keep the module usable on `wasm32-unknown-unknown`; it has no JS export.
 
 ## Compatibility
 

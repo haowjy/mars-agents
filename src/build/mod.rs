@@ -11,8 +11,7 @@ use crate::content::ContentRoots;
 use mars_schema::HarnessId;
 use mars_schema::launch_bundle::{
     CapabilityNativeSpec, LAUNCH_BUNDLE_VERSION, LaunchBundle, NativeStatus as BundleNativeStatus,
-    PromptSurface, Root, RootKind as BundleRootKind, ScaffoldSlots, Skills, ToolRuleSpec,
-    ToolsSpec,
+    PromptSurface, ScaffoldSlots, Skills, ToolRuleSpec, ToolsSpec,
 };
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{
@@ -209,7 +208,7 @@ pub fn build_launch_bundle(
 
     Ok(LaunchBundle {
         version: LAUNCH_BUNDLE_VERSION,
-        root: bundle_root(&ctx.layout),
+        root: ctx.layout.root_json(),
         agent: request.agent,
         agent_source_path,
         agent_body,
@@ -228,6 +227,7 @@ pub fn build_launch_bundle(
             missing: prompt.missing_skills,
         },
         provenance: policy.provenance,
+        diagnostics: Vec::new(),
         warnings: diagnostics
             .into_iter()
             .filter(|diagnostic| diagnostic.shown(false))
@@ -272,16 +272,6 @@ pub(crate) fn load_effective_project_config_or_default(
             crate::config::load_user_effective_project_config()
         }
         Err(err) => Err(err),
-    }
-}
-
-fn bundle_root(layout: &crate::layout::Layout) -> Root {
-    Root {
-        kind: match layout.kind() {
-            crate::layout::RootKind::Project => BundleRootKind::Project,
-            crate::layout::RootKind::User => BundleRootKind::User,
-        },
-        path: layout.root().to_string_lossy().into_owned(),
     }
 }
 

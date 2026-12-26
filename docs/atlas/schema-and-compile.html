@@ -35,7 +35,7 @@ group binary "Binary Compiler, Targets & Build"
   tsync["src/target_sync\nFile & Skill Projection"]:::teal file="src/target_sync/mod.rs:64"
   targets["src/target\nTargetSpec & keyed_entries"]:::accent file="src/target/table.rs:28"
   own["surface_ownership &\nmachine.lock"]:::amber file="src/surface_ownership/mod.rs:75"
-  build["src/build\nlaunch-bundle & plugin"]:::rose file="src/build/mod.rs:58"
+  build["src/build\nlaunch-bundle & plugin"]:::rose file="src/build/mod.rs:57"
 end
 
 classify -> prepare : "Classification & Layout"
@@ -82,8 +82,8 @@ Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed conf
 - File: src/surface_ownership/mod.rs:75
 
 ## build
-`build_launch_bundle` (`src/build/mod.rs:58`) compiles the prompt surface (`src/build/prompt.rs:47`), skill variants, tool rules, and launch policy into the wire types in `mars_schema::launch_bundle` (`crates/mars-schema/src/launch_bundle.rs:1`), which also holds `LAUNCH_BUNDLE_VERSION` and the version-checking `read` a launcher uses. `build_plugin` (`src/build/plugin/mod.rs:177`) builds distributable plugin trees with `.mars-plugin.json` sentinels and atomic rename-swap publication.
-- File: src/build/mod.rs:58
+`build_launch_bundle` (`src/build/mod.rs:57`) compiles the prompt surface (`src/build/prompt.rs:47`), skill variants, tool rules, and launch policy into the wire types in `mars_schema::launch_bundle` (`crates/mars-schema/src/launch_bundle.rs:1`), which also holds `LAUNCH_BUNDLE_VERSION` and the version-checking `read` a launcher uses. `build_plugin` (`src/build/plugin/mod.rs:177`) builds distributable plugin trees with `.mars-plugin.json` sentinels and atomic rename-swap publication.
+- File: src/build/mod.rs:57
 :::
 
 ## Managed Targets (`src/target/table.rs`)
@@ -201,7 +201,7 @@ stateDiagram-v2
 
 ## Build Outputs: Launch Bundle & Plugin
 
-- **`mars build launch-bundle`** (`src/build/mod.rs:58`): Assembles the JSON contract Meridian consumes to start an agent session — compiled prompt surface (`compile_prompt_surface` in `src/build/prompt.rs:47`, where a harness skill variant replaces the body while preserving base frontmatter), projected tool rules (`tool_project`), resolved routing & effort (`build::policy`), and provenance. Its wire types live in `crates/mars-schema/src/launch_bundle.rs:1` (`mars_schema::launch_bundle`).
+- **`mars build launch-bundle`** (`src/build/mod.rs:57`): Assembles the JSON contract Meridian consumes to start an agent session — compiled prompt surface (`compile_prompt_surface` in `src/build/prompt.rs:47`, where a harness skill variant replaces the body while preserving base frontmatter), projected tool rules (`tool_project`), resolved routing & effort (`build::policy`), and provenance. Its wire types live in `crates/mars-schema/src/launch_bundle.rs:1` (`mars_schema::launch_bundle`).
 - **`mars build plugin`** (`src/build/plugin/mod.rs:178`): Packages a Mars project into a distributable harness plugin directory with a `.mars-plugin.json` sentinel and, in each harness tree, a `.mars-provenance.json` naming the repository and commit each item came from. Publishes in strict 3-step order under a per-output OS lock in the global cache (`plugin-output-locks`):
   1. **Tree swap**: atomic rename of `.<name>.mars-new` over the output directory (keeping `.<name>.mars-old` for rollback).
   2. **Root files**: write/delete `.claude-plugin/marketplace.json` or npm `package.json`, guarded by `root_files` and `root_files_previous` hashes.

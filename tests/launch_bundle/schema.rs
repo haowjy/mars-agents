@@ -487,6 +487,8 @@ tools:
   Write: allow
   Agent: ask
   CustomTool: allow
+  ApplyPatch: deny
+  "bash(:*)": ask
   mcp(plugin:context7:context7): allow
 ---
 Review code changes."#;
@@ -515,9 +517,12 @@ Review code changes."#;
         "missing_skill",
     ]);
     cmd.env("PATH", replace_path_with(&bin_dir));
+    // The deprecated name raises a notice, which the printer adds as `diagnostics`.
+    cmd.env("MARS_CONFIG_DIR", temp.path().join("renamed"));
     let output = cmd.assert().success().get_output().clone();
     let stdout = String::from_utf8(output.stdout).unwrap();
     let original: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(original["diagnostics"].is_array());
 
     let bundle = mars_schema::launch_bundle::read(&stdout).expect("bundle should read");
     assert_eq!(

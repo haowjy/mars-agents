@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::append_instructions::AppendInstructionPiece;
+use crate::diagnostic::Severity;
 use crate::models::CachedModel;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::tool_policy::ToolRule;
@@ -18,10 +19,16 @@ use crate::tool_project::CoveredBy;
 
 /// The launch bundle wire version.
 ///
-/// Bump this when a field a launcher must act on (a restriction, instructions, a setting) is
-/// added, removed or changed: a reader that ignores it launches an agent with less than its
-/// author wrote. A field that is only informative does not bump it. A reader ignores unknown
-/// fields; [`read`] rejects every version but this one.
+/// Bump this when an older reader would get the launch wrong or could not read the bundle:
+/// - a field a launcher must act on (a restriction, instructions, a setting) is added: a reader
+///   that ignores it launches an agent with less than its author wrote;
+/// - any field is removed, renamed or changes type or meaning, `route_trace` included;
+/// - a field typed here as an enum gains a value, even an informative one: [`read`] refuses a
+///   value it does not know.
+///
+/// A new field that is only informative does not bump it: a reader ignores unknown fields. Give
+/// that field `Option` or `#[serde(default)]`, so this reader still reads the bundles an older
+/// Mars printed at the same version.
 pub const LAUNCH_BUNDLE_VERSION: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +85,18 @@ pub struct LaunchBundle {
     pub skills: Skills,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+    /// Notices about state outside the root (a renamed variable, a config file at an old path).
+    /// The CLI adds them when it prints, as it does to every `--json` object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<Notice>,
+}
+
+/// One entry of [`LaunchBundle::diagnostics`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub level: Severity,
+    pub code: String,
+    pub message: String,
 }
 
 /// The project or user level the bundle was built from, as every `--json` object reports it.
@@ -211,7 +230,9 @@ pub struct SupplementalDoc {
 pub struct ToolsSpec {
     pub rules: Vec<ToolRuleSpec>,
     /// Always `[]`: it listed the rules a project-wide deny covers, which now stay in `rules`
-    /// with a `note`. Kept for one release so a reader of the field still finds it.
+    /// with a `note`. Kept for one release so a reader of the field still finds it;
+    /// optional here so that removing it needs no version bump.
+    #[serde(default)]
     pub set_aside: Vec<serde_json::Value>,
     pub capability_natives: BTreeMap<String, CapabilityNativeSpec>,
     pub allowed: Vec<String>,
@@ -482,7 +503,7 @@ impl RouteDecisionReport {
     pub fn selected_attempt(&self) -> Option<&ModelAttemptReport> {
         self.selected
             .as_ref()
-            .map(|selection| &self.model_attempts[selection.attempt_index])
+            .and_then(|selection| self.model_attempts.get(selection.attempt_index))
     }
 }
 

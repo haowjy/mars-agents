@@ -7,6 +7,37 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-26
+
+### Upgrade notes
+- Copies Mars renamed to `<name>__<package>` are removed on the next sync, and one is installed as `<name>`. Names you chose with `rename` stay. Update anything that names the old copies, and run `mars sync` once before `mars sync --frozen`. See [when two packages ship the same name](https://github.com/haowjy/mars-agents/blob/main/docs/packages.md#when-two-packages-ship-the-same-name).
+- Before your first 0.54 sync, look for `[agents.*]`, `[skills.*]` and `fanout` names that contain `__` (names an older Mars made up) or that use an agent's `name:` where its filename differs. Write the plain name or the filename, or those settings stop applying. If you also add a `rename` to keep both copies, correct these names in the same edit: `mars sync` and `mars validate` warn about them only while the clash is there. See [`name`](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#name).
+- An agent goes by its filename everywhere. If its `name:` differs, the next sync renames its Claude, Codex and other native files, and keeps any you edited. Upgrade everyone on a project together, because 0.53 and 0.54 name these files differently.
+- `settings.agent_emission` and `settings.meridian.agent_copy` are no longer read. A project that sets one still syncs, and the warning gives the `native_agents` line to write instead. See [agent_emission and agent_copy](https://github.com/haowjy/mars-agents/blob/main/docs/config/retired-keys.md#agent_emission-and-agent_copy).
+
+### Added
+- `exclude` can leave out a dependency's MCP server, by its path: `exclude = ["mcp/<directory>"]`. The warning about two packages shipping one server gives the entry to write. A bare name never matches a server, so existing `exclude` lists behave as before.
+- Sync warns when an `[agents.*]`, `[skills.*]` or `fanout` name is another agent's `name:`, or is the name an older Mars gave one side of a clash your packages still have (`reviewer__base`).
+
+### Changed
+- When two packages ship an agent, skill or hook with the same name, Mars installs one and warns about the other, instead of renaming both (or, for hooks, failing). Your own `.mars-src` copy wins, then a package in your `mars.toml` over one that only another package depends on, then the one listed first. To keep both agents or skills, `rename` one. MCP servers already followed this order.
+- When several packages ship an agent or skill that is also in your `.mars-src`, their agents now use your copy.
+- An agent's name is its filename in every harness and command. `name:` in its frontmatter no longer renames it.
+
+### Removed
+- The `agent_renamed` and `skill_renamed` error codes, and the `auto-rename-collision` and `config-entry-collision` warning codes. An item left out is reported as `provided-shadowed`.
+- `settings.agent_emission` and `settings.meridian.agent_copy`, deprecated in 0.50. Use `[settings.native_agents]`.
+
+### Fixed
+- `mars rename` works on an item that was already renamed.
+- A warning that a user-level item was not installed appears once, instead of on every sync in some projects.
+- A package in your `mars.toml` keeps its own place in the order when an earlier package also depends on it.
+- After you `rename` one of two same-named skills or agents to keep both, your own agents keep using the one with the plain name. Only the renamed package's agents follow the new name. When nothing else in your project has the old name, every agent in it follows the rename.
+- What you have at the user level no longer changes how a project's agents are written, so `mars sync --frozen` passes for teammates.
+- After you delete `.mars/` and a target folder, the next `mars sync` writes a host's or the user level's agents again, instead of warning about local changes to missing files.
+- Two agents with the same `name:` no longer overwrite each other's Claude or Codex file on every sync.
+- `mars rename` renames only the item the last sync installed at that path, and only to a name nothing else has. Otherwise it leaves `mars.toml` unchanged and says why.
+
 ## [0.53.7] - 2026-12-25
 
 ### Changed

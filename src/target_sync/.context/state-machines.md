@@ -10,8 +10,8 @@ claim the lock holds, and what a sync does with it. One rule (`classify.rs`) cov
 sync installs: a skill (`skill::classify`, below), a plain-copied agent or a hook or MCP directory
 (`classify::classify_copy`, which hashes the whole output) and a native agent file
 (`TargetDest::of_whole` in `compiler::native_agents`). `TargetDest::action` maps the state, whether
-the package changed the item this sync (`classify::package_changed`: `Installed` or `Updated`, not
-a kept `.mars` edit) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target`,
+the package changed the item (`classify::package_changes`: the sync installs other bytes in `.mars`
+than the lock it read records) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target`,
 `preview_target_overwrites` (`--diff`), native emission and `doctor` all read the same states.
 
 ```mermaid
@@ -38,8 +38,10 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - **`ReplaceEdit` is the one place a user's edit is replaced**, and `approve` saves it first
   (`ConflictSaves::save_or_keep`); a failed save keeps the copy and its record. A forced
   `Adopt { matches: false }` replaces a file Mars has no claim on, unsaved.
-- **A kept `.mars` edit is not a package change.** `ActionTaken::Kept` keeps an edited target copy
-  (`target-divergent`), as `Skipped` does; only `Installed` and `Updated` replace it.
+- **Writing `.mars` is not a package change.** `.mars` is never committed, so the first sync in a
+  clone installs every item, and `mars.lock` is what tells a committed edit from a package change.
+  The same bytes from another source are not a change either, nor is a kept `.mars` edit. The lock
+  can't tell an edit from a committed copy that is older than it: both are kept until `--force`.
 - **`Stale` and `Edited` differ only by the record**: a copy that still matches it is Mars's own
   older output, rewritten silently. A symlink, or an entry of the wrong kind, is never Mars's.
 - **Removal checks content.** `removal::judge` deletes an output only while it is Mars's (its hash

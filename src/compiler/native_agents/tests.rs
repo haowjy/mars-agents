@@ -112,7 +112,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
         &NativeAgentCompileCtx {
             layout: &crate::layout::Layout::project(dir.path()),
             old_lock: &lock,
-            changed_canonical: &HashSet::new(),
+            package_changed: &HashSet::new(),
             adopted_paths: &HashSet::new(),
             facts: &crate::sync::machine_local::Facts::default(),
             saves: &crate::conflict_saves::ConflictSaves::new(
@@ -211,7 +211,7 @@ fn compile_with_policy(
     let ctx = NativeAgentCompileCtx {
         layout: &layout,
         old_lock: &LockFile::empty(),
-        changed_canonical: &HashSet::new(),
+        package_changed: &HashSet::new(),
         adopted_paths: &adopted_paths,
         facts: &crate::sync::machine_local::Facts::default(),
         saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),

@@ -64,9 +64,9 @@ stateDiagram-v2
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
-- **An edit lasts until the package changes the agent.** "Changed" is the canonical outcome
-  (`NativeAgentCompileCtx::changed_canonical`, `target_sync::classify::package_changed`:
-  `Installed` or `Updated`; a kept `.mars` edit is not one), not the rendering: an overlay or model
+- **An edit lasts until the package changes the agent.** "Changed" is the canonical content against
+  the lock (`NativeAgentCompileCtx::package_changed`, from
+  `target_sync::classify::package_changes`), not the rendering: an overlay or model
   change in `mars.toml` does not replace an edit. The states and the rule are the shared
   `TargetDest` / `TargetAction` ([target sync](../../target_sync/.context/state-machines.md)).
 - **Native files are written before the lock.** A kill in between leaves files with no installed

@@ -266,9 +266,12 @@ warning: target `.claude` has 1 item edited after Mars installed it: `skills/pla
 
 This holds for every copy Mars installs in a target: skills, native agent files
 (`.claude/agents/coder.md`, `.codex/agents/coder.toml`), copied agents (`.agents/agents/coder.md`)
-and hook or MCP server directories, and `mars sync --diff` prints the same warnings. Only an install
-or update from the package replaces the edit: when you edited the `.mars/` copy too and sync keeps
-it (`kept … locally modified`), the target copy is kept as well. A copy Mars rendered with an older
+and hook or MCP server directories, and `mars sync --diff` prints the same warnings. Only a package
+change replaces the edit: content for that item that differs from what `mars.lock` records. So an
+edit you commit is also kept by the first sync in a fresh clone, which has no `.mars/` yet, and when
+you edited the `.mars/` copy too and sync keeps it (`kept … locally modified`), the target copy is
+kept as well. A committed copy that doesn't match `mars.lock` for another reason (it was committed
+before a package update, or git changed its line endings) looks the same to Mars and is kept too. A copy Mars rendered with an older
 version, still byte-for-byte what it recorded, is not an edit: the next sync rewrites it without a
 word.
 

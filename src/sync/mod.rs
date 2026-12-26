@@ -201,6 +201,8 @@ pub(crate) struct TargetedState {
 pub(crate) struct PlannedState {
     pub targeted: TargetedState,
     pub plan: plan::SyncPlan,
+    /// `target_sync::classify::package_changes` of `plan`.
+    pub package_changed: std::collections::HashSet<crate::types::DestPath>,
 }
 
 pub(crate) struct AppliedState {
@@ -878,10 +880,15 @@ pub(crate) fn create_plan(
     }
 
     let sync_plan = plan::create(&sync_diff, &request.options);
+    let package_changed = crate::target_sync::classify::package_changes(
+        &sync_plan,
+        &targeted.resolved.loaded.old_lock,
+    )?;
 
     Ok(PlannedState {
         targeted,
         plan: sync_plan,
+        package_changed,
     })
 }
 
@@ -1052,6 +1059,7 @@ pub(crate) fn sync_targets(
                 &applied.planned.plan,
                 &crate::config::targets::managed_targets(&loaded.effective.project.settings),
                 &applied.applied.outcomes,
+                &applied.planned.package_changed,
                 &loaded.ignore_rules,
                 &applied.ignore_rules,
                 request.options.force,
@@ -1090,6 +1098,7 @@ pub(crate) fn sync_targets(
         &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
         &applied.ignore_rules,
+        &applied.planned.package_changed,
         request.options.force,
         saves,
         kept_loadable,

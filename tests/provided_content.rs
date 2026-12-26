@@ -514,3 +514,58 @@ fn mars_lock_is_the_same_whether_or_not_a_machines_own_copy_wins() {
         assert_eq!(lock(), without, "with the user's own copy, {frozen:?}");
     }
 }
+
+/// A clone has no `.mars`, so its first sync installs every item again. That is not a package
+/// change: a file the user committed over an installed copy stays, whether or not the machine that
+/// committed it had a host whose copy won.
+#[test]
+fn a_clone_keeps_what_the_user_committed_over_an_installed_copy() {
+    for host_wins in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let write_items = |root: &str, from: &str| {
+            for (path, name) in [
+                ("skills/planning/SKILL.md", "planning"),
+                ("agents/helper.md", "helper"),
+            ] {
+                let text = format!("---\nname: {name}\ndescription: from {from}\n---\nBody\n");
+                dir.child(root).child(path).write_str(&text).unwrap();
+            }
+        };
+        write_items("pkg", "pkg");
+        write_items("bundle", "host");
+        dir.child("project/mars.toml")
+            .write_str(
+                "[settings]\ntargets = [\".claude\", \".agy\"]\n\
+                 [settings.native_agents]\nharnesses = [\"claude\"]\nevery_agent = true\n\
+                 [dependencies.pkg]\npath = \"../pkg\"\n",
+            )
+            .unwrap();
+        let root = dir.path().join("project");
+        sync(&root);
+        if host_wins {
+            sync_provided(&root, dir.child("bundle").path());
+        }
+
+        // What git carries to the clone: the config, the lock and the committed files.
+        for machine_only in [".mars", ".claude", ".agy"] {
+            fs::remove_dir_all(root.join(machine_only)).unwrap();
+        }
+        let committed = [
+            ".claude/skills/planning/SKILL.md",
+            ".claude/agents/helper.md",
+        ];
+        for path in committed {
+            dir.child("project")
+                .child(path)
+                .write_str("mine\n")
+                .unwrap();
+        }
+        let output = sync(&root);
+
+        for path in committed {
+            let text = fs::read_to_string(root.join(path)).unwrap();
+            assert_eq!(text, "mine\n", "{path}, host_wins: {host_wins}\n{output}");
+        }
+        assert!(root.join(".agy/skills/planning/SKILL.md").is_file());
+    }
+}

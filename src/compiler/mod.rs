@@ -266,7 +266,7 @@ fn compile_inner(
         diag,
     );
     let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
-    let outcomes = &synced.applied.applied.outcomes;
+
     crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
     // Post-target-sync MCP and hook config-entry compilation. Merge-mode hook
@@ -298,18 +298,10 @@ fn compile_inner(
         old_lock,
         dry_run: request.options.dry_run,
     };
-    let changed_canonical: std::collections::HashSet<String> = outcomes
-        .iter()
-        .filter(|outcome| {
-            outcome.item_id.kind == mars_schema::item::ItemKind::Agent
-                && crate::target_sync::classify::package_changed(&outcome.action)
-        })
-        .map(|outcome| outcome.dest_path.to_string())
-        .collect();
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
-        changed_canonical: &changed_canonical,
+        package_changed: &synced.applied.planned.package_changed,
         adopted_paths: &adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
@@ -498,6 +490,7 @@ pub(crate) fn sync_targets_under_policy(
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
+    package_changed: &std::collections::HashSet<crate::types::DestPath>,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     kept_loadable: &skills::kept_loadable::KeptLoadable,
@@ -510,6 +503,7 @@ pub(crate) fn sync_targets_under_policy(
     let ctx = crate::target_sync::TargetSyncContext {
         old_lock,
         ignore_rules,
+        package_changed,
         force,
         saves,
         kept_loadable,

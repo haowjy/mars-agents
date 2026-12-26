@@ -4,12 +4,15 @@
 //! the item, saved and replaced (with `conflict-overwrite`) when it does, and a copy that is still what Mars
 //! last wrote is rewritten without a word.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use mars_schema::item::ItemKind;
 
-use crate::sync::apply::ActionTaken;
-use crate::types::ContentHash;
+use crate::error::MarsError;
+use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex};
+use crate::sync::plan::{PlannedAction, SyncPlan};
+use crate::types::{ContentHash, DestPath};
 
 /// What sits at a target destination, measured against the copy Mars would write now and the
 /// claim the lock holds.
@@ -47,10 +50,28 @@ pub(crate) enum TargetAction {
     KeepEdit,
 }
 
-/// Whether this sync changed the item in `.mars` from its package: installed or updated it. A
-/// local `.mars` edit kept as it is (`Kept`) is not a package change.
-pub(crate) fn package_changed(action: &ActionTaken) -> bool {
-    matches!(action, ActionTaken::Installed | ActionTaken::Updated)
+/// The `.mars` paths of the items their package changed: `plan` installs other bytes there than
+/// `old_lock` records. Writing the recorded bytes again is not a change, whatever the reason: a
+/// clone has no `.mars`, and an item can pass to another source with the same content.
+pub(crate) fn package_changes(
+    plan: &SyncPlan,
+    old_lock: &LockFile,
+) -> Result<HashSet<DestPath>, MarsError> {
+    let recorded = LockIndex::new(old_lock);
+    let mut changed = HashSet::new();
+    for action in &plan.actions {
+        if let PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } = action
+        {
+            let incoming = target.expected_installed_hash()?;
+            if recorded
+                .find_output(CANONICAL_TARGET_ROOT, &target.dest_path)
+                .is_none_or(|locked| locked.installed_checksum != incoming)
+            {
+                changed.insert(target.dest_path.clone());
+            }
+        }
+    }
+    Ok(changed)
 }
 
 impl TargetDest {

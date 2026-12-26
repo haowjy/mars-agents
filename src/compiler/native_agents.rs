@@ -19,6 +19,7 @@ use crate::models::{Aliases, ModelsCache};
 use crate::routing::MatchEvidence;
 use crate::routing::acceptance::MatchPolicy;
 use crate::target_sync::removal::Removal;
+use crate::types::DestPath;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
 
@@ -64,9 +65,8 @@ pub(crate) struct NativeAgentSurfaceCompileOptions {
 pub(crate) struct NativeAgentCompileCtx<'a> {
     pub layout: &'a Layout,
     pub old_lock: &'a crate::lock::LockFile,
-    /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
-    /// file the user edited is replaced only when its package changed it.
-    pub changed_canonical: &'a HashSet<String>,
+    /// The items an edit gives way to (`target_sync::classify::package_changes`).
+    pub package_changed: &'a HashSet<DestPath>,
     /// `(target_root, "agents/<file>.md")` pairs left untouched and unowned in the lock:
     /// unstamped target agent files adopted in place.
     pub adopted_paths: &'a HashSet<(String, String)>,
@@ -93,7 +93,7 @@ struct NativeAgentEmit<'a> {
 struct NativeAgentEmitCtx<'a> {
     layout: &'a Layout,
     old_lock: &'a crate::lock::LockFile,
-    changed_canonical: &'a HashSet<String>,
+    package_changed: &'a HashSet<DestPath>,
     adopted_paths: &'a HashSet<(String, String)>,
     facts: &'a crate::sync::machine_local::Facts,
     saves: &'a crate::conflict_saves::ConflictSaves,
@@ -617,7 +617,7 @@ pub(crate) fn compile_native_agents(
     let emit_ctx = NativeAgentEmitCtx {
         layout: ctx.layout,
         old_lock: ctx.old_lock,
-        changed_canonical: ctx.changed_canonical,
+        package_changed: ctx.package_changed,
         adopted_paths: ctx.adopted_paths,
         facts: ctx.facts,
         saves: ctx.saves,
@@ -1060,7 +1060,9 @@ fn emit_lowered_native_agent(
         &checksum,
         recorded,
     );
-    let package_changed = ctx.changed_canonical.contains(agent.canonical_dest_path);
+    let package_changed = ctx
+        .package_changed
+        .contains(&DestPath::from(agent.canonical_dest_path));
     // `--diff` reports what a real sync would do, as the real sync does.
     let reports = !ctx.options.dry_run || ctx.options.preview_warnings;
     use crate::target_sync::classify::TargetAction;

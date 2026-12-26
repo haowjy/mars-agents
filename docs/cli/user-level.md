@@ -229,6 +229,13 @@ config files such as `.mcp.json`, a sync can leave tracked files modified in `gi
 
 - The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
   and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).
+- If you do commit them, commit them together with `mars.lock`. In a fresh clone, a copy that does not
+  match what `mars.lock` records is kept as an edit, with a `target-divergent` warning, until its
+  package changes it, and an edited hook or MCP server is not registered, so it does not run. Run
+  `mars sync --force` in the clone to install Mars's copies instead; it replaces every edited item
+  and saves each one first. Git on
+  Windows can cause this by rewriting line endings: a `.gitattributes` line such as
+  `.claude/** -text` for each committed target folder prevents it.
 - To keep a host built-in out of a project so the project's package copy wins instead, pass
   `--exclude-provided NAME` to `mars sync`.
 - To keep the project's own copy of an agent ahead of both user-level and host items, put it in

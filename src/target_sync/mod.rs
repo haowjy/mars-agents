@@ -17,7 +17,7 @@ use crate::lock::{LockFile, RecordRef};
 use crate::platform::fs as fs_ops;
 use crate::surface_ownership;
 use crate::sync::apply::{ActionOutcome, ActionTaken};
-use crate::types::ContentHash;
+use crate::types::{ContentHash, DestPath};
 
 pub(crate) mod classify;
 pub(crate) mod pending_targets;
@@ -46,6 +46,8 @@ pub struct TargetSyncOutcome {
 pub struct TargetSyncContext<'a> {
     pub old_lock: &'a LockFile,
     pub(crate) ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
+    /// The items an edit gives way to (`classify::package_changes`).
+    pub(crate) package_changed: &'a HashSet<DestPath>,
     pub force: bool,
     /// Where an edited copy is saved before it is replaced.
     pub(crate) saves: &'a crate::conflict_saves::ConflictSaves,
@@ -231,6 +233,7 @@ pub(crate) fn preview_target_overwrites(
     plan: &crate::sync::plan::SyncPlan,
     targets: &[String],
     outcomes: &[ActionOutcome],
+    package_changed: &HashSet<DestPath>,
     pre_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     post_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
@@ -368,7 +371,7 @@ pub(crate) fn preview_target_overwrites(
                     _ => TargetAction::Write,
                 }
             } else {
-                state.action(classify::package_changed(&outcome.action), force)
+                state.action(package_changed.contains(&outcome.dest_path), force)
             };
             copies.push((dest_rel, dest, Ok(action)));
         }
@@ -648,7 +651,7 @@ fn plan_copy<'a>(
             _ => TargetAction::Write,
         }
     } else {
-        state.action(classify::package_changed(&outcome.action), ctx.force)
+        state.action(ctx.package_changed.contains(&outcome.dest_path), ctx.force)
     };
     if !approve(
         action,
@@ -871,7 +874,6 @@ mod tests {
     use crate::hash;
     use crate::lock::{LockFile, LockedItemV2, OutputRecord};
     use crate::sync::apply::{ActionOutcome, ActionTaken};
-    use crate::types::DestPath;
     use mars_schema::names::ItemName;
     use tempfile::TempDir;
 
@@ -920,6 +922,7 @@ mod tests {
         TargetSyncContext {
             old_lock,
             ignore_rules: no_ignore_rules(),
+            package_changed: none_changed(),
             force,
             saves: saves(root),
             kept_loadable: none_kept(),
@@ -928,6 +931,10 @@ mod tests {
     }
 
     fn no_ignore_rules() -> &'static crate::fs::ignore::InstalledIgnoreRules {
+        Box::leak(Box::default())
+    }
+
+    fn none_changed() -> &'static HashSet<DestPath> {
         Box::leak(Box::default())
     }
 
@@ -1043,6 +1050,7 @@ mod tests {
             &TargetSyncContext {
                 old_lock: &old_lock,
                 ignore_rules: no_ignore_rules(),
+                package_changed: none_changed(),
                 force: false,
                 saves: saves(dir.path()),
                 kept_loadable: none_kept(),

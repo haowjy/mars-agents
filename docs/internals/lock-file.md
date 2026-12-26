@@ -37,8 +37,9 @@ never sees those records, so their sync neither warns about nor removes them.
 - **An item another source displaces.** When the user level's own item or a host's wins the name of a
   project package's item, `machine.lock` holds the winner and `mars.lock` keeps the package item's
   record, so the file is the same on a machine without the winner. The kept output rows give Mars no
-  claim on this machine's files. If the package item changes while the winner is there, only its
-  `.mars` row is recorded; the next sync on a machine without the winner adds the other rows. A
+  claim on this machine's files while the winner is there. If the package item is first installed
+  or changes while the winner is there, only its `.mars` row is recorded, and a target added then
+  gets no row; the next sync on a machine without the winner adds the missing rows. A
   displaced hook's or MCP server's config entries leave `mars.lock` until such a sync.
 - **`provided_entries`.** `machine.lock` lists the config entries the user level's or a host's
   content wrote (the name predates the user level), because

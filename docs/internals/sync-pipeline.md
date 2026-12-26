@@ -201,7 +201,7 @@ For each source in alphabetical order:
 The graph already carries the selection: which Agents, skills, hooks, MCP servers and bootstrap documents the consumer's entries install. Agents and skills come from each package's `Prepared` result, and this step only checks membership in that selection. For project-local (`_self`) items, `staging::materialize_local_prepared` projects the selected definition and its crate-listed payload into the scratch generation before hashing, so the sync diff compares the installed form, not the raw source.
 1. **Select** the prepared Agents and skills; the binary discovers only hooks, MCP servers and bootstrap documents itself (`bootstrap/` directories at non-hidden depth up to `MAX_DISCOVERY_WALK_DEPTH = 5`)
 2. **Keep the selected items** (the filter ran earlier, inside `select`)
-3. **Apply rename** mappings from config
+3. **Apply renames**, the consumer's own and then the packages' (`SelectionResult::renames`)
 4. **Compute source hash** (SHA-256 of source content)
 
 After building all items:

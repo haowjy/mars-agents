@@ -15,7 +15,7 @@ use crate::error::MarsError;
 use crate::hash;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
-use crate::sync::target::{self, Offered, RenamableKind, TargetItem, default_dest_path};
+use crate::sync::target::{self, Offered, TargetItem, default_dest_path};
 use crate::types::{ContentHash, MarsContext, SourceName, SourceOrigin};
 
 /// Offer every discovered local item, and return their names.
@@ -209,10 +209,7 @@ impl LocalMerge<'_> {
             );
             return Ok(());
         }
-        let dest_path = default_dest_path(
-            RenamableKind::of(kind).expect("local items are agents, skills or bootstrap docs"),
-            item.discovered.id.name.as_str(),
-        );
+        let dest_path = default_dest_path(kind, item.discovered.id.name.as_str());
 
         let disk_path = dest_path.resolve(self.ctx.layout.store());
         let unowned_collision = !self
@@ -277,6 +274,7 @@ impl LocalMerge<'_> {
             is_flat_skill,
             rewritten_content: None,
             ignore_meta,
+            renamed: None,
         });
         Ok(())
     }

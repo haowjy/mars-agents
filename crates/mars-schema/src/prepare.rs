@@ -165,6 +165,7 @@ pub(crate) fn selection_facts(
                     .map(|(name, entry)| Request {
                         name: name.clone(),
                         filter: entry.filter.to_mode(),
+                        rename: entry.filter.rename.clone().unwrap_or_default(),
                     })
                     .collect()
             })

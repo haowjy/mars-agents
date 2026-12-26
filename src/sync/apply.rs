@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::fs::{atomic_install_dir, atomic_write};
@@ -43,12 +43,13 @@ pub fn execute(
     options: &SyncOptions,
 ) -> Result<ApplyResult, MarsError> {
     let mut outcomes = Vec::new();
+    let staying = staying(root, plan);
 
     for action in &plan.actions {
         let outcome = if options.dry_run {
             dry_run_action(action)
         } else {
-            execute_action(root, action)?
+            execute_action(root, action, &staying)?
         };
         outcomes.push(outcome);
     }
@@ -56,7 +57,47 @@ pub fn execute(
     Ok(ApplyResult { outcomes })
 }
 
-fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, MarsError> {
+/// Where each item this sync leaves installed sits, and whether all in it is that item's: not when
+/// the user edited it and it is kept.
+fn staying(root: &Path, plan: &SyncPlan) -> Vec<(PathBuf, bool)> {
+    plan.actions
+        .iter()
+        .filter(|action| !matches!(action, PlannedAction::Remove { .. }))
+        .map(|action| {
+            let (dest, kind) = action.dest();
+            let whole = !matches!(action, PlannedAction::KeepLocal { .. });
+            (installed_path(root, dest, kind), whole)
+        })
+        .collect()
+}
+
+/// Remove what is at `path` but nothing of an item that stays: an older lock can record a path
+/// inside one, or one that holds it.
+fn remove_around(path: &Path, staying: &[(PathBuf, bool)]) -> Result<(), MarsError> {
+    if staying
+        .iter()
+        .any(|(item, whole)| item == path || *whole && path.starts_with(item))
+    {
+        return Ok(());
+    }
+    if staying.iter().any(|(item, _)| item.starts_with(path)) {
+        // What a link leads to is not Mars's to remove.
+        if path.is_symlink() {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(path)? {
+            remove_around(&entry?.path(), staying)?;
+        }
+        return Ok(());
+    }
+    fs_ops::safe_remove(path)
+}
+
+fn execute_action(
+    root: &Path,
+    action: &PlannedAction,
+    staying: &[(PathBuf, bool)],
+) -> Result<ActionOutcome, MarsError> {
     match action {
         PlannedAction::Install { target } => {
             let dest = target.dest_path.resolve(root);
@@ -91,7 +132,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
         PlannedAction::Remove { locked, .. } => {
             let dest = installed_path(root, &locked.dest_path, locked.kind);
             if dest.exists() {
-                fs_ops::safe_remove(&dest)?;
+                remove_around(&dest, staying)?;
                 crate::target_sync::removal::remove_emptied_parents(
                     &dest,
                     locked.dest_path.as_str(),
@@ -302,7 +343,6 @@ mod tests {
     use crate::sync::plan::{PlannedAction, SyncPlan};
     use crate::sync::target::TargetItem;
     use std::fs;
-    use std::path::PathBuf;
     use tempfile::TempDir;
 
     fn make_agent_target(name: &str, source_path: PathBuf, content: &[u8]) -> TargetItem {
@@ -318,6 +358,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -336,6 +377,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -493,6 +535,45 @@ mod tests {
         let result = execute(root.path(), &plan, &options).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!root.path().join("skills/old-skill").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_around_a_staying_item_does_not_follow_a_link() {
+        let root = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        fs::create_dir(outside.path().join("stays")).unwrap();
+        fs::write(outside.path().join("userfile"), b"mine").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("skills")).unwrap();
+
+        let plan = SyncPlan {
+            actions: vec![
+                PlannedAction::Skip {
+                    item_id: ItemId {
+                        kind: ItemKind::Skill,
+                        name: "stays".into(),
+                    },
+                    dest_path: "skills/stays".into(),
+                    source_name: "base".into(),
+                    installed_checksum: None,
+                },
+                PlannedAction::Remove {
+                    locked: LockedItem {
+                        source: "base".into(),
+                        kind: ItemKind::Skill,
+                        version: None,
+                        source_checksum: "sha256:aaa".into(),
+                        installed_checksum: "sha256:bbb".into(),
+                        dest_path: "skills".into(),
+                    },
+                    edited: false,
+                },
+            ],
+        };
+
+        execute(root.path(), &plan, &SyncOptions::default()).unwrap();
+        assert!(outside.path().join("userfile").exists());
+        assert!(root.path().join("skills/stays").exists());
     }
 
     #[test]
@@ -661,6 +742,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {
@@ -714,6 +796,7 @@ mod tests {
             is_flat_skill: true,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {

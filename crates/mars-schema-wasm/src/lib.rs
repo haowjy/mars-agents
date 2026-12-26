@@ -474,6 +474,8 @@ struct RequestInput {
     skills: Option<Vec<mars_schema::names::ItemName>>,
     exclude: Option<Vec<mars_schema::names::ItemName>>,
     #[serde(default)]
+    rename: mars_schema::names::RenameMap,
+    #[serde(default)]
     only_skills: bool,
     #[serde(default)]
     only_agents: bool,
@@ -529,8 +531,8 @@ fn check_select_items_keys(argument: &JsValue) -> Result<(), JsValue> {
 /// returned it (selection reads its `selection`). `root` is the package being selected for,
 /// shaped the same: it is selected whole and its manifest entries are the consumer's requests, so
 /// `{root, packages}` is the whole call and `requests` is for entries the root does not hold (a
-/// project's consumer configuration). A request is `{name, agents?, skills?, exclude?,
-/// only_skills?, only_agents?}`; any other key, `rename` included, throws.
+/// project's consumer configuration). A request is `{name, agents?, skills?, exclude?, rename?,
+/// only_skills?, only_agents?}`; any other key throws.
 #[wasm_bindgen(js_name = selectItems)]
 pub fn select_items(argument: JsValue) -> Result<JsValue, JsValue> {
     check_select_items_keys(&argument)?;
@@ -553,6 +555,7 @@ pub fn select_items(argument: JsValue) -> Result<JsValue, JsValue> {
             Ok(mars_schema::selection::Request {
                 name: request.name,
                 filter: filter.to_mode(),
+                rename: request.rename,
             })
         })
         .collect::<Result<_, JsValue>>()?;

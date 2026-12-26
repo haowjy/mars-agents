@@ -1,5 +1,5 @@
 use mars_schema::version::Constraint;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use indexmap::IndexMap;
@@ -28,81 +28,27 @@ impl ResolvedGraph {
         self.order = self.nodes.keys().cloned().collect();
         self.order.sort();
         self.selection.items.extend(other.selection.items);
+        self.selection.renames.extend(other.selection.renames);
         self.unreadable_hook_surfaces
             .extend(other.unreadable_hook_surfaces);
     }
 
-    pub(crate) fn dependency_depths(
+    /// How near the project each package is (`mars_schema::selection::nearness`).
+    pub(crate) fn nearness(
         &self,
         dependencies: &IndexMap<SourceName, EffectiveDependency>,
-    ) -> HashMap<SourceName, usize> {
-        let mut depths = HashMap::new();
-        let mut queue = VecDeque::new();
-        for name in dependencies.keys() {
-            if self.nodes.contains_key(name) && !depths.contains_key(name) {
-                depths.insert(name.clone(), 1);
-                queue.push_back(name.clone());
-            }
-        }
-
-        while let Some(current) = queue.pop_front() {
-            let current_depth = depths[&current];
-            if let Some(node) = self.nodes.get(&current) {
-                for dep in node.deps() {
-                    if !self.nodes.contains_key(&dep) {
-                        continue;
-                    }
-                    let candidate = current_depth + 1;
-                    if depths.get(&dep).is_none_or(|depth| candidate < *depth) {
-                        queue.push_back(dep.clone());
-                        depths.insert(dep, candidate);
-                    }
-                }
-            }
-        }
-
-        depths
-    }
-
-    pub(crate) fn dependency_decl_orders(
-        &self,
-        dependencies: &IndexMap<SourceName, EffectiveDependency>,
-    ) -> HashMap<SourceName, usize> {
-        let mut orders = HashMap::new();
-        let mut queue = VecDeque::new();
-
-        for (idx, source_name) in dependencies.keys().enumerate() {
-            if self.nodes.contains_key(source_name) {
-                orders.insert(source_name.clone(), idx + 1);
-                queue.push_back(source_name.clone());
-            }
-        }
-
-        while let Some(current) = queue.pop_front() {
-            let current_order = orders[&current];
-            let Some(node) = self.nodes.get(&current) else {
-                continue;
-            };
-
-            for dep in node.deps() {
-                if !self.nodes.contains_key(&dep) || dependencies.contains_key(&dep) {
-                    continue;
-                }
-                match orders.get_mut(&dep) {
-                    Some(existing) if current_order < *existing => {
-                        *existing = current_order;
-                        queue.push_back(dep.clone());
-                    }
-                    Some(_) => {}
-                    None => {
-                        orders.insert(dep.clone(), current_order);
-                        queue.push_back(dep.clone());
-                    }
-                }
-            }
-        }
-
-        orders
+    ) -> HashMap<SourceName, (usize, usize)> {
+        let direct: Vec<SourceName> = dependencies
+            .keys()
+            .filter(|name| self.nodes.contains_key(*name))
+            .cloned()
+            .collect();
+        mars_schema::selection::nearness(&direct, |name| {
+            self.nodes[name]
+                .deps()
+                .filter(|dep| self.nodes.contains_key(dep))
+                .collect()
+        })
     }
 }
 
@@ -338,6 +284,7 @@ pub(crate) fn prepared_with_deps(deps: &[&str]) -> std::sync::Arc<mars_schema::p
                 .map(|dep| mars_schema::selection::Request {
                     name: (*dep).to_string(),
                     filter: mars_schema::filter::FilterMode::All,
+                    rename: Default::default(),
                 })
                 .collect(),
             ..Default::default()

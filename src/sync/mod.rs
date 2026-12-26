@@ -436,7 +436,7 @@ pub(crate) fn resolve_graph(
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
-    mutation::set_rename(&mut loaded, &graph, request)?;
+    mutation::set_rename(&mut loaded, &mut graph, request)?;
     // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
     // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
     let kept = match request.resolution {
@@ -640,7 +640,25 @@ pub(crate) fn build_target(
         &resolved.loaded.ignore_rules,
         request.options.force,
     ) {
-        if let Some(item) = built.target.items.get(&collision.path) {
+        let inside = format!("{}/", collision.path);
+        if resolved
+            .loaded
+            .old_lock
+            .canonical_flat_items()
+            .iter()
+            .any(|(recorded, _)| recorded.as_str().starts_with(&inside))
+        {
+            // An older lock's item is in that folder, and this sync moves it out.
+            diag.warn(
+                "install-next-sync",
+                format!(
+                    "`{}` of `{}` is left out of this sync, because an item that moves out of that folder is still in it. Run `{}` again to install it",
+                    collision.path,
+                    crate::layer::source_label(&collision.source_name),
+                    crate::layout::root_cmd("sync"),
+                ),
+            );
+        } else if let Some(item) = built.target.items.get(&collision.path) {
             report_unmanaged_collision(mars_dir, item, diag);
         } else {
             report_unmanaged_collision_path(&collision.source_name, &collision.path, true, diag);

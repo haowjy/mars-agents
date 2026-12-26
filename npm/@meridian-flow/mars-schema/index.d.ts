@@ -872,13 +872,15 @@ export function selectVersion(input: {
   locked?: string;
 }): { pin: string } | { locked: true } | { tag: string } | { untagged: true };
 
-/** An entry's filter, as `requests` take it. `rename` is not here: selection ignores it, so it is refused. */
+/** An entry's filter and `rename`, as `requests` take them. */
 export interface FilterConfig {
   agents?: string[];
   skills?: string[];
   exclude?: string[];
   only_skills?: boolean;
   only_agents?: boolean;
+  /** Installed names by the name or path in the package, as `mars.toml` writes them. */
+  rename?: { [from: string]: string };
 }
 
 /** `mars sync` also drops a hook or MCP server its package does not export, which `selectItems` does not judge. */
@@ -899,7 +901,7 @@ export interface ExtraItem {
 export interface SelectionFacts {
   definitions: { kind: "agent" | "skill"; slug: string; output_path: string; skills: string[] }[];
   /** The manifest's `[dependencies]` entries in declaration order, never `[local-dependencies]`. */
-  edges: { name: string; filter: SelectionFilter }[];
+  edges: { name: string; filter: SelectionFilter; rename?: { [from: string]: string } }[];
   uses_providers: string[];
   /**
    * The package could not be read (`prepared.classification` is `invalid` or `schema-newer`), so
@@ -934,7 +936,10 @@ export interface SelectedItem {
   /** The package it is from; `null` for an item of `root`. */
   package: string | null;
   kind: ItemKind;
+  /** The item's name inside its package. */
   slug: string;
+  /** The name to install it under, when a `rename` gives it one. Absent when it is `slug`. */
+  name?: string;
   /** An Agent's file, a skill's directory (`.` for a flat skill), a document's, hook's or MCP server's directory. */
   path: string;
   required_by: Requester[];
@@ -958,7 +963,7 @@ export interface SelectionResult {
   items: SelectedItem[];
   missing_skills: MissingSkill[];
   /**
-   * `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug.
+   * `selection.duplicate-slug`: two packages (the root counts) install an Agent or skill under the same name.
    * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
    * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
    * the package does not ship, or an `exclude` name that matches no item by slug or path (an MCP server
@@ -982,8 +987,8 @@ export interface SelectionResult {
  * Pass each package's `prepare` result whole (selection reads `selection`). `packages` holds the
  * dependencies by name in any order; the registry order that skill refs resolve in is computed
  * here (depth first from `root`, then each request, descending manifest entries in declaration
- * order). A package nothing reaches is never selected from. Installed names (renames, collision
- * suffixes) are the caller's.
+ * order). A package nothing reaches is never selected from. Install each item under
+ * `name ?? slug`; choosing between two items with one name is the caller's.
  *
  * Unknown keys throw `input.invalid`, at the top level, in a package and in a request.
  */

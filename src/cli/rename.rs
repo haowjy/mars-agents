@@ -1,7 +1,7 @@
 //! `mars rename` — rename a managed item.
 
 use crate::error::MarsError;
-use crate::sync::target::{RenamableKind, default_dest_path, parse_rename_dest};
+use crate::sync::target::default_dest_path;
 use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::DestPath;
 
@@ -14,7 +14,7 @@ use crate::progress::ProgressSink;
 pub struct RenameArgs {
     /// Current item path (e.g., agents/coder.md).
     pub from: String,
-    /// New item path (e.g., agents/base-coder.md).
+    /// New name (e.g., base-coder), or a path that ends in it (agents/base-coder.md).
     pub to: String,
 
     #[command(flatten)]
@@ -36,7 +36,8 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             message: format!("`{}` is not a managed item", args.from),
         });
     };
-    let Some(kind) = RenamableKind::of(locked_item.kind) else {
+    let kind = locked_item.kind;
+    if mars_schema::names::install_path(kind, "").is_none() {
         return Err(MarsError::InvalidRequest {
             message: format!(
                 "`{}` is a target-scoped {} directory, not a renameable item; `mars rename` applies to agents and skills",
@@ -65,22 +66,11 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             });
         }
     }
-    let to = parse_rename_dest(kind, &args.to, &locked_item.source)?;
-    if to != default_dest_path(kind, &to.item_name(locked_item.kind)) {
-        return Err(MarsError::InvalidRequest {
-            message: format!(
-                "`{}` is not a place for {} {}: write it as `{}`",
-                args.to,
-                if locked_item.kind == mars_schema::item::ItemKind::Agent {
-                    "an"
-                } else {
-                    "a"
-                },
-                locked_item.kind,
-                default_dest_path(kind, "<name>"),
-            ),
-        });
-    }
+    let refuse = |why: &str| MarsError::InvalidRequest {
+        message: format!("can't rename {kind} to `{}`, which {why}", args.to),
+    };
+    let name = mars_schema::names::renamed_to(kind, &args.to).map_err(|why| refuse(&why))?;
+    let to = default_dest_path(kind, &name);
     let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,

@@ -84,8 +84,8 @@ All 10 machines live in `crates/mars-schema/.context/state-machines.md` (zero I/
 | Root classification | One package root: `Schema1`, `Foreign`, `Marketplace`, `Invalid`, `Empty` | `crates/mars-schema/src/dispatch.rs:120` |
 | Prepared definition | One file from selection through dialect lift to strict read | `crates/mars-schema/src/prepare.rs:517` |
 | Where a rejected key goes | One frontmatter key refused by strict reader (`set_aside`) | `crates/mars-schema/.context/state-machines.md` |
-| Item selection | One Agent, skill, document, hook, or MCP server across dependency graph | `crates/mars-schema/src/selection.rs:272` |
-| Skill ref resolution | One `skills:` ref of one Agent (`InOwn`, `InPackage`, `Deferred`, `Missing`) | `crates/mars-schema/src/selection.rs:272` |
+| Item selection | One Agent, skill, document, hook, or MCP server across dependency graph | `crates/mars-schema/src/selection.rs:367` |
+| Skill ref resolution | One `skills:` ref of one Agent (`In`, `Deferred`, `Missing`) | `crates/mars-schema/src/selection.rs:1025` |
 | Version choice | One package's ref: pin, lock, newest tag, or untagged | `crates/mars-schema/src/version.rs:222` |
 | Generated-tree marker | One directory: input vs Mars's own `.mars-plugin.json` output | `crates/mars-schema/.context/state-machines.md` |
 | Hook on one target | One event of one hook: rendered, skipped, overridden, off | `crates/mars-schema/.context/state-machines.md` |
@@ -98,7 +98,7 @@ Transaction phases, crash journals, and lock schema.
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
 | Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:227` |
-| Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:287` |
+| Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:277` |
 | Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
 | MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |

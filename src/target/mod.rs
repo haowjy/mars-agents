@@ -33,8 +33,6 @@ pub(crate) use plugin::HOOK_ENTRY_KIND;
 
 pub(crate) const AGENTS_TARGET: &str = ".agents";
 
-const WINDOWS_INVALID_CHARS: &[char] = &[':', '*', '?', '<', '>', '|', '"', '/', '\\'];
-
 pub(crate) const HOOK_KEY_PREFIX: &str = "hook:";
 
 /// What `${MARS_MCP_DIR}` becomes in a server's `command` and in its `args`, which a harness may
@@ -93,34 +91,7 @@ impl HookEntry {
 /// Return an error message when an agent name would create a Windows-invalid
 /// native filename. Runs on every platform so generated packages stay portable.
 pub fn validate_agent_filename(name: &str) -> Result<(), String> {
-    if let Some(ch) = name.chars().find(|ch| WINDOWS_INVALID_CHARS.contains(ch)) {
-        return Err(format!(
-            "agent `{name}` contains portable filename-invalid character `{ch}`"
-        ));
-    }
-
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or(name)
-        .trim_end_matches([' ', '.'])
-        .to_ascii_uppercase();
-
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || stem
-            .strip_prefix("COM")
-            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
-        || stem
-            .strip_prefix("LPT")
-            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
-
-    if reserved {
-        return Err(format!(
-            "agent `{name}` would create reserved Windows device filename `{stem}`"
-        ));
-    }
-
-    Ok(())
+    mars_schema::names::validate_filename(name).map_err(|why| format!("agent `{name}` {why}"))
 }
 
 /// Delete a config file Mars's change emptied, and its directory if that leaves it empty (Mars

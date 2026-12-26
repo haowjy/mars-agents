@@ -74,7 +74,7 @@ pub(crate) fn finalize(
         )?;
         new_lock.dependency_model_aliases = dep_model_aliases;
         new_lock.displaced_committed =
-            displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
+            displaced_committed_records(&state.applied.planned.targeted.target, graph, old_lock)?;
         new_lock.yielded = state
             .applied
             .planned
@@ -199,15 +199,22 @@ pub(crate) fn finalize(
 }
 
 /// Build the committed `mars.lock` records for project-package items displaced on this machine
-/// by a machine-local layer, with their canonical `.mars` output only.
+/// by a machine-local layer. This sync writes nothing of such an item, so its outputs are the
+/// ones the lock already recorded for the same item; for a new or changed one, which no sync
+/// here has rendered for the targets, only the canonical `.mars` output is known.
 fn displaced_committed_records(
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
+    old_lock: &LockFile,
 ) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
     let mut displaced = IndexMap::new();
     for item in target.displaced_items() {
         let key = crate::lock::item_key(&item.id);
-        let installed_checksum = item.expected_installed_hash()?;
+        let canonical = crate::lock::OutputRecord::installed(
+            crate::lock::CANONICAL_TARGET_ROOT.to_string(),
+            item.dest_path.clone(),
+            item.expected_installed_hash()?,
+        );
         let version = graph
             .nodes
             .get(&item.source_name)
@@ -219,6 +226,28 @@ fn displaced_committed_records(
                 })
             })
             .flatten();
+        let recorded = [
+            old_lock.displaced_committed.get(&key),
+            old_lock.items.get(&key),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|old| {
+            old.source == item.source_name
+                && old.version == version
+                && old.source_checksum == item.source_hash
+                && old.outputs.contains(&canonical)
+        });
+        let outputs = match recorded {
+            // A pending deletion is this machine's to retry, and the winning item carries it.
+            Some(old) => old
+                .outputs
+                .iter()
+                .filter(|output| output.installed_checksum().is_some())
+                .cloned()
+                .collect(),
+            None => vec![canonical],
+        };
         displaced.insert(
             key,
             crate::lock::LockedItemV2 {
@@ -227,11 +256,7 @@ fn displaced_committed_records(
                 version,
                 source_checksum: item.source_hash.clone(),
                 source_path,
-                outputs: vec![crate::lock::OutputRecord::installed(
-                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
-                    item.dest_path.clone(),
-                    installed_checksum,
-                )],
+                outputs,
             },
         );
     }

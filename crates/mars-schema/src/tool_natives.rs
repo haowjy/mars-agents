@@ -322,6 +322,9 @@ pub(crate) const CLAUDE: Table = &[
         "image",
         NoSwitch("claude views images through Read; no switch"),
     ),
+    ("generate_image", Absent),
+    ("generate_speech", Absent),
+    ("generate_music", Absent),
 ];
 
 /// Codex 0.163.0.
@@ -397,6 +400,9 @@ pub(crate) const CODEX: Table = &[
     ("remote_trigger", Absent),
     ("tool_search", Tools(&["tool_search"])),
     ("image", Tools(&["view_image"])),
+    ("generate_image", Tools(&["image_generation"])),
+    ("generate_speech", Absent),
+    ("generate_music", Absent),
 ];
 
 /// OpenCode, in the v1.19.3 permission vocabulary. Meridian knows the running version and
@@ -441,6 +447,9 @@ pub(crate) const OPENCODE: Table = &[
         "image",
         NoSwitch("opencode views images through read; no switch"),
     ),
+    ("generate_image", Absent),
+    ("generate_speech", Absent),
+    ("generate_music", Absent),
 ];
 
 /// The v2 spelling of a v1.19.3 OpenCode permission key, for a consumer that skips OpenCode's
@@ -496,60 +505,82 @@ pub(crate) const PI: Table = &[
     ("remote_trigger", Absent),
     ("tool_search", Absent),
     ("image", NoSwitch("pi views images through read; no switch")),
+    ("generate_image", Absent),
+    ("generate_speech", Absent),
+    ("generate_music", Absent),
 ];
 
-/// Antigravity CLI (`agy`) 1.5.31.
+/// Antigravity CLI (`agy`) 1.6.4.
 ///
-/// Source: live probes of plugin agents. An agent's `tools` list loaded with `find_by_name`,
-/// `grep_search`, `invoke_subagent`, `list_dir`, `multi_replace_file_content`, `read_file`,
-/// `replace_file_content`, `run_command`, `search_web` and `write_to_file` together, and both
-/// shell calls and subagent delegation ran (verified on `agy` 1.5.31);
-/// `view_file` is the same tool as `read_file`: listing both
-/// fails. `browser_subagent`, `codebase_search`, `view_code_item` and `view_file_outline` did
-/// not resolve. One unknown name makes the agent fail at its first prompt, so a row holds only
-/// a name a probe loaded, and a tool nobody loaded is `Absent` here, which means "Mars knows
-/// no name to write", not "agy has no such tool". `agy` gives every agent every MCP server whatever
-/// `tools` says, and `call_mcp_tool` in `tools` fails the agent at its first prompt, so no name
-/// is written for MCP (`tool_project`). `agy` loads a skill by reading its `SKILL.md` with `read_file`.
+/// Source: live probes of plugin agents on `agy` 1.6.4. An agent's `tools` list loaded with
+/// every name below together, and shell calls, file writes and edits, and subagent delegation
+/// ran. 1.6.4 renamed the file tools: `write_to_file` and `replace_file_content` are deprecated
+/// aliases of `write_file` and `edit_file`, and `view_file` of `read_file`; listing a name beside
+/// its alias fails startup, so a row holds canonical names only. `find_by_name`, `grep_search`,
+/// `list_dir` and `multi_replace_file_content` still load but do nothing, so `glob`, `grep` and
+/// `ls` go through the shell (`NoSwitch`), as on Codex. One unknown name makes the agent fail at
+/// its first prompt, so a row holds only a name a probe loaded, and a tool nobody loaded is
+/// `Absent` here, which means "Mars knows no name to write", not "agy has no such tool".
+/// `manage_task` is offered even under `tools: []`, so no capability gates it; `finish` and
+/// `list_plugin_accounts` are not offered to a default agent. `agy` gives every agent every MCP
+/// server whatever `tools` says, and `call_mcp_tool` in `tools` fails the agent at its first
+/// prompt, so no name is written for MCP (`tool_project`). `agy` loads a skill by reading its
+/// `SKILL.md` with `read_file`.
 pub(crate) const AGY: Table = &[
     ("bash", Tools(&["run_command"])),
-    ("ls", Tools(&["list_dir"])),
+    (
+        "ls",
+        NoSwitch("agy lists directories through its shell; no switch"),
+    ),
     ("work", Absent),
     ("read", Tools(&["read_file"])),
-    ("write", Tools(&["write_to_file"])),
+    ("write", Tools(&["write_file"])),
+    ("edit", Tools(&["edit_file", "write_file"])),
+    ("notebook", Absent),
     (
-        "edit",
+        "agent",
         Tools(&[
-            "replace_file_content",
-            "multi_replace_file_content",
-            "write_to_file",
+            "invoke_subagent",
+            "define_subagent",
+            "manage_subagents",
+            "send_message",
         ]),
     ),
-    ("notebook", Absent),
-    ("agent", Tools(&["invoke_subagent"])),
     (
         "skill",
         NoSwitch("agy loads skills by reading files; no switch"),
     ),
-    ("workflow", Absent),
-    ("glob", Tools(&["find_by_name"])),
-    ("grep", Tools(&["grep_search"])),
+    ("workflow", Tools(&["run_workflow"])),
+    (
+        "glob",
+        NoSwitch("agy finds files through its shell; no switch"),
+    ),
+    (
+        "grep",
+        NoSwitch("agy searches files through its shell; no switch"),
+    ),
     ("web", Tools(&["search_web"])),
     ("web_search", Tools(&["search_web"])),
     ("web_fetch", Absent),
-    ("ask_user", Absent),
-    ("task", Absent),
+    ("ask_user", Tools(&["ask_question"])),
+    ("task", Tools(&["update_steps"])),
     ("plan_mode", Absent),
-    ("cron", Absent),
+    ("cron", Tools(&["schedule"])),
     ("notifications", Absent),
     ("worktree", Absent),
     ("lsp", Absent),
     ("monitor", Absent),
     ("send_user_file", Absent),
-    ("schedule_wakeup", Absent),
+    ("schedule_wakeup", Tools(&["schedule"])),
     ("remote_trigger", Absent),
     ("tool_search", Absent),
-    ("image", Absent),
+    (
+        "image",
+        NoSwitch("agy views images through read_file; no switch"),
+    ),
+    ("generate_image", Tools(&["generate_image"])),
+    ("generate_speech", Tools(&["generate_speech"])),
+    ("generate_music", Tools(&["generate_music"])),
 ];
 
 /// Every native tool name Mars knows for `host`, sorted.
@@ -606,6 +637,9 @@ pub(crate) const FLOW: Table = &[
     ("remote_trigger", Absent),
     ("tool_search", Absent),
     ("image", Absent),
+    ("generate_image", Absent),
+    ("generate_speech", Absent),
+    ("generate_music", Absent),
 ];
 
 #[cfg(test)]
@@ -726,18 +760,27 @@ mod tests {
                 "read",
                 "write",
             ],
-            // `agy` 1.5.31: the names the probes in the `AGY` doc comment loaded as agent tools.
+            // `agy` 1.6.4: the canonical names the probes in the `AGY` doc comment loaded as
+            // agent tools, plus `manage_task`, which every agent gets. Leaves out the deprecated
+            // aliases and the names that load but do nothing.
             HarnessId::Agy => &[
-                "find_by_name",
-                "grep_search",
+                "ask_question",
+                "define_subagent",
+                "edit_file",
+                "generate_image",
+                "generate_music",
+                "generate_speech",
                 "invoke_subagent",
-                "list_dir",
-                "multi_replace_file_content",
+                "manage_subagents",
+                "manage_task",
                 "read_file",
-                "replace_file_content",
                 "run_command",
+                "run_workflow",
+                "schedule",
                 "search_web",
-                "write_to_file",
+                "send_message",
+                "update_steps",
+                "write_file",
             ],
         }
     }

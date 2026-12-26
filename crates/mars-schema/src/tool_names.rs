@@ -260,8 +260,6 @@ const CANONICAL_TOOLS: &[CanonicalTool] = &[
         name: "tool_search",
         aliases: &["toolsearch"],
     },
-    // Viewing an image file. Only Codex has a tool for it (`view_image`); elsewhere the read
-    // tool opens images.
     // Listing one folder. OpenCode `list` and Pi `ls` are native; `glob` stays "find by name".
     CanonicalTool {
         name: "ls",
@@ -272,9 +270,24 @@ const CANONICAL_TOOLS: &[CanonicalTool] = &[
         name: "work",
         aliases: &[],
     },
+    // Viewing an image file. Only Codex has a tool for it (`view_image`); elsewhere the read
+    // tool opens images.
     CanonicalTool {
         name: "image",
         aliases: &["view_image"],
+    },
+    // Making media, not viewing it: Codex `image_generation`, agy `generate_image`.
+    CanonicalTool {
+        name: "generate_image",
+        aliases: &["image_generation"],
+    },
+    CanonicalTool {
+        name: "generate_speech",
+        aliases: &[],
+    },
+    CanonicalTool {
+        name: "generate_music",
+        aliases: &[],
     },
 ];
 

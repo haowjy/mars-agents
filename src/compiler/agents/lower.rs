@@ -666,27 +666,27 @@ fn lower_agent_skills(
         .into_iter()
         .filter(|skill| !load.contains(skill))
         .collect::<Vec<_>>();
-    let body_load = Some(load.as_slice()).filter(|skills| !skills.is_empty());
-
-    let mut guidance = Vec::new();
-    if let Some(load) = body_load {
-        guidance.push(format!(
-            "Load these skills before starting, unless they are already in your context: {}.",
-            format_skill_references(load.iter().map(String::as_str))
-        ));
+    // Each its own paragraph: a sentence about optional skills read beside the startup list
+    // reads as part of it.
+    let mut body = body.to_string();
+    if !load.is_empty() {
+        body = append_guidance(
+            &body,
+            &format!(
+                "Load these skills before starting, unless they are already in your context: {}.",
+                format_skill_references(load.iter().map(String::as_str))
+            ),
+        );
     }
     if !available.is_empty() {
-        guidance.push(format!(
-            "Load these skills when the task fits: {}.",
-            format_skill_references(available.iter().map(String::as_str))
-        ));
+        body = append_guidance(
+            &body,
+            &format!(
+                "Additional skills are available if relevant to the task (check their descriptions before loading): {}.",
+                format_skill_references(available.iter().map(String::as_str))
+            ),
+        );
     }
-
-    let body = if guidance.is_empty() {
-        body.to_string()
-    } else {
-        append_guidance(body, &guidance.join(" "))
-    };
 
     LoweredAgentSkills {
         native_preload,
@@ -1042,6 +1042,19 @@ mod tests {
         (reading.fields.unwrap(), fm, reading.diagnostics)
     }
 
+    #[test]
+    fn available_skills_are_their_own_paragraph_after_the_startup_list() {
+        let skills = SkillsSpec {
+            load: vec!["review".into()],
+            available: vec!["diagnose".into()],
+        };
+        let lowered = lower_agent_skills(&skills, AgentSkillsPolicy::BodyGuidance, "# body\r\n");
+        assert_eq!(
+            lowered.body,
+            "# body\r\n\r\nLoad these skills before starting, unless they are already in your context: /review.\r\n\r\nAdditional skills are available if relevant to the task (check their descriptions before loading): /diagnose.\r\n"
+        );
+    }
+
     // --- 3.3: Claude lowering ---
 
     #[test]
@@ -1383,7 +1396,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            !text.contains("write_to_file") && !text.contains("replace_file_content"),
+            !text.contains("write_file") && !text.contains("edit_file"),
             "a denied tool is not listed: {text}"
         );
         assert!(

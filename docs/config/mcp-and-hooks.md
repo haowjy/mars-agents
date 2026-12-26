@@ -1111,7 +1111,7 @@ same way, with a message on stderr saying to upgrade the `meridian` on `PATH`.
 
 | Claude event | `agy` event | What carries over |
 |---|---|---|
-| `PreToolUse` | `PreToolUse` | `deny`, `ask`, `allow` and `updatedInput` (as `overwrite`, top-level keys only) answers and exit 2; no opinion is empty output, which leaves the call to `agy`'s own permission flow. `additionalContext` is dropped |
+| `PreToolUse` | `PreToolUse` | `deny`, `ask`, `allow` and `updatedInput` (as `overwrite`, the top-level keys the hook changed) answers and exit 2; no opinion is empty output, which leaves the call to `agy`'s own permission flow. `additionalContext` is dropped. An `edit_file` call making several edits reaches the hook as `edits` (`old_string`, `new_string` per edit) plus `old_string` and `new_string` joining every edit's text by newlines, so an `Edit` guard that reads `new_string` sees each hunk; to rewrite such a call, change `edits`: a changed `old_string` or `new_string` alone cannot be applied, and the call is denied |
 | `PostToolUse`, `PostToolUseFailure` | `PostToolUse` | `agy` passes no tool output and reads no answer: the hook runs, its answers are dropped; the failure event is the call's `error` being set |
 | `SessionStart` | `SessionStart` | context becomes a system message; `agy` fires it once per conversation, on its first prompt rather than when the TUI opens, and not on resume, so `source` is always `startup` |
 | `Stop` | `Stop` | a `block` answer keeps the agent going (`decision: continue`), including a failing hook's `onFailure = "block"`; `stop_hook_active` is true from the turn's second Stop (`executionNum` above 0), because `agy`'s `continuationActive` is false on every Stop |
@@ -1123,7 +1123,10 @@ regular-expression engine cannot compile (look-around and backreferences, which 
 `agy` timeouts are the sum of the Claude timeouts of an event's handlers plus a second, since
 the runner runs them in turn and must outlive its last kill. A tool matcher that names plain
 Claude tools is narrowed to `agy`'s names for them; any other is `*`, and the runner applies
-Claude's matcher either way.
+Claude's matcher either way. `agy` 1.6.4 has no `Glob` or `Grep` tool (it searches through
+`run_command`): a matcher naming them keeps the 1.5.x names (`find_by_name`, `grep_search`) and
+sync warns (`hook-answer-unsupported`) that it fires only on those older releases. To guard
+searches on 1.6.4, match `Bash` and inspect `tool_input.command`.
 
 ### Ownership and removal
 

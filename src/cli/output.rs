@@ -507,7 +507,7 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     if report.exit_code() != 0 && !dry {
         drop(stdout);
         print_error(&format!(
-            "not everything was written or removed; fix the errors above, then run `{}`",
+            "not everything was written or removed; fix the errors above, then run `{}`, or the command an error names",
             crate::layout::root_cmd("sync")
         ));
     }

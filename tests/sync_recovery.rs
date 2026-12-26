@@ -679,3 +679,89 @@ fn sync_uses_ephemeral_staging_and_cleans_up_legacy_staging_dirs() {
     assert!(dir.path().join(".mars/agents/muse.md").is_file());
     assert!(dir.path().join(".claude/agents/muse.md").is_file());
 }
+
+/// A sync killed while it writes the renamed text of a skill: that text is longer than the
+/// package's, and the file size limit between the two has the kernel kill it at that write.
+#[cfg(unix)]
+#[test]
+fn a_sync_killed_while_renaming_a_skill_is_finished_by_the_next_one() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    for update in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let skill = |version: &str| {
+            let text = format!(
+                "---\nname: craft\ndescription: Craft\n---\n{version}\n{}",
+                "filler line\n".repeat(50_000)
+            );
+            dir.child("pkg/skills/craft/SKILL.md")
+                .write_str(&text)
+                .unwrap();
+            text.len()
+        };
+        let new_name = "craft-under-a-name-longer-than-its-own";
+        dir.child("project/mars.toml")
+            .write_str(&format!(
+                "[settings]\ntargets = [\".claude\"]\n[dependencies.pkg]\npath = \"../pkg\"\n\
+                 [dependencies.pkg.rename]\ncraft = \"{new_name}\"\n"
+            ))
+            .unwrap();
+        let project = dir.path().join("project");
+        let mut limit = skill("one");
+        if update {
+            sync(&project).assert().success();
+            limit = skill("two");
+        }
+
+        let fixture = sync(&project);
+        let mut killed = std::process::Command::new(fixture.get_program());
+        killed.args(fixture.get_args());
+        for (key, value) in fixture.get_envs() {
+            match value {
+                Some(value) => killed.env(key, value),
+                None => killed.env_remove(key),
+            };
+        }
+        let limit = limit as libc::rlim_t + 1;
+        // SAFETY: setrlimit is async-signal-safe and reads only the values passed to it.
+        unsafe {
+            killed.pre_exec(move || {
+                for (resource, max) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_FSIZE, limit)] {
+                    let value = libc::rlimit {
+                        rlim_cur: max,
+                        rlim_max: max,
+                    };
+                    if libc::setrlimit(resource, &value) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let status = killed.status().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGXFSZ), "update: {update}");
+
+        let retry = sync(&project).assert().success();
+        let stderr = String::from_utf8_lossy(&retry.get_output().stderr);
+        assert!(!stderr.contains("local modifications"), "{stderr}");
+        for root in [".mars", ".claude"] {
+            let installed = fs::read_to_string(
+                project
+                    .join(root)
+                    .join("skills")
+                    .join(new_name)
+                    .join("SKILL.md"),
+            )
+            .unwrap();
+            let version = if update { "\ntwo\n" } else { "\none\n" };
+            assert!(installed.contains(version), "{root}, update: {update}");
+        }
+        assert!(
+            fs::read_to_string(project.join(".mars/skills").join(new_name).join("SKILL.md"))
+                .unwrap()
+                .contains(&format!("name: {new_name}"))
+        );
+        assert!(!project.join(".mars/pending-canonical.json").exists());
+        assert!(!project.join(".mars/conflicts").exists());
+    }
+}

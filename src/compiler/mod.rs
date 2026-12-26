@@ -101,7 +101,7 @@ fn compile_inner(
     if enforce_diagnostic_gate {
         diag.fail_on_errors()?;
     }
-    crate::sync::mutation::check_rename(request, &targeted.target)?;
+    crate::sync::mutation::check_rename(request, &targeted)?;
     // Hook schemas and native allowlists are resolved before any mutation.
     let rendered_hooks = config_entries::render::preflight_config_entries(ctx, &targeted, diag)?;
 

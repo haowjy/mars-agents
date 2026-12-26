@@ -81,7 +81,7 @@ rule to skill names in Markdown bodies too.
 ### Config references dangled by rename
 
 A rename can leave config-side name
-references pointing at an agent or skill name that no longer exists, and so can the names an older Mars made up for a
+references pointing at an agent or skill name that no longer exists, and so can the name an older Mars gave one side of a
 clash (`reviewer__a`). Mars
 warns with a `config-rename-dangle` diagnostic for each affected reference:
 
@@ -97,7 +97,8 @@ The warning lists the new installed names so the user can update the reference. 
 against the lock (the config it names is not in the lock), so every sync and `mars validate`
 repeats it until the config is fixed. It fires only when the original name is no longer installed: if
 another source still provides the unrenamed name, the reference is left
-alone. A user-level entry for an agent this project doesn't have says nothing.
+alone. A name like `reviewer__a` is reported only while two of the project's packages, `a` among them,
+offer `reviewer`, counting copies left out; otherwise nothing says it ever meant one. A user-level entry for an agent this project doesn't have says nothing.
 
 ## Unmanaged File Collisions
 

@@ -1273,12 +1273,6 @@ pub(crate) fn apply_item_rename(
     ))
 }
 
-/// The name a Mars before 0.54 gave `source`'s item `name` when another source shipped the same
-/// one. A lock written then, and config written for it, can still say it.
-pub(crate) fn old_collision_name(name: &str, source: &str) -> String {
-    format!("{name}__{}", source.replace(['/', '\\'], "-"))
-}
-
 /// Uses string formatting to guarantee forward slashes on all platforms.
 pub(crate) fn default_dest_path(kind: RenamableKind, name: &str) -> DestPath {
     let path_str = match kind {

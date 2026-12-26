@@ -270,10 +270,6 @@ impl RenameMap {
         self.0.push(RenameRule { from, to });
     }
 
-    pub fn remove(&mut self, from: &str) {
-        self.0.retain(|rule| rule.from != from);
-    }
-
     pub fn get(&self, from: &str) -> Option<&ItemName> {
         self.0.iter().find(|r| r.from == from).map(|r| &r.to)
     }

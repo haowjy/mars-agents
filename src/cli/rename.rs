@@ -30,7 +30,7 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         source_name: "rename".to_string(),
         message: format!("invalid path `{}`: {e}", args.from),
     })?;
-    let Some(locked_item) = lock.find_canonical(&from_dest) else {
+    let Some(mut locked_item) = lock.find_canonical(&from_dest) else {
         return Err(MarsError::Source {
             source_name: "rename".to_string(),
             message: format!("`{}` is not a managed item", args.from),
@@ -44,31 +44,28 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             ),
         });
     };
-    let source_name = if crate::layer::is_machine_local(&locked_item.source) {
+    if crate::layer::is_machine_local(&locked_item.source) {
+        let label = crate::layer::source_label(&locked_item.source);
         if let Some(displaced) = lock.find_displaced(&from_dest) {
-            displaced.source
+            locked_item = displaced;
         } else if crate::layer::is_host(&locked_item.source) {
             let item_name = from_dest.item_name(locked_item.kind);
             return Err(MarsError::InvalidRequest {
                 message: format!(
-                    "`{}` is provided by {}, not a dependency in `mars.toml`, so it cannot be renamed; pass `--exclude-provided {item_name}` to disable it",
+                    "`{}` is provided by {label}, not a dependency in `mars.toml`, so it cannot be renamed; pass `--exclude-provided {item_name}` to disable it",
                     args.from,
-                    crate::layer::source_label(&locked_item.source),
                 ),
             });
         } else {
             return Err(MarsError::InvalidRequest {
                 message: format!(
-                    "`{}` comes from {}, not a dependency in `mars.toml`, so it cannot be renamed from this project",
+                    "`{}` comes from {label}, not a dependency in `mars.toml`, so it cannot be renamed from this project",
                     args.from,
-                    crate::layer::source_label(&locked_item.source),
                 ),
             });
         }
-    } else {
-        locked_item.source.clone()
-    };
-    let to = parse_rename_dest(kind, &args.to, &source_name)?;
+    }
+    let to = parse_rename_dest(kind, &args.to, &locked_item.source)?;
     if to != default_dest_path(kind, &to.item_name(locked_item.kind)) {
         return Err(MarsError::InvalidRequest {
             message: format!(
@@ -88,8 +85,9 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::SetRename {
-            source_name,
+            source_name: locked_item.source,
             kind: locked_item.kind,
+            content: locked_item.source_checksum,
             from: from_dest,
             to: to.clone(),
         }),

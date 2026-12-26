@@ -597,8 +597,12 @@ fn settle_shared_agent_files(layout: &Layout, lock: &mut LockFile) {
         if claims.len() < 2 {
             continue;
         }
-        let actual = crate::hash::hash_file(&layout.in_target(&target_root, &dest))
+        let path = layout.in_target(&target_root, &dest);
+        // Mars writes only regular files here. Reading anything else can follow a link or block.
+        let actual = std::fs::symlink_metadata(&path)
             .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|_| crate::hash::hash_file(&path).ok())
             .map(ContentHash::from);
         let rank = |state: &OutputState| match state {
             OutputState::Installed { installed_checksum } => {

@@ -655,7 +655,7 @@ Each default is independent of the other field: `every_agent = true` alone under
 agents = ["reviewer", "prober"]
 ```
 
-The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list is where that choice lives now, because it is consumer configuration. If a [rename](#renaming) leaves a listed name pointing at no installed agent, or the name is one Mars before 0.54 made up for a clash (`reviewer__base`), each sync warns (`config-rename-dangle`) with the name to write instead.
+The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list is where that choice lives now, because it is consumer configuration. If a [rename](#renaming) leaves a listed name pointing at no installed agent, or it is the name Mars before 0.54 gave one side of a clash your packages still have (`reviewer__base`), each sync warns (`config-rename-dangle`) with the name to write instead.
 
 ### `[agents.<name>]` (overlay)
 

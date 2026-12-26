@@ -13,9 +13,7 @@ use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
-use crate::sync::target::{
-    ExplicitRename, RenamableKind, TargetState, default_dest_path, old_collision_name,
-};
+use crate::sync::target::{ExplicitRename, RenamableKind, TargetState, default_dest_path};
 use crate::types::{DestPath, SourceName};
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
@@ -116,7 +114,7 @@ pub(crate) fn validate_skill_refs(
 /// Warns of a `fanout`, `[agents.<name>]` or `[skills.<name>]` name that no longer means the item it
 /// was written for: a rename left it behind, or a Mars before 0.54 matched it to another item. That
 /// Mars applied `[agents.<name>]` and `fanout` in native agent files by an agent's frontmatter
-/// `name`, and gave both sides of a clash the names of [`old_collision_name`]. Judged from what is
+/// `name`, and gave both sides of a clash between packages a name of its own. Judged from what is
 /// written now, never from the lock, so it is said until it is fixed. A name that fits nothing here
 /// says nothing: a user-level entry serves every project.
 pub(crate) fn warn_misapplied_config_names(
@@ -185,8 +183,8 @@ struct ConfigNames<'a> {
     /// The installed agents whose frontmatter `name` is another name, by that name.
     declared: HashMap<String, Vec<(&'a str, &'a str)>>,
     renames: &'a [ExplicitRename],
-    /// The items a Mars before 0.54 could have given a clash name, by that name: the name the item
-    /// goes by now, and its source.
+    /// The items two or more of the project's packages offer, by the name a Mars before 0.54 gives
+    /// each copy: the name they share, and the copy's source.
     clash: HashMap<(ItemKind, String), (&'a str, &'a str)>,
 }
 
@@ -194,7 +192,7 @@ impl<'a> ConfigNames<'a> {
     fn new(renames: &'a [ExplicitRename], target: &'a TargetState) -> Self {
         let mut installed = HashMap::new();
         let mut declared: HashMap<String, Vec<(&str, &str)>> = HashMap::new();
-        let mut clash = HashMap::new();
+        let mut offered: HashMap<(ItemKind, &str), Vec<&str>> = HashMap::new();
         for item in target.items.values() {
             let (kind, name, source) = (
                 item.id.kind,
@@ -202,7 +200,7 @@ impl<'a> ConfigNames<'a> {
                 item.source_name.as_str(),
             );
             installed.insert((kind, name), source);
-            clash.insert((kind, old_collision_name(name, source)), (name, source));
+            offered.entry((kind, name)).or_default().push(source);
             if kind == ItemKind::Agent
                 && let Some(other) = mars_schema::agent::read(&item.content())
                     .fields
@@ -213,21 +211,20 @@ impl<'a> ConfigNames<'a> {
             }
         }
         for left_out in target.yielded_items() {
-            let (name, source) = (left_out.name.as_str(), left_out.source.as_str());
-            clash.insert(
-                (left_out.kind, old_collision_name(name, source)),
-                (name, source),
-            );
+            offered
+                .entry((left_out.kind, left_out.name.as_str()))
+                .or_default()
+                .push(left_out.source.as_str());
         }
-        for rename in renames {
-            let source = rename.source_name.as_str();
-            clash.insert(
-                (
-                    rename.kind,
-                    old_collision_name(&rename.original_name, source),
-                ),
-                (rename.new_name.as_str(), source),
-            );
+        let mut clash = HashMap::new();
+        for ((kind, name), mut sources) in offered {
+            sources.retain(|source| Layer::of(source) == Layer::Project);
+            if sources.len() > 1 {
+                for source in sources {
+                    let old = format!("{name}__{}", source.replace(['/', '\\'], "-"));
+                    clash.insert((kind, old), (name, source));
+                }
+            }
         }
         Self {
             installed,
@@ -302,7 +299,7 @@ impl<'a> ConfigNames<'a> {
             diag.warn_advisory(
                 "config-rename-dangle",
                 format!(
-                    "{location} applies to no {kind}: it is the name Mars before 0.54 gave `{current}` from {}. {now}",
+                    "{location} applies to no {kind}. More than one package has `{current}`, and `{name}` is what Mars before 0.54 calls the copy from {}. {now}",
                     from(source),
                 ),
             );

@@ -13,7 +13,7 @@ const git = (args, options) =>
     ...options,
   });
 const gitPaths = (...args) => git(args).split("\0").filter(Boolean);
-const read = (file) => readFileSync(resolve(root, file), "utf8");
+const read = (file) => readFileSync(resolve(root, file), "utf8").replace(/\r\n/g, "\n");
 
 // Package inputs for tests, and folders a sync writes: their Markdown isn't about this repo.
 const EXCLUDED = /(?:^|\/)(?:fixtures|vendor|\.(?:claude|codex|opencode|pi|agy|mars))\//;
@@ -40,8 +40,11 @@ function prose(text) {
         if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
         return "";
       }
-      if (marker) fence = marker[1];
-      return marker ? "" : line;
+      if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+        fence = marker[1];
+        return "";
+      }
+      return line;
     })
     .join("\n")
     .replace(/<!--[\s\S]*?-->/g, blank);

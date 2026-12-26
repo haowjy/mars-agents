@@ -13,21 +13,23 @@ test("links, anchors and conflict markers are checked", (t) => {
       "```",
       "[fenced](gone.md)",
       "```",
+      "```inline``` then [after-span](docs/gone2.md)",
       "<<<<<<< HEAD",
       "[bad](%zz.md)",
     ].join("\n"),
-    "docs/a.md": "# `[agents.<name>]` overlay\n",
+    "docs/a.md": "# `[agents.<name>]` overlay\r\n",
     "tests/fixtures/x.md": "[gone](gone.md)\n",
   });
   commit();
   const { status, output } = run("check-context.mjs", ["--base", "HEAD"]);
   assert.equal(status, 1);
   assert.deepEqual(lines(output), [
-    "README.md:7: merge conflict marker",
+    "README.md:8: merge conflict marker",
     "README.md:2: broken link: docs/gone.md",
     "README.md:3: missing heading: docs/a.md#nope",
-    "README.md:8: invalid link: %zz.md",
-    "check-context: 4 problem(s)",
+    "README.md:7: broken link: docs/gone2.md",
+    "README.md:9: invalid link: %zz.md",
+    "check-context: 5 problem(s)",
   ]);
 });
 

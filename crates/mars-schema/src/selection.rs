@@ -225,6 +225,33 @@ impl Rename {
     }
 }
 
+fn names_nothing(renames: &[Rename]) -> bool {
+    renames.iter().all(|rename| rename.name.is_err())
+}
+
+fn serialize_renames<S: serde::Serializer>(
+    renames: &[Rename],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Given<'r> {
+        by: Option<&'r str>,
+        package: &'r str,
+        kind: ItemKind,
+        slug: &'r str,
+        name: &'r str,
+    }
+    serializer.collect_seq(renames.iter().filter_map(|rename| {
+        Some(Given {
+            by: rename.by.as_deref(),
+            package: &rename.package,
+            kind: rename.kind,
+            slug: &rename.slug,
+            name: rename.name()?,
+        })
+    }))
+}
+
 /// The renames of one item, nearest entry first. The first with a usable name names it.
 pub fn renames_of<'r>(
     renames: &'r [Rename],
@@ -269,8 +296,12 @@ pub struct SelectionResult {
     /// name in the consumer's own request that no item of the package has; its path is
     /// `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`.
     pub diagnostics: Vec<SchemaDiagnostic>,
-    /// Every rename of an item of the graph, selected or not, nearest entry first.
-    #[serde(skip)]
+    /// Every rename of an item of the graph, selected or not, nearest entry first. Serialized
+    /// without the ones that give no name, and absent when none does.
+    #[serde(
+        skip_serializing_if = "names_nothing",
+        serialize_with = "serialize_renames"
+    )]
     pub renames: Vec<Rename>,
 }
 

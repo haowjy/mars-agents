@@ -101,6 +101,7 @@ struct NativeAgentEmitCtx<'a> {
 }
 
 pub(crate) struct MarsCanonicalAgent {
+    /// The installed file's stem, which every native file is named after.
     pub agent_name: String,
     pub canonical_dest_path: String,
     /// Raw file bytes read from `.mars/agents/<stem>.md`, to check whether a declared Agent
@@ -473,7 +474,7 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
         };
 
         let reading = mars_schema::agent::read(&content);
-        let (Some(mut profile), Some(body)) = (reading.fields, reading.body) else {
+        let (Some(profile), Some(body)) = (reading.fields, reading.body) else {
             diag.warn(
                 "native-agent-parse",
                 format!(
@@ -489,13 +490,8 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
             continue;
         };
 
-        // Every native file carries this name: Claude does not load an Agent whose file has none.
-        let agent_name = profile
-            .name
-            .get_or_insert_with(|| canonical_file_stem.clone())
-            .clone();
         agents.push(MarsCanonicalAgent {
-            agent_name,
+            agent_name: canonical_file_stem,
             canonical_dest_path,
             raw_content: content,
             profile,
@@ -517,49 +513,58 @@ pub(crate) fn reconcile_native_agent_surfaces(
     desired: &HashSet<(String, String)>,
     diag: &mut DiagnosticCollector,
 ) -> NativeRemovals {
-    let mut removed = NativeRemovals::default();
-    for item in ctx
+    let mut stale: BTreeMap<(&str, &str), Vec<&crate::lock::OutputRecord>> = BTreeMap::new();
+    for output in ctx
         .old_lock
         .items
         .values()
         .filter(|item| item.kind == mars_schema::item::ItemKind::Agent)
+        .flat_map(|item| &item.outputs)
     {
-        for output in &item.outputs {
-            if crate::harness::registry::harness_for_target(&output.target_root).is_none() {
-                continue;
-            }
-            if !is_native_agent_dest_path(output.dest_path.as_str())
-                || desired.contains(&(
-                    output.target_root.clone(),
-                    output.dest_path.as_str().to_string(),
-                ))
-            {
-                continue;
-            }
-            let dest_rel = output.dest_path.as_str().to_string();
-            let native_path = ctx.layout.in_target(&output.target_root, &dest_rel);
-            if ctx.dry_run && native_path.symlink_metadata().is_ok() {
-                continue;
-            }
-            match crate::target_sync::removal::remove_recorded(&native_path, item.kind, output) {
-                Removal::Absent | Removal::Removed => {
-                    removed.deleted.push((output.target_root.clone(), dest_rel));
-                }
-                Removal::Kept => {
-                    crate::target_sync::removal::report_kept(&output.target_root, &dest_rel, diag);
-                    removed.kept.push((output.target_root.clone(), dest_rel));
-                }
-                Removal::Failed(error) => diag.warn(
-                    "native-agent-remove",
-                    format!("could not remove {}: {error}", native_path.display()),
-                ),
-            }
+        let (target_root, dest_rel) = (output.target_root.as_str(), output.dest_path.as_str());
+        if crate::harness::registry::harness_for_target(target_root).is_some()
+            && is_native_agent_dest_path(dest_rel)
+            && !desired.contains(&(target_root.to_string(), dest_rel.to_string()))
+        {
+            stale
+                .entry((target_root, dest_rel))
+                .or_default()
+                .push(output);
         }
     }
-    removed.deleted.sort();
-    removed.deleted.dedup();
-    removed.kept.sort();
-    removed.kept.dedup();
+
+    let mut removed = NativeRemovals::default();
+    for ((target_root, dest_rel), records) in stale {
+        let native_path = ctx.layout.in_target(target_root, dest_rel);
+        if ctx.dry_run && native_path.symlink_metadata().is_ok() {
+            continue;
+        }
+        // A Mars before 0.54 gave two agents with one frontmatter `name` the same file and
+        // recorded it for both, so the file is the user's only when it matches neither record.
+        let outcome = records
+            .into_iter()
+            .map(|record| {
+                crate::target_sync::removal::remove_recorded(
+                    &native_path,
+                    mars_schema::item::ItemKind::Agent,
+                    record,
+                )
+            })
+            .find(|outcome| !matches!(outcome, Removal::Kept))
+            .unwrap_or(Removal::Kept);
+        let output = (target_root.to_string(), dest_rel.to_string());
+        match outcome {
+            Removal::Absent | Removal::Removed => removed.deleted.push(output),
+            Removal::Kept => {
+                crate::target_sync::removal::report_kept(target_root, dest_rel, diag);
+                removed.kept.push(output);
+            }
+            Removal::Failed(error) => diag.warn(
+                "native-agent-remove",
+                format!("could not remove {}: {error}", native_path.display()),
+            ),
+        }
+    }
     removed
 }
 
@@ -890,7 +895,7 @@ pub(crate) fn route_declared(
     config: &EffectiveProjectConfig,
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<HarnessId> {
-    let name = profile.name.as_deref().unwrap_or(item.id.name.as_str());
+    let name = item.id.name.as_str();
     let overlay = config.agents.get(name);
     let profile = &effective_native_profile(profile, overlay, config);
     let agent = AgentRef {
@@ -1033,6 +1038,7 @@ fn emit_lowered_native_agent(
 
     let mut lowered = lower_for_harness_with_instructions(
         *agent.harness,
+        agent.agent_name,
         agent.profile,
         agent.body,
         agent.model,

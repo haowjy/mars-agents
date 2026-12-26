@@ -1455,6 +1455,8 @@ fn upsert_target_output(
     }
 }
 
+/// Record the output on the item that owns `owner_canonical_dest_path`, and on no other: a path
+/// has one owner, and it changes when two agents trade names.
 fn upsert_native_output_on_owner(
     lock: &mut LockFile,
     owner_canonical_dest_path: &str,
@@ -1462,35 +1464,26 @@ fn upsert_native_output_on_owner(
     native_dest_path: &str,
     installed_checksum: &ContentHash,
 ) -> bool {
-    let native_dest = DestPath::from(native_dest_path);
-    for item in lock.items.values_mut() {
-        let owns_canonical = item.outputs.iter().any(|output| {
+    let Some(owner) = lock.items.values().position(|item| {
+        item.outputs.iter().any(|output| {
             output.target_root == CANONICAL_TARGET_ROOT
                 && crate::target::dest_paths_equivalent(
                     output.dest_path.as_str(),
                     owner_canonical_dest_path,
                 )
-        });
-        if !owns_canonical {
-            continue;
-        }
-
-        if let Some(output) = item.outputs.iter_mut().find(|output| {
-            output.target_root == target_root
-                && crate::target::dest_paths_equivalent(output.dest_path.as_str(), native_dest_path)
-        }) {
-            output.mark_installed(installed_checksum.clone());
-            return true;
-        }
-
-        item.outputs.push(OutputRecord::installed(
-            target_root.to_string(),
-            native_dest,
-            installed_checksum.clone(),
-        ));
-        return true;
-    }
-    false
+        })
+    }) else {
+        return false;
+    };
+    let owner = lock.items.get_index(owner).expect("found above").0.clone();
+    remove_target_output(&mut lock.items, target_root, native_dest_path);
+    // The canonical output keeps the owner in the lock.
+    lock.items[&owner].outputs.push(OutputRecord::installed(
+        target_root.to_string(),
+        DestPath::from(native_dest_path),
+        installed_checksum.clone(),
+    ));
+    true
 }
 
 fn remove_target_output(
@@ -1982,37 +1975,6 @@ installed_checksum = "sha256:bbb"
         .unwrap();
         assert!(lock.contains_output(".codex", "agents/coder.toml"));
         assert!(lock.contains_output(".mars", "agents/coder.md"));
-    }
-
-    #[test]
-    fn apply_compiled_native_outputs_upserts_when_frontmatter_name_differs_from_filename() {
-        let mut lock = sample_lock();
-        lock.items.insert(
-            "agent/alias-name".to_string(),
-            LockedItemV2 {
-                source: "base".into(),
-                kind: ItemKind::Agent,
-                version: Some("v1.0.0".into()),
-                source_checksum: "sha256:alias-src".into(),
-                source_path: None,
-                outputs: vec![OutputRecord::installed(
-                    ".mars".to_string(),
-                    "agents/on-disk-stem.md".into(),
-                    "sha256:alias-mars".into(),
-                )],
-            },
-        );
-        apply_compiled_native_outputs(
-            &mut lock,
-            &[CompiledNativeOutput {
-                owner_canonical_dest_path: "agents/on-disk-stem.md".to_string(),
-                target_root: ".claude".to_string(),
-                dest_path: "agents/alias-name.md".to_string(),
-                installed_checksum: "sha256:claude-native".into(),
-            }],
-        )
-        .unwrap();
-        assert!(lock.contains_output(".claude", "agents/alias-name.md"));
     }
 
     #[test]

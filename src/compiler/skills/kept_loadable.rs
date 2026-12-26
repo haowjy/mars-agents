@@ -114,7 +114,7 @@ impl KeptLoadable {
             .items
             .values()
             .filter(|item| item.id.kind == ItemKind::Skill)
-            .filter(|item| is_hidden(&item_content(item)))
+            .filter(|item| is_hidden(&item.content()))
             .map(|item| HiddenSkill {
                 name: item.id.name.to_string(),
                 machine_local: machine_local(item),
@@ -140,7 +140,7 @@ impl KeptLoadable {
                 .chain(displaced)
                 .filter(|(item, _)| item.id.kind == ItemKind::Agent)
                 .filter_map(|(item, counts_for)| {
-                    let content = item_content(item);
+                    let content = item.content();
                     let profile = mars_schema::agent::read(&content).fields?;
                     let agent = ListingAgent {
                         name: item.id.name.to_string(),
@@ -169,7 +169,7 @@ impl KeptLoadable {
                 .items
                 .values()
                 .filter(move |item| item.id.kind == kind)
-                .map(|item| (item.id.name.to_string(), item_content(item)))
+                .map(|item| (item.id.name.to_string(), item.content()))
         };
         Self::for_package(
             contents(ItemKind::Skill),
@@ -245,18 +245,6 @@ fn is_hidden(skill: &str) -> bool {
     mars_schema::skill::read(skill)
         .fields
         .is_some_and(|profile| !profile.model_invocable)
-}
-
-/// The text of an Agent, or of a skill's `SKILL.md`, as the sync installs it. An unreadable file
-/// fails or warns where the item is installed.
-fn item_content(item: &TargetItem) -> String {
-    match &item.rewritten_content {
-        Some(content) => content.clone(),
-        None if item.id.kind == ItemKind::Skill => {
-            std::fs::read_to_string(item.source_path.join("SKILL.md")).unwrap_or_default()
-        }
-        None => std::fs::read_to_string(&item.source_path).unwrap_or_default(),
-    }
 }
 
 #[cfg(test)]

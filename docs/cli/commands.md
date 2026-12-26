@@ -515,13 +515,14 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | Code | Level | When |
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
-| `definition.duplicate-name` | error | two Agents, or two skills, with one `name`; reported on each file |
+| `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
 | `selection.duplicate-slug` | warning, info | two dependencies install one slug (warning); a root item and a dependency's (info: the root's is installed) |
 | `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
-| `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a `name` that differs from the file or folder, a value quoted so YAML could read it |
+| `definition.name-mismatch` | warning, info | a `name` that differs from the Agent's file name, where it has no effect (warning), or from the skill's folder (info) |
+| `agent.description-missing`, `agent.name-missing`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a value quoted so YAML could read it |
 
 Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 

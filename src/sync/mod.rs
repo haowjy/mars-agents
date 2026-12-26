@@ -684,7 +684,7 @@ pub(crate) fn build_target(
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
 
-    validate::warn_config_dangles_after_rename(&renames, &target_state, &resolved.loaded, diag);
+    validate::warn_dangling_config_names(&renames, &target_state, &resolved.loaded, diag);
 
     Ok(TargetedState {
         resolved,

@@ -47,7 +47,7 @@ Commit after each passing step.
 | Source package | `agents/<name>.md` |
 | Project-local | `.mars-src/agents/<name>.md` |
 
-The filename stem is the agent's canonical name — this is what `mars list`, `mars why`, and harness-native directories use to identify the agent.
+The filename without `.md` is the agent's name everywhere: `agents/coder.md` is `coder` in every `mars` command, in `[agents.coder]`, in other agents' `subagents`, in `meridian spawn`, and in each harness, whose native file is named `coder` and says `name: coder` inside. To give an installed agent another name, use [`rename`](mars-toml.md#renaming).
 
 ## File Format
 
@@ -81,9 +81,11 @@ The frontmatter is the block between a first line that is exactly `---` and the 
 |---|---|
 | Type | string |
 | Required | no |
-| Default | none (filename stem is used as fallback) |
+| Default | the filename |
 
-Human-readable display name. Appears in `mars list` output and is preserved in compiled artifacts. If omitted, the filename stem serves as the agent's identity everywhere.
+Has no effect in Mars: the [filename](#file-location) names the agent. Write the same name, or leave it out. Claude reads `name` when it loads the file without Mars, so keeping it lets one file work both ways. `mars check` warns (`definition.name-mismatch`) when it differs from the filename.
+
+Before Mars 0.54.0, `name` named the native files: `agents/foo.md` with `name: coder` was `foo` to Meridian and `coder` in Claude, and two agents with one `name` overwrote each other's file. The first sync after upgrading removes `.claude/agents/coder.md` and writes `.claude/agents/foo.md`, in every harness. A native file you edited by hand stays, no longer managed: delete it once you have moved the edit. If you want the agent to stay `coder`, rename the package's file, or write `rename = { foo = "coder" }` on the dependency. An `[agents.coder]` table or a `fanout` entry that used the old name no longer matches, and each sync warns (`config-agent-not-filename`) until you write `foo`.
 
 ```yaml
 name: coder

@@ -72,9 +72,8 @@ fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> Loc
 fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
     let reading = mars_schema::agent::read(content);
     let (profile, body) = (reading.fields.unwrap(), reading.body.unwrap());
-    let agent_name = profile.name.clone().unwrap_or_else(|| stem.to_string());
     MarsCanonicalAgent {
-        agent_name,
+        agent_name: stem.to_string(),
         canonical_dest_path: format!("agents/{stem}.md"),
         raw_content: content.to_string(),
         profile,

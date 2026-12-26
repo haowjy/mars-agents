@@ -86,11 +86,7 @@ pub(crate) fn validate_skill_refs(
             Some(node) => (node.owner(), node.declared()),
             None => (Owner::Own { dir: &own.dir }, own.declared),
         };
-        let content = match &item.rewritten_content {
-            Some(content) => content.clone(),
-            None => std::fs::read_to_string(&item.source_path).unwrap_or_default(),
-        };
-        let skills = mars_schema::agent::read(&content)
+        let skills = mars_schema::agent::read(&item.content())
             .fields
             .map(|profile| profile.skills.all())
             .unwrap_or_default();
@@ -114,7 +110,24 @@ pub(crate) fn validate_skill_refs(
     }
 }
 
-pub(crate) fn warn_config_dangles_after_rename(
+/// The installed agents whose frontmatter `name` is `name`.
+fn agents_declaring(target: &TargetState, name: &str) -> Vec<String> {
+    target
+        .items
+        .values()
+        .filter(|item| item.id.kind == ItemKind::Agent)
+        .filter(|item| {
+            mars_schema::agent::read(&item.content())
+                .fields
+                .is_some_and(|profile| profile.name.as_deref() == Some(name))
+        })
+        .map(|item| format!("`{}`", item.id.name))
+        .collect()
+}
+
+/// Warns of a `fanout`, `[agents.<name>]` or `[skills.<name>]` name that a rename left behind, or
+/// that is an agent's frontmatter `name` and not its filename.
+pub(crate) fn warn_dangling_config_names(
     explicit_renames: &[ExplicitRename],
     target: &TargetState,
     loaded: &LoadedConfig,
@@ -127,9 +140,6 @@ pub(crate) fn warn_config_dangles_after_rename(
             .or_default()
             .push(r.new_name.to_string());
     }
-    if renamed.is_empty() {
-        return;
-    }
 
     let installed: HashSet<(ItemKind, String)> = target
         .items
@@ -138,12 +148,24 @@ pub(crate) fn warn_config_dangles_after_rename(
         .collect();
 
     let check = |name: &str, kind: ItemKind, location: &str, diag: &mut DiagnosticCollector| {
-        let Some(new_names) = renamed.get(&(kind, name.to_string())) else {
-            return;
-        };
         if installed.contains(&(kind, name.to_string())) {
             return;
         }
+        let Some(new_names) = renamed.get(&(kind, name.to_string())) else {
+            if kind == ItemKind::Agent {
+                let files = agents_declaring(target, name);
+                if !files.is_empty() {
+                    diag.warn_advisory(
+                        "config-agent-not-filename",
+                        format!(
+                            "`{name}` in {location} matches no installed agent, so it has no effect: an agent goes by its filename, and `{name}` is only the `name` inside {}; use the filename",
+                            files.join(", "),
+                        ),
+                    );
+                }
+            }
+            return;
+        };
         diag.warn_advisory(
             "config-rename-dangle",
             format!(

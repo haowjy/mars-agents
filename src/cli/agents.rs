@@ -207,8 +207,6 @@ pub fn run(args: &AgentsArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 struct VisibleAgent {
     profile: AgentProfile,
     entry: AgentEntry,
-    /// File stem, matched by `show` alongside the profile name.
-    stem: String,
 }
 
 /// Agents visible from the roots whose file parses; unreadable ones are skipped with a
@@ -257,8 +255,7 @@ fn visible_agents(
                 continue;
             }
         };
-        let stem = path_stem(&disk_path);
-        let name = profile.name.clone().unwrap_or_else(|| stem.clone());
+        let name = path_stem(&disk_path);
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where
@@ -279,11 +276,7 @@ fn visible_agents(
             source_path: disk_path,
             name,
         };
-        agents.push(VisibleAgent {
-            profile,
-            entry,
-            stem,
-        });
+        agents.push(VisibleAgent { profile, entry });
     }
     Ok(agents)
 }
@@ -397,10 +390,8 @@ fn run_show(
     let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
     let found = visible_agents(&roots, &config, None, &mut warnings)?
         .into_iter()
-        .find(|agent| {
-            agent.stem.eq_ignore_ascii_case(name) || agent.entry.name.eq_ignore_ascii_case(name)
-        });
-    let Some(VisibleAgent { profile, entry, .. }) = found else {
+        .find(|agent| agent.entry.name.eq_ignore_ascii_case(name));
+    let Some(VisibleAgent { profile, entry }) = found else {
         return Err(not_found(&roots, name).with_diagnostics(warnings));
     };
 
@@ -726,10 +717,7 @@ pub(super) fn installed_agents(
             let name = name.trim();
             visible
                 .iter()
-                .find(|agent| {
-                    agent.stem.eq_ignore_ascii_case(name)
-                        || agent.entry.name.eq_ignore_ascii_case(name)
-                })
+                .find(|agent| agent.entry.name.eq_ignore_ascii_case(name))
                 .map(|agent| (agent.entry.name.clone(), agent.profile.clone()))
                 .ok_or_else(|| not_found(&roots, name))
         })

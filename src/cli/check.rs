@@ -1044,13 +1044,14 @@ mod tests {
             1,
             "a `prepare` error prints once: {errors:?}"
         );
+        let warnings: Vec<String> = report.file_warnings().collect();
         assert_eq!(
-            errors
+            warnings
                 .iter()
-                .filter(|error| error.starts_with("[definition.duplicate-name]"))
+                .filter(|warning| warning.starts_with("[definition.name-mismatch]"))
                 .count(),
             2,
-            "a duplicate name prints once per file: {errors:?}"
+            "a mismatched name prints once per file: {warnings:?}"
         );
     }
 }

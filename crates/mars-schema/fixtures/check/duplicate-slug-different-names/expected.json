@@ -9,11 +9,11 @@
       },
       {
         "code": "definition.name-mismatch",
-        "severity": "info",
+        "severity": "warning",
         "path": [
           "name"
         ],
-        "message": "agent file `x.md` doesn't match its `name` `first`; the item loads under both"
+        "message": "agent file `x.md` doesn't match its `name` `first`; the file name is the agent's name everywhere, so `name` has no effect"
       }
     ],
     "two/agents/x.md": [
@@ -25,11 +25,11 @@
       },
       {
         "code": "definition.name-mismatch",
-        "severity": "info",
+        "severity": "warning",
         "path": [
           "name"
         ],
-        "message": "agent file `x.md` doesn't match its `name` `second`; the item loads under both"
+        "message": "agent file `x.md` doesn't match its `name` `second`; the file name is the agent's name everywhere, so `name` has no effect"
       }
     ]
   },

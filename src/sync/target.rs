@@ -457,6 +457,18 @@ pub struct TargetItem {
 }
 
 impl TargetItem {
+    /// The text of an Agent, or of a skill's `SKILL.md`, as the sync installs it. An unreadable
+    /// file fails or warns where the item is installed.
+    pub(crate) fn content(&self) -> String {
+        match &self.rewritten_content {
+            Some(content) => content.clone(),
+            None if self.id.kind == ItemKind::Skill => {
+                std::fs::read_to_string(self.source_path.join("SKILL.md")).unwrap_or_default()
+            }
+            None => std::fs::read_to_string(&self.source_path).unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn expected_installed_hash(&self) -> Result<ContentHash, MarsError> {
         let Some(content) = &self.rewritten_content else {
             return Ok(self.source_hash.clone());

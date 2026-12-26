@@ -613,7 +613,8 @@ export interface Prepared {
    * convert (`skill.*`, `agent.*`, `import.*`). A file's own reading diagnostics are on its
    * `reading`. `manifest.version-missing`, `skill.name-invalid` and `skill.description-too-long`
    * are `info`: nothing the author wrote is lost. `skill.name-mismatch` no longer exists;
-   * `check` reports `definition.name-mismatch` (`info`) for every dialect.
+   * `check` reports `definition.name-mismatch` for every dialect: `warning` for an Agent, whose
+   * file name is its name, `info` for a skill.
    */
   diagnostics: { [sourcePath: string]: Diagnostic[] };
   /**

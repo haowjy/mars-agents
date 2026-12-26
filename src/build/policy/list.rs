@@ -1160,6 +1160,7 @@ mod tests {
         let codex = String::from_utf8(
             lower_for_harness_with_instructions(
                 HarnessId::Codex,
+                "a",
                 &resolved_native.profile,
                 "# Body",
                 &NativeModel::Set("gpt-6.1-terra".into()),
@@ -1173,6 +1174,7 @@ mod tests {
         let agy = String::from_utf8(
             lower_for_harness_with_instructions(
                 HarnessId::Agy,
+                "a",
                 &resolved_native.profile,
                 "# Body",
                 &NativeModel::Clear,

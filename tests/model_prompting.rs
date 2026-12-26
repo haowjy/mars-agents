@@ -369,7 +369,7 @@ harness = "opencode"
 }
 
 #[test]
-fn models_prompting_file_stem_agent_match_beats_profile_name_collision() {
+fn models_prompting_finds_an_agent_by_filename_not_frontmatter_name() {
     let dir = TempDir::new().unwrap();
     let source = create_source(
         &dir,
@@ -441,13 +441,13 @@ prompting = "Wrong profile-name collision guidance."
         .unwrap_or_else(|_| panic!("models prompting --json must be valid JSON:\n{stdout}"));
 
     assert_eq!(json["ref_kind"], "agent");
-    assert_eq!(json["agent_name"], "stemmed-explorer");
+    assert_eq!(json["agent_name"], "explorer");
     assert_eq!(json["model_alias"], "gpt55");
     assert_eq!(json["prompting"], "Use the stem-matched agent model.");
 }
 
 #[test]
-fn models_prompting_profile_name_ref_uses_profile_name_overlay() {
+fn models_prompting_uses_the_overlay_of_the_filename() {
     let dir = TempDir::new().unwrap();
     let source = create_source(
         &dir,
@@ -469,7 +469,7 @@ model: gpt55
         r#"[dependencies]
 src = {{ path = "{}" }}
 
-[agents.stemmed-explorer]
+[agents.explorer]
 model = "sonnet"
 
 [models.gpt55]
@@ -480,7 +480,7 @@ prompting = "Wrong profile default guidance."
 [models.sonnet]
 harness = "claude"
 model = "claude-opus-4-6"
-prompting = "Use the profile-name overlay guidance."
+prompting = "Use the overlay guidance."
 "#,
         source.display().to_string().replace('\\', "/")
     );
@@ -492,32 +492,30 @@ prompting = "Use the profile-name overlay guidance."
     write_cache(project.path(), sample_cached_models(), &fresh_fetched_at());
     let bin_dir = install_fake_harnesses(dir.path(), &["codex", "claude"]);
 
-    for reference in ["stemmed-explorer", "explorer"] {
-        let output = mars_for(&project)
-            .args([
-                "--json",
-                "models",
-                "prompting",
-                reference,
-                "--root",
-                project.path().to_str().unwrap(),
-            ])
-            .env("PATH", replace_path_with(&bin_dir))
-            .assert()
-            .success()
-            .get_output()
-            .clone();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let json: Value = serde_json::from_str(&stdout)
-            .unwrap_or_else(|_| panic!("models prompting --json must be valid JSON:\n{stdout}"));
+    let output = mars_for(&project)
+        .args([
+            "--json",
+            "models",
+            "prompting",
+            "explorer",
+            "--root",
+            project.path().to_str().unwrap(),
+        ])
+        .env("PATH", replace_path_with(&bin_dir))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let json: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|_| panic!("models prompting --json must be valid JSON:\n{stdout}"));
 
-        assert_eq!(json["ref"], reference);
-        assert_eq!(json["ref_kind"], "agent");
-        assert_eq!(json["agent_name"], "stemmed-explorer");
-        assert_eq!(json["model_alias"], "sonnet");
-        assert_eq!(json["model_name"], "claude-opus-4-6");
-        assert_eq!(json["prompting"], "Use the profile-name overlay guidance.");
-    }
+    assert_eq!(json["ref"], "explorer");
+    assert_eq!(json["ref_kind"], "agent");
+    assert_eq!(json["agent_name"], "explorer");
+    assert_eq!(json["model_alias"], "sonnet");
+    assert_eq!(json["model_name"], "claude-opus-4-6");
+    assert_eq!(json["prompting"], "Use the overlay guidance.");
 }
 
 #[test]

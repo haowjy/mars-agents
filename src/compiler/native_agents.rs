@@ -101,6 +101,7 @@ struct NativeAgentEmitCtx<'a> {
 }
 
 pub(crate) struct MarsCanonicalAgent {
+    /// The installed file's stem, which every native file is named after.
     pub agent_name: String,
     pub canonical_dest_path: String,
     /// Raw file bytes read from `.mars/agents/<stem>.md`, to check whether a declared Agent
@@ -473,7 +474,7 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
         };
 
         let reading = mars_schema::agent::read(&content);
-        let (Some(mut profile), Some(body)) = (reading.fields, reading.body) else {
+        let (Some(profile), Some(body)) = (reading.fields, reading.body) else {
             diag.warn(
                 "native-agent-parse",
                 format!(
@@ -489,13 +490,8 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
             continue;
         };
 
-        // Every native file carries this name: Claude does not load an Agent whose file has none.
-        let agent_name = profile
-            .name
-            .get_or_insert_with(|| canonical_file_stem.clone())
-            .clone();
         agents.push(MarsCanonicalAgent {
-            agent_name,
+            agent_name: canonical_file_stem,
             canonical_dest_path,
             raw_content: content,
             profile,
@@ -557,9 +553,7 @@ pub(crate) fn reconcile_native_agent_surfaces(
         }
     }
     removed.deleted.sort();
-    removed.deleted.dedup();
     removed.kept.sort();
-    removed.kept.dedup();
     removed
 }
 
@@ -890,7 +884,7 @@ pub(crate) fn route_declared(
     config: &EffectiveProjectConfig,
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<HarnessId> {
-    let name = profile.name.as_deref().unwrap_or(item.id.name.as_str());
+    let name = item.id.name.as_str();
     let overlay = config.agents.get(name);
     let profile = &effective_native_profile(profile, overlay, config);
     let agent = AgentRef {
@@ -1033,6 +1027,7 @@ fn emit_lowered_native_agent(
 
     let mut lowered = lower_for_harness_with_instructions(
         *agent.harness,
+        agent.agent_name,
         agent.profile,
         agent.body,
         agent.model,
@@ -1074,7 +1069,10 @@ fn emit_lowered_native_agent(
     // by its listing in Mars's `info/exclude` block. Without the record a hand edit looks like
     // older output, so only what Mars would write now (with or without the stamp) is replaced
     // as is; anything else is saved first.
-    let action = if recorded.is_none() && (existing_stamped || ctx.facts.is_listed(&native_path)) {
+    let lost_record = recorded.is_none()
+        && dest_exists
+        && (existing_stamped || ctx.facts.is_listed(&native_path));
+    let action = if lost_record {
         if unchanged {
             TargetAction::Record
         } else if existing_bytes.as_deref() == Some(unstamped.as_slice()) {

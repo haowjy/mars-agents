@@ -7,7 +7,6 @@
 /// - Parse `mcp/<name>/mcp.toml` from package roots
 /// - Preserve env references symbolically (mars never resolves secrets)
 /// - Warn (or error under `--strict`) when an env var is absent at sync time
-/// - Provide parsed MCP items for per-target collision resolution
 /// - Lower each item to a `McpServerEntry` per target for
 ///   adapter config writing
 use std::path::Path;
@@ -34,10 +33,6 @@ pub struct ParsedMcpItem {
     pub source_name: String,
     /// Authored definition used for content diagnostics.
     pub source_path: std::path::PathBuf,
-    /// Shortest dependency distance from the consumer package.
-    pub depth: usize,
-    /// Declaration order of the source package in the consumer graph.
-    pub decl_order: usize,
 }
 
 impl ParsedMcpItem {
@@ -46,6 +41,11 @@ impl ParsedMcpItem {
         self.source_path
             .parent()
             .expect("discovered MCP definition belongs to a server directory")
+    }
+
+    /// The server's path in its package, `mcp/<directory>`: what `exclude` names it by.
+    pub(crate) fn package_path(&self) -> String {
+        format!("mcp/{}", server_dir_name(&self.source_path))
     }
 
     /// Whether `command` or `args` reference the server's own directory. Only
@@ -58,32 +58,23 @@ impl ParsedMcpItem {
 /// Discover MCP server items from a package root.
 ///
 /// Scans `<package_root>/mcp/<name>/mcp.toml` for each subdirectory.
-/// Returns the parsed items in directory-sorted order.
-///
-/// `depth` is the source's shortest graph distance from the consumer; the local
-/// package is 0, so the caller supplies the precedence rather than inferring it
-/// from `source_name`.
+/// Returns the parsed items in directory-sorted order. A directory `wanted` turns down (by its
+/// `mcp/<dir>` path) is not read, so excluding a broken server also silences it.
 pub(crate) fn discover_mcp_items(
     package_root: &Path,
     source_name: &str,
-    depth: usize,
-    decl_order: usize,
+    wanted: impl Fn(&str) -> bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<ParsedMcpItem>, MarsError> {
-    let definitions = discover_mcp_definition_paths(package_root, diag)?;
+    let mut definitions = discover_mcp_definition_paths(package_root, diag)?;
+    definitions.retain(|toml_path| wanted(&format!("mcp/{}", server_dir_name(toml_path))));
     if definitions.is_empty() {
         return Ok(Vec::new());
     }
     let package = crate::fs::PackageRoot::open(package_root, source_name)?;
     let mut items = Vec::new();
     for toml_path in definitions {
-        let entry_dir = toml_path
-            .parent()
-            .expect("discovered MCP definition belongs to a server directory");
-        let server_name = entry_dir
-            .file_name()
-            .expect("discovered MCP server directory has a name")
-            .to_string_lossy();
+        let server_name = server_dir_name(&toml_path);
 
         let raw = package.read_to_string(&toml_path)?;
         let ParsedMcpToml {
@@ -138,11 +129,46 @@ pub(crate) fn discover_mcp_items(
             def,
             source_name: source_name.to_string(),
             source_path: toml_path,
-            depth,
-            decl_order,
         });
     }
     Ok(items)
+}
+
+/// Each authored server's directory name and the name it goes by, which is the directory's when
+/// `mcp.toml` can't be read. Reports nothing: [`discover_mcp_items`] does.
+pub(crate) fn authored_server_names(
+    package_root: &Path,
+    source_name: &str,
+) -> Vec<(String, String)> {
+    let paths = discover_mcp_definition_paths(package_root, &mut DiagnosticCollector::new())
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let package = crate::fs::PackageRoot::open(package_root, source_name).ok();
+    paths
+        .iter()
+        .map(|path| {
+            let dir = server_dir_name(path);
+            let name = package
+                .as_ref()
+                .and_then(|package| package.read_to_string(path).ok())
+                .and_then(|raw| parse_mcp_toml(&raw).ok())
+                .and_then(|parsed| parsed.def.name)
+                .unwrap_or_else(|| dir.clone());
+            (dir, name)
+        })
+        .collect()
+}
+
+/// The name of the directory an `mcp.toml` is in.
+fn server_dir_name(toml_path: &Path) -> String {
+    toml_path
+        .parent()
+        .and_then(Path::file_name)
+        .expect("discovered MCP definition belongs to a server directory")
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub(crate) fn discover_mcp_definition_paths(
@@ -290,8 +316,13 @@ command = "npx"
 TOKEN = { from = "env", var = "SECRET_TOKEN" }
 "#,
         );
-        let items =
-            discover_mcp_items(tmp.path(), "base", 1, 0, &mut DiagnosticCollector::new()).unwrap();
+        let items = discover_mcp_items(
+            tmp.path(),
+            "base",
+            |_| true,
+            &mut DiagnosticCollector::new(),
+        )
+        .unwrap();
         let McpTransport::Stdio { env, .. } =
             lower_transport(&items[0], &McpDirs::same("/installed/mcp/server"))
         else {

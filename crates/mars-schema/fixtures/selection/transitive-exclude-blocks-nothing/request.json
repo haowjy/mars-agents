@@ -3,5 +3,19 @@
     {
       "name": "p3"
     }
-  ]
+  ],
+  "extra_items": {
+    "q": [
+      {
+        "kind": "mcp-server",
+        "slug": "qx",
+        "path": "mcp/qx"
+      },
+      {
+        "kind": "mcp-server",
+        "slug": "search",
+        "path": "mcp/search"
+      }
+    ]
+  }
 }

@@ -36,6 +36,18 @@
           "package": "p3"
         }
       ]
+    },
+    {
+      "package": "q",
+      "kind": "mcp-server",
+      "slug": "search",
+      "path": "mcp/search",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "p3"
+        }
+      ]
     }
   ],
   "missing_skills": [],

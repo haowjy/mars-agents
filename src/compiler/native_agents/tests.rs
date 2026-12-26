@@ -72,9 +72,8 @@ fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> Loc
 fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
     let reading = mars_schema::agent::read(content);
     let (profile, body) = (reading.fields.unwrap(), reading.body.unwrap());
-    let agent_name = profile.name.clone().unwrap_or_else(|| stem.to_string());
     MarsCanonicalAgent {
-        agent_name,
+        agent_name: stem.to_string(),
         canonical_dest_path: format!("agents/{stem}.md"),
         raw_content: content.to_string(),
         profile,
@@ -236,15 +235,15 @@ fn compile_with_policy(
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,
-/// whatever `agent_emission` says.
+/// whatever `[settings.native_agents]` says.
 #[test]
 fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
     let agent = parse_mars_agent("---\nname: worker\n---\n# Worker\n", "worker");
-    let emitted = |emission: crate::config::AgentEmission| {
+    let emitted = |native_agents: Option<crate::config::NativeAgentsConfig>| {
         let dir = TempDir::new().unwrap();
         let mut effective = crate::config::EffectiveProjectConfig::default();
         effective.settings.targets = Some(vec![".claude".to_string(), ".agy".to_string()]);
-        effective.settings.agent_emission = Some(emission);
+        effective.settings.native_agents = native_agents;
         let mut diag = DiagnosticCollector::new();
         let policy = crate::compiler::native_agents_policy(
             &effective,
@@ -261,9 +260,15 @@ fn native_agents_under_meridian_go_only_to_plugin_hosted_harnesses() {
         )
         .len()
     };
-    assert_eq!(emitted(crate::config::AgentEmission::Auto), 1);
-    assert_eq!(emitted(crate::config::AgentEmission::Never), 1);
-    assert_eq!(emitted(crate::config::AgentEmission::Always), 2);
+    let native = |harnesses: &[&str], every_agent| {
+        Some(crate::config::NativeAgentsConfig {
+            harnesses: Some(harnesses.iter().map(|name| (*name).to_owned()).collect()),
+            every_agent: Some(every_agent),
+        })
+    };
+    assert_eq!(emitted(None), 1);
+    assert_eq!(emitted(native(&[], false)), 1);
+    assert_eq!(emitted(native(&["claude"], true)), 2);
 }
 
 #[test]

@@ -24,7 +24,7 @@ struct WhyResult {
     version: String,
     dest_path: String,
     required_by: Vec<String>,
-    /// What of the user level or a host this project left out under the same name.
+    /// What this project left out under the same name, from any source.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     yielded: Vec<serde_json::Value>,
 }

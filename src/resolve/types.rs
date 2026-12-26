@@ -85,7 +85,7 @@ impl ResolvedGraph {
             };
 
             for dep in node.deps() {
-                if !self.nodes.contains_key(&dep) {
+                if !self.nodes.contains_key(&dep) || dependencies.contains_key(&dep) {
                     continue;
                 }
                 match orders.get_mut(&dep) {

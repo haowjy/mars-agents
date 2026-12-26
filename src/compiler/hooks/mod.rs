@@ -11,14 +11,13 @@ use mars_schema::hooks::{self, HookDef, HookOutput, NativeHook, Origin, Tokens};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::fs::PackageRoot;
+use crate::layer::ClaimOrder;
 use crate::types::managed_cmd;
 
 #[derive(Debug, Clone)]
 pub struct ParsedHookItem {
     pub def: HookDef,
     pub source_name: String,
-    pub package_depth: usize,
-    pub decl_order: usize,
     pub hook_dir: PathBuf,
     /// The package or project folder the hook's files may not leave.
     package_root: PathBuf,
@@ -31,20 +30,22 @@ pub struct ParsedHookItem {
 /// carries the rank it had instead of being appended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct HookRank {
-    pub package_depth: usize,
-    pub decl_order: usize,
-    pub order: i32,
+    package_depth: usize,
+    decl_order: usize,
+    order: i32,
+}
+
+impl HookRank {
+    pub(crate) fn new(claims: &ClaimOrder<'_>, source_name: &str, order: i32) -> Self {
+        Self {
+            package_depth: claims.depth(source_name),
+            decl_order: claims.decl_order(source_name),
+            order,
+        }
+    }
 }
 
 impl ParsedHookItem {
-    pub(crate) fn rank(&self) -> HookRank {
-        HookRank {
-            package_depth: self.package_depth,
-            decl_order: self.decl_order,
-            order: self.def.order,
-        }
-    }
-
     pub(crate) fn discovered_item(&self, package_root: &Path) -> crate::discover::DiscoveredItem {
         crate::discover::DiscoveredItem {
             id: crate::lock::ItemId {
@@ -140,21 +141,12 @@ pub fn discover_hook_items(
     package_root: &Path,
     source_name: &str,
     source: HookSource<'_>,
-    package_depth: usize,
-    decl_order: usize,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<ParsedHookItem>, MarsError> {
-    discover_each(
-        package_root,
-        source_name,
-        source,
-        package_depth,
-        decl_order,
-        diag,
-    )?
-    .into_iter()
-    .map(|hook| hook.map_err(|invalid| invalid.error))
-    .collect()
+    discover_each(package_root, source_name, source, diag)?
+        .into_iter()
+        .map(|hook| hook.map_err(|invalid| invalid.error))
+        .collect()
 }
 
 /// A hook in the removed schema still fails the sync, whatever the consumer selects: the
@@ -162,8 +154,6 @@ pub fn discover_hook_items(
 pub(crate) fn discover_resolved_hook_items(
     node: &crate::resolve::ResolvedNode,
     source_name: &crate::types::SourceName,
-    package_depth: usize,
-    decl_order: usize,
     managed_targets: &[String],
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<Result<ParsedHookItem, InvalidHook>>, MarsError> {
@@ -182,8 +172,6 @@ pub(crate) fn discover_resolved_hook_items(
         &node.rooted_ref.package_root,
         source_name.as_str(),
         HookSource::Dependency { version },
-        package_depth,
-        decl_order,
         diag,
     )?;
     let mut checked = Vec::with_capacity(hooks.len());
@@ -210,8 +198,6 @@ fn discover_each(
     package_root: &Path,
     source_name: &str,
     source: HookSource<'_>,
-    package_depth: usize,
-    decl_order: usize,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<Result<ParsedHookItem, InvalidHook>>, MarsError> {
     let mut hooks = Vec::new();
@@ -221,8 +207,6 @@ fn discover_each(
             &hook_dir,
             source_name,
             source,
-            package_depth,
-            decl_order,
             diag,
         )?);
     }
@@ -234,8 +218,6 @@ fn load_hook_item(
     hook_dir: &Path,
     source_name: &str,
     source: HookSource<'_>,
-    package_depth: usize,
-    decl_order: usize,
     diag: &mut DiagnosticCollector,
 ) -> Result<Result<ParsedHookItem, InvalidHook>, MarsError> {
     let dir_name = hook_dir
@@ -292,8 +274,6 @@ fn load_hook_item(
     Ok(Ok(ParsedHookItem {
         def,
         source_name: source_name.to_string(),
-        package_depth,
-        decl_order,
         hook_dir: hook_dir.to_path_buf(),
         package_root: package_root.to_path_buf(),
         origin,

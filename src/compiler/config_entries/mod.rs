@@ -5,8 +5,8 @@
 
 pub(crate) mod file_hooks;
 pub(crate) mod render;
-pub mod resolve;
 use crate::layout::Layout;
+use crate::sync::target::SelectedHook;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -106,7 +106,7 @@ pub(crate) fn compile_config_entries(
             .targeted
             .target
             .selected_hooks_for_target(target_root)
-            .filter(|(dir, _)| emits_installed_copy(ctx, dir, target_outcomes, dry_run, diag))
+            .filter(|hook| emits_installed_copy(ctx, &hook.dir, target_outcomes, dry_run, diag))
             .collect::<Vec<_>>();
         let selected_mcp = applied
             .planned
@@ -134,10 +134,11 @@ pub(crate) fn compile_config_entries(
         let mut merge_outputs = Vec::new();
         let mut keyed_hooks = Vec::new();
         let mut file_writes = Vec::new();
-        for (dir, item) in &installed_hooks {
+        for hook in &installed_hooks {
+            let SelectedHook { dir, item, .. } = hook;
             let output = rendered_hooks.get(dir);
             match output {
-                HookOutput::Merge(output) => merge_outputs.push((*item, output)),
+                HookOutput::Merge(output) => merge_outputs.push((*hook, output)),
                 HookOutput::Keyed(output) => {
                     keyed_hooks.push(lower_keyed_output(item, output));
                     for file in &output.files {

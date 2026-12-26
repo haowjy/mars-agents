@@ -1,13 +1,13 @@
-//! Item selection: which Agents, skills and package-level documents of a settled dependency graph
-//! a consumer installs.
+//! Item selection: which Agents, skills, hooks, MCP servers and bootstrap documents of a settled
+//! dependency graph a consumer installs.
 //!
 //! A pure pass over the graph the resolver settled. It seeds items from the consumer's own
 //! requests and from the manifest entries of the packages taken whole, then closes over the skills
 //! the selected Agents name. Nothing here reads the filesystem, so the answer does not depend on the order the
 //! resolver met the packages in. Items are identified by package, kind and slug; the names they
-//! install under (renames, collision suffixes) are the caller's.
+//! install under (renames), and which package installs a shared name, are the caller's.
 //!
-//! The rule, in three steps:
+//! The rule, in four steps:
 //!
 //! 1. **Seeds.** Each of the consumer's requests seeds its package, and so does each entry of
 //!    the root package's manifest, as the consumer's own request. The root package itself is
@@ -26,6 +26,12 @@
 //!    unless the consumer excluded it, and a package it lands in also selects its bootstrap
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
 //!    declares the provider, and is a [`MissingSkill`] otherwise.
+//! 4. **MCP servers.** A package's servers come with it however it is reached: every request for
+//!    it, and every manifest entry that names it, takes them all, whatever items it picks and
+//!    whether or not its own package was opened. Only an `exclude` that names a server by its path
+//!    leaves it out, by the rule of step 1: the consumer's always does, a dependency's only for
+//!    its own entry. A bare name never means a server, because an entry written for a skill of
+//!    that name would silently take the server away, or hand its name to another package's.
 //!
 //! Each name in one of the consumer's own requests that no item of its package has is a
 //! [`ITEM_MISSING`] warning: an `agents` or `skills` entry the package does not ship, or an
@@ -55,7 +61,7 @@ pub struct Request {
 }
 
 /// An item of a package, found by the caller: what the crate does not prepare (bootstrap
-/// documents, hooks). MCP servers are selected outside this pass, by the caller.
+/// documents, hooks, MCP servers).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
@@ -94,8 +100,9 @@ pub struct SelectionFacts {
 #[derive(Debug, Clone)]
 pub struct PackageView {
     pub facts: SelectionFacts,
-    /// Bootstrap documents and hooks. They never change which Agents and skills are selected:
-    /// only Agents and skills are followed, so a caller with none to give passes `[]`.
+    /// Bootstrap documents, hooks and MCP servers. They never change which Agents and skills are
+    /// selected: only Agents and skills are followed, so a caller with none to give passes `[]`.
+    /// An `exclude` name that only one of them has is [`ITEM_MISSING`] when it is left out here.
     pub extra_items: Vec<Item>,
 }
 
@@ -106,27 +113,8 @@ pub struct PackageView {
 #[serde(deny_unknown_fields)]
 pub struct PackageInput {
     prepared: PreparedInput,
-    #[serde(default, deserialize_with = "extra_items")]
+    #[serde(default)]
     extra_items: Option<Vec<Item>>,
-}
-
-/// `extra_items` hold bootstrap documents and hooks; an MCP server in them is the caller's mistake,
-/// since selection never reads one.
-fn extra_items<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<Item>>, D::Error> {
-    let items = Option::<Vec<Item>>::deserialize(deserializer)?;
-    match items
-        .iter()
-        .flatten()
-        .find(|item| item.kind == ItemKind::McpServer)
-    {
-        Some(item) => Err(serde::de::Error::custom(format!(
-            "extra_items `{}`: MCP servers are not selected by selectItems",
-            item.slug
-        ))),
-        None => Ok(items),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,8 +151,8 @@ pub enum Requester {
     /// An entry of the consumer, or of the root package: the root's manifest entries, its items
     /// and its Agents' skill refs are the consumer's own.
     Consumer,
-    /// An entry of this dependency's manifest. The dependency is reached only through entries
-    /// that take a package (`FilterMode::takes_package`).
+    /// An entry of this dependency's manifest. For anything but an MCP server, the dependency is
+    /// reached only through entries that take a package (`FilterMode::takes_package`).
     Package { package: String },
     /// A skill ref of this Agent.
     Item {
@@ -181,7 +169,7 @@ pub struct SelectedItem {
     pub kind: ItemKind,
     pub slug: String,
     /// Location in the prepared package: an Agent's file, a skill's directory (`.` for a flat
-    /// skill), a document's or hook's directory.
+    /// skill), a document's, hook's or MCP server's directory.
     pub path: String,
     pub required_by: Vec<Requester>,
 }
@@ -205,8 +193,8 @@ pub struct SelectionResult {
     /// In package order of the graph, then the package's own item order.
     pub items: Vec<SelectedItem>,
     pub missing_skills: Vec<MissingSkill>,
-    /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, which
-    /// installs under one name only after a rename or a collision suffix. [`ITEM_MISSING`]: a
+    /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, of
+    /// which the caller installs one unless a rename parts them. [`ITEM_MISSING`]: a
     /// name in the consumer's own request that no item of the package has; its path is
     /// `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`.
     pub diagnostics: Vec<SchemaDiagnostic>,
@@ -218,7 +206,17 @@ struct Entry<'a> {
     definition: Option<&'a Definition>,
 }
 
+/// Package, kind and slug; an MCP server's path in place of its slug, because `name` in two
+/// `mcp.toml` files can give one package two servers of one name, and an `exclude` can drop either.
 type Key<'a> = (&'a str, ItemKind, &'a str);
+
+fn key<'a>(package: &'a str, item: &'a Item) -> Key<'a> {
+    let name = match item.kind {
+        ItemKind::McpServer => &item.path,
+        _ => &item.slug,
+    };
+    (package, item.kind, name)
+}
 
 /// The root's key among the packages. No dependency has an empty name.
 const ROOT: &str = "";
@@ -301,7 +299,7 @@ pub fn select(view: &GraphView) -> SelectionResult {
             {
                 continue;
             }
-            let key = (seed.package, entry.item.kind, entry.item.slug.as_str());
+            let key = key(seed.package, &entry.item);
             let requesters = selected.entry(key).or_default();
             if !requesters.contains(&seed.requester) {
                 requesters.push(seed.requester.clone());
@@ -381,10 +379,24 @@ pub fn select(view: &GraphView) -> SelectionResult {
         }
     }
 
+    for seed in &server_seeds(&graph) {
+        for entry in &entries[seed.package] {
+            if entry.item.kind == ItemKind::McpServer
+                && seed_accepts(seed.filter, &entry.item)
+                && !is_excluded(&excluded, seed.package, &entry.item)
+            {
+                let requesters = selected.entry(key(seed.package, &entry.item)).or_default();
+                if !requesters.contains(&seed.requester) {
+                    requesters.push(seed.requester.clone());
+                }
+            }
+        }
+    }
+
     let mut items = Vec::with_capacity(selected.len());
     for &package in &graph.order {
         for entry in &entries[package] {
-            let key = (package, entry.item.kind, entry.item.slug.as_str());
+            let key = key(package, &entry.item);
             if let Some(required_by) = selected.get(&key) {
                 items.push(SelectedItem {
                     package: (package != ROOT).then(|| package.to_string()),
@@ -502,6 +514,9 @@ pub struct UnmatchedName {
     /// The name's position in its list.
     pub index: usize,
     pub name: ItemName,
+    /// For a name in `exclude`, the paths of the MCP servers with that name or directory: what
+    /// the entry must say to leave one out.
+    pub servers: Vec<String>,
 }
 
 /// Each name of a request that seeds items (the module's rule, step 1) that no item of its package
@@ -542,6 +557,16 @@ pub fn unmatched_names(view: &GraphView) -> Vec<UnmatchedName> {
                         field,
                         index,
                         name: name.clone(),
+                        servers: items
+                            .iter()
+                            .filter(|item| {
+                                field == RequestField::Exclude
+                                    && item.kind == ItemKind::McpServer
+                                    && (item.slug == name.as_str()
+                                        || item.path.strip_prefix("mcp/") == Some(name.as_str()))
+                            })
+                            .map(|item| item.path.clone())
+                            .collect(),
                     });
                 }
             }
@@ -574,6 +599,17 @@ pub fn unmatched_name_message(unmatched: &UnmatchedName) -> String {
         }
         RequestField::Skills => {
             format!("skill `{name}` is not in `{package}`; check the name in `skills`")
+        }
+        RequestField::Exclude if !unmatched.servers.is_empty() => {
+            let paths: Vec<String> = unmatched
+                .servers
+                .iter()
+                .map(|path| format!("`{path}`"))
+                .collect();
+            format!(
+                "`exclude` names `{name}`, which excludes nothing from `{package}`; to leave out its MCP server, write {}",
+                paths.join(" and ")
+            )
         }
         RequestField::Exclude => format!(
             "`exclude` names `{name}`, which excludes nothing from `{package}`; check the name or path"
@@ -657,6 +693,26 @@ fn seeds<'a>(view: &'a GraphView, graph: &Graph<'a>) -> Vec<Seed<'a>> {
     seeds
 }
 
+/// The manifest entries that bring a package's MCP servers: every dependency's, opened or not. The
+/// consumer's and the root's own are already among [`seeds`].
+fn server_seeds<'a>(graph: &Graph<'a>) -> Vec<Seed<'a>> {
+    let mut seeds = Vec::new();
+    for &from in graph.order.iter().filter(|&&name| name != ROOT) {
+        for edge in &graph.packages[from].facts.edges {
+            if let Some((&package, _)) = graph.packages.get_key_value(edge.name.as_str()) {
+                seeds.push(Seed {
+                    package,
+                    filter: &edge.filter,
+                    requester: Requester::Package {
+                        package: from.to_string(),
+                    },
+                });
+            }
+        }
+    }
+    seeds
+}
+
 fn package_entries<'a>(package: &'a PackageView) -> Vec<Entry<'a>> {
     let definitions = package.facts.definitions.iter().map(|definition| {
         let (kind, path) = match definition.kind {
@@ -685,10 +741,12 @@ fn package_entries<'a>(package: &'a PackageView) -> Vec<Entry<'a>> {
     definitions.chain(extras).collect()
 }
 
-/// Whether a request's filter takes the item. Hooks and MCP servers are not selectable by name or
-/// category, only by taking everything.
+/// Whether a request's filter takes the item. Hooks are not selectable by name or category, only by
+/// taking everything; an MCP server comes with any request that doesn't exclude it.
 fn seed_accepts(filter: &FilterMode, item: &Item) -> bool {
     match filter {
+        FilterMode::Exclude(excluded) => !names_item(excluded, item),
+        _ if item.kind == ItemKind::McpServer => true,
         FilterMode::All => true,
         FilterMode::Include { agents, skills } => match item.kind {
             ItemKind::Agent => agents.iter().any(|name| name.as_str() == item.slug),
@@ -697,19 +755,22 @@ fn seed_accepts(filter: &FilterMode, item: &Item) -> bool {
             ItemKind::BootstrapDoc => true,
             ItemKind::Hook | ItemKind::McpServer => false,
         },
-        FilterMode::Exclude(excluded) => !names_item(excluded, item),
         FilterMode::OnlySkills => item.kind == ItemKind::Skill,
         FilterMode::OnlyAgents => item.kind == ItemKind::Agent,
     }
 }
 
 fn names_item(excluded: &[ItemName], item: &Item) -> bool {
-    excludes(excluded, &item.slug, &item.path)
+    match item.kind {
+        ItemKind::McpServer => excluded.iter().any(|name| name.as_str() == item.path),
+        _ => excludes(excluded, &item.slug, &item.path),
+    }
 }
 
 /// Whether an exclude list names the item with this slug and package-relative path: an entry
-/// names an item by slug or by path, whatever the item's kind. Sync's `FilterMode::Exclude` and
-/// launch lookup's `--exclude-provided` both read a list by this rule.
+/// names any item but an MCP server by slug or by path (a server only by path: the module's step 4).
+/// Sync's `FilterMode::Exclude` and launch lookup's `--exclude-provided` both read a list by this
+/// rule.
 pub fn excludes(excluded: &[ItemName], slug: &str, path: &str) -> bool {
     excluded
         .iter()

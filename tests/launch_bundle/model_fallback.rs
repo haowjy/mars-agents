@@ -143,7 +143,7 @@ Review changes.
         &[],
         r#"[settings]
 targets = [".codex"]
-agent_emission = "never"
+native_agents = { harnesses = [], every_agent = false }
 [models.primary]
 model = "claude-opus-4-6"
 [models.gpt-5]

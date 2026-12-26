@@ -28,13 +28,15 @@ pub struct LockFile {
     /// `mars.toml`, and a local-only target's own entries are not in it. Only a hook or MCP key
     /// can be provided ([`can_be_provided`]).
     pub provided_entries: std::collections::BTreeSet<(String, String)>,
-    /// What of a layer other than the project's, or of a local-only target, this project does
-    /// not install, with why (`sync::machine_local`): an item a better layer claims, a reserved
-    /// host suffix, or a machine-local remote MCP server with a literal header value. What
+    /// What this project does not install, with why (`sync::machine_local::leave_out`): an item
+    /// whose name another source won, the project's packages included, a reserved host suffix, or
+    /// a machine-local remote MCP server with a literal header value. What
     /// `mars list` and `mars why` show of them, and the record whose change makes the warning
-    /// news. Always machine-local.
+    /// news. Always machine-local, because this machine's layers take part.
     pub yielded: Vec<YieldedRecord>,
-    /// Project-package records displaced on this machine by a host item: never serialized directly,
+    /// Project-package records displaced on this machine by a host's or the user level's
+    /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
+    /// and `mars sync --frozen` would fail there. Never serialized directly,
     /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`
     /// output only (never recording native target outputs that were not written) while
     /// `machine.lock` overrides them on read.
@@ -108,12 +110,13 @@ impl LockFile {
         }
     }
 
-    pub fn find_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        find_item_by_dest_path(&self.items, dest_path)
+    /// The item installed at `dest_path` in the store.
+    pub fn find_canonical(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_canonical_item(&self.items, dest_path)
     }
 
-    pub fn find_displaced_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        find_item_by_dest_path(&self.displaced_committed, dest_path)
+    pub fn find_displaced(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_canonical_item(&self.displaced_committed, dest_path)
     }
 
     pub fn contains_dest_path(&self, dest_path: &DestPath) -> bool {
@@ -211,13 +214,17 @@ impl LockFile {
     }
 }
 
-fn find_item_by_dest_path(
+fn find_canonical_item(
     items: &IndexMap<String, LockedItemV2>,
     dest_path: &DestPath,
 ) -> Option<LockedItem> {
     for item_v2 in items.values() {
         for output in &item_v2.outputs {
-            if crate::target::dest_paths_equivalent(output.dest_path.as_str(), dest_path.as_str())
+            if output.target_root == CANONICAL_TARGET_ROOT
+                && crate::target::dest_paths_equivalent(
+                    output.dest_path.as_str(),
+                    dest_path.as_str(),
+                )
                 && let Some(installed_checksum) = output.installed_checksum()
             {
                 return Some(LockedItem {
@@ -552,12 +559,69 @@ pub fn load_for_runtime_aliases(layout: &Layout) -> Result<LockFile, MarsError> 
 /// [`write`] for how that happens.
 pub fn load_with_diagnostics(layout: &Layout) -> Result<(LockFile, Vec<Diagnostic>), MarsError> {
     let (committed, mut diagnostics) = read_lock_file(layout, &layout.lock(), false)?;
-    let Some(local_path) = layout.machine_lock().filter(|path| path.exists()) else {
-        return Ok((committed, diagnostics));
+    let mut lock = match layout.machine_lock().filter(|path| path.exists()) {
+        None => committed,
+        Some(local_path) => {
+            let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
+            diagnostics.extend(local_diagnostics);
+            machine::join(committed, local)
+        }
     };
-    let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
-    diagnostics.extend(local_diagnostics);
-    Ok((machine::join(committed, local), diagnostics))
+    settle_shared_agent_files(layout, &mut lock);
+    Ok((lock, diagnostics))
+}
+
+/// Leave each native agent file one owner. A Mars before 0.54 named the file after the agent's
+/// frontmatter `name`, so two agents with one `name` wrote the same file and both recorded it,
+/// each with its own checksum. Only the record that matches the file says who wrote it last; with
+/// none, the file was edited, and any installed record says so.
+fn settle_shared_agent_files(layout: &Layout, lock: &mut LockFile) {
+    let mut claims: HashMap<(String, String), Vec<(usize, OutputState)>> = HashMap::new();
+    for (index, item) in lock.items.values().enumerate() {
+        if item.kind != ItemKind::Agent {
+            continue;
+        }
+        for output in &item.outputs {
+            if output.target_root != CANONICAL_TARGET_ROOT {
+                claims
+                    .entry((
+                        output.target_root.clone(),
+                        normalize_dest_path(output.dest_path.as_str()),
+                    ))
+                    .or_default()
+                    .push((index, output.state.clone()));
+            }
+        }
+    }
+    for ((target_root, dest), claims) in claims {
+        if claims.len() < 2 {
+            continue;
+        }
+        let path = layout.in_target(&target_root, &dest);
+        // Mars writes only regular files here. Reading anything else can follow a link or block.
+        let actual = std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|_| crate::hash::hash_file(&path).ok())
+            .map(ContentHash::from);
+        let rank = |state: &OutputState| match state {
+            OutputState::Installed { installed_checksum } => {
+                u8::from(actual.as_ref() != Some(installed_checksum))
+            }
+            OutputState::PendingDeletion => 2,
+        };
+        let owner = claims
+            .iter()
+            .min_by_key(|(_, state)| rank(state))
+            .expect("two claims")
+            .0;
+        for (index, _) in claims.iter().filter(|(index, _)| *index != owner) {
+            lock.items[*index].outputs.retain(|output| {
+                output.target_root != target_root
+                    || normalize_dest_path(output.dest_path.as_str()) != dest
+            });
+        }
+    }
 }
 
 fn read_lock_file(
@@ -750,8 +814,10 @@ pub fn write(
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
 ) -> Result<(), MarsError> {
-    let (committed, local) = machine::split(lock.clone(), project_targets);
+    let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
     let Some(local_path) = layout.machine_lock() else {
+        // The user level's one lock is machine-local already.
+        committed.yielded = std::mem::take(&mut local.yielded);
         if !local.is_empty() {
             return Err(MarsError::Internal(
                 "the user level has a machine-local record, which it has no file for".to_string(),
@@ -1451,6 +1517,8 @@ fn upsert_target_output(
     }
 }
 
+/// Record the output on the item that owns `owner_canonical_dest_path`, and on no other: a path
+/// has one owner, and it changes when two agents trade names.
 fn upsert_native_output_on_owner(
     lock: &mut LockFile,
     owner_canonical_dest_path: &str,
@@ -1458,35 +1526,26 @@ fn upsert_native_output_on_owner(
     native_dest_path: &str,
     installed_checksum: &ContentHash,
 ) -> bool {
-    let native_dest = DestPath::from(native_dest_path);
-    for item in lock.items.values_mut() {
-        let owns_canonical = item.outputs.iter().any(|output| {
+    let Some(owner) = lock.items.values().position(|item| {
+        item.outputs.iter().any(|output| {
             output.target_root == CANONICAL_TARGET_ROOT
                 && crate::target::dest_paths_equivalent(
                     output.dest_path.as_str(),
                     owner_canonical_dest_path,
                 )
-        });
-        if !owns_canonical {
-            continue;
-        }
-
-        if let Some(output) = item.outputs.iter_mut().find(|output| {
-            output.target_root == target_root
-                && crate::target::dest_paths_equivalent(output.dest_path.as_str(), native_dest_path)
-        }) {
-            output.mark_installed(installed_checksum.clone());
-            return true;
-        }
-
-        item.outputs.push(OutputRecord::installed(
-            target_root.to_string(),
-            native_dest,
-            installed_checksum.clone(),
-        ));
-        return true;
-    }
-    false
+        })
+    }) else {
+        return false;
+    };
+    let owner = lock.items.get_index(owner).expect("found above").0.clone();
+    remove_target_output(&mut lock.items, target_root, native_dest_path);
+    // The canonical output keeps the owner in the lock.
+    lock.items[&owner].outputs.push(OutputRecord::installed(
+        target_root.to_string(),
+        DestPath::from(native_dest_path),
+        installed_checksum.clone(),
+    ));
+    true
 }
 
 fn remove_target_output(
@@ -1978,37 +2037,6 @@ installed_checksum = "sha256:bbb"
         .unwrap();
         assert!(lock.contains_output(".codex", "agents/coder.toml"));
         assert!(lock.contains_output(".mars", "agents/coder.md"));
-    }
-
-    #[test]
-    fn apply_compiled_native_outputs_upserts_when_frontmatter_name_differs_from_filename() {
-        let mut lock = sample_lock();
-        lock.items.insert(
-            "agent/alias-name".to_string(),
-            LockedItemV2 {
-                source: "base".into(),
-                kind: ItemKind::Agent,
-                version: Some("v1.0.0".into()),
-                source_checksum: "sha256:alias-src".into(),
-                source_path: None,
-                outputs: vec![OutputRecord::installed(
-                    ".mars".to_string(),
-                    "agents/on-disk-stem.md".into(),
-                    "sha256:alias-mars".into(),
-                )],
-            },
-        );
-        apply_compiled_native_outputs(
-            &mut lock,
-            &[CompiledNativeOutput {
-                owner_canonical_dest_path: "agents/on-disk-stem.md".to_string(),
-                target_root: ".claude".to_string(),
-                dest_path: "agents/alias-name.md".to_string(),
-                installed_checksum: "sha256:claude-native".into(),
-            }],
-        )
-        .unwrap();
-        assert!(lock.contains_output(".claude", "agents/alias-name.md"));
     }
 
     #[test]

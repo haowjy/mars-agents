@@ -25,12 +25,12 @@ Mars separates pure package interpretation (`crates/mars-schema`, compiled to We
 ::: graph schema_pipeline "Schema Crate to Target Outputs" layout=LR
 group pure "crates/mars-schema & WASM"
   classify["Root Classification\ndispatch.rs"]:::violet file="crates/mars-schema/src/dispatch.rs:120"
-  prepare["Prepared Definition\nprepare.rs & dialect lift"]:::violet file="crates/mars-schema/src/prepare.rs:270"
-  selection["Item Selection &\nSkill Link Check"]:::violet file="crates/mars-schema/src/selection.rs:274"
+  prepare["Prepared Definition\nprepare.rs & dialect lift"]:::violet file="crates/mars-schema/src/prepare.rs:272"
+  selection["Item Selection &\nSkill Link Check"]:::violet file="crates/mars-schema/src/selection.rs:272"
   wasm["mars-schema-wasm\nJS / Flow Bindings"]:::slate file="crates/mars-schema-wasm/src/lib.rs:1"
 end
 group binary "Binary Compiler, Targets & Build"
-  compiler["src/compiler\nCompile, Config & Native Agents"]:::primary file="src/compiler/mod.rs:61"
+  compiler["src/compiler\nCompile, Config & Native Agents"]:::primary file="src/compiler/mod.rs:60"
   tsync["src/target_sync\nFile & Skill Projection"]:::teal file="src/target_sync/mod.rs:64"
   targets["src/target\nTargetSpec & keyed_entries"]:::accent file="src/target/table.rs:28"
   own["surface_ownership &\nmachine.lock"]:::amber file="src/surface_ownership/mod.rs:75"
@@ -52,20 +52,20 @@ prepare -> build : "launch-bundle & plugin"
 - File: crates/mars-schema/src/dispatch.rs:120
 
 ## prepare
-`prepare_root` (`crates/mars-schema/src/prepare.rs:278`) translates foreign dialects (`lift_frontmatter`, `set_aside_rejected_keys`) into schema v1, then runs a strict second read (`read_authored` / `read_definition`). `set_aside` moves harness-specific keys under `harness-overrides` and emits `field.restriction-lost` if any restriction is dropped.
-- File: crates/mars-schema/src/prepare.rs:270
+`prepare_root` (`crates/mars-schema/src/prepare.rs:280`) translates foreign dialects (`lift_frontmatter`, `set_aside_rejected_keys`) into schema v1, then runs a strict second read (`read_authored` / `read_definition`). `set_aside` moves harness-specific keys under `harness-overrides` and emits `field.restriction-lost` if any restriction is dropped.
+- File: crates/mars-schema/src/prepare.rs:272
 
 ## selection
-`mars_schema::selection::select` (`crates/mars-schema/src/selection.rs:274`) seeds the consumer's requests and, through their filters, the manifest entries of packages taken with no filter or with `exclude`, closes over agent `skills:` refs (own package → BFS direct deps → registry order → `Deferred` provider → `Missing`), pulls package `bootstrap/` docs, and validates skill body links (`crates/mars-schema/src/links.rs:66`).
-- File: crates/mars-schema/src/selection.rs:274
+`mars_schema::selection::select` (`crates/mars-schema/src/selection.rs:272`) seeds the consumer's requests and, through their filters, the manifest entries of packages taken with no filter or with `exclude`, closes over agent `skills:` refs (own package → BFS direct deps → registry order → `Deferred` provider → `Missing`), pulls package `bootstrap/` docs, takes every reached package's MCP servers except the ones an `exclude` names, and validates skill body links (`crates/mars-schema/src/links.rs:66`).
+- File: crates/mars-schema/src/selection.rs:272
 
 ## wasm
 `crates/mars-schema-wasm` (`crates/mars-schema-wasm/src/lib.rs:1`) exposes `mars-schema` to JavaScript with strict input key checking (`check_keys`), `Serializer::json_compatible()`, and structured `Error.code` values for Meridian Flow. Built with `[profile.wasm]` (`opt-level = "z"`, `strip = true`).
 - File: crates/mars-schema-wasm/src/lib.rs:1
 
 ## compiler
-`compile` (`src/compiler/mod.rs:61`) orchestrates `cleanup_legacy_provided`, `build_target`, `preflight_config_entries`, `create_plan`, `check_frozen_gate`, `apply_plan`, `plan_agent_emissions`, `sync_targets`, `compile_config_entries` (`src/compiler/config_entries/mod.rs:54`), `run_native_agent_post_sync_lifecycle` (`src/compiler/native_agents.rs:1223`), and `finalize`.
-- File: src/compiler/mod.rs:61
+`compile` (`src/compiler/mod.rs:60`) orchestrates `cleanup_legacy_provided`, `build_target`, `preflight_config_entries`, `create_plan`, `check_frozen_gate`, `apply_plan`, `plan_agent_emissions`, `sync_targets`, `compile_config_entries` (`src/compiler/config_entries/mod.rs:54`), `run_native_agent_post_sync_lifecycle` (`src/compiler/native_agents.rs:1236`), and `finalize`.
+- File: src/compiler/mod.rs:60
 
 ## tsync
 `sync_managed_targets` (`src/target_sync/mod.rs:64`) projects skills (filtering `variants/`, rendering `SKILL.md` per harness, generating Codex `agents/openai.yaml` when `model-invocable: false`; `KeptLoadable` in `src/compiler/skills/kept_loadable.rs` leaves a hidden skill model-invocable where an Agent that lists it needs the harness's copy), copies agents and hook/MCP dirs, preserves user files inside skill dirs, and journals in-flight skill writes in `.mars/pending-targets.json`.
@@ -161,7 +161,7 @@ stateDiagram-v2
 ```
 
 ### Prepared Definition
-Every foreign file passes through `translate_foreign` (`lift_frontmatter` + `set_aside_rejected_keys`) and is then **re-read strictly** to prove no unroutable error remains (`crates/mars-schema/src/prepare.rs:516`).
+Every foreign file passes through `translate_foreign` (`lift_frontmatter` + `set_aside_rejected_keys`) and is then **re-read strictly** to prove no unroutable error remains (`crates/mars-schema/src/prepare.rs:517`).
 
 ```mermaid
 stateDiagram-v2

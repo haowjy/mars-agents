@@ -248,7 +248,7 @@ fn not_found(roots: &ContentRoots, name: &str) -> MarsError {
         .skill(name)
         .require(ItemKind::Skill, name)
         .err()
-        .unwrap_or_else(|| crate::content::not_found(ItemKind::Skill, name, &[]))
+        .unwrap_or_else(|| crate::content::not_found(ItemKind::Skill, name))
 }
 
 #[cfg(test)]

@@ -215,9 +215,9 @@ impl Found {
                 ),
             );
         }
-        for item in items.iter().filter(|item| {
-            item.declared
-                .is_some_and(|name| name != item.definition.slug)
+        for (item, declared) in items.iter().filter_map(|item| {
+            let declared = item.declared.filter(|name| *name != item.definition.slug)?;
+            Some((item, declared))
         }) {
             let (noun, file) = if item.agent {
                 ("agent file", format!("{}.md", item.definition.slug))
@@ -225,37 +225,34 @@ impl Found {
                 ("skill folder", item.definition.slug.clone())
             };
             let consequence = if item.agent {
-                "the item loads under both".to_string()
+                "the file name is the agent's name everywhere, so `name` has no effect".to_string()
             } else {
                 format!(
-                    "Claude lists it as `{}`, but skill refs and install use the folder name `{file}`",
-                    item.name()
+                    "Claude lists it as `{declared}`, but skill refs and install use the folder name `{file}`"
                 )
             };
             self.rule(
                 &item.definition.source_path,
                 SchemaDiagnostic::new(
                     "definition.name-mismatch",
-                    Severity::Info,
+                    if item.agent {
+                        Severity::Warning
+                    } else {
+                        Severity::Info
+                    },
                     key_path("name"),
-                    format!(
-                        "{noun} `{file}` doesn't match its `name` `{}`; {consequence}",
-                        item.name()
-                    ),
+                    format!("{noun} `{file}` doesn't match its `name` `{declared}`; {consequence}"),
                 ),
             );
         }
 
-        let mut by_name: BTreeMap<(DefinitionKind, &str), Vec<&Named>> = BTreeMap::new();
-        for item in &items {
-            by_name
-                .entry((item.definition.kind, item.name()))
-                .or_default()
-                .push(item);
+        // An agent goes by its file name, and `selection.duplicate-slug` reports two with one.
+        let mut by_name: BTreeMap<&str, Vec<&Named>> = BTreeMap::new();
+        for item in items.iter().filter(|item| !item.agent) {
+            by_name.entry(item.name()).or_default().push(item);
         }
-        let shared = |item: &Named| by_name[&(item.definition.kind, item.name())].len() > 1;
-        for item in items.iter().filter(|item| shared(item)) {
-            let others = by_name[&(item.definition.kind, item.name())]
+        for item in by_name.values().filter(|named| named.len() > 1).flatten() {
+            let others = by_name[item.name()]
                 .iter()
                 .filter(|other| other.definition.source_path != item.definition.source_path)
                 .map(|other| format!("`{}`", other.definition.source_path))
@@ -268,8 +265,7 @@ impl Found {
                     Severity::Error,
                     key_path("name"),
                     format!(
-                        "{} name `{}` is also the name of {others}; `mars sync` installs both, and one native file replaces the other",
-                        item.definition.kind,
+                        "skill name `{}` is also the name of {others}; `mars sync` installs both, and a harness that lists skills by `name` may load only one",
                         item.name()
                     ),
                 ),
@@ -434,9 +430,11 @@ impl<'a> Named<'a> {
         })
     }
 
-    /// The name the item goes by: its `name`, else the file or folder name.
+    /// The name the item goes by: an Agent's file name; a skill's `name`, else its folder name.
     fn name(&self) -> &str {
-        self.declared.unwrap_or(&self.definition.slug)
+        self.declared
+            .filter(|_| !self.agent)
+            .unwrap_or(&self.definition.slug)
     }
 }
 

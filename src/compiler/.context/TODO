@@ -1,4 +1,3 @@
 # Compiler follow-ups
 
-- Decide whether dependency `exclude` filters should apply to MCP server names; they currently select every server.
 - Plan native-agent destinations once for reconciliation and compilation so their rules cannot drift.

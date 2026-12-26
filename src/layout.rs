@@ -61,6 +61,14 @@ pub(crate) fn root_cmd(args: &str) -> String {
     }
 }
 
+/// The root this run acts on, as a message names it.
+pub(crate) fn root_noun() -> &'static str {
+    match run_root().map(Layout::kind) {
+        Some(RootKind::User) => "the user level",
+        Some(RootKind::Project) | None => "the project",
+    }
+}
+
 /// [`Layout::store_label`] for the root this run acts on, as [`root_cmd`] is.
 pub(crate) fn store_label() -> String {
     match run_root() {

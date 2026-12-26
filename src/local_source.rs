@@ -287,8 +287,6 @@ fn binary_items(
             root,
             "_self",
             crate::compiler::hooks::HookSource::Project,
-            0,
-            0,
             diag,
         )?
         .into_iter()
@@ -299,7 +297,7 @@ fn binary_items(
         }),
     );
     items.extend(
-        crate::compiler::mcp::discover_mcp_items(root, "_self", 0, 0, diag)?
+        crate::compiler::mcp::discover_mcp_items(root, "_self", |_| true, diag)?
             .into_iter()
             .map(|mcp| {
                 let source_path = mcp

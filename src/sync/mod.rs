@@ -436,6 +436,7 @@ pub(crate) fn resolve_graph(
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
+    mutation::set_rename(&mut loaded, &graph, request)?;
     // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
     // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
     let kept = match request.resolution {
@@ -527,12 +528,9 @@ pub(crate) struct PreparedTarget {
     pub target: target::TargetState,
     pub rename_index: rewrite::RenameIndex,
     pub explicit_renames: Vec<target::ExplicitRename>,
-    pub collision_renames: Vec<target::CollisionRename>,
-    pub dep_precedence: Vec<SourceName>,
 }
 
-/// One resolved target after selection, local extension, MCP collision
-/// resolution and MCP directory materialization, before renames apply.
+/// One resolved target after selection, before renames apply.
 ///
 /// A caller that prunes items (sync drops paths holding unmanaged content) must
 /// do so before the rename pass, because renames rewrite references to the items
@@ -540,19 +538,14 @@ pub(crate) struct PreparedTarget {
 pub(crate) struct BuiltTarget {
     pub target: target::TargetState,
     pub explicit_renames: Vec<target::ExplicitRename>,
-    pub collision_renames: Vec<target::CollisionRename>,
 }
 
 /// Build one resolved graph target and settle everything that decides which
-/// items survive: graph collection, the caller's local extension, MCP name
-/// collisions, and each winning server's installed directory.
+/// items survive.
 ///
-/// Sync extends the dependency target with project-local items here; publish
-/// builds use the graph target unchanged. Keeping the extension inside this
-/// function preserves the own-package shadowing rules.
-///
-/// `local_source` names the consumer's own package: it wins MCP name collisions
-/// silently. Sync's local package is `_self`; a plugin build's is its root package.
+/// `own` offers the items of a consumer whose own package is no graph node: sync's
+/// project-local ones. A plugin build's root package is a node, so it offers none.
+/// `local_source` names that own package, which wins every name.
 ///
 /// A dependency hook whose `hook.toml` is invalid keeps what `old_lock` installed; a
 /// build with no previous install passes `None` and keeps nothing.
@@ -561,13 +554,17 @@ pub(crate) fn build_target_state(
     effective: &EffectiveConfig,
     local_source: &SourceName,
     old_lock: Option<&crate::lock::LockFile>,
-    project: &machine_local::ProjectClaims,
     diag: &mut DiagnosticCollector,
-    extend: impl FnOnce(&mut target::TargetState, &mut DiagnosticCollector) -> Result<(), MarsError>,
+    own: impl FnOnce(
+        &mut target::Offered,
+        &mut DiagnosticCollector,
+    ) -> Result<
+        Vec<(mars_schema::item::ItemKind, mars_schema::names::ItemName)>,
+        MarsError,
+    >,
 ) -> Result<BuiltTarget, MarsError> {
-    let (mut target, explicit_renames, collision_renames, invalid_hooks) =
-        target::build_with_collisions_and_diag(graph, effective, local_source, project, diag)?;
-    extend(&mut target, diag)?;
+    let (mut target, explicit_renames, invalid_hooks) =
+        target::build(graph, effective, local_source, diag, own)?;
     let managed_targets = crate::config::targets::managed_targets(&effective.project.settings);
     target.kept_hooks = kept_hooks::settle(
         graph,
@@ -577,44 +574,34 @@ pub(crate) fn build_target_state(
         &managed_targets,
         diag,
     );
-    target.resolve_mcp_collisions(&managed_targets, local_source.as_str(), diag)?;
     Ok(BuiltTarget {
         target,
         explicit_renames,
-        collision_renames,
     })
 }
 
-///
 /// Skill refs are checked by each caller after this returns, with its own context: sync knows
 /// what this machine installed and what the project's own package declares, a plugin build has
 /// neither.
 pub(crate) fn apply_target_renames(
     built: BuiltTarget,
     graph: &crate::resolve::ResolvedGraph,
-    effective: &EffectiveConfig,
     local_tools: &mars_schema::tool_rule_map::ToolRuleMap,
     diag: &mut DiagnosticCollector,
 ) -> Result<PreparedTarget, MarsError> {
     let BuiltTarget {
         mut target,
         explicit_renames,
-        collision_renames,
-        ..
     } = built;
-    let rename_index = rewrite::RenameIndex::new(&explicit_renames, &collision_renames, &target);
-    let dep_precedence: Vec<SourceName> = effective.dependencies.keys().cloned().collect();
-    if !rename_index.is_empty() {
-        rewrite::apply_renames(&mut target, &rename_index, graph, &dep_precedence, diag)?;
-    }
+    let rename_index = rewrite::RenameIndex::new(&explicit_renames, &target);
+    rewrite::apply_renames(&mut target, &rename_index, diag)?;
     package_tools::fold(&mut target, graph, local_tools, diag);
+    target.settle_copies(diag);
 
     Ok(PreparedTarget {
         target,
         rename_index,
         explicit_renames,
-        collision_renames,
-        dep_precedence,
     })
 }
 
@@ -627,26 +614,15 @@ pub(crate) fn build_target(
 ) -> Result<TargetedState, MarsError> {
     let mars_dir = ctx.layout.store();
     let local_source = crate::types::SourceOrigin::LocalPackage.to_string().into();
-    let managed =
-        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
     let facts = machine_local::Facts::load(&ctx.layout);
-    let project = machine_local::ProjectClaims::new(&local_items, &managed);
     let mut built = build_target_state(
         &resolved.graph,
         &resolved.loaded.effective,
         &local_source,
         Some(&resolved.loaded.old_lock),
-        &project,
         diag,
-        |target_state, diag| {
-            local_items::merge_local_items(
-                ctx,
-                &resolved,
-                &local_items,
-                request,
-                target_state,
-                diag,
-            )
+        |offered, diag| {
+            local_items::offer_local_items(ctx, &resolved, &local_items, request, offered, diag)
         },
     )?;
 
@@ -688,15 +664,8 @@ pub(crate) fn build_target(
     let PreparedTarget {
         target: target_state,
         explicit_renames: renames,
-        collision_renames,
         ..
-    } = apply_target_renames(
-        built,
-        &resolved.graph,
-        &resolved.loaded.effective,
-        local_tools,
-        diag,
-    )?;
+    } = apply_target_renames(built, &resolved.graph, local_tools, diag)?;
 
     validate::validate_skill_refs(
         &target_state,
@@ -717,15 +686,8 @@ pub(crate) fn build_target(
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
 
-    validate::warn_config_dangles_after_rename(
-        &renames,
-        &collision_renames,
-        &target_state,
-        &resolved.loaded,
-        diag,
-    );
+    validate::warn_misapplied_config_names(&renames, &target_state, &resolved.loaded, diag);
 
-    drop(project);
     Ok(TargetedState {
         resolved,
         target: target_state,

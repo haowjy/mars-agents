@@ -359,9 +359,6 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub native_agents: Option<NativeAgentsConfig>,
-    /// Deprecated in Mars 0.50 (removed in 0.53); replaced by `[settings.native_agents]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_emission: Option<AgentEmission>,
     #[serde(default, skip_serializing_if = "MeridianSettings::is_empty")]
     pub meridian: MeridianSettings,
     #[serde(
@@ -408,13 +405,6 @@ pub struct NativeAgentsConfig {
     pub every_agent: Option<bool>,
 }
 
-/// Deprecated in Mars 0.50 (removed in 0.53); replaced by `[settings.native_agents]`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct AgentCopyConfig {
-    #[serde(default)]
-    pub harnesses: Vec<String>,
-}
-
 /// Agents launched by `meridian spawn` only: no native copy, and `mars agents` marks them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FanoutConfig {
@@ -426,23 +416,13 @@ pub struct FanoutConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MeridianSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_copy: Option<AgentCopyConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fanout: Option<FanoutConfig>,
 }
 
 impl MeridianSettings {
     pub fn is_empty(&self) -> bool {
-        self.agent_copy.is_none() && self.fanout.is_none()
+        self.fanout.is_none()
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentEmission {
-    Auto,
-    Always,
-    Never,
 }
 
 const DEFAULT_MODELS_CACHE_TTL_HOURS: u32 = 24;
@@ -455,11 +435,6 @@ impl Settings {
 
     pub fn model_policies(&self) -> &[ModelPolicyRule] {
         self.model_policies.as_deref().unwrap_or_default()
-    }
-
-    /// Selective native agent copy config from `[settings.meridian.agent_copy]`.
-    pub fn meridian_agent_copy(&self) -> Option<&AgentCopyConfig> {
-        self.meridian.agent_copy.as_ref()
     }
 
     /// The network keys a project sets in `[settings]` (or inherits from the user config), each
@@ -566,6 +541,9 @@ fn unknown_notes(ignored: Vec<Vec<PathSegment>>, prefix: &[PathSegment]) -> Vec<
         let table = table_name(&at);
         let mut path = at;
         path.push(PathSegment::Key(key.clone()));
+        if crate::retired::is_native_agents_key(&path) {
+            continue;
+        }
         notes.push(unknown_field(path, &table, &key));
     }
     notes

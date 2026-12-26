@@ -129,8 +129,8 @@ pub(crate) fn harness_diagnostic(name: &str, path: Vec<PathSegment>) -> Option<S
     ))
 }
 
-/// The warnings a config file earns for what Mars retired: `settings.managed_root`, and a retired
-/// harness named in `settings.default_harness`, `settings.harness_order` or a
+/// The warnings a config file earns for what Mars retired: `settings.managed_root`, the keys
+/// `[settings.native_agents]` replaced, and a retired harness named in `settings.default_harness`, `settings.harness_order` or a
 /// `[models.<alias>] harness`. The one place the CLI and the WASM reader find them.
 pub(crate) fn config_notes(table: &toml::Table) -> Vec<SchemaDiagnostic> {
     let key = |part: &str| PathSegment::Key(part.to_owned());
@@ -142,6 +142,7 @@ pub(crate) fn config_notes(table: &toml::Table) -> Vec<SchemaDiagnostic> {
     )
     .into_iter()
     .collect();
+    diagnostics.extend(settings.and_then(native_agents_note));
     let mut check = |value: Option<&toml::Value>, path: Vec<PathSegment>| {
         if let Some(name) = value.and_then(toml::Value::as_str) {
             diagnostics.extend(harness_diagnostic(name, path));
@@ -215,6 +216,120 @@ fn managed_root_note(managed_root: Option<&str>) -> Option<SchemaDiagnostic> {
     ))
 }
 
+/// Whether [`config_notes`] reports the unread key at `path`, so it is not called unknown too.
+pub(crate) fn is_native_agents_key(path: &[PathSegment]) -> bool {
+    let keys: Vec<&str> = path
+        .iter()
+        .filter_map(|segment| match segment {
+            PathSegment::Key(key) => Some(key.as_str()),
+            PathSegment::Index(_) => None,
+        })
+        .collect();
+    matches!(
+        keys.as_slice(),
+        ["settings", "agent_emission"] | ["settings", "meridian", "agent_copy"]
+    )
+}
+
+/// The `field.retired` note for `agent_emission` and `meridian.agent_copy`, which
+/// `[settings.native_agents]` replaced. One note for both, because the two were read together:
+/// it gives the line that does what this file asked for.
+fn native_agents_note(settings: &toml::Table) -> Option<SchemaDiagnostic> {
+    let emission = settings.get("agent_emission");
+    let copy = settings
+        .get("meridian")
+        .and_then(toml::Value::as_table)
+        .and_then(|meridian| meridian.get("agent_copy"));
+    let (subject, it, path) = match (emission, copy) {
+        (Some(_), None) => (
+            "`settings.agent_emission` is a key",
+            "it",
+            &["settings", "agent_emission"][..],
+        ),
+        (None, Some(_)) => (
+            "`settings.meridian.agent_copy` is a key",
+            "it",
+            &["settings", "meridian", "agent_copy"][..],
+        ),
+        (Some(_), Some(_)) => (
+            "`settings.agent_emission` and `settings.meridian.agent_copy` are keys",
+            "they",
+            &["settings", "agent_emission"][..],
+        ),
+        (None, None) => return None,
+    };
+    let list = |names: Vec<&str>| {
+        let names: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+        format!("[{}]", names.join(", "))
+    };
+    let copied: Vec<&str> = copy
+        .and_then(|copy| copy.get("harnesses"))
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    let write = |line: String| format!("Write `native_agents = {line}` under `[settings]` instead");
+    let advice = if settings.contains_key("native_agents") || settings.contains_key("native-agents")
+    {
+        "This file already sets `native_agents`, so only the old setting is left to delete"
+            .to_owned()
+    } else {
+        match emission.and_then(toml::Value::as_str) {
+            Some("always") => {
+                let targets: Vec<&str> = settings
+                    .get("targets")
+                    .and_then(toml::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(toml::Value::as_str)
+                    .collect();
+                let linked: Vec<&str> = crate::harness::ALL
+                    .iter()
+                    .filter(|harness| targets.contains(&harness.target_dir().as_str()))
+                    .map(|harness| harness.as_str())
+                    .collect();
+                // The file is read alone, so a target linked in another one is not in `linked`.
+                let (harnesses, which) = if linked.is_empty() {
+                    (
+                        list(vec!["claude"]),
+                        "naming each harness you use, in whichever config file it is linked",
+                    )
+                } else {
+                    (
+                        list(linked),
+                        "adding each harness you link in another config file",
+                    )
+                };
+                format!(
+                    "{}, {which}, or delete it if you do not run Mars through Meridian, where every Agent is written by default",
+                    write(format!("{{ harnesses = {harnesses}, every_agent = true }}"))
+                )
+            }
+            Some("never") => write(format!(
+                "{{ harnesses = {}, every_agent = false }}",
+                list(copied)
+            )),
+            _ if !copied.is_empty() => format!(
+                "{}; unlike the old key, it also limits a sync outside Meridian to those harnesses",
+                write(format!("{{ harnesses = {} }}", list(copied)))
+            ),
+            _ => "Delete it: it asked for what Mars does by default".to_owned(),
+        }
+    };
+    Some(SchemaDiagnostic::new(
+        "field.retired",
+        Severity::Warning,
+        path.iter()
+            .map(|part| PathSegment::Key((*part).to_owned()))
+            .collect(),
+        format!(
+            "{subject} Mars no longer reads, so what {it} set has no effect. {advice}: {}",
+            retired_keys("agent_emission and agent_copy")
+        ),
+    ))
+}
+
 fn heading(scope: Scope, key: &str) -> Option<&'static str> {
     let listed = RETIRED
         .iter()
@@ -279,6 +394,7 @@ mod tests {
                 "Agent deny lists",
                 "Skill tool policy",
                 "managed_root",
+                "agent_emission and agent_copy",
                 "Package without schema",
             ]);
         for heading in named {

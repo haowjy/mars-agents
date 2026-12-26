@@ -144,13 +144,9 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
     )]);
     let mut diag = DiagnosticCollector::new();
 
-    let (target, _, _, _) = build_with_collisions_and_diag(
-        &graph,
-        &config,
-        &test_local_source(),
-        &Default::default(),
-        &mut diag,
-    )
+    let (target, _, _) = build(&graph, &config, &test_local_source(), &mut diag, |_, _| {
+        Ok(Vec::new())
+    })
     .unwrap();
     let diagnostics = diag.drain();
 
@@ -186,12 +182,12 @@ fn build_with_invalid_rename_destination_returns_error() {
         .rename
         .insert("agents/old-name.md".into(), "../escape.md".into());
 
-    let err = build_with_collisions_and_diag(
+    let err = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
     assert!(matches!(err, MarsError::Source { .. }));
@@ -215,12 +211,12 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         .rename
         .insert("agents/reviewer.md".into(), "agents/coder.md".into());
 
-    let err = build_with_collisions_and_diag(
+    let err = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
 
@@ -239,12 +235,12 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
         .rename
         .insert("agents/coder.md".into(), "skills/planning".into());
 
-    let err = build_with_collisions_and_diag(
+    let err = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
 
@@ -252,7 +248,7 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
 }
 
 #[test]
-fn duplicate_source_in_cross_source_group_stays_hard_error_without_auto_warning() {
+fn duplicate_source_in_cross_source_group_stays_hard_error() {
     let tree1 = make_source_tree(
         &[
             ("coder.md", "# coder"),
@@ -271,24 +267,17 @@ fn duplicate_source_in_cross_source_group_stays_hard_error_without_auto_warning(
         .unwrap()
         .rename
         .insert("agents/reviewer.md".into(), "agents/coder.md".into());
-    let mut diag = DiagnosticCollector::new();
 
-    let err = build_with_collisions_and_diag(
+    let err = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
-        &mut diag,
+        &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
-    let diagnostics = diag.drain();
 
     assert!(matches!(err, MarsError::Collision { .. }));
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "auto-rename-collision")
-    );
 }
 
 #[test]
@@ -308,12 +297,12 @@ fn build_with_agents_filter_pulls_transitive_skills() {
         },
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -334,12 +323,12 @@ fn build_with_exclude_filter() {
         FilterMode::Exclude(vec!["deprecated".into()]),
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -357,12 +346,12 @@ fn unmanaged_disk_path_collision_reported() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -395,12 +384,12 @@ fn unmanaged_collision_skipped_when_hash_matches() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -430,12 +419,12 @@ fn unmanaged_collision_reported_on_different_content() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());
@@ -467,12 +456,12 @@ fn unmanaged_collision_skipped_under_force() {
         FilterMode::All,
     )]);
 
-    let (target, renames, _, _) = build_with_collisions_and_diag(
+    let (target, renames, _) = build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert!(renames.is_empty());

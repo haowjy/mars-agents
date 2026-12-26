@@ -3,8 +3,8 @@
 //! (`~/.mars/.mars-src`, `UserOwn`), a host's bundle (`Host`), the project's dependencies
 //! (`Project`), and the user level's installed packages (`User`). Every kind uses one rank order
 //! ([`Layer::rank`]): `Own < UserOwn < Host < Project < User`. This table is the one place a
-//! layer's properties live; sync layer loading and join (`sync::layers`, `sync::resolve_graph`), the claim rule ([`yielded`] at
-//! sync; `content::ContentRoots::lookup` reads what sync recorded), the machine-local split (`lock::machine`)
+//! layer's properties live; sync layer loading and join (`sync::layers`, `sync::resolve_graph`), the claim rule ([`ClaimOrder`] at
+//! sync, which also orders the sources inside a layer; `content::ContentRoots::lookup` reads what sync recorded), the machine-local split (`lock::machine`)
 //! and target projection ([`offered_to`]) all read it.
 //!
 //! A layer other than the project's is recognized by its reserved source prefix: every source
@@ -12,10 +12,14 @@
 //! dependency with one (`mars_schema::dependency::RESERVED_PREFIXES`). For any host present at
 //! sync, item names ending in `__<host>` are also reserved ([`reserved_host_suffix`]).
 
-use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
+use std::collections::HashMap;
 
+use indexmap::IndexMap;
 use mars_schema::item::ItemKind;
+
+use crate::config::EffectiveDependency;
+use crate::resolve::ResolvedGraph;
+use crate::types::SourceName;
 
 /// A content layer. Use [`Layer::rank`] for precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -174,25 +178,62 @@ pub(crate) fn offered_to_store(
             .any(|target| offered_to(source_name, kind, target))
 }
 
-/// The claim rule: for each key, the claims of a layer ranked after the best layer that claims
-/// it (`Layer::rank`) give way. Returns `(key, layer)` for every claim that yields. Within one
-/// layer nothing yields: a collision there renames every side (`sync::target`).
-pub(crate) fn yielded<K: Eq + Hash + Clone>(
-    claims: impl IntoIterator<Item = (K, Layer)>,
-) -> HashSet<(K, Layer)> {
-    let claims: Vec<(K, Layer)> = claims.into_iter().collect();
-    let mut best: HashMap<&K, u8> = HashMap::new();
-    for (key, layer) in &claims {
-        let rank = layer.rank();
-        best.entry(key)
-            .and_modify(|held| *held = (*held).min(rank))
-            .or_insert(rank);
+/// The claim rule: of the sources that offer one name, the one that ranks first installs it and
+/// the others are left out (`sync::target`). Layers rank first ([`Layer::rank`]); inside a layer
+/// the package nearest the project wins, then the one its `mars.toml` lists (or reaches) earlier,
+/// then the source name.
+pub(crate) struct ClaimOrder<'a> {
+    /// The consumer's own package: `_self` in a sync, the root package in a plugin build, where
+    /// it is a graph node like its dependencies.
+    own: &'a str,
+    depths: HashMap<SourceName, usize>,
+    decl_orders: HashMap<SourceName, usize>,
+}
+
+impl<'a> ClaimOrder<'a> {
+    pub(crate) fn new(
+        graph: &ResolvedGraph,
+        dependencies: &IndexMap<SourceName, EffectiveDependency>,
+        own: &'a str,
+    ) -> Self {
+        Self {
+            own,
+            depths: graph.dependency_depths(dependencies),
+            decl_orders: graph.dependency_decl_orders(dependencies),
+        }
     }
-    claims
-        .iter()
-        .filter(|(key, layer)| best[key] < layer.rank())
-        .cloned()
-        .collect()
+
+    pub(crate) fn layer(&self, source: &str) -> Layer {
+        if source == self.own {
+            Layer::Own
+        } else {
+            Layer::of(source)
+        }
+    }
+
+    /// How many dependency steps `source` is from the project: 0 for its own package, 1 for one
+    /// it declares.
+    pub(crate) fn depth(&self, source: &str) -> usize {
+        if source == self.own {
+            return 0;
+        }
+        self.depths.get(source).copied().unwrap_or(usize::MAX)
+    }
+
+    /// The place in `mars.toml` of the first entry that reaches `source`.
+    pub(crate) fn decl_order(&self, source: &str) -> usize {
+        self.decl_orders.get(source).copied().unwrap_or(usize::MAX)
+    }
+
+    /// Lower wins.
+    pub(crate) fn rank<'s>(&self, source: &'s str) -> (u8, usize, usize, &'s str) {
+        (
+            self.layer(source).rank(),
+            self.depth(source),
+            self.decl_order(source),
+            source,
+        )
+    }
 }
 
 /// A source for a message to the user: the dependency name for the project's, `<name> (user

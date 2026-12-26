@@ -15,7 +15,7 @@ tmpdir=$(mktemp -d)
 cd "$tmpdir"
 echo '[settings]
 targets = [".opencode"]
-agent_emission = "never"
+native_agents = { harnesses = [], every_agent = false }
 
 [dependencies.base]
 path = "/path/to/local/source"
@@ -31,10 +31,10 @@ cat .opencode/agents/design-lead.md   # expect: # hand-written
 
 ## Link fails without `--force` on collision
 
-Uses default agent emission (not `never`) so link materializes agents into the target.
+Uses the default `[settings.native_agents]` so link materializes agents into the target.
 
 ```bash
-# mars.toml: [dependencies.base] path = ... only (no agent_emission = "never")
+# mars.toml: [dependencies.base] path = ... only (no native_agents)
 $MARS sync
 mkdir -p .agents/agents
 echo '# hand-written' > .agents/agents/coder.md

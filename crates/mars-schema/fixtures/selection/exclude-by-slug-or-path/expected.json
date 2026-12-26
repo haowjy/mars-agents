@@ -21,8 +21,42 @@
           "by": "consumer"
         }
       ]
+    },
+    {
+      "package": "p",
+      "kind": "mcp-server",
+      "slug": "reviewer",
+      "path": "mcp/reviewer",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "p",
+      "kind": "mcp-server",
+      "slug": "search",
+      "path": "mcp/search",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
     }
   ],
   "missing_skills": [],
-  "diagnostics": []
+  "diagnostics": [
+    {
+      "code": "selection.item-missing",
+      "severity": "warning",
+      "path": [
+        "dependencies",
+        "p",
+        "exclude",
+        3
+      ],
+      "message": "`exclude` names `search`, which excludes nothing from `p`; to leave out its MCP server, write `mcp/search`"
+    }
+  ]
 }

@@ -68,7 +68,13 @@ pub fn run(args: &ListArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
             ItemKind::BootstrapDoc => dest_path.item_name(item.kind),
             _ => path_to_name(&disk_path),
         };
-        let (name, description) = read_name_description(&content_path, &fallback_name, item.kind);
+        let (declared, description) =
+            read_name_description(&content_path, &fallback_name, item.kind);
+        // An agent goes by its filename, whatever its `name` says.
+        let name = match item.kind {
+            ItemKind::Agent => fallback_name,
+            _ => declared,
+        };
         let variants = match item.kind {
             ItemKind::Skill => {
                 let (index, _warnings) =
@@ -97,7 +103,7 @@ pub fn run(args: &ListArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     bootstrap.sort_by(|a, b| a.name.cmp(&b.name));
 
-    // What of the user level or a host this project left out, and why: nothing else shows it.
+    // What this project left out, from any source, and why: only `mars why` shows it too.
     let yielded: Vec<&crate::lock::YieldedRecord> = lock
         .yielded
         .iter()

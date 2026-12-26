@@ -101,6 +101,31 @@ managed_root = ".claude"
 targets = [".claude"]
 ```
 
+## agent_emission and agent_copy
+
+`[settings] agent_emission` and `[settings.meridian.agent_copy]` chose which harnesses get native agent files. `[settings.native_agents]` replaced both in Mars 0.50.0, and Mars 0.54.0 stopped reading them. A file that still has one syncs with the defaults and warns (`field.retired`) with the line to write, worked out from that file: under Meridian the next sync removes the native agent files the key asked for, and outside Meridian it writes the ones the key held back.
+
+| What the file had | Write under `[settings]` |
+|---|---|
+| `agent_emission = "auto"` | nothing: delete the key |
+| `agent_emission = "always"` | `native_agents = { harnesses = ["claude", "codex"], every_agent = true }`, naming each harness you use. The warning lists the ones `targets` names in that file, so add any you link in another config file (`mars.local.toml`, `~/.mars/config.toml`). If you never run Mars through Meridian, delete the key: every agent is written by default |
+| `agent_emission = "never"` | `native_agents = { harnesses = [], every_agent = false }` |
+| `[settings.meridian.agent_copy]` with `harnesses = ["claude"]` | `native_agents = { harnesses = ["claude"] }` |
+| both `agent_emission = "never"` and `agent_copy` with `harnesses = ["claude"]` | `native_agents = { harnesses = ["claude"], every_agent = false }` |
+| both `agent_emission = "always"` and `agent_copy` | the `"always"` line: `agent_copy` was ignored |
+| `agent_copy` with no harnesses | nothing: delete the table |
+
+`agent_copy` counted only when Meridian ran Mars. `harnesses` counts in a plain `mars sync` too, so with `harnesses = ["claude"]` nothing is written to `.codex/agents/`. If the two old keys were in different files (`mars.toml` and `mars.local.toml`), each file's warning knows only its own key: write one line for both in the file that should decide, using the table.
+
+```toml
+# before
+[settings]
+agent_emission = "never"
+# after
+[settings]
+native_agents = { harnesses = [], every_agent = false }
+```
+
 ## Cursor
 
 Mars no longer supports Cursor: `cursor` is not a harness and `.cursor` is not a target. What a project that names it gets:

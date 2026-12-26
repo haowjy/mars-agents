@@ -253,7 +253,7 @@ fn unlink_removes_only_owned_outputs_and_preserves_unmanaged_siblings() {
         .success();
     project
         .child("mars.toml")
-        .write_str("[settings]\ntargets = [\".claude\"]\nagent_emission = \"always\"\n")
+        .write_str("[settings]\ntargets = [\".claude\"]\nnative_agents = { every_agent = true }\n")
         .unwrap();
 
     project
@@ -319,7 +319,7 @@ fn unlink_retires_pending_deletion_output_and_counts_it() {
         .success();
     project
         .child("mars.toml")
-        .write_str("[settings]\ntargets = [\".claude\"]\nagent_emission = \"always\"\n")
+        .write_str("[settings]\ntargets = [\".claude\"]\nnative_agents = { every_agent = true }\n")
         .unwrap();
     project.child(".mars-src/agents").create_dir_all().unwrap();
     project

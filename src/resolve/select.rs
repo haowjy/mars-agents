@@ -1,6 +1,6 @@
 //! Builds the view of a settled graph that `mars_schema::selection::select` reads, and answers
-//! for the parts only the binary knows: the bootstrap documents and hooks found in each
-//! package's tree, and the `\` an exclude entry may spell on Windows.
+//! for the parts only the binary knows: the bootstrap documents, hooks and MCP servers found in
+//! each package's tree, and the `\` an exclude entry may spell on Windows.
 
 use std::collections::HashMap;
 
@@ -20,12 +20,19 @@ pub(super) fn registry_view(
 ) -> GraphView {
     let packages = registry
         .iter()
-        .map(|(name, package)| (name, &package.node, extra_items(package.items())))
+        .map(|(name, package)| {
+            (
+                name,
+                &package.node,
+                extra_items(package.items(), &package.node),
+            )
+        })
         .collect();
     graph_view(consumer_requests(config), packages)
 }
 
-/// Selection for a hand-built graph, whose bootstrap documents and hooks are found on disk.
+/// Selection for a hand-built graph, whose bootstrap documents, hooks and MCP servers are found
+/// on disk.
 #[cfg(test)]
 pub(crate) fn select_for_test(
     config: &crate::config::EffectiveConfig,
@@ -43,7 +50,7 @@ pub(crate) fn select_for_test(
                 &mut crate::diagnostic::DiagnosticCollector::new(),
             )
             .expect("test tree");
-            (name, node, extra_items(items.iter()))
+            (name, node, extra_items(items.iter(), node))
         })
         .collect();
     mars_schema::selection::select(&graph_view(consumer_requests(config), packages))
@@ -93,7 +100,10 @@ fn package_view(mut facts: SelectionFacts, extra_items: Vec<Item>) -> PackageVie
 }
 
 /// The items preparation does not read: everything but Agents and skills.
-fn extra_items<'a>(items: impl Iterator<Item = &'a DiscoveredItem>) -> Vec<Item> {
+fn extra_items<'a>(
+    items: impl Iterator<Item = &'a DiscoveredItem>,
+    node: &super::ResolvedNode,
+) -> Vec<Item> {
     items
         .filter(|item| !matches!(item.id.kind, ItemKind::Agent | ItemKind::Skill))
         .map(|item| Item {
@@ -101,6 +111,29 @@ fn extra_items<'a>(items: impl Iterator<Item = &'a DiscoveredItem>) -> Vec<Item>
             slug: item.id.name.to_string(),
             path: slashed(&item.source_path.to_string_lossy()),
         })
+        .chain(mcp_servers(node))
+        .collect()
+}
+
+/// The MCP servers a package ships: the ones translated from a foreign plugin, and the authored
+/// `mcp/` directories. What can't be read is for target building to report, once.
+fn mcp_servers(node: &super::ResolvedNode) -> Vec<Item> {
+    let item = |slug: String, dir: &str| Item {
+        kind: ItemKind::McpServer,
+        slug,
+        path: format!("mcp/{dir}"),
+    };
+    let translated = node
+        .prepared
+        .mcp_servers
+        .iter()
+        .map(|server| item(server.name.clone(), &server.name));
+    let authored = crate::compiler::mcp::authored_server_names(
+        &node.rooted_ref.package_root,
+        node.source_name.as_str(),
+    );
+    translated
+        .chain(authored.into_iter().map(|(dir, name)| item(name, &dir)))
         .collect()
 }
 

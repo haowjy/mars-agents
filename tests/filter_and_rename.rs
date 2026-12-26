@@ -174,3 +174,32 @@ fn rename_skill_rewrites_agent_skill_references() {
         .assert()
         .success();
 }
+
+#[test]
+fn a_copy_left_out_with_stricter_package_tools_is_a_warning() {
+    let dir = TempDir::new().unwrap();
+    let coder = "---\nname: coder\ndescription: d\n---\n# Coder\n";
+    let open = create_source(&dir, "open", &[("coder", coder)], &[]);
+    let strict = create_source(&dir, "strict", &[("coder", coder)], &[]);
+    fs::write(
+        strict.join("mars.toml"),
+        "[package]\nname = \"strict\"\nversion = \"1.0.0\"\nschema = 1\n\n[package.tools]\nbash = \"deny\"\n",
+    )
+    .unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\"]\n\n[dependencies.open]\npath = \"{}\"\n\n[dependencies.strict]\npath = \"{}\"\n",
+            portable_path(&open),
+            portable_path(&strict)
+        ))
+        .unwrap();
+    mars()
+        .args(["sync", "--root", project.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "agent `coder` from strict is not installed here",
+        ));
+}

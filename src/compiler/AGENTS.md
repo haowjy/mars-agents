@@ -2,6 +2,8 @@
 
 Use the schema's prepared results rather than rediscovering definitions.
 
+An agent's name is its installed filename, everywhere: overlay lookup, native file name, the `name` written inside it, and every command. Only `mars check` reads the frontmatter `name`. Two names let two agents share one native file and overwrite each other.
+
 Standalone emission writes each agent to each managed harness, omitting an unresolved native model so the harness uses its default. Meridian-managed emission can suppress or select native agent copies. Reconciliation compares prior claims with the exact desired output set, including removed dependencies and renamed agents: current source names alone can't identify stale outputs. See [target ownership](../target_sync/.context/CONTEXT.md).
 
 Build an agent's tool rules only through `effective_tools` (`effective_tools.rs`): the launch bundle (`build/mod.rs`), native files (`native_agents.rs`) and the plugin build share it, so they can't disagree. It returns the policy alone and drops no rule; `covered` names the allows and asks a stricter rule covers. Its first argument is the project-wide `[settings.tools]` map: rules that restrict every agent and widen none. A project-wide `allow` or `ask` is shaped by the agent's `'*'` rule (table in the function's doc) because Claude and OpenCode take one flat list; every branch keys on the rule's action, so a project `allow` must never remove or weaken an agent rule. The plugin build and `mars check` pass `ToolRuleMap::default()`, since those rules belong to one project and not to a package.

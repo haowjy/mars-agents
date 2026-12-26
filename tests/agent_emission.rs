@@ -83,19 +83,19 @@ fn sync_project(project: &assert_fs::fixture::ChildPath, meridian_managed: Optio
 }
 
 #[test]
-fn default_auto_standalone_emits_native_agent() {
+fn default_standalone_emits_native_agent() {
     let dir = TempDir::new().unwrap();
     let project = setup_project(&dir, Some("[settings]\ntargets = [\".claude\"]\n"), None);
 
     assert_canonical_agent_exists(&project);
     assert!(
         native_agent_path(&project).exists(),
-        "standalone auto mode should emit native harness agent"
+        "a standalone sync should emit native harness agent"
     );
 }
 
 #[test]
-fn auto_meridian_managed_suppresses_native_agent() {
+fn default_meridian_managed_suppresses_native_agent() {
     let dir = TempDir::new().unwrap();
     let project = setup_project(
         &dir,
@@ -106,7 +106,7 @@ fn auto_meridian_managed_suppresses_native_agent() {
     assert_canonical_agent_exists(&project);
     assert!(
         !native_agent_path(&project).exists(),
-        "MERIDIAN_MANAGED=1 auto mode should suppress native harness agent"
+        "MERIDIAN_MANAGED=1 should suppress native harness agent"
     );
     let lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
@@ -114,34 +114,38 @@ fn auto_meridian_managed_suppresses_native_agent() {
 }
 
 #[test]
-fn always_meridian_managed_still_emits_native_agent() {
+fn every_agent_meridian_managed_still_emits_native_agent() {
     let dir = TempDir::new().unwrap();
     let project = setup_project(
         &dir,
-        Some("[settings]\nagent_emission = \"always\"\ntargets = [\".claude\"]\n"),
+        Some(
+            "[settings]\nnative_agents = { harnesses = [\"claude\"], every_agent = true }\ntargets = [\".claude\"]\n",
+        ),
         Some("1"),
     );
 
     assert_canonical_agent_exists(&project);
     assert!(
         native_agent_path(&project).exists(),
-        "always mode should emit native harness agent even under Meridian"
+        "every_agent should emit native harness agent even under Meridian"
     );
 }
 
 #[test]
-fn never_suppresses_native_agent() {
+fn no_harnesses_suppresses_native_agent() {
     let dir = TempDir::new().unwrap();
     let project = setup_project(
         &dir,
-        Some("[settings]\nagent_emission = \"never\"\ntargets = [\".claude\"]\n"),
+        Some(
+            "[settings]\nnative_agents = { harnesses = [], every_agent = false }\ntargets = [\".claude\"]\n",
+        ),
         None,
     );
 
     assert_canonical_agent_exists(&project);
     assert!(
         !native_agent_path(&project).exists(),
-        "never mode should suppress native harness agent"
+        "harnesses = [] should suppress native harness agent"
     );
     let lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();

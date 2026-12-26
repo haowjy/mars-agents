@@ -156,10 +156,12 @@ stateDiagram-v2
 
 ## Item selection
 
-Each Agent, skill, document and hook across the dependency graph: considered, accepted by a
+Each Agent, skill, document, hook and MCP server across the dependency graph: considered, accepted by a
 request, pulled in by a skill ref, or excluded. `select` holds `selected`, `queue` and
 `processed` as locals; `SelectedItem` and `Requester` are the results. The phases are `seeds`,
-the exclusion map, the seed loop, the closure loop, the bootstrap pull and the ordered output.
+the exclusion map, the seed loop, the closure loop, the bootstrap pull, the MCP servers and the
+ordered output. A server needs no opened package: `server_seeds` is every reached package's
+manifest entries.
 
 ```mermaid
 stateDiagram-v2
@@ -167,7 +169,7 @@ stateDiagram-v2
   Entry --> Excluded: the consumer's own exclude names it
   Entry --> Seeded: a seed's filter accepts it
   Seeded --> Queued: it is an Agent or a skill
-  Seeded --> Selected: it is a document or a hook
+  Seeded --> Selected: it is a document, a hook or an MCP server
   Queued --> Processed: popped once, the processed set guards re-entry
   Processed --> Selected: each skill ref resolved In
   Processed --> Missing: resolved Missing, recorded as missing_skills
@@ -193,7 +195,7 @@ stateDiagram-v2
   `(package, kind, slug)`, and a cycle re-enqueues the same key.
 - **Everything is by identity, so the result must not depend on `packages`' hash order.**
   `Graph::new` builds `order` by a depth-first walk from the root, and the output loop iterates
-  that. Iterating `packages` directly makes install order, and so collision suffixes, depend on
+  that. Iterating `packages` directly makes install order depend on
   hash order.
 
 ## Skill ref resolution

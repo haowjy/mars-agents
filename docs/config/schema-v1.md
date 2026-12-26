@@ -45,7 +45,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 
 | Key | Value | Notes |
 |---|---|---|
-| `name` | non-empty string | Optional. The file name is the Agent's identity when omitted. |
+| `name` | non-empty string | Optional. The file name is the Agent's name whatever this says; `mars check` warns when they differ. |
 | `description` | string | Shown in listings and written to native files. |
 | `harness` | `claude`, `codex`, `opencode`, `pi`, `agy` | Optional routing hint. An unknown name is an error. `agy` is an ordinary routing preference, last in the default harness order; with no `targets` key it is permitted like every other harness, while `targets` without `.agy` gives `disabled_target`. |
 | `model` | string | An alias from `[models]` or a concrete model ID. |

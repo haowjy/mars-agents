@@ -298,7 +298,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
         .collect();
     assert_eq!(dangles.len(), 1, "got: {dangles:?}");
     assert!(dangles[0].contains("planning"), "{}", dangles[0]);
-    assert!(dangles[0].contains("[skills.<name>]"), "{}", dangles[0]);
+    assert!(dangles[0].contains("[skills.planning]"), "{}", dangles[0]);
 }
 
 fn graph_with_versions(entries: &[(&str, &str, &str)]) -> ResolvedGraph {
@@ -475,12 +475,12 @@ fn local_modification_preserved() {
 
     let (graph, config) = make_graph_config(&fixture, vec![("base", src_idx, FilterMode::All)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let lock = LockFile::empty();
@@ -504,12 +504,12 @@ fn local_modification_preserved() {
     )
     .unwrap();
 
-    let (target2, _, _, _) = target::build_with_collisions_and_diag(
+    let (target2, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let sync_diff2 = diff::compute(
@@ -540,12 +540,12 @@ fn dry_run_produces_plan_without_changes() {
 
     let (graph, config) = make_graph_config(&fixture, vec![("base", src_idx, FilterMode::All)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     let lock = LockFile::empty();
@@ -576,12 +576,12 @@ fn pipeline_only_skills_filter() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlySkills)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 1);
@@ -603,12 +603,12 @@ fn pipeline_only_agents_filter() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlyAgents)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 2);
@@ -625,12 +625,12 @@ fn pipeline_only_agents_no_agents_source() {
     let (graph, config) =
         make_graph_config(&fixture, vec![("base", src_idx, FilterMode::OnlyAgents)]);
 
-    let (target, _, _, _) = target::build_with_collisions_and_diag(
+    let (target, _, _) = target::build(
         &graph,
         &config,
         &test_local_source(),
-        &Default::default(),
         &mut DiagnosticCollector::new(),
+        |_, _| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(target.items.len(), 0);

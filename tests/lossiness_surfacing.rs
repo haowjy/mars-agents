@@ -29,7 +29,7 @@ fn setup_lossy_synced_project(dir: &TempDir) -> std::path::PathBuf {
         .write_str(&format!(
             r#"[settings]
 targets = [".opencode"]
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.base]
 path = "{}"
@@ -141,7 +141,7 @@ fn add_suppresses_lossiness_warnings() {
         .write_str(
             r#"[settings]
 targets = [".opencode"]
-agent_emission = "always"
+native_agents = { every_agent = true }
 
 [dependencies]
 "#,
@@ -168,7 +168,7 @@ fn check_is_silent_about_launch_time_fields_without_verbose() {
     let pkg = create_source(&dir, "pkg", &[("opencode-worker", LOSSY_AGENT)], &[]);
     std::fs::write(
         pkg.join("mars.toml"),
-        "[settings]\ntargets = [\".opencode\"]\nagent_emission = \"always\"\n",
+        "[settings]\ntargets = [\".opencode\"]\nnative_agents = { every_agent = true }\n",
     )
     .unwrap();
 
@@ -185,7 +185,7 @@ fn check_skips_agent_lossiness_when_emission_suppressed() {
     let pkg = create_source(&dir, "pkg", &[("opencode-worker", LOSSY_AGENT)], &[]);
     std::fs::write(
         pkg.join("mars.toml"),
-        "[settings]\ntargets = [\".opencode\"]\nagent_emission = \"never\"\n",
+        "[settings]\ntargets = [\".opencode\"]\nnative_agents = { harnesses = [], every_agent = false }\n",
     )
     .unwrap();
 
@@ -214,7 +214,7 @@ fn check_verbose_surfaces_meridian_only_detail() {
     let pkg = create_source(&dir, "pkg", &[("opencode-worker", LOSSY_AGENT)], &[]);
     std::fs::write(
         pkg.join("mars.toml"),
-        "[settings]\ntargets = [\".opencode\"]\nagent_emission = \"always\"\n",
+        "[settings]\ntargets = [\".opencode\"]\nnative_agents = { every_agent = true }\n",
     )
     .unwrap();
 
@@ -240,7 +240,7 @@ fn sync_tools_agent_in_project(tools_yaml: &str, extra_toml: &str) -> (String, S
     project
         .child("mars.toml")
         .write_str(&format!(
-            "[settings]\ntargets = [\".claude\", \".codex\"]\nagent_emission = \"always\"\n\n[dependencies.base]\npath = \"{}\"\n{extra_toml}",
+            "[settings]\ntargets = [\".claude\", \".codex\"]\nnative_agents = {{ every_agent = true }}\n\n[dependencies.base]\npath = \"{}\"\n{extra_toml}",
             source.display().to_string().replace('\\', "/")
         ))
         .unwrap();

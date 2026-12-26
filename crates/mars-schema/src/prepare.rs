@@ -113,7 +113,9 @@ pub struct Prepared {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<PreparedManifest>,
     pub definitions: Vec<PreparedDefinition>,
-    /// The MCP servers a foreign plugin declares, translated. Selection does not apply to them.
+    /// The MCP servers a foreign plugin declares, translated.
+    /// [`Self::selection`] does not list them: a caller that selects servers passes each as an
+    /// extra item, `mcp/<name>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<PreparedMcpServer>,
     pub payload: Vec<PayloadEntry>,

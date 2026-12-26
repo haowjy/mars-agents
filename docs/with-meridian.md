@@ -94,7 +94,7 @@ agents = ["reviewer", "prober"]
 
 They get no native copy when `every_agent = false`, and `mars agents show` reports them with
 `fanout: true` (and keeps `native-harnesses` empty even when `every_agent = true` wrote their files). If a [rename](packages.md#when-two-packages-ship-the-same-name) makes a listed name
-point at no agent, sync warns `config-rename-dangle`.
+point at no agent, each sync warns `config-rename-dangle` until you write the new name.
 
 ## What Meridian passes to Mars
 

@@ -263,8 +263,7 @@ fn resolve_available_skill(
     }))
 }
 
-/// The skill's `SKILL.md`, or `None` when it is missing; a name sync renamed on a collision
-/// also warns with the names to use instead.
+/// The skill's `SKILL.md`, or `None` when it is missing.
 fn found_skill(
     content_roots: &ContentRoots,
     skill_name: &str,
@@ -272,13 +271,6 @@ fn found_skill(
 ) -> Result<Option<PathBuf>, String> {
     Ok(match content_roots.skill(skill_name) {
         Lookup::Found(path) => Some(path),
-        Lookup::Renamed(renamed) => {
-            warnings.push(Diagnostic::warning(
-                "skill.renamed",
-                crate::content::not_found_message(ItemKind::Skill, skill_name, &renamed),
-            ));
-            None
-        }
         Lookup::StaleHost => {
             warnings.push(Diagnostic::warning(
                 "skill.stale_host",

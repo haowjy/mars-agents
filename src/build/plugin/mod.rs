@@ -265,19 +265,13 @@ fn stage_plugin_inner(
         diag,
     )?;
     // No previous install to keep: an invalid dependency hook is left out with a warning.
-    let built_target = crate::sync::build_target_state(
-        &graph,
-        &effective,
-        &root_source,
-        None,
-        &Default::default(),
-        diag,
-        |_, _| Ok(()),
-    )?;
+    let built_target =
+        crate::sync::build_target_state(&graph, &effective, &root_source, None, diag, |_, _| {
+            Ok(Vec::new())
+        })?;
     let mut prepared_target = crate::sync::apply_target_renames(
         built_target,
         &graph,
-        &effective,
         // The plugin root is a graph node, so its own `[package.tools]` arrives from there.
         &mars_schema::tool_rule_map::ToolRuleMap::default(),
         diag,
@@ -319,8 +313,6 @@ fn stage_plugin_inner(
         target: &prepared_target.target,
         kept_loadable: &kept_loadable,
         rename_index: &prepared_target.rename_index,
-        collision_renames: &prepared_target.collision_renames,
-        dep_precedence: &prepared_target.dep_precedence,
         terms: &terms,
         harnesses: &metadata.harnesses,
     };

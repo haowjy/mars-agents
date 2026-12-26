@@ -6,6 +6,7 @@ use crate::source::ResolvedRef;
 use crate::types::SourceId;
 use indexmap::IndexMap;
 use mars_schema::filter::FilterMode;
+use mars_schema::names::RenameMap;
 use std::fs;
 use tempfile::TempDir;
 
@@ -157,23 +158,11 @@ fn invalid_windows_agent_filename_emits_diagnostic_and_skips() {
 }
 
 #[test]
-fn parse_rename_dest_rejects_absolute_and_escape_destinations() {
-    let source_name = SourceName::from("base");
-
-    let absolute = parse_rename_dest(RenamableKind::Agent, "/tmp/escape", &source_name)
-        .expect_err("absolute rename should fail");
-    assert!(matches!(absolute, MarsError::Source { .. }));
-
-    let traversal = parse_rename_dest(RenamableKind::Skill, "../escape", &source_name)
-        .expect_err("traversal rename should fail");
-    assert!(matches!(traversal, MarsError::Source { .. }));
-}
-
-#[test]
 fn build_with_invalid_rename_destination_returns_error() {
     let tree = make_source_tree(&[("old-name.md", "# old")], &[]);
 
-    let (graph, mut config) = make_graph_and_config(vec![("base", &tree, None, FilterMode::All)]);
+    let (mut graph, mut config) =
+        make_graph_and_config(vec![("base", &tree, None, FilterMode::All)]);
 
     config
         .dependencies
@@ -182,6 +171,7 @@ fn build_with_invalid_rename_destination_returns_error() {
         .rename
         .insert("agents/old-name.md".into(), "../escape.md".into());
 
+    graph.selection = crate::resolve::select_for_test(&config, &graph.nodes);
     let err = build(
         &graph,
         &config,
@@ -190,7 +180,7 @@ fn build_with_invalid_rename_destination_returns_error() {
         |_, _| Ok(Vec::new()),
     )
     .unwrap_err();
-    assert!(matches!(err, MarsError::Source { .. }));
+    assert!(matches!(err, MarsError::Config(_)));
 }
 
 #[test]
@@ -202,7 +192,7 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         ],
         &[],
     );
-    let (graph, mut config) =
+    let (mut graph, mut config) =
         make_graph_and_config(vec![("source-a", &tree, None, FilterMode::All)]);
     config
         .dependencies
@@ -211,6 +201,7 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
         .rename
         .insert("agents/reviewer.md".into(), "agents/coder.md".into());
 
+    graph.selection = crate::resolve::select_for_test(&config, &graph.nodes);
     let err = build(
         &graph,
         &config,
@@ -226,7 +217,7 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
 #[test]
 fn mixed_kind_explicit_rename_collision_stays_hard_error() {
     let tree = make_source_tree(&[("coder.md", "# coder")], &[("planning", "# planning")]);
-    let (graph, mut config) =
+    let (mut graph, mut config) =
         make_graph_and_config(vec![("source-a", &tree, None, FilterMode::All)]);
     config
         .dependencies
@@ -235,6 +226,7 @@ fn mixed_kind_explicit_rename_collision_stays_hard_error() {
         .rename
         .insert("agents/coder.md".into(), "skills/planning".into());
 
+    graph.selection = crate::resolve::select_for_test(&config, &graph.nodes);
     let err = build(
         &graph,
         &config,
@@ -257,7 +249,7 @@ fn duplicate_source_in_cross_source_group_stays_hard_error() {
         &[],
     );
     let tree2 = make_source_tree(&[("coder.md", "# coder from source 2")], &[]);
-    let (graph, mut config) = make_graph_and_config(vec![
+    let (mut graph, mut config) = make_graph_and_config(vec![
         ("source-a", &tree1, None, FilterMode::All),
         ("source-b", &tree2, None, FilterMode::All),
     ]);
@@ -268,6 +260,7 @@ fn duplicate_source_in_cross_source_group_stays_hard_error() {
         .rename
         .insert("agents/reviewer.md".into(), "agents/coder.md".into());
 
+    graph.selection = crate::resolve::select_for_test(&config, &graph.nodes);
     let err = build(
         &graph,
         &config,

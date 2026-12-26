@@ -436,7 +436,7 @@ pub(crate) fn resolve_graph(
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
-    mutation::set_rename(&mut loaded, &graph, request)?;
+    mutation::set_rename(&mut loaded, &mut graph, request)?;
     // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
     // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
     let kept = match request.resolution {

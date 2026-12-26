@@ -409,7 +409,11 @@ fn finish(
     }
 
     if prefix.is_some() {
-        for rename in &mut selection.renames {
+        let named = selection
+            .items
+            .iter_mut()
+            .filter_map(|item| item.renamed.as_mut());
+        for rename in selection.renames.iter_mut().chain(named) {
             rename.package = layer_name(prefix, &rename.package);
             rename.by = rename.by.take().map(|by| layer_name(prefix, &by));
         }

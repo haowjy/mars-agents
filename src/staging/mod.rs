@@ -22,7 +22,6 @@ use crate::error::MarsError;
 use crate::fs::{PackageEntryKind, PackageRoot, WalkFilter};
 use crate::platform::cache::safe_component;
 use crate::resolve::RootedSourceRef;
-use crate::sync::target::{RenamableKind, name_item};
 use crate::types::SourceName;
 use mars_schema::frontmatter::Frontmatter;
 use mars_schema::item::ItemKind;
@@ -79,20 +78,14 @@ pub(crate) fn materialize_prepared_graph(
 ) -> Result<(), MarsError> {
     for (source_name, node) in &mut graph.nodes {
         let prepared = &node.prepared;
-        let entry = effective
-            .dependencies
-            .get(source_name)
-            .map(|dependency| &dependency.rename);
-        // An unusable `rename` in the config fails the sync where the target is built.
         let installed_name = |slug: &str| {
-            name_item(
-                RenamableKind::Skill,
-                slug,
-                entry,
-                source_name,
-                &graph.selection.renames,
-            )
-            .map_or_else(|_| slug.to_string(), |(name, ..)| name.to_string())
+            let mut items = graph.selection.items.iter();
+            let item = items.find(|item| {
+                item.package.as_deref() == Some(source_name.as_str())
+                    && item.kind == mars_schema::item::ItemKind::Skill
+                    && item.slug == slug
+            });
+            item.map_or(slug, |item| item.installed_name()).to_string()
         };
         let clean_export = node.fetch_url.is_some();
         let (rooted, _) = materialize_prepared_rooted(

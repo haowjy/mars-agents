@@ -139,6 +139,12 @@ pub fn normalize_relative(raw: &str) -> Result<String, RelativePathError> {
     Ok(segments.join("/"))
 }
 
+/// `C:name`, which Windows reads from another drive's current folder.
+pub fn is_windows_drive_relative(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 fn is_windows_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/')
@@ -258,24 +264,85 @@ pub fn install_path(kind: ItemKind, name: &str) -> Option<String> {
     }
 }
 
-/// The name a `rename` value gives an item: the value is the name, or the path the item then
-/// installs at. `None` when it is no place for an item of this kind, or no filename on every host.
-pub fn renamed_to(kind: ItemKind, value: &str) -> Option<String> {
-    let value = value.replace('\\', "/");
-    let name = match kind {
-        ItemKind::Agent => {
-            let file = value.strip_prefix("agents/").unwrap_or(&value);
-            file.strip_suffix(".md").unwrap_or(file)
-        }
-        ItemKind::Skill => value.strip_prefix("skills/").unwrap_or(&value),
-        ItemKind::BootstrapDoc => {
-            let dir = value.strip_prefix("bootstrap/").unwrap_or(&value);
-            dir.strip_suffix("/BOOTSTRAP.md").unwrap_or(dir)
-        }
-        ItemKind::Hook | ItemKind::McpServer => return None,
+/// The longest name an item can take. A file system allows 255 bytes, and Mars writes the name with
+/// up to five more: an Agent's extension (`.toml`), or `.<name>.old` while it replaces a folder.
+const MAX_NAME_BYTES: usize = 250;
+
+/// Where a `rename` puts an item in `.mars/`, and the name that gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub path: String,
+    pub name: String,
+}
+
+/// The name of an item of this kind that installs at `path`.
+pub fn name_at(kind: ItemKind, path: &str) -> &str {
+    let path = match kind {
+        ItemKind::Agent => path.strip_suffix(".md").unwrap_or(path),
+        ItemKind::BootstrapDoc => path.strip_suffix("/BOOTSTRAP.md").unwrap_or(path),
+        ItemKind::Skill | ItemKind::Hook | ItemKind::McpServer => path,
     };
-    let usable = !matches!(name, "" | "." | "..") && validate_filename(name).is_ok();
-    usable.then(|| name.to_string())
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Where a `rename` value puts an item, or why it can't. The value is the name, or a path in
+/// `.mars/`.
+pub fn renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
+    let written = value.replace('\\', "/");
+    let path = if written.contains('/') {
+        match kind {
+            ItemKind::BootstrapDoc if !written.ends_with("/BOOTSTRAP.md") => {
+                format!("{written}/BOOTSTRAP.md")
+            }
+            _ => written,
+        }
+    } else if written.is_empty() {
+        return Err("is empty".to_string());
+    } else {
+        let name = match kind {
+            ItemKind::Agent => written.strip_suffix(".md").unwrap_or(&written),
+            _ => &written,
+        };
+        install_path(kind, name).ok_or("can't be renamed")?
+    };
+    let path = normalize_relative(&path).map_err(|_| "is not a path inside `.mars/`")?;
+    if is_windows_drive_relative(&path) {
+        return Err("is not a path inside `.mars/`".to_string());
+    }
+    for part in path.split('/') {
+        if part.chars().any(char::is_control) {
+            return Err("has a control character".to_string());
+        }
+        if part.len() > MAX_NAME_BYTES {
+            return Err(format!("is longer than {MAX_NAME_BYTES} bytes"));
+        }
+    }
+    let name = name_at(kind, &path).to_string();
+    Ok(Place { path, name })
+}
+
+/// [`renamed_to`] for a package's `rename`, which has to give the same name on every machine that
+/// installs the package: a filename on every system, and none that a host can reserve
+/// (`<name>__<host>`).
+pub fn package_renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
+    let place = renamed_to(kind, value)?;
+    let name = &place.name;
+    if install_path(kind, name).as_ref() != Some(&place.path) {
+        let place = install_path(kind, "<name>").unwrap_or_default();
+        return Err(format!("is not a place for one: write `{place}`"));
+    }
+    validate_filename(name)?;
+    if name.starts_with('.') || name.ends_with(['.', ' ']) {
+        return Err("is not a filename on every system".to_string());
+    }
+    if let Some((_, host)) = name.rsplit_once("__")
+        && crate::provider::is_provider_name(host)
+    {
+        return Err(format!(
+            "has the ending `__{host}`, kept for a host's items"
+        ));
+    }
+    Ok(place)
 }
 
 const WINDOWS_INVALID_CHARS: &[char] = &[':', '*', '?', '<', '>', '|', '"', '/', '\\'];

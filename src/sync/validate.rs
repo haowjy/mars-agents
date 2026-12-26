@@ -13,7 +13,7 @@ use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
-use crate::sync::target::{ExplicitRename, RenamableKind, TargetState, default_dest_path};
+use crate::sync::target::{ExplicitRename, TargetState, default_dest_path};
 use crate::types::{DestPath, SourceName};
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
@@ -375,7 +375,7 @@ pub(crate) fn report_skill_links(
         if definition.kind != DefinitionKind::Skill {
             continue;
         }
-        let dest = default_dest_path(RenamableKind::Skill, &definition.slug);
+        let dest = default_dest_path(ItemKind::Skill, &definition.slug);
         match roots.iter_mut().find(|(root, _)| *root == item.root) {
             Some((_, skills)) => skills.push((definition, dest)),
             None => roots.push((&item.root, vec![(definition, dest)])),

@@ -76,7 +76,8 @@ impl References {
                 .own
                 .entry((rename.follower.clone(), kind))
                 .or_default()
-                .insert(old, new);
+                .entry(old)
+                .or_insert(new);
         }
         references
     }

@@ -369,8 +369,8 @@ agents of the item's own package follow then. What the user level or a host inst
 
 The command fails and leaves `mars.toml` unchanged when:
 
-- `to` is taken: any package, your project, the user level or a host has another item with that
-  name, or a file Mars does not manage is there.
+- `to` is taken: any package (the item's own included), your project, the user level or a host has
+  another item with that name, or a file Mars does not manage is there.
 - What installs at `from` has changed since the last sync: the package changed or dropped the item, or
   another source's now comes first. Run `mars sync`, then choose again from `mars list`. After
   upgrading from a Mars before 0.54, this is also the answer for a name that Mars made up for a clash

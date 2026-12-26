@@ -23,10 +23,11 @@
 //!    `Exclude` only.
 //! 3. **Skill refs.** Every selected Agent's `skills` resolve to a package: its own, then the one
 //!    its own manifest renames to that name, then its dependencies breadth first, then any other
-//!    package in registry order, then one that any package renames to it. The skill is selected
+//!    package in registry order. The skill is selected
 //!    unless the consumer excluded it, and a package it lands in also selects its bootstrap
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
-//!    declares the provider, and is a [`MissingSkill`] otherwise.
+//!    declares the provider. Any other is a [`MissingSkill`], unless a skill selected for another
+//!    reason has that name: one package's `rename` pulls nothing in for another's Agents.
 //! 4. **MCP servers.** A package's servers come with it however it is reached: every request for
 //!    it, and every manifest entry that names it, takes them all, whatever items it picks and
 //!    whether or not its own package was opened. Only an `exclude` that names a server by its path
@@ -52,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::filter::FilterMode;
 use crate::item::{DefinitionKind, ItemKind};
-use crate::names::{ItemName, RenameMap, renamed_to};
+use crate::names::{ItemName, Place, RenameMap, install_path, package_renamed_to, renamed_to};
 
 /// A dependency entry as selection sees it: the package it names and the items it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,9 +172,14 @@ pub struct SelectedItem {
     pub package: Option<String>,
     pub kind: ItemKind,
     pub slug: String,
-    /// The name it installs under, when a `rename` gives it another than its slug ([`Rename`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// The `rename` that moves it from where its slug would put it. Serialized as its name, when
+    /// that is not the slug.
+    #[serde(
+        rename = "name",
+        skip_serializing_if = "keeps_slug",
+        serialize_with = "serialize_name"
+    )]
+    pub renamed: Option<Rename>,
     /// Location in the prepared package: an Agent's file, a skill's directory (`.` for a flat
     /// skill), a document's, hook's or MCP server's directory.
     pub path: String,
@@ -183,8 +189,22 @@ pub struct SelectedItem {
 impl SelectedItem {
     /// The name it installs under.
     pub fn installed_name(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.slug)
+        let place = self.renamed.as_ref().and_then(Rename::name);
+        place.unwrap_or(&self.slug)
     }
+}
+
+fn keeps_slug(renamed: &Option<Rename>) -> bool {
+    let kept = |rename: &Rename| rename.name() == Some(&rename.slug);
+    renamed.as_ref().is_none_or(kept)
+}
+
+fn serialize_name<S: serde::Serializer>(
+    renamed: &Option<Rename>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let name = renamed.as_ref().and_then(Rename::name);
+    name.serialize(serializer)
 }
 
 /// One entry's `rename` of one item. An item installs once, under the name the consumer's own
@@ -201,20 +221,36 @@ pub struct Rename {
     pub slug: String,
     /// As the entry writes it.
     pub value: String,
-    /// `None` when `value` is no place for an item of this kind: the entry names nothing.
-    pub name: Option<String>,
+    /// Or why the item can't go there: the entry names nothing.
+    pub place: Result<Place, String>,
 }
 
-/// The renames of one item, each with its place in `renames`. The first with a name names it.
+impl Rename {
+    pub fn name(&self) -> Option<&str> {
+        self.place.as_ref().ok().map(|place| place.name.as_str())
+    }
+}
+
+/// The renames of one item, nearest entry first. The first with a usable name names it.
 pub fn renames_of<'r>(
     renames: &'r [Rename],
     package: &str,
     kind: ItemKind,
     slug: &str,
-) -> impl Iterator<Item = (usize, &'r Rename)> {
-    renames.iter().enumerate().filter(move |(_, rename)| {
+) -> impl Iterator<Item = &'r Rename> {
+    renames.iter().filter(move |rename| {
         rename.package == package && rename.kind == kind && rename.slug == slug
     })
+}
+
+/// The one decision of what an item is called.
+fn naming(renames: &[Rename], package: &str, kind: ItemKind, slug: &str) -> Option<Rename> {
+    renames_of(renames, package, kind, slug)
+        .find(|rename| rename.place.is_ok())
+        .filter(|rename| {
+            rename.place.as_ref().ok().map(|place| &place.path) != install_path(kind, slug).as_ref()
+        })
+        .cloned()
 }
 
 /// A skill ref no package ships.
@@ -244,6 +280,27 @@ pub struct SelectionResult {
     /// Every rename of an item of the graph, selected or not, nearest entry first.
     #[serde(skip)]
     pub renames: Vec<Rename>,
+}
+
+impl SelectionResult {
+    /// Put the consumer's own `rename` of a selected item in place of the one it had.
+    pub fn set_rename(&mut self, rename: Rename) {
+        let is_item = |package: &str, kind, slug: &str| {
+            package == rename.package && kind == rename.kind && slug == rename.slug
+        };
+        self.renames
+            .retain(|old| old.by.is_some() || !is_item(&old.package, old.kind, &old.slug));
+        self.renames.insert(0, rename.clone());
+        for item in &mut self.items {
+            if is_item(
+                item.package.as_deref().unwrap_or(ROOT),
+                item.kind,
+                &item.slug,
+            ) {
+                item.renamed = naming(&self.renames, &rename.package, item.kind, &item.slug);
+            }
+        }
+    }
 }
 
 /// An item with the definition it came from, when it has one.
@@ -386,7 +443,7 @@ pub fn select(view: &GraphView) -> SelectionResult {
             .definition
             .map_or(&[][..], |definition| definition.skills.as_slice())
         {
-            match resolve_skill(&graph, &entries, &renames, package, skill) {
+            match resolve_skill(&graph, &entries, &renames, &excluded, package, skill) {
                 Resolved::Deferred => {}
                 Resolved::Missing => {
                     missing_skills.push(missing_skill(&graph, package, slug, skill))
@@ -447,15 +504,21 @@ pub fn select(view: &GraphView) -> SelectionResult {
                     package: (package != ROOT).then(|| package.to_string()),
                     kind: entry.item.kind,
                     slug: entry.item.slug.clone(),
-                    name: renames_of(&renames, package, entry.item.kind, &entry.item.slug)
-                        .find_map(|(_, rename)| rename.name.clone())
-                        .filter(|name| *name != entry.item.slug),
+                    renamed: naming(&renames, package, entry.item.kind, &entry.item.slug),
                     path: entry.item.path.clone(),
                     required_by: required_by.clone(),
                 });
             }
         }
     }
+    missing_skills.retain(|missing: &MissingSkill| {
+        let named = |rename: &Rename| rename.name() == Some(&missing.skill);
+        !items.iter().any(|item| {
+            let package = item.package.as_deref().unwrap_or(ROOT);
+            item.kind == ItemKind::Skill
+                && renames_of(&renames, package, item.kind, &item.slug).any(named)
+        })
+    });
     let mut diagnostics = unmatched_name_diagnostics(view);
     diagnostics.extend(duplicate_slug_diagnostics(&items));
     SelectionResult {
@@ -563,7 +626,10 @@ fn renames<'a>(
                 kind: item.kind,
                 slug: item.slug.clone(),
                 value: value.to_string(),
-                name: renamed_to(item.kind, value.as_str()),
+                place: match by {
+                    Some(_) => package_renamed_to(item.kind, value.as_str()),
+                    None => renamed_to(item.kind, value.as_str()),
+                },
             });
         }
     }
@@ -955,6 +1021,7 @@ fn resolve_skill<'a>(
     graph: &Graph<'a>,
     entries: &HashMap<&str, Vec<Entry>>,
     renames: &[Rename],
+    excluded: &HashMap<&str, Vec<&FilterMode>>,
     requester: &'a str,
     skill: &str,
 ) -> Resolved<'a> {
@@ -963,20 +1030,23 @@ fn resolve_skill<'a>(
             .iter()
             .any(|entry| entry.item.kind == ItemKind::Skill && entry.item.slug == skill)
     };
-    let renamed = |by: Option<&str>| {
-        let rename = renames.iter().find(|rename| {
-            rename.kind == ItemKind::Skill
-                && rename.name.as_deref() == Some(skill)
-                && by.is_none_or(|by| rename.by.as_deref().unwrap_or(ROOT) == by)
-        })?;
-        let (&package, _) = graph.packages.get_key_value(rename.package.as_str())?;
-        Some(Resolved::In(package, rename.slug.clone()))
-    };
     if has_skill(requester) {
         return Resolved::In(requester, skill.to_string());
     }
-    if let Some(renamed) = renamed(Some(requester)) {
-        return renamed;
+    for rename in renames.iter().filter(|rename| {
+        rename.kind == ItemKind::Skill
+            && rename.name() == Some(skill)
+            && rename.by.as_deref().unwrap_or(ROOT) == requester
+    }) {
+        // One the consumer excluded is not there under this name either.
+        if let Some((&package, _)) = graph.packages.get_key_value(rename.package.as_str())
+            && let Some(entry) = entries[package]
+                .iter()
+                .find(|entry| entry.item.kind == rename.kind && entry.item.slug == rename.slug)
+            && !is_excluded(excluded, package, &entry.item)
+        {
+            return Resolved::In(package, rename.slug.clone());
+        }
     }
 
     // Breadth first keeps direct dependencies ahead of transitive ones.
@@ -1002,9 +1072,6 @@ fn resolve_skill<'a>(
         if !seen.contains(name) && has_skill(name) {
             return Resolved::In(name, skill.to_string());
         }
-    }
-    if let Some(renamed) = renamed(None) {
-        return renamed;
     }
 
     if crate::provider::deferred_provider(

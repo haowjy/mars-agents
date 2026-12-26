@@ -1,5 +1,5 @@
 use mars_schema::item::ItemKind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -8,7 +8,7 @@ use crate::compiler::hooks::HookRank;
 use crate::config::EffectiveConfig;
 use crate::diagnostic::{DiagnosticCategory, DiagnosticCollector, DiagnosticLevel};
 use crate::discover;
-use crate::error::MarsError;
+use crate::error::{ConfigError, MarsError};
 use crate::hash;
 use crate::layer::{ClaimOrder, Layer};
 use crate::lock::{CANONICAL_TARGET_ROOT, ItemId, LockIndex};
@@ -17,8 +17,8 @@ use crate::sync::kept_hooks::{InvalidDependencyHook, KeptHook};
 use crate::sync::machine_local::ClaimKey;
 use crate::sync::package_dir::PackageDir;
 use crate::types::{ContentHash, DestPath, SourceName};
-use mars_schema::names::{ItemName, RenameMap};
-use mars_schema::selection::{Rename, renames_of};
+use mars_schema::names::ItemName;
+use mars_schema::selection::{Rename, SelectedItem, renames_of};
 
 #[derive(Debug, Clone)]
 pub struct TargetState {
@@ -112,9 +112,9 @@ impl Candidate {
     }
 
     /// The `rename` that gave it its name.
-    fn renamed(&self) -> Option<Renamed> {
+    fn renamed(&self) -> Option<&Rename> {
         match self {
-            Self::Item(item) => item.renamed,
+            Self::Item(item) => item.renamed.as_ref(),
             Self::Hook { .. } | Self::Mcp(_) => None,
         }
     }
@@ -397,7 +397,6 @@ impl TargetState {
     fn select(
         &mut self,
         offered: Vec<Candidate>,
-        renames: &[Rename],
         order: &ClaimOrder<'_>,
         config: &EffectiveConfig,
         managed_targets: &[String],
@@ -412,13 +411,7 @@ impl TargetState {
         }
         for (dest, mut contest) in contests {
             refuse_ambiguous(&dest, &contest, order)?;
-            contest.sort_by(|a, b| {
-                let rank = |candidate: &Candidate| candidate.renamed().and_then(Renamed::rank);
-                order
-                    .rank(a.source())
-                    .cmp(&order.rank(b.source()))
-                    .then_with(|| rank(a).cmp(&rank(b)))
-            });
+            contest.sort_by(|a, b| claim_cmp(a, b, order));
             let mut contest = contest.into_iter();
             let winner = contest.next().expect("a contest has a candidate");
             let mut displaces = crate::layer::is_machine_local(winner.source());
@@ -429,7 +422,7 @@ impl TargetState {
                     crate::layer::offered_to(loser.source(), loser.key().0, target)
                 });
                 without_copy = rest;
-                let otherwise = left_out_because(&winner, &loser, &no_copy, renames, order, config);
+                let otherwise = left_out_because(&winner, &loser, &no_copy, order, config);
                 // An identical winner is no copy on a target it is not written to.
                 let same = if no_copy.is_empty() {
                     (
@@ -551,27 +544,7 @@ pub struct TargetItem {
     /// Covering ancestor `.gitignore` layers and shipped file list for directory items.
     pub(crate) ignore_meta: Option<crate::fs::ignore::InstalledItemIgnore>,
     /// The `rename` that gave it its name, if one did.
-    pub(crate) renamed: Option<Renamed>,
-}
-
-/// Whose `rename` named an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Renamed {
-    /// The entry of the project (of the user level, for its own packages).
-    ByEntry,
-    /// A package's entry, by its place in `SelectionResult::renames`, nearest first.
-    ByPackage(usize),
-}
-
-impl Renamed {
-    /// Which of one source's items at one destination is first: one no package put there, then the
-    /// nearest package's.
-    pub(super) fn rank(self) -> Option<usize> {
-        match self {
-            Self::ByEntry => None,
-            Self::ByPackage(place) => Some(place),
-        }
-    }
+    pub(crate) renamed: Option<Rename>,
 }
 
 impl TargetItem {
@@ -644,9 +617,8 @@ fn refuse_ambiguous(
     contest: &[Candidate],
     order: &ClaimOrder<'_>,
 ) -> Result<(), MarsError> {
-    let renamed = |candidate: &Candidate| candidate.renamed() == Some(Renamed::ByEntry);
-    let by_package =
-        |candidate: &Candidate| matches!(candidate.renamed(), Some(Renamed::ByPackage(_)));
+    let by_package = |candidate: &Candidate| package_rename(candidate).is_some();
+    let renamed = |candidate: &Candidate| candidate.renamed().is_some() && !by_package(candidate);
     for (index, first) in contest.iter().enumerate() {
         for second in &contest[index + 1..] {
             if (first.source() == second.source() && !by_package(first) && !by_package(second))
@@ -664,6 +636,16 @@ fn refuse_ambiguous(
         }
     }
     Ok(())
+}
+
+/// Claim order: by source, and of one source's items, what no package named, then what the nearest
+/// one did.
+fn claim_cmp(a: &Candidate, b: &Candidate, order: &ClaimOrder<'_>) -> std::cmp::Ordering {
+    let by = |candidate| package_rename(candidate).map(|(_, by)| order.rank(by));
+    order
+        .rank(a.source())
+        .cmp(&order.rank(b.source()))
+        .then_with(|| by(a).cmp(&by(b)))
 }
 
 /// The source of `winner`, as a reason names it.
@@ -696,12 +678,11 @@ fn left_out_because(
     winner: &Candidate,
     loser: &Candidate,
     no_copy: &[&String],
-    renames: &[Rename],
     order: &ClaimOrder<'_>,
     config: &EffectiveConfig,
 ) -> (DiagnosticLevel, String) {
     let by = winner_label(winner, order);
-    let undo = given_name(loser, renames) + &keep_or_silence(loser, config);
+    let undo = given_name(loser) + &keep_or_silence(loser, config);
     if !no_copy.is_empty() {
         let targets: Vec<String> = no_copy.iter().map(|target| format!("`{target}`")).collect();
         return (
@@ -725,16 +706,17 @@ fn left_out_because(
 
 /// Which item `loser` is, when a package's `rename` gave it the name: the user's own `rename` takes
 /// the item's own.
-fn given_name(loser: &Candidate, renames: &[Rename]) -> String {
-    let Some(Renamed::ByPackage(place)) = loser.renamed() else {
-        return String::new();
-    };
-    let rename = &renames[place];
-    format!(
-        "; it is `{}` there, and `{}` gives it this name",
-        rename.slug,
-        crate::layer::source_label(rename.by.as_deref().unwrap_or_default())
-    )
+fn given_name(loser: &Candidate) -> String {
+    package_rename(loser).map_or_else(String::new, |(slug, by)| {
+        let by = crate::layer::source_label(by);
+        format!("; it is `{slug}` there, and `{by}` gives it this name")
+    })
+}
+
+/// The item's own name and the package whose `rename` gave it another.
+fn package_rename(candidate: &Candidate) -> Option<(&str, &str)> {
+    let rename = candidate.renamed()?;
+    Some((&rename.slug, rename.by.as_deref()?))
 }
 
 /// What the user can write to install a left-out item under another name, or to stop hearing
@@ -753,7 +735,7 @@ fn keep_or_silence(loser: &Candidate, config: &EffectiveConfig) -> String {
         Layer::Own | Layer::Host | Layer::Project => (source, "mars.toml"),
     };
     let entry = config.dependencies.get(source);
-    let rename = RenamableKind::of(loser.key().0).is_some();
+    let rename = mars_schema::names::install_path(loser.key().0, "").is_some();
     let exclude = entry.is_none_or(|entry| entry.filter.takes_package());
     let how = match (loser, rename, exclude) {
         (_, true, true) => "`rename` it to keep both, or `exclude` it to silence this".to_string(),
@@ -845,11 +827,14 @@ pub(crate) fn build(
     let managed_target_roots = crate::config::targets::managed_targets(&config.project.settings);
     let order = ClaimOrder::new(graph, &config.dependencies, local_source.as_str());
 
-    let selected: HashSet<(&str, ItemKind, &str)> = graph
+    let selected: HashMap<(&str, ItemKind, &str), &SelectedItem> = graph
         .selection
         .items
         .iter()
-        .filter_map(|item| Some((item.package.as_deref()?, item.kind, item.slug.as_str())))
+        .filter_map(|item| {
+            let key = (item.package.as_deref()?, item.kind, item.slug.as_str());
+            Some((key, item))
+        })
         .collect();
     let selected_servers: HashSet<(&str, &str)> = graph
         .selection
@@ -867,7 +852,6 @@ pub(crate) fn build(
             .then_some(node.rooted_ref.checkout_root.as_path());
         let ignore_base =
             crate::fs::ignore::resolve_ignore_base_root(&node.rooted_ref.authored_root, stop_root);
-        let source_config = config.dependencies.get(source_name);
         let offered_hook_targets: Vec<String> = managed_target_roots
             .iter()
             .filter(|target| crate::layer::offered_to(source_name.as_str(), ItemKind::Hook, target))
@@ -898,7 +882,7 @@ pub(crate) fn build(
                 // and keeps nothing.
                 Err(invalid)
                     if invalid.exported != Some(false)
-                        && selected.contains(&(
+                        && selected.contains_key(&(
                             source_name.as_str(),
                             ItemKind::Hook,
                             invalid.slug.as_str(),
@@ -975,13 +959,11 @@ pub(crate) fn build(
             }
         }
 
-        let filtered = discovered.iter().filter(|item| {
-            selected.contains(&(source_name.as_str(), item.id.kind, item.id.name.as_str()))
-        });
-
-        let renames = source_config.map(|source| &source.rename);
-
-        for item in filtered {
+        for item in &discovered {
+            let key = (source_name.as_str(), item.id.kind, item.id.name.as_str());
+            let Some(&chosen) = selected.get(&key) else {
+                continue;
+            };
             if item.id.kind == ItemKind::Hook {
                 let hook_dir = node.rooted_ref.package_root.join(&item.source_path);
                 let parsed = parsed_hooks
@@ -1034,18 +1016,10 @@ pub(crate) fn build(
                 ContentHash::from(hash::compute_hash(&source_content_path, item.id.kind)?)
             };
 
-            let rename_kind = RenamableKind::of(item.id.kind)
-                .expect("hooks and MCP servers install through PackageDir, not a rename");
-            let (dest_name, dest_path, renamed) = name_item(
-                rename_kind,
-                &item.id.name,
-                renames,
-                source_name,
-                &graph.selection.renames,
-            )?;
-            if renamed != Some(Renamed::ByEntry) {
-                report_unusable_renames(graph, source_name, &item.id, diag);
-            }
+            report_unusable_renames(graph, source_name, &item.id, diag)?;
+            let dest_name = ItemName::from(chosen.installed_name());
+            let is_renamed = dest_name != item.id.name;
+            let dest_path = item_dest_path(chosen);
             if item.id.kind == ItemKind::Agent
                 && let Err(message) = crate::target::validate_agent_filename(dest_name.as_str())
             {
@@ -1059,17 +1033,17 @@ pub(crate) fn build(
             if matches!(item.id.kind, ItemKind::Agent | ItemKind::Skill) {
                 let own = std::iter::once((item.id.name.clone(), source_name.clone()));
                 // A package that ships an item by the name it gives this one means its own.
-                let chosen = renames_of(
+                let given = renames_of(
                     &graph.selection.renames,
                     source_name,
                     item.id.kind,
                     &item.id.name,
                 )
-                .filter_map(|(_, rename)| Some((rename.name.as_deref()?, rename.by.as_deref()?)))
-                .filter(|(name, by)| !selected.contains(&(*by, item.id.kind, *name)))
+                .filter_map(|rename| Some((rename.name()?, rename.by.as_deref()?)))
+                .filter(|(name, by)| !selected.contains_key(&(*by, item.id.kind, *name)))
                 .map(|(name, by)| (ItemName::from(name), SourceName::from(by)));
                 explicit_renames.extend(
-                    own.chain(chosen)
+                    own.chain(given)
                         .filter(|(original_name, _)| *original_name != dest_name)
                         .map(|(original_name, follower)| ExplicitRename {
                             original_name,
@@ -1126,7 +1100,7 @@ pub(crate) fn build(
                 is_flat_skill,
                 rewritten_content: None,
                 ignore_meta,
-                renamed,
+                renamed: chosen.renamed.clone().filter(|_| is_renamed),
             };
 
             offered.item(target_item);
@@ -1177,7 +1151,6 @@ pub(crate) fn build(
     });
     target.select(
         offered.candidates,
-        &graph.selection.renames,
         &order,
         config,
         &managed_target_roots,
@@ -1347,149 +1320,58 @@ fn unmanaged_collision(
     !matches_install
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RenamableKind {
-    Agent,
-    Skill,
-    BootstrapDoc,
-}
-
-impl RenamableKind {
-    pub(crate) fn of(kind: ItemKind) -> Option<Self> {
-        match kind {
-            ItemKind::Agent => Some(Self::Agent),
-            ItemKind::Skill => Some(Self::Skill),
-            ItemKind::BootstrapDoc => Some(Self::BootstrapDoc),
-            ItemKind::Hook | ItemKind::McpServer => None,
-        }
-    }
-
-    fn item_kind(self) -> ItemKind {
-        match self {
-            Self::Agent => ItemKind::Agent,
-            Self::Skill => ItemKind::Skill,
-            Self::BootstrapDoc => ItemKind::BootstrapDoc,
-        }
-    }
-}
-
-pub(crate) fn apply_item_rename(
-    kind: RenamableKind,
-    item_name: &str,
-    renames: &RenameMap,
-    source_name: &SourceName,
-) -> Result<(ItemName, DestPath), MarsError> {
-    let dest_path = match renames.rule(kind.item_kind(), item_name) {
-        Some(value) => parse_rename_dest(kind, value.as_str(), source_name)?,
-        None => default_dest_path(kind, item_name),
-    };
-
-    Ok((
-        ItemName::from(dest_path.item_name(kind.item_kind())),
-        dest_path,
-    ))
-}
-
-/// The name an item of `source` installs under and where: by `entry`, the `rename` of the source's
-/// own entry in the config, else by the nearest package that renames it, else its slug.
-pub(crate) fn name_item(
-    kind: RenamableKind,
-    slug: &str,
-    entry: Option<&RenameMap>,
-    source: &SourceName,
-    renames: &[Rename],
-) -> Result<(ItemName, DestPath, Option<Renamed>), MarsError> {
-    if let Some(entry) = entry.filter(|entry| entry.rule(kind.item_kind(), slug).is_some()) {
-        let (name, dest) = apply_item_rename(kind, slug, entry, source)?;
-        let renamed = (name != slug).then_some(Renamed::ByEntry);
-        return Ok((name, dest, renamed));
-    }
-    let by_package = renames_of(renames, source, kind.item_kind(), slug)
-        .filter(|(_, rename)| rename.by.is_some())
-        .find_map(|(place, rename)| Some((place, rename.name.as_deref()?)));
-    let (name, renamed) = match by_package {
-        Some((place, name)) => (name, (name != slug).then_some(Renamed::ByPackage(place))),
-        None => (slug, None),
-    };
-    Ok((ItemName::from(name), default_dest_path(kind, name), renamed))
-}
-
-/// Report each package's `rename` that names no place for the item, up to the one that names it.
+/// Refuse the user's own `rename` of `item` when it is no name for it, and warn about each
+/// package's that is not, up to the one that names it.
 fn report_unusable_renames(
     graph: &ResolvedGraph,
     source: &SourceName,
     item: &ItemId,
     diag: &mut DiagnosticCollector,
-) {
-    for rename in renames_of(&graph.selection.renames, source, item.kind, &item.name)
-        .map(|(_, rename)| rename)
-        .filter(|rename| rename.by.is_some())
-        .take_while(|rename| rename.name.is_none())
-    {
-        let by = rename.by.as_deref().unwrap_or_default();
+) -> Result<(), MarsError> {
+    for rename in renames_of(&graph.selection.renames, source, item.kind, &item.name) {
+        let Err(why) = &rename.place else {
+            break;
+        };
+        let source = crate::layer::source_label(source);
+        let what = format!(
+            "{} `{}` of `{source}` to `{}`, which {why}",
+            item.kind,
+            item.name,
+            rename.value.escape_debug()
+        );
+        let Some(by) = &rename.by else {
+            return Err(ConfigError::Invalid {
+                message: format!("{} renames {what}", crate::layout::CONFIG_FILE),
+            }
+            .into());
+        };
         diag.hold_warning(
-            crate::lock::RecordRef::Dependency(by.to_string()),
+            crate::lock::RecordRef::Dependency(by.clone()),
             "package-rename-unusable",
             format!(
-                "`{}` renames {} `{}` of `{}` to `{}`, which is not a name for one, so that `rename` is ignored",
-                crate::layer::source_label(by),
-                item.kind,
-                item.name,
-                crate::layer::source_label(source),
-                rename.value,
+                "`{}` renames {what}; that `rename` is ignored",
+                crate::layer::source_label(by)
             ),
         );
     }
+    Ok(())
 }
 
-/// Uses string formatting to guarantee forward slashes on all platforms.
-pub(crate) fn default_dest_path(kind: RenamableKind, name: &str) -> DestPath {
-    mars_schema::names::install_path(kind.item_kind(), name)
-        .and_then(|path| DestPath::new(path).ok())
-        .expect("internal default path is always valid")
-}
-
-pub(crate) fn parse_rename_dest(
-    kind: RenamableKind,
-    rename_value: &str,
-    source_name: &SourceName,
-) -> Result<DestPath, MarsError> {
-    let normalized = rename_value.replace('\\', "/");
-    let has_prefix = normalized.starts_with("agents/")
-        || normalized.starts_with("skills/")
-        || normalized.starts_with("hooks/")
-        || normalized.starts_with("mcp/")
-        || normalized.starts_with("bootstrap/");
-    let has_parent = normalized.contains('/');
-
-    if has_prefix || has_parent {
-        let dest = if kind == RenamableKind::BootstrapDoc && !normalized.ends_with("/BOOTSTRAP.md")
-        {
-            format!("{normalized}/BOOTSTRAP.md")
-        } else {
-            normalized.clone()
-        };
-        return DestPath::new(&dest).map_err(|e| MarsError::Source {
-            source_name: source_name.to_string(),
-            message: format!("invalid rename destination `{rename_value}`: {e}"),
-        });
+/// Where a selected agent, skill or bootstrap doc installs in `.mars/`.
+pub(crate) fn item_dest_path(item: &SelectedItem) -> DestPath {
+    match item.renamed.as_ref().map(|rename| &rename.place) {
+        Some(Ok(place)) => DestPath::new(&place.path).expect("a rename's path is checked"),
+        _ => default_dest_path(item.kind, &item.slug),
     }
+}
 
-    let path_str = match kind {
-        RenamableKind::Agent => {
-            if normalized.ends_with(".md") {
-                format!("agents/{normalized}")
-            } else {
-                format!("agents/{normalized}.md")
-            }
-        }
-        RenamableKind::Skill => format!("skills/{normalized}"),
-        RenamableKind::BootstrapDoc => format!("bootstrap/{normalized}/BOOTSTRAP.md"),
-    };
-    DestPath::new(path_str).map_err(|e| MarsError::Source {
-        source_name: source_name.to_string(),
-        message: format!("invalid rename destination `{rename_value}`: {e}"),
-    })
+/// Where an agent, a skill or a bootstrap doc installs in `.mars/`.
+pub(crate) fn default_dest_path(kind: ItemKind, name: &str) -> DestPath {
+    mars_schema::names::install_path(kind, name)
+        .and_then(|path| DestPath::new(path).ok())
+        .expect(
+            "hooks and MCP servers install through PackageDir, and a name is one path component",
+        )
 }
 
 #[cfg(test)]

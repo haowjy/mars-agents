@@ -70,10 +70,17 @@ rename = { "agents/coder.md" = "agents/base-coder.md" }
 An item takes one name. The consumer's own `rename` decides it, or else that of the nearest package
 whose `[dependencies]` entry renames the item (steps 2 to 4 of the order above). The user level's
 packages are settled the same way among themselves, and nothing at the user level renames a project's
-package, so `mars.lock` is the same on every machine. `mars_schema::selection` computes this one list
-of renames, and sync, `mars check`, plugin builds and `selectItems` all read it. A package's value
-that is not a usable name is ignored with a `package-rename-unusable` warning, and the next package's
-applies.
+package, so `mars.lock` is the same on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
+`mars rename`, `mars check`, plugin builds and `selectItems` all read it there.
+
+A value the item can't install under (outside `.mars/`, a control character, a part over 250 bytes)
+stops the sync when it is the consumer's own. A package's is ignored with a
+`package-rename-unusable` warning, and the next package's applies. A package's has to be good on every
+machine, so it is also refused when it isn't `agents/<name>.md` or `skills/<name>`, isn't a filename on
+Windows, or ends in `__<host>` for any host name: a sync with that host would take the item away.
+
+A `rename` brings an item into the install only for the agents of the package that wrote it, never for
+another package's and never when the consumer excludes the item.
 
 A renamed agent's or skill's `name:` becomes the new name. Each name in an agent's `skills:` and
 `subagents:` is then settled by the first of these that applies (`RenameIndex`,

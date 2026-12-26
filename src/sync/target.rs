@@ -569,8 +569,7 @@ fn left_out_because(
 }
 
 /// What the user can write to install a left-out item under another name, or to stop hearing
-/// about it. Only what works for that source: an MCP server takes neither `rename` nor a filter, a
-/// hook takes only `exclude`, an entry that picks its items can't also `exclude`, and a package
+/// about it. Only what works for that source: a hook or an MCP server takes only `exclude`, an entry that picks its items can't also `exclude`, and a package
 /// only another package depends on has no entry to write them in yet.
 fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> String {
     let (name, file) = match Layer::of(source) {
@@ -585,8 +584,7 @@ fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> St
     };
     let entry = config.dependencies.get(source);
     let rename = RenamableKind::of(kind).is_some();
-    let exclude =
-        kind != ItemKind::McpServer && entry.is_none_or(|entry| entry.filter.takes_package());
+    let exclude = entry.is_none_or(|entry| entry.filter.takes_package());
     let how = match (rename, exclude) {
         (true, true) => "`rename` it to keep both, or `exclude` it to silence this",
         (true, false) => "`rename` it to keep both",
@@ -678,6 +676,13 @@ pub(crate) fn build(
         .iter()
         .filter_map(|item| Some((item.package.as_deref()?, item.kind, item.slug.as_str())))
         .collect();
+    let selected_servers: HashSet<(&str, &str)> = graph
+        .selection
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::McpServer)
+        .filter_map(|item| Some((item.package.as_deref()?, item.path.as_str())))
+        .collect();
 
     for source_name in &graph.order {
         let node = &graph.nodes[source_name];
@@ -754,11 +759,10 @@ pub(crate) fn build(
             diag,
         )?;
 
-        // Filters select agents, skills and bootstrap docs; a dependency's MCP
-        // servers stay visible to a consumer that includes nothing else.
         match crate::compiler::mcp::discover_mcp_items(
             &node.rooted_ref.package_root,
             source_name.as_str(),
+            |path| selected_servers.contains(&(source_name.as_str(), path)),
             diag,
         ) {
             Ok(items) => {

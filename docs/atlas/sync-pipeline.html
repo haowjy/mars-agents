@@ -36,7 +36,7 @@ end
 group mutate "Mutating Apply, Target Sync & Publish"
   apply["5. apply_plan\n→ AppliedState"]:::violet file="src/sync/mod.rs:853"
   sync_tgt["6. sync_targets &\nConfig Entries → SyncedState"]:::accent file="src/sync/mod.rs:948"
-  native["6b. Native Agents\nReconcile & Compile"]:::accent file="src/compiler/native_agents.rs:1223"
+  native["6b. Native Agents\nReconcile & Compile"]:::accent file="src/compiler/native_agents.rs:1247"
   fin["7. finalize\nmars.lock + settle"]:::primary file="src/sync/finalize.rs:15"
 end
 
@@ -85,14 +85,14 @@ Order is load-bearing: (1) validate destinations, (2) persist config mutation (n
 - File: src/sync/mod.rs:853
 
 ## sync_tgt
-First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPolicy` in `src/compiler/mod.rs:319`) to decide which harnesses get a file for each Agent, and `KeptLoadable` uses that to settle which hidden skills stay loadable. Then copies canonical items from `.mars/` into each managed target in `settings.targets` (`sync_targets_under_policy`, non-fatal per target). Then runs `compile_config_entries` to reconcile MCP servers and lifecycle hooks into per-target config files.
+First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPolicy` in `src/compiler/mod.rs:342`) to decide which harnesses get a file for each Agent, and `KeptLoadable` uses that to settle which hidden skills stay loadable. Then copies canonical items from `.mars/` into each managed target in `settings.targets` (`sync_targets_under_policy`, non-fatal per target). Then runs `compile_config_entries` to reconcile MCP servers and lifecycle hooks into per-target config files.
 - Output: `SyncedState` (`AppliedState` + `Vec<TargetSyncOutcome>` + config-entry and native-agent records)
 - File: src/sync/mod.rs:948
 - Opens: schema-and-compile.html
 
 ## native
 `run_native_agent_post_sync_lifecycle` takes the files planned before target sync, removes no-longer-desired native agent outputs (`reconcile_native_agent_surfaces`), and then compiles and atomically writes desired native agent files (`compile_native_agents`).
-- File: src/compiler/native_agents.rs:1223
+- File: src/compiler/native_agents.rs:1247
 
 ## fin
 Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync errors, persists `dependency_model_aliases`, joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `mars.lock`, `.mars/machine.lock`, and `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.

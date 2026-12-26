@@ -21,6 +21,17 @@
           "by": "consumer"
         }
       ]
+    },
+    {
+      "package": "p",
+      "kind": "mcp-server",
+      "slug": "search",
+      "path": "mcp/search",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
     }
   ],
   "missing_skills": [],

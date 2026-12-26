@@ -110,7 +110,7 @@ Pure `mars_schema::resolve` (`Outcome::Needs` frontier loop with parallel `std::
 ### Schema Crate, Compiler & Targets {#sub-schema .violet} [Compiler] [Targets]
 `mars-schema` & `mars-schema-wasm` root classification, dialect lifting, strict reading, item selection, target specs (`.claude`, `.codex`, `.opencode`, `.pi`, `.agy`), keyed config reconciliation, and `mars build`.
 - Scope: `crates/mars-schema/`, `src/compiler/`, `src/target/`, `src/build/`
-- File: src/compiler/mod.rs:61
+- File: src/compiler/mod.rs:60
 - Opens: schema-and-compile.html
 
 ### Models, Probes & Harness Routing {#sub-models .rose} [Runtime] [Routing]
@@ -137,7 +137,7 @@ Mars overwrites or deletes **only** what it installed and recorded in `mars.lock
 | **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:224` |
 | **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:287` |
 | **Structured diagnostics once per change** | All problems are `Diagnostic` values settled in `finalize` against the old vs new `mars.lock` (`DiagnosticCollector::settle`). | `src/diagnostic.rs:1` |
-| **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:270` |
+| **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:272` |
 | **First-class Windows & no VCS lock-in** | No POSIX-only assumptions; project root found by walking `Path::parent()`, never `.git`. | `src/layout.rs:1` |
 | **State machines stay in sync with code** | Every stateful lifecycle has a colocated `.context/state-machines.md` updated in the same commit as its transitions. | `.context/state-machines/index.md:1` |
 </script>

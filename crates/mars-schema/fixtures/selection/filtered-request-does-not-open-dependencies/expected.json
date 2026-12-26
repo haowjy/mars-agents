@@ -10,6 +10,18 @@
           "by": "consumer"
         }
       ]
+    },
+    {
+      "package": "q",
+      "kind": "mcp-server",
+      "slug": "search",
+      "path": "mcp/search",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "p"
+        }
+      ]
     }
   ],
   "missing_skills": [],

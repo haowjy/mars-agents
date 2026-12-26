@@ -304,13 +304,13 @@ Explicitly unsupported in v1:
 
 #### Filter fields
 
-Filters control which agents, skills and hooks from a source are installed; MCP servers are never filtered (see [Dependency filters](mcp-and-hooks.md#declaring-mcp-servers-in-a-package)). Only one filter mode is active at a time.
+Filters control which agents, skills and hooks from a source are installed. MCP servers come with the source whatever you pick from it, and only `exclude` leaves one out (see [Dependency filters](mcp-and-hooks.md#declaring-mcp-servers-in-a-package)). Only one filter mode is active at a time.
 
 | Field | Type | Description |
 |---|---|---|
 | `agents` | string[] | Install only these named agents (include mode) |
 | `skills` | string[] | Install only these named skills (include mode) |
-| `exclude` | string[] | Install everything except these named items |
+| `exclude` | string[] | Install everything except these named items: agents, skills, hooks and MCP servers |
 | `only_skills` | bool | Install only skills, no agents |
 | `only_agents` | bool | Install only agents plus their transitive skill dependencies (skills those agents declare and therefore require) |
 | `rename` | table | Rename mappings (see [Renaming](#renaming)) |
@@ -365,7 +365,15 @@ An entry for `base` with `exclude = ["proofreader"]` also keeps `proofreader` ou
 
 A package's `exclude` narrows only its own entry. It never blocks an item that you or another package asks for, or a skill that an installed Agent declares. Bootstrap documents travel with any requested part of a package. Your `exclude` also keeps an item out when an Agent's skill ref would pull it in.
 
-An `exclude` entry matches an item by name or by its path in the package (`skills/planning`).
+An `exclude` entry matches an item by name or by its path in the package (`skills/planning`, `mcp/github`). A name drops every item called that, whatever its kind. If a package ships both a skill and an MCP server called `github`, exclude one of them by its path:
+
+```toml
+[dependencies.base]
+url = "https://github.com/acme/base"
+exclude = ["skills/github"]   # keeps the MCP server `github`
+```
+
+Before Mars 0.54, `exclude` never matched an MCP server, so `exclude = ["github"]` left the server installed. It now drops it too: write the path if you want to keep it.
 
 #### Include mode behavior
 

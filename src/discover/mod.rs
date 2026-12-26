@@ -375,7 +375,7 @@ pub(crate) fn consumer_contents(
     };
 
     let mcp_servers =
-        match crate::compiler::mcp::discover_mcp_items(package_root, source_name, diag) {
+        match crate::compiler::mcp::discover_mcp_items(package_root, source_name, |_| true, diag) {
             Ok(items) => prepared.mcp_servers.len() + items.len(),
             Err(error) => {
                 errors.push(crate::compiler::hooks::error_message(error));

@@ -6,5 +6,14 @@
         "foo"
       ]
     }
-  ]
+  ],
+  "extra_items": {
+    "p": [
+      {
+        "kind": "mcp-server",
+        "slug": "search",
+        "path": "mcp/search"
+      }
+    ]
+  }
 }

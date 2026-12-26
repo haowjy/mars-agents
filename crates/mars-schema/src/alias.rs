@@ -424,6 +424,14 @@ impl ModelAlias {
         ids
     }
 
+    /// Whether the alias resolves to the model `id`, a token's ID without its provider.
+    pub(crate) fn resolves_to(&self, id: &str, rows: &[CachedModel]) -> bool {
+        match self.pinned_model_id() {
+            Some(pinned) => split_provider_constrained_model_token(pinned).0 == id,
+            None => self.may_select(id) && self.resolve(rows).as_deref() == Some(id),
+        }
+    }
+
     /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
     /// provider: the cheap half of [`Self::selected`], which reads every row.
     fn may_select(&self, id: &str) -> bool {
@@ -537,14 +545,7 @@ pub fn resolving_alias_names<'a>(
     let mut names: Vec<&str> = aliases
         .iter()
         .filter(|(name, alias)| {
-            model.alias == Some(name.as_str())
-                || match alias.pinned_model_id() {
-                    Some(id) => split_provider_constrained_model_token(id).0 == model.id,
-                    None => {
-                        alias.may_select(model.id)
-                            && alias.resolve(rows).as_deref() == Some(model.id)
-                    }
-                }
+            model.alias == Some(name.as_str()) || alias.resolves_to(model.id, rows)
         })
         .map(|(name, _)| name.as_str())
         .collect();

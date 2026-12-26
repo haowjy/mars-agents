@@ -1,6 +1,8 @@
 //! Which `models` entries and `model-policies` rules are about a model, and in what order they
 //! count. Approval, sandbox, network, effort and `append_instructions` all read this one match.
 
+use std::collections::BTreeSet;
+
 use crate::append_instructions::Layer;
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
 
@@ -86,6 +88,19 @@ pub(crate) struct Rule<'a> {
     file: Option<&'a str>,
 }
 
+impl<'a> Rule<'a> {
+    /// Whether the rule names the model by its ID.
+    fn names_id(&self, id: &str) -> bool {
+        matches!(self.matcher, Matcher::Name | Matcher::Model) && self.value == id
+    }
+
+    /// The name the rule gives the model `id` if that name is an alias.
+    fn alias_for(&self, id: &str) -> Option<&'a str> {
+        (matches!(self.matcher, Matcher::Name | Matcher::Alias) && !self.names_id(id))
+            .then_some(self.value)
+    }
+}
+
 /// A file's rules for an agent: its `models` entries, then its `model-policies`.
 pub(crate) fn rules<'a>(
     entries: impl IntoIterator<Item = &'a ModelEntry>,
@@ -138,13 +153,9 @@ pub struct MatchedModelPolicy {
 
 impl MatchedModelPolicy {
     /// The rules of `layer`, in precedence order, that are about `model`.
-    pub(crate) fn of<'a>(
-        layer: PolicyLayer,
-        rules: impl IntoIterator<Item = Rule<'a>>,
-        model: ModelName<'_>,
-    ) -> Option<Self> {
+    fn of(layer: PolicyLayer, rules: &[Rule<'_>], model: ModelName<'_>) -> Option<Self> {
         let rules: Vec<MatchedRule> = rules
-            .into_iter()
+            .iter()
             .enumerate()
             .filter(|(_, rule)| rule.matcher.matches(rule.value, model))
             .map(|(index, rule)| MatchedRule {
@@ -191,9 +202,50 @@ pub struct MatchedPolicies {
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,
+    /// What the launch loses because its model was named by ID and rules name several of the
+    /// model's aliases.
+    pub ambiguous_aliases: Option<String>,
 }
 
 impl MatchedPolicies {
+    /// Match each layer's rules, in precedence order, against `model`. A model named by its ID
+    /// takes the rules of the one alias they name that `resolves` to it. Rules naming several
+    /// such aliases disagree about which the model is, so none of those apply.
+    pub(crate) fn of(
+        overlay: &[Rule<'_>],
+        profile: &[Rule<'_>],
+        settings: &[Rule<'_>],
+        model: ModelName<'_>,
+        resolves: impl Fn(&str) -> bool,
+    ) -> Self {
+        let layers = [overlay, profile, settings];
+        let mut named = BTreeSet::new();
+        if model.alias.is_none() {
+            named.extend(
+                layers
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|rule| rule.alias_for(model.id)),
+            );
+            named.retain(|name| resolves(name));
+        }
+        let several = named.len() > 1;
+        let model = ModelName {
+            alias: model
+                .alias
+                .or_else(|| named.first().copied().filter(|_| !several)),
+            ..model
+        };
+        Self {
+            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model),
+            profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model),
+            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model),
+            ambiguous_aliases: several
+                .then(|| ambiguous_aliases(layers, &named, model.id))
+                .flatten(),
+        }
+    }
+
     pub fn layer(&self, layer: PolicyLayer) -> Option<&MatchedModelPolicy> {
         match layer {
             PolicyLayer::Overlay => self.overlay.as_ref(),
@@ -228,4 +280,40 @@ impl MatchedPolicies {
             })
             .collect()
     }
+}
+
+/// The warning for rules skipped because they name several `aliases` of the model `id`; `None`
+/// when they set nothing that a rule for the ID, in the same layer or above, doesn't settle.
+fn ambiguous_aliases(
+    layers: [&[Rule<'_>]; 3],
+    aliases: &BTreeSet<&str>,
+    id: &str,
+) -> Option<String> {
+    let mut settled = BTreeSet::new();
+    let mut lost = BTreeSet::new();
+    for rules in layers {
+        let keys = |about: &dyn Fn(&Rule<'_>) -> bool| {
+            rules
+                .iter()
+                .filter(|rule| about(rule))
+                .flat_map(|rule| rule.overrides.keys())
+                .collect::<BTreeSet<_>>()
+        };
+        settled.extend(keys(&|rule| rule.names_id(id)));
+        let skipped = keys(&|rule| {
+            rule.alias_for(id)
+                .is_some_and(|name| aliases.contains(name))
+        });
+        lost.extend(skipped.difference(&settled).copied());
+    }
+    if lost.is_empty() {
+        return None;
+    }
+    let lost = Vec::from_iter(lost).join(", ");
+    let aliases = Vec::from_iter(aliases.iter().map(|name| format!("`{name}`"))).join(", ");
+    Some(format!(
+        "model `{id}` was named by its ID and has settings under more than one alias ({aliases}), \
+         so none of them ({lost}) apply. Name the model by one of the aliases, or put its \
+         settings in a `match = {{ model = \"{id}\" }}` rule"
+    ))
 }

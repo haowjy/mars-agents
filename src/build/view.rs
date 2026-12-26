@@ -4,6 +4,7 @@
 //! and the rows from that one walk: `list` with cached data and no harness probe, `show` with the
 //! probes a launch runs. Neither builds a list or picks a route of its own.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -116,6 +117,8 @@ pub(crate) struct AgentModels {
     /// The entries `[settings] disabled-models` keeps from running, apart from `models` so that
     /// nobody picks one from there.
     pub disabled: Vec<Row>,
+    /// Settings a listed model loses because they are under several of its aliases.
+    pub ambiguous_aliases: BTreeSet<String>,
 }
 
 pub(crate) struct AgentViews<'a> {
@@ -173,6 +176,11 @@ impl<'a> AgentViews<'a> {
                 .filter(Reason::is_disabled)
                 .map(|reason| reason.message);
         }
+        let ambiguous_aliases = assessed
+            .entries
+            .iter()
+            .filter_map(|(_, route)| route.as_ref().ok()?.ambiguous_aliases.clone())
+            .collect();
         let (disabled, models) = assessed
             .entries
             .into_iter()
@@ -182,6 +190,7 @@ impl<'a> AgentViews<'a> {
             selected,
             models,
             disabled,
+            ambiguous_aliases,
         })
     }
 

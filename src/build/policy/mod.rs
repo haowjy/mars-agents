@@ -180,6 +180,9 @@ pub struct ResolvedPolicy {
     pub routing: crate::build::bundle::Routing,
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<reasoning::EffortWarning>,
+    /// The warning for settings skipped because they are under several aliases of the model;
+    /// `warnings` has it too.
+    pub ambiguous_aliases: Option<String>,
     pub execution_policy: ExecutionPolicy,
     /// Ordered `append_instructions` pieces from settings, aliases, the agent, and its model entry or policy.
     pub append_instructions: Vec<AppendInstructionPiece>,
@@ -655,10 +658,11 @@ impl<'a> Routes<'a> {
                 return self.disabled(named, message, row, candidate.warnings);
             }
         }
-        let matched = self
-            .config
-            .layers
-            .match_policies(&self.agent_rules(), model_name(&candidate));
+        let matched = self.config.layers.match_policies(
+            &self.agent_rules(),
+            model_name(&candidate),
+            &input.aliases.view(&self.env.cache.models),
+        );
         let default_harness_order = crate::harness::registry::default_harness_order_names();
         let harness_order = self
             .config
@@ -1034,6 +1038,7 @@ pub(crate) fn assess_entries(
                     routes.finish(attempt, routes.empty_report(), Vec::new(), BTreeMap::new())
                 };
                 let route = EntryRoute {
+                    ambiguous_aliases: policy.ambiguous_aliases.clone(),
                     harness: policy.routing.harness.clone(),
                     effort: policy.execution_policy.effort.clone(),
                     note,
@@ -1066,6 +1071,7 @@ pub(crate) struct EntryRoute {
     pub harness: String,
     pub effort: Option<String>,
     pub note: Option<walk::Reason>,
+    pub ambiguous_aliases: Option<String>,
     pub append_instructions: Vec<AppendInstructionPiece>,
     pub replaced_append_instructions: Vec<ReplacedInstructionPiece>,
 }
@@ -1230,6 +1236,7 @@ impl Routes<'_> {
             provenance.insert("cross_family_file".to_string(), file.display().to_string());
         }
 
+        warnings.extend(matched_policy.ambiguous_aliases.clone());
         warnings.extend(harness_resolution.warnings);
         if let Some(harness) = mars_schema::harness::parse(&harness_resolution.harness.value) {
             let slug = harness_resolution
@@ -1408,6 +1415,7 @@ impl Routes<'_> {
         ResolvedPolicy {
             routing: routing_resolution.routing,
             effort_moved: routing_resolution.effort_moved,
+            ambiguous_aliases: matched_policy.ambiguous_aliases,
             execution_policy: ExecutionPolicy {
                 effort: routing_resolution
                     .effort
@@ -1474,6 +1482,8 @@ pub(crate) struct ModelProfile {
     pub append_instructions: Option<String>,
     /// Names the model, both levels and why, when the requested effort moved.
     pub effort_moved: Option<reasoning::EffortWarning>,
+    /// The warning for settings skipped because they are under several aliases of the model.
+    pub ambiguous_aliases: Option<String>,
 }
 
 /// The profile as it launches on one model: effort, approval, sandbox and network resolved
@@ -1503,7 +1513,7 @@ pub(crate) fn profile_for_model(
 ) -> ModelProfile {
     use mars_schema::agent::{ApprovalMode, SandboxMode};
     let name = model.as_ref().map(ModelRef::name).unwrap_or_default();
-    let matched = layers.match_policies(agent, name);
+    let matched = layers.match_policies(agent, name, aliases);
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
@@ -1571,6 +1581,7 @@ pub(crate) fn profile_for_model(
         profile: resolved,
         append_instructions: layers.instructions(agent, name, aliases, &matched).text(),
         effort_moved,
+        ambiguous_aliases: matched.ambiguous_aliases,
     }
 }
 
@@ -1590,6 +1601,7 @@ pub(crate) fn profile_of_launch(profile: &AgentProfile, launch: &ResolvedPolicy)
         profile: resolved,
         append_instructions: joined(&launch.append_instructions),
         effort_moved: launch.effort_moved.clone(),
+        ambiguous_aliases: launch.ambiguous_aliases.clone(),
     }
 }
 

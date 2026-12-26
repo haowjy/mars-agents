@@ -758,10 +758,13 @@ fn run_resolve_exact_alias(
         .as_ref()
         .map(|r| r.model_id.as_str())
         .unwrap_or("");
-    let ResolvedInstructions {
-        pieces: append_instructions,
-        replaced: replaced_append_instructions,
-    } = model_instructions_for(
+    let (
+        ResolvedInstructions {
+            pieces: append_instructions,
+            replaced: replaced_append_instructions,
+        },
+        _,
+    ) = model_instructions_for(
         ModelName {
             id: canonical_id,
             alias: Some(name),
@@ -1182,10 +1185,13 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let harness_candidates = models::harness::harness_candidates_for_provider(provider_for_order);
 
     let warning = passthrough_catalog_warning(name, &trace);
-    let ResolvedInstructions {
-        pieces: append_instructions,
-        replaced: replaced_append_instructions,
-    } = model_instructions_for(
+    let (
+        ResolvedInstructions {
+            pieces: append_instructions,
+            replaced: replaced_append_instructions,
+        },
+        ambiguous_aliases,
+    ) = model_instructions_for(
         ModelName {
             id: &passthrough_model_id,
             alias: None,
@@ -1194,6 +1200,8 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         project_config,
         cache,
     );
+    let ambiguous_aliases =
+        ambiguous_aliases.map(|message| Diagnostic::warning("models.ambiguous-aliases", message));
 
     if json {
         let mut out = serde_json::json!({
@@ -1216,6 +1224,10 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         if let Some(warning) = warning.as_deref() {
             out["warning"] = serde_json::json!(warning);
         }
+        if let Some(ambiguous) = &ambiguous_aliases {
+            out["diagnostics"] =
+                serde_json::json!(diagnostics_to_json_entries(std::slice::from_ref(ambiguous)));
+        }
         add_availability_json_fields(&mut out, Some(&availability));
         add_route_json_fields(&mut out, &report);
         if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
@@ -1230,6 +1242,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         if let Some(warning) = warning {
             output::print_diagnostics(&[Diagnostic::warning("model-passthrough", warning)], false);
         }
+        output::print_diagnostics(ambiguous_aliases.as_slice(), false);
         let h = harness.as_deref().unwrap_or("—");
         println!("Model:      {}", name);
         println!("Source:     passthrough");

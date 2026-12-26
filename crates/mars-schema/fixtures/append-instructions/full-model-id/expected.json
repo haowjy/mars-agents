@@ -1,0 +1,23 @@
+{
+  "pieces": [
+    {
+      "source": "alias",
+      "name": "earth",
+      "file": "config.toml",
+      "text": "Alias earth, which no entry or rule names."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "terra",
+      "file": "config.toml",
+      "text": "Rule for the alias."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "terra",
+      "file": "config.toml",
+      "text": "Entry for the alias."
+    }
+  ],
+  "errors": []
+}

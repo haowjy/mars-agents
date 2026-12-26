@@ -254,7 +254,16 @@ mars build launch-bundle --agent prober --model terra --json
 
 - **Several aliases of one model:** each one's text is appended, by alias name, a text two of them share once.
 - **Disabled models:** a model that [`disabled-models`](#disable-models-labs-or-providers) covers never runs, so `mars agents show`, `mars models aliases` and native files leave out its text.
-- **Full model IDs:** alias-level `[models.<alias>]` text follows the model that runs (even when launched by full model ID or `--literal-model`). An agent's `models` entry or `match = { alias = "..." }` rule requires launching by that alias name, just as its `effort`, `approval`, and `sandbox` do; use `match = { model = "..." }` or `match = { model-glob = "..." }` if a per-agent rule should also apply to full-ID launches.
+- **Full model IDs:** alias-level `[models.<alias>]` text follows the model that runs (even when launched by full model ID or `--literal-model`). A `models` entry or `match = { alias = "terra" }` rule does too, with its `effort`, `approval`, `sandbox` and `network`, looser or stricter: `--model gpt-6.1-terra` runs `prober` as `--model terra` does, and so does an ID in a `models` list, `default_model` or an inherited model. A launch by alias takes only what is written for that alias, never for another alias of the same model.
+- **Settings under two aliases of one model:** when an agent has settings for both `terra` and `earth`, and both are `gpt-6.1-terra`, a launch by the ID can't tell which you mean. It applies neither and warns. Launch by one of the aliases, or say what the ID gets in a rule of its own:
+
+  ```toml
+  [[agents.prober.model-policies]]
+  match = { model = "gpt-6.1-terra" }
+  override = { sandbox = "read-only", effort = "high" }
+  ```
+
+  The warning stops once a rule for the ID, in the same place or a higher one, sets everything the skipped ones did. An alias that no entry or rule names doesn't matter.
 - **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
 - **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`), which hold every text the same agent gets from `meridian spawn`, `[settings]` included. A native file in a repository therefore holds text from your own `~/.mars/config.toml`: keep private notes out of it if you commit those files. That text also changes the files' checksums in `mars.lock`, so two people with different `[settings]` text get different locks from the same sources. `mars build plugin` leaves out the `[settings]` text. `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
 

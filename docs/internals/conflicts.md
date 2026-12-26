@@ -47,11 +47,14 @@ When this machine's own content wins (the user level's `.mars-src`, a host's), `
 records the package that would have won without it, so the same package is recorded on every
 machine.
 
-Three clashes have no order and stop the sync with a collision error: two items of one source at
-one destination, two kinds at one destination, and two of the consumer's own `rename`s in one layer to
-the same name. A package's `rename` never stops the sync: when one puts two items of one source at one
-destination, the item no package renamed comes first, then the one the nearest package renamed, and
-the other is left out with the usual warning.
+A clash is about the kind and name, not the path: a `rename` to `custom/x` and another package's
+`skills/x` are two skills named `x`, and one installs. The lock, and each target, can hold only one.
+
+Three clashes have no order and stop the sync with a collision error: two items of one source with
+one name, two of the consumer's own `rename`s in one layer to the same name, and two kinds at one path
+in `.mars/`. A package's `rename` never stops the sync: when one gives an item the name of another
+from the same source, the item no package renamed comes first, then the one the nearest package
+renamed, and the other is left out with the usual warning.
 
 A project synced by an older Mars, which renamed both sides, can hold `reviewer__a` and `reviewer__b`. Its next sync
 installs `reviewer` and removes both, as it does any item a package no longer ships: edited copies
@@ -73,11 +76,17 @@ packages are settled the same way among themselves, and nothing at the user leve
 package, so `mars.lock` is the same on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
 `mars rename`, `mars check`, plugin builds and `selectItems` all read it there.
 
-A value the item can't install under (outside `.mars/`, a control character, a part over 250 bytes)
-stops the sync when it is the consumer's own. A package's is ignored with a
-`package-rename-unusable` warning, and the next package's applies. A package's has to be good on every
-machine, so it is also refused when it isn't `agents/<name>.md` or `skills/<name>`, isn't a filename on
-Windows, or ends in `__<host>` for any host name: a sync with that host would take the item away.
+A value the item can't install under stops the sync when it is the consumer's own: one outside
+`.mars/`, one with no name in it (`agents/.md`, `skills/`), or a name too long to write (over 250
+bytes, or 252 for an agent). A package's is ignored with a `package-rename-unusable` warning, and the
+next package's applies. A package's has to be good on every machine, so it is also refused when it
+isn't `agents/<name>.md` or `skills/<name>`, isn't a filename on Windows, has a control character, is
+over 250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item
+away.
+
+A name a package gives means one item. If its `rename`s give one name to two items of a kind, from one
+dependency or two, the first in the file counts and the later is ignored with the same warning, so its
+agents' references to that name have one meaning.
 
 A `rename` brings an item into the install only for the agents of the package that wrote it, never for
 another package's and never when the consumer excludes the item.

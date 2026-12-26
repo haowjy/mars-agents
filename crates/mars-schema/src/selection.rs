@@ -611,14 +611,26 @@ fn renames<'a>(
             .iter()
             .map(move |edge| (Some(package), edge))
     });
-    let mut renames = Vec::new();
+    let mut renames: Vec<Rename> = Vec::new();
     for (by, request) in consumer.into_iter().map(|own| (None, own)).chain(declared) {
         if request.rename.is_empty() {
             continue;
         }
-        for Entry { item, .. } in entries.get(request.name.as_str()).into_iter().flatten() {
-            let Some(value) = request.rename.rule(item.kind, &item.slug) else {
-                continue;
+        let mut ruled: Vec<(usize, &Item, &ItemName)> = entries
+            .get(request.name.as_str())
+            .into_iter()
+            .flatten()
+            .filter_map(|Entry { item, .. }| {
+                let (at, value) = request.rename.rule(item.kind, &item.slug)?;
+                Some((at, item, value))
+            })
+            .collect();
+        ruled.sort_by_key(|(at, ..)| *at);
+        for (_, item, value) in ruled {
+            let place = match by {
+                Some(by) => package_renamed_to(item.kind, value.as_str())
+                    .and_then(|place| not_given(&renames, by, item.kind, place)),
+                None => renamed_to(item.kind, value.as_str()),
             };
             renames.push(Rename {
                 by: by.map(str::to_owned),
@@ -626,14 +638,26 @@ fn renames<'a>(
                 kind: item.kind,
                 slug: item.slug.clone(),
                 value: value.to_string(),
-                place: match by {
-                    Some(_) => package_renamed_to(item.kind, value.as_str()),
-                    None => renamed_to(item.kind, value.as_str()),
-                },
+                place,
             });
         }
     }
     renames
+}
+
+/// `place`, unless package `by` already gives its name to another item: a name a package gives
+/// means one item, so its Agents' refs can't mean two.
+fn not_given(renames: &[Rename], by: &str, kind: ItemKind, place: Place) -> Result<Place, String> {
+    let given = renames.iter().find(|other| {
+        other.by.as_deref() == Some(by) && other.kind == kind && other.name() == Some(&place.name)
+    });
+    match given {
+        Some(other) => Err(format!(
+            "it already gives to `{}` of `{}`",
+            other.slug, other.package
+        )),
+        None => Ok(place),
+    }
 }
 
 /// An Agent or skill name that more than one item installs under.

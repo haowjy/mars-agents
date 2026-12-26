@@ -23,7 +23,8 @@ and rules, so never add a binary-side copy.
   (`manifest.schema-missing`), not a package to upgrade.
 - `selection` owns installed names: it settles the consumer's and the packages' `rename`s into one
   list, which references follow too. Callers read `SelectedItem::renamed` and `installed_name`, and use
-  `slug` only to find the item in its package.
+  `slug` only to find the item in its package. A package's `rename`s give a name to one item of a kind
+  (first in the file), or a ref to that name would have two answers.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its

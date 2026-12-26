@@ -283,7 +283,8 @@ impl TargetState {
             // With the winner's place taken by an unmanaged file, that is what gets reported.
             let is_same = self
                 .items
-                .get(&item.dest_path)
+                .values()
+                .find(|winner| winner.id == item.id)
                 .is_none_or(|winner| winner.nameless_content() == item.nameless_content());
             let (level, why) = if is_same { same } else { otherwise };
             self.leave_out(&Candidate::Item(item), level, why, diag);
@@ -310,12 +311,15 @@ impl TargetState {
             ));
     }
 
-    /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
-    /// project item it displaced is not recorded in `mars.lock` as installed at that path, or the
-    /// next sync would take the file for that item's and overwrite it.
+    /// Leave `path` to the unmanaged file there: the item for it is not installed, and the project
+    /// item it displaced is not recorded in `mars.lock` as installed, or the next sync would take
+    /// the file for that item's and overwrite it.
     pub(crate) fn prune_collision(&mut self, path: &crate::types::DestPath) -> Option<TargetItem> {
-        self.displaced_items.retain(|item| item.dest_path != *path);
-        self.items.shift_remove(path)
+        let pruned = self.items.shift_remove(path);
+        self.displaced_items.retain(|item| {
+            item.dest_path != *path && pruned.as_ref().is_none_or(|winner| winner.id != item.id)
+        });
+        pruned
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -387,9 +391,10 @@ impl TargetState {
             .map(|placed| &placed.dir)
     }
 
-    /// The one pass that decides which source installs each name: of the candidates at one
-    /// destination, the first in `order` (`layer::ClaimOrder`) is installed and each other is left
-    /// out, with one diagnostic and a record for the lock.
+    /// The one pass that decides which source installs each name: of the candidates with one kind
+    /// and name (on one target, for a kind chosen per target), wherever in `.mars/` each would go,
+    /// the first in `order` (`layer::ClaimOrder`) is installed and each other is left out, with one
+    /// diagnostic and a record for the lock. The lock and every target hold one item of a name.
     ///
     /// When this machine's own content wins (the user level's `.mars-src`, a host's), the project
     /// package that would have won without it is kept in `displaced_items`, so `mars.lock` records
@@ -402,15 +407,13 @@ impl TargetState {
         managed_targets: &[String],
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
-        let mut contests: IndexMap<DestPath, Vec<Candidate>> = IndexMap::new();
+        refuse_shared_path(&offered)?;
+        let mut contests: IndexMap<ClaimKey, Vec<Candidate>> = IndexMap::new();
         for candidate in offered {
-            contests
-                .entry(candidate.dest())
-                .or_default()
-                .push(candidate);
+            contests.entry(candidate.key()).or_default().push(candidate);
         }
-        for (dest, mut contest) in contests {
-            refuse_ambiguous(&dest, &contest, order)?;
+        for mut contest in contests.into_values() {
+            refuse_ambiguous(&contest, order)?;
             contest.sort_by(|a, b| claim_cmp(a, b, order));
             let mut contest = contest.into_iter();
             let winner = contest.next().expect("a contest has a candidate");
@@ -609,29 +612,40 @@ pub struct ExplicitRename {
 /// The target, the renames in claim order, and the hooks that could not be read.
 pub(crate) type CollectedTarget = (TargetState, Vec<ExplicitRename>, Vec<InvalidDependencyHook>);
 
-/// Refuse a destination the order can't settle: two items of one source, two kinds, or two
-/// `rename`s of one layer that name it. A package's `rename` is never the cause, because the user
-/// can't correct it: what it puts there comes after the source's other items.
-fn refuse_ambiguous(
-    dest: &DestPath,
-    contest: &[Candidate],
-    order: &ClaimOrder<'_>,
-) -> Result<(), MarsError> {
+/// Refuse two kinds at one path in `.mars/`, which only a `rename` to a path of its own can ask for.
+fn refuse_shared_path(offered: &[Candidate]) -> Result<(), MarsError> {
+    let mut first_at: HashMap<DestPath, &Candidate> = HashMap::new();
+    for candidate in offered {
+        let first = *first_at.entry(candidate.dest()).or_insert(candidate);
+        if first.key().0 != candidate.key().0 {
+            return Err(collision(first, candidate));
+        }
+    }
+    Ok(())
+}
+
+fn collision(first: &Candidate, second: &Candidate) -> MarsError {
+    MarsError::Collision {
+        item: format!("{} at `{}`", describe_claim(&second.key()), second.dest()),
+        source_a: first.source().to_string(),
+        source_b: second.source().to_string(),
+    }
+}
+
+/// Refuse a name the order can't settle: two items of one source, or two `rename`s of one layer
+/// that give it. A package's `rename` is never the cause, because the user can't correct it: what
+/// it names so comes after the source's other items.
+fn refuse_ambiguous(contest: &[Candidate], order: &ClaimOrder<'_>) -> Result<(), MarsError> {
     let by_package = |candidate: &Candidate| package_rename(candidate).is_some();
     let renamed = |candidate: &Candidate| candidate.renamed().is_some() && !by_package(candidate);
     for (index, first) in contest.iter().enumerate() {
         for second in &contest[index + 1..] {
             if (first.source() == second.source() && !by_package(first) && !by_package(second))
-                || first.key().0 != second.key().0
                 || (order.layer(first.source()) == order.layer(second.source())
                     && renamed(first)
                     && renamed(second))
             {
-                return Err(MarsError::Collision {
-                    item: format!("{} at `{dest}`", describe_claim(&second.key())),
-                    source_a: first.source().to_string(),
-                    source_b: second.source().to_string(),
-                });
+                return Err(collision(first, second));
             }
         }
     }
@@ -1270,9 +1284,15 @@ pub(crate) fn check_unmanaged_collisions(
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
 ) -> Vec<UnmanagedCollision> {
+    // A displaced item renamed to a path of its own is not behind the winner's file.
+    let elsewhere = target
+        .displaced_items
+        .iter()
+        .filter(|item| !target.items.contains_key(&item.dest_path));
     target
         .items
         .values()
+        .chain(elsewhere)
         .filter(|target_item| {
             unmanaged_collision(install_target, owns, target_item, ignore_rules, force)
         })

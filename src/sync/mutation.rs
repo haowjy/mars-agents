@@ -9,7 +9,7 @@ use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
 use crate::lock::CANONICAL_TARGET_ROOT;
 use crate::resolve::ResolvedGraph;
-use crate::sync::target::{default_dest_path, item_dest_path};
+use crate::sync::target::{TargetItem, default_dest_path, item_dest_path};
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
 use crate::types::{ContentHash, DestPath, SourceId, SourceName, SourceOrigin};
 use mars_schema::dependency::{Entry, RawEntry, Source};
@@ -173,7 +173,8 @@ pub(crate) fn set_rename(
         });
     };
     let slug = found.ok_or_else(|| stale_rename(from))?;
-    if shipped().any(|item| item.slug != slug && item_dest_path(item) == *to) {
+    let name = to.item_name(kind);
+    if shipped().any(|item| item.slug != slug && item.installed_name() == name) {
         return Err(taken(from, to, &holds(source_name)));
     }
     let renames = entry.filter.rename.get_or_insert_with(RenameMap::new);
@@ -191,7 +192,7 @@ pub(crate) fn set_rename(
         value: to.to_string(),
         place: Ok(Place {
             path: to.to_string(),
-            name: to.item_name(kind),
+            name,
         }),
     });
     Ok(())
@@ -269,8 +270,9 @@ pub(crate) fn check_rename(
         return Ok(());
     };
     let target = &targeted.target;
-    let winner = target.items.get(to);
     let name = to.item_name(*kind);
+    let named = |item: &TargetItem, name: &str| item.id.kind == *kind && item.id.name == name;
+    let winner = target.items.values().find(|item| named(item, &name));
     let left_out = target.yielded_items().iter().filter(|other| {
         other.target == CANONICAL_TARGET_ROOT && other.kind == *kind && other.name == name
     });
@@ -295,8 +297,9 @@ pub(crate) fn check_rename(
         &own,
     );
     let locked = resolved.loaded.old_lock.find_canonical(from);
+    let old_name = from.item_name(*kind);
     let overtaken = target.with_displaced().any(|item| {
-        item.dest_path == *from
+        named(item, &old_name)
             && order.rank(&item.source_name) < order.rank(source_name)
             && locked
                 .as_ref()

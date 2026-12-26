@@ -264,8 +264,11 @@ pub fn install_path(kind: ItemKind, name: &str) -> Option<String> {
     }
 }
 
-/// The longest name an item can take. A file system allows 255 bytes, and Mars writes the name with
-/// up to five more: an Agent's extension (`.toml`), or `.<name>.old` while it replaces a folder.
+/// What a file system allows one part of a path.
+const MAX_PART_BYTES: usize = 255;
+
+/// The longest name Mars can write everywhere, with up to five more bytes: an Agent's extension
+/// (`.toml`), or `.<name>.old` while it replaces a folder.
 const MAX_NAME_BYTES: usize = 250;
 
 /// Where a `rename` puts an item in `.mars/`, and the name that gives it.
@@ -296,8 +299,6 @@ pub fn renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
             }
             _ => written,
         }
-    } else if written.is_empty() {
-        return Err("is empty".to_string());
     } else {
         let name = match kind {
             ItemKind::Agent => written.strip_suffix(".md").unwrap_or(&written),
@@ -309,15 +310,28 @@ pub fn renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
     if is_windows_drive_relative(&path) {
         return Err("is not a path inside `.mars/`".to_string());
     }
-    for part in path.split('/') {
-        if part.chars().any(char::is_control) {
-            return Err("has a control character".to_string());
-        }
-        if part.len() > MAX_NAME_BYTES {
-            return Err(format!("is longer than {MAX_NAME_BYTES} bytes"));
-        }
-    }
     let name = name_at(kind, &path).to_string();
+    // `skills/` is the folder of every skill.
+    let is_folder = matches!(
+        path.as_str(),
+        "agents" | "skills" | "bootstrap" | "bootstrap/BOOTSTRAP.md" | "hooks" | "mcp"
+    );
+    if name.is_empty() || is_folder {
+        return Err("has no name in it".to_string());
+    }
+    // An Agent is one file, which a target that takes `.md` can hold up to the file system's limit.
+    let longest = match kind {
+        ItemKind::Agent => MAX_PART_BYTES - ".md".len(),
+        _ => MAX_NAME_BYTES,
+    };
+    if name.len() > longest {
+        return Err(format!("is a name longer than {longest} bytes"));
+    }
+    if path.split('/').any(|part| part.len() > MAX_PART_BYTES) {
+        return Err(format!(
+            "has a folder name longer than {MAX_PART_BYTES} bytes"
+        ));
+    }
     Ok(Place { path, name })
 }
 
@@ -332,6 +346,12 @@ pub fn package_renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> 
         return Err(format!("is not a place for one: write `{place}`"));
     }
     validate_filename(name)?;
+    if name.chars().any(char::is_control) {
+        return Err("has a control character".to_string());
+    }
+    if name.len() > MAX_NAME_BYTES {
+        return Err(format!("is a name longer than {MAX_NAME_BYTES} bytes"));
+    }
     if name.starts_with('.') || name.ends_with(['.', ' ']) {
         return Err("is not a filename on every system".to_string());
     }
@@ -405,10 +425,12 @@ impl RenameMap {
     }
 
     /// The rule for the item with this kind and slug, written with its path (`skills/planning`) or
-    /// else its bare slug. Hooks and MCP servers are never renamed.
-    pub fn rule(&self, kind: ItemKind, slug: &str) -> Option<&ItemName> {
-        self.get(&install_path(kind, slug)?)
-            .or_else(|| self.get(slug))
+    /// else its bare slug: its place in the table, and the new name. Hooks and MCP servers are
+    /// never renamed.
+    pub fn rule(&self, kind: ItemKind, slug: &str) -> Option<(usize, &ItemName)> {
+        let place = |from: &str| self.0.iter().position(|rule| rule.from == from);
+        let at = place(&install_path(kind, slug)?).or_else(|| place(slug))?;
+        Some((at, &self.0[at].to))
     }
 
     /// Each rule as `(from, to)`, as written.

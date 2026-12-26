@@ -56,6 +56,15 @@ test("an approval holds through formatting and fails on a code or spec change", 
   });
   assert.equal(check().status, 0);
 
+  // Escaped quotes inside a Quint string must not end the string early and treat `//` as a comment.
+  write({ "spec/lease.qnt": 'module lease { val s = "a \\" // b" }\n' });
+  assert.equal(approve().status, 0);
+  write({ "spec/lease.qnt": 'module lease { val s = "a \\" // c" }\n' });
+  assert.equal(check().status, 1);
+  write({ "spec/lease.qnt": "module lease { }\n" });
+  assert.equal(approve().status, 0);
+  commit();
+
   write({
     "src/lease.rs":
       "struct Lease { held: bool }\nimpl Lease { fn take(&mut self) { self.held = false } }\n",

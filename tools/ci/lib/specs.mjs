@@ -5,14 +5,16 @@ import { resolve } from "node:path";
 import { extractSymbols } from "./rust-symbols.mjs";
 
 // npx fetches it on first use, so a checkout without specs installs nothing.
-const QUINT = "@informalsystems/quint@0.35.0";
+const QUINT = "@informalsystems/quint@0.35.1";
 
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 /** A Quint spec's text without comments and layout. */
 export function normalizeQuintSpec(text) {
   return text
-    .replace(/"[^"]*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => (found[0] === '"' ? found : " "))
+    .replace(/"(?:[^"\\]|\\[\s\S])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) =>
+      found[0] === '"' ? found : " ",
+    )
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -63,6 +65,7 @@ function runQuint(args, root, { mustViolate = false } = {}) {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      shell: process.platform === "win32",
     });
   } catch (error) {
     const output = `${error.stdout ?? ""}${error.stderr ?? ""}`;

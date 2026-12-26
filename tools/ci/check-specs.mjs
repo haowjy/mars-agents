@@ -27,9 +27,9 @@ function diffSinceApproval(manifestPath, files) {
   try {
     const commit = git("log", "-1", "--format=%H", "--", manifestPath).trim();
     if (!commit) return;
-    const lines = git("diff", commit, "--", ...files)
-      .trimEnd()
-      .split("\n");
+    const diff = git("diff", commit, "--", ...files).trimEnd();
+    if (!diff) return;
+    const lines = diff.split("\n");
     const cut = lines.length > 80 ? [`... (${lines.length - 80} more lines)`] : [];
     return { commit, lines: [...lines.slice(0, 80), ...cut] };
   } catch {

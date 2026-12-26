@@ -162,7 +162,23 @@ fn compile_inner(
         &models_cache,
         effective_project.clone(),
     );
-    let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    let loaded = &applied.planned.targeted.resolved.loaded;
+    let mut ownership_lock = loaded.old_lock.clone();
+    crate::lock::apply_apply_outcomes_to_lock(
+        &mut ownership_lock,
+        &loaded.old_lock,
+        &applied.applied.outcomes,
+    );
+    let installed_lock = if request.options.dry_run {
+        &loaded.old_lock
+    } else {
+        &ownership_lock
+    };
+    let mars_agent_scan = native_agents::scan_mars_agents(
+        mars_dir,
+        |path| installed_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
+        diag,
+    );
     // A harness whose one provider is disabled runs a disabled model whatever the file says.
     let mut configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -201,20 +217,8 @@ fn compile_inner(
 
     // Plan native agent emissions once before target sync: both `KeptLoadable` and the
     // post-sync lifecycle read this plan, so each Agent is routed once per sync.
-    let loaded = &applied.planned.targeted.resolved.loaded;
-    let mut ownership_lock = loaded.old_lock.clone();
-    crate::lock::apply_apply_outcomes_to_lock(
-        &mut ownership_lock,
-        &loaded.old_lock,
-        &applied.applied.outcomes,
-    );
     let planned_agents = native_agents::plan_agent_emissions(
         &mars_agent_scan,
-        if request.options.dry_run {
-            &loaded.old_lock
-        } else {
-            &ownership_lock
-        },
         &native_agents_policy,
         &configured_emit_harnesses,
         effective_project,

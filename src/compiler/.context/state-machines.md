@@ -26,8 +26,8 @@ page or the [sync phases](../../sync/.context/state-machines.md).
 
 An agent file Mars writes into a harness's own directory (`agents/<name>.md`, or `.toml` for
 Codex). It lives outside target sync, so only the lock owns it. Defined in `native_agents.rs`:
-`scan_mars_agents` finds the canonical agents and records `failed_canonical_paths` for files it
-cannot read; `plan_agent_emissions` resolves overlays and routes each managed canonical agent
+`scan_mars_agents` reads the canonical agents the lock records (any other file in `.mars/agents/` is the
+user's) and records `failed_canonical_paths` for those it cannot read; `plan_agent_emissions` resolves overlays and routes each managed canonical agent
 once; `desired_native_agent_outputs` computes the desired set;
 `run_native_agent_post_sync_lifecycle` runs
 `reconcile_native_agent_surfaces` (removals), then `compile_native_agents` and

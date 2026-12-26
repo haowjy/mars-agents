@@ -438,7 +438,13 @@ fn is_native_agent_dest_path(dest_rel: &str) -> bool {
     name.ends_with(".md") || name.ends_with(".toml")
 }
 
-pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) -> MarsAgentScan {
+/// Read the canonical agents `is_installed` accepts, by their path in `.mars/`. Any other file in
+/// `.mars/agents/` is the user's: it is not emitted, and one Mars cannot read fails nothing.
+pub(crate) fn scan_mars_agents(
+    mars_dir: &Path,
+    is_installed: impl Fn(&str) -> bool,
+    diag: &mut DiagnosticCollector,
+) -> MarsAgentScan {
     let agents_dir = mars_dir.join("agents");
     let Ok(entries) = std::fs::read_dir(&agents_dir) else {
         return MarsAgentScan {
@@ -460,11 +466,14 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
             .unwrap_or("unknown")
             .to_string();
         let canonical_dest_path = format!("agents/{canonical_file_stem}.md");
+        if !is_installed(&canonical_dest_path) {
+            continue;
+        }
 
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) => {
-                // A folder here is the user's, not an agent Mars failed to read.
+                // The user replaced the file with a folder, which sync reports as an edit.
                 if !path.is_dir() {
                     diag.error(
                         "native-agent-read",
@@ -842,22 +851,13 @@ pub(crate) struct AgentEmissions {
 /// Route each managed Agent in `.mars/agents/` once.
 pub(crate) fn plan_agent_emissions(
     scan: &MarsAgentScan,
-    canonical_lock: &crate::lock::LockFile,
     policy: &NativeAgentsPolicy,
     harnesses: &[HarnessId],
     config: &EffectiveProjectConfig,
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<AgentEmissions> {
-    let managed = resolve_native_agent_profiles(&scan.agents, config)
-        .into_iter()
-        .filter(|agent| {
-            canonical_lock.contains_output(
-                crate::lock::CANONICAL_TARGET_ROOT,
-                &agent.canonical_dest_path,
-            )
-        })
-        .collect();
-    agent_emissions(managed, policy, harnesses, model_router)
+    let agents = resolve_native_agent_profiles(&scan.agents, config);
+    agent_emissions(agents, policy, harnesses, model_router)
 }
 
 /// Harnesses the plan gives a declared Agent a file in, or `None` when `.mars/agents/` does not
@@ -1262,7 +1262,7 @@ pub(crate) fn installed_agent_tools(
     config: &crate::config::EffectiveProjectConfig,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, mars_schema::tool_policy::EffectiveToolPolicy)> {
-    let scan = scan_mars_agents(mars_dir, diag);
+    let scan = scan_mars_agents(mars_dir, |_| true, diag);
     let mut agents: Vec<_> = resolve_native_agent_profiles(&scan.agents, config)
         .into_iter()
         .map(|agent| (agent.agent_name, agent.profile.tools))

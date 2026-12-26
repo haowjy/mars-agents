@@ -35,7 +35,7 @@ pub(crate) enum Translation {
 }
 
 const BASH_GAPS: &str = "agy matches command words only: `bash -c`, `sh -c`, `$(...)`, `xargs`, absolute paths and options before a subcommand are not caught";
-const FILE_GAPS: &str = "agy blocks its file tools (`write_file`, `edit_file`, `read_file`) only: shell commands still reach the files, and whether its search and list tools honour the rule was not tested";
+const FILE_GAPS: &str = "agy blocks its file tools (`write_file`, `edit_file`, `read_file`) only: shell commands, which it also searches and lists with, still reach the files";
 const SKILL_GAPS: &str = "agy stops the skill's SKILL.md from loading by file read: shell commands can still read it, and the skill is still listed";
 const MCP_GAPS: &str = "the rule names the server both as `_agy_<server>` (installed from a plugin, as Mars does) and bare (`agy mcp add`, `.agents/mcp_config.json`), so it also stops a same-named server from the other source; not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well";
 const WRAPPER_GAP: &str = "a command behind `env`, `cd`, `timeout`, `nice` or `VAR=value` is a different command to agy, so a prefix that starts with one is not carried";

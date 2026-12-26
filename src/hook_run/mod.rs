@@ -284,13 +284,14 @@ fn agy_overwrite(
             .get(key)
             .is_some_and(|value| sent.get(key) != Some(value))
     };
-    let has_edits = sent.contains_key("edits");
     let mut overwrite = Map::new();
     for (key, value) in updated {
         if !changed(key) {
             continue;
         }
-        if has_edits && matches!(key.as_str(), "old_string" | "new_string") {
+        let (name, original_value) = agy_name(key, original);
+        // Only the strings joined from `edits` were sent without being in the call.
+        if original_value.is_none() && sent.contains_key(key) {
             if changed("edits") {
                 continue;
             }
@@ -298,7 +299,6 @@ fn agy_overwrite(
                 "the hook changed `{key}` of a call making several edits; rewrite `edits` instead"
             ));
         }
-        let (name, original_value) = agy_name(key, original);
         let value = match (value, original_value) {
             (Value::Array(edits), Some(Value::Array(before))) => agy_edits(edits, before).into(),
             _ => value.clone(),
@@ -329,13 +329,14 @@ fn agy_edits(edits: &[Value], before: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// The `agy` name for Claude's `key`: the one `original` used, else the first `agy` has been
-/// seen to take; and `original`'s value under it.
+/// The `agy` name for Claude's `key`: the one `original` used (`key` itself for a tool whose
+/// arguments are not translated, such as an MCP tool's `content`), else the first `agy` has
+/// been seen to take; and `original`'s value under it.
 fn agy_name<'a>(key: &'a str, original: &'a Map<String, Value>) -> (&'a str, Option<&'a Value>) {
     let names = agy_args(key);
-    names
-        .iter()
-        .find_map(|name| original.get(*name).map(|value| (*name, Some(value))))
+    std::iter::once(key)
+        .chain(names.iter().copied())
+        .find_map(|name| original.get(name).map(|value| (name, Some(value))))
         .unwrap_or_else(|| (names.first().copied().unwrap_or(key), None))
 }
 
@@ -359,6 +360,7 @@ fn reply(
                 let mut reply = json!({"decision": decision});
                 if let Some(updated) = &outcome.updated_input {
                     match agy_overwrite(updated, sent, args) {
+                        Ok(overwrite) if overwrite.is_empty() => {}
                         Ok(overwrite) => reply["overwrite"] = overwrite.into(),
                         Err(reason) => reply = json!({"decision": "deny", "reason": reason}),
                     }
@@ -487,6 +489,16 @@ mod tests {
         joined["new_string"] = "b\nD".into();
         assert!(overwrite(joined, multi.clone()).is_err());
         assert_eq!(overwrite(sent, multi), Ok(json!({})));
+
+        // An MCP tool's arguments are not translated, so a rewrite keeps their names.
+        let mcp = json!({"content": "x", "edits": [{"new_string": "y"}], "new_string": "z"});
+        let rewritten = json!({"content": "X", "edits": [{"new_string": "Y"}], "new_string": "Z"});
+        let (_, sent) = claude_tool_call("mcp_notes_save", mcp.as_object().unwrap(), cwd);
+        assert_eq!(sent, mcp);
+        assert_eq!(
+            agy_overwrite(&obj(rewritten.clone()), &obj(sent), &obj(mcp)).map(Value::Object),
+            Ok(rewritten)
+        );
     }
 
     /// One stray field on a reply blocks a tool or is read as another event's answer, so

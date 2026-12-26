@@ -556,7 +556,10 @@ fn sync_one_target(
         match write_copy(copy, target_name, diag) {
             Ok((wrote, installed_checksum)) => {
                 items_synced += usize::from(wrote);
-                record_synced_output(&mut synced_outputs, &dest_rel, installed_checksum);
+                synced_outputs.push(TargetSyncedOutput {
+                    dest_path: dest_rel,
+                    installed_checksum,
+                });
             }
             Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
         }
@@ -702,7 +705,7 @@ fn write_copy(
     copy: PlannedCopy<'_>,
     target_name: &str,
     diag: &mut DiagnosticCollector,
-) -> Result<(bool, Option<ContentHash>), MarsError> {
+) -> Result<(bool, ContentHash), MarsError> {
     match (copy.skill, copy.agent_bytes) {
         (Some(skill), _) => {
             let wrote = !copy.record_only
@@ -712,7 +715,7 @@ fn write_copy(
                 &[RecordRef::output(target_name, &copy.dest_rel)],
                 diag,
             );
-            Ok((wrote, Some(skill.copy.installed_checksum.clone())))
+            Ok((wrote, skill.copy.installed_checksum.clone()))
         }
         (None, Some(bytes)) => {
             let checksum = ContentHash::from(crate::hash::hash_bytes(&bytes));
@@ -728,7 +731,7 @@ fn write_copy(
                 crate::fs::atomic_write(&copy.dest, &bytes)?;
                 true
             };
-            Ok((wrote, Some(checksum)))
+            Ok((wrote, checksum))
         }
         (None, None) => {
             let wrote = if copy.record_only {
@@ -736,10 +739,9 @@ fn write_copy(
             } else {
                 copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore)?
             };
-            Ok((
-                wrote,
-                hash_target_dest(&copy.dest, copy.outcome.item_id.kind, copy.item_ignore).ok(),
-            ))
+            let checksum =
+                hash_target_dest(&copy.dest, copy.outcome.item_id.kind, copy.item_ignore)?;
+            Ok((wrote, checksum))
         }
     }
 }
@@ -768,19 +770,6 @@ fn hash_target_dest(
     }
     let dir = crate::hash::normalize_item_dir(dest, kind);
     crate::hash::compute_installed_dir_hash(dir, item_ignore, None)
-}
-
-fn record_synced_output(
-    synced_outputs: &mut Vec<TargetSyncedOutput>,
-    dest_rel: &str,
-    installed_checksum: Option<ContentHash>,
-) {
-    if let Some(installed_checksum) = installed_checksum {
-        synced_outputs.push(TargetSyncedOutput {
-            dest_path: dest_rel.to_string(),
-            installed_checksum,
-        });
-    }
 }
 
 fn copy_item_to_target(

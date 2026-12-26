@@ -53,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::filter::FilterMode;
 use crate::item::{DefinitionKind, ItemKind};
-use crate::names::{ItemName, Place, RenameMap, install_path, package_renamed_to, renamed_to};
+use crate::names::{ItemName, RenameMap, package_renamed_to, renamed_to};
 
 /// A dependency entry as selection sees it: the package it names and the items it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,11 +172,10 @@ pub struct SelectedItem {
     pub package: Option<String>,
     pub kind: ItemKind,
     pub slug: String,
-    /// The `rename` that moves it from where its slug would put it. Serialized as its name, when
-    /// that is not the slug.
+    /// The `rename` that gives it a name other than its slug. Serialized as that name.
     #[serde(
         rename = "name",
-        skip_serializing_if = "keeps_slug",
+        skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_name"
     )]
     pub renamed: Option<Rename>,
@@ -192,11 +191,6 @@ impl SelectedItem {
         let place = self.renamed.as_ref().and_then(Rename::name);
         place.unwrap_or(&self.slug)
     }
-}
-
-fn keeps_slug(renamed: &Option<Rename>) -> bool {
-    let kept = |rename: &Rename| rename.name() == Some(&rename.slug);
-    renamed.as_ref().is_none_or(kept)
 }
 
 fn serialize_name<S: serde::Serializer>(
@@ -221,13 +215,13 @@ pub struct Rename {
     pub slug: String,
     /// As the entry writes it.
     pub value: String,
-    /// Or why the item can't go there: the entry names nothing.
-    pub place: Result<Place, String>,
+    /// The name it gives, or why that is no name for the item: the entry then names nothing.
+    pub name: Result<String, String>,
 }
 
 impl Rename {
     pub fn name(&self) -> Option<&str> {
-        self.place.as_ref().ok().map(|place| place.name.as_str())
+        self.name.as_ref().ok().map(String::as_str)
     }
 }
 
@@ -246,10 +240,8 @@ pub fn renames_of<'r>(
 /// The one decision of what an item is called.
 fn naming(renames: &[Rename], package: &str, kind: ItemKind, slug: &str) -> Option<Rename> {
     renames_of(renames, package, kind, slug)
-        .find(|rename| rename.place.is_ok())
-        .filter(|rename| {
-            rename.place.as_ref().ok().map(|place| &place.path) != install_path(kind, slug).as_ref()
-        })
+        .find(|rename| rename.name.is_ok())
+        .filter(|rename| rename.name() != Some(slug))
         .cloned()
 }
 
@@ -627,9 +619,9 @@ fn renames<'a>(
             .collect();
         ruled.sort_by_key(|(at, ..)| *at);
         for (_, item, value) in ruled {
-            let place = match by {
+            let name = match by {
                 Some(by) => package_renamed_to(item.kind, value.as_str())
-                    .and_then(|place| not_given(&renames, by, item.kind, place)),
+                    .and_then(|name| not_given(&renames, by, item.kind, name)),
                 None => renamed_to(item.kind, value.as_str()),
             };
             renames.push(Rename {
@@ -638,25 +630,25 @@ fn renames<'a>(
                 kind: item.kind,
                 slug: item.slug.clone(),
                 value: value.to_string(),
-                place,
+                name,
             });
         }
     }
     renames
 }
 
-/// `place`, unless package `by` already gives its name to another item: a name a package gives
-/// means one item, so its Agents' refs can't mean two.
-fn not_given(renames: &[Rename], by: &str, kind: ItemKind, place: Place) -> Result<Place, String> {
+/// `name`, unless package `by` already gives it to another item: a name a package gives means one
+/// item, so its Agents' refs can't mean two.
+fn not_given(renames: &[Rename], by: &str, kind: ItemKind, name: String) -> Result<String, String> {
     let given = renames.iter().find(|other| {
-        other.by.as_deref() == Some(by) && other.kind == kind && other.name() == Some(&place.name)
+        other.by.as_deref() == Some(by) && other.kind == kind && other.name() == Some(&name)
     });
     match given {
         Some(other) => Err(format!(
             "it already gives to `{}` of `{}`",
             other.slug, other.package
         )),
-        None => Ok(place),
+        None => Ok(name),
     }
 }
 

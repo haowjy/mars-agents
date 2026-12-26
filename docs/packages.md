@@ -256,8 +256,8 @@ want. To keep both, rename one by its path inside its package:
 After a sync, `strict` keeps `reviewer` and the other installs as `team-reviewer`.
 `team-agents`'s own agents follow the new name; every other agent that names `reviewer`, yours
 included, keeps `strict`'s. To use the renamed one in your own agent, write `team-reviewer` there.
-A path of your own doesn't keep both: `"agents/reviewer.md" = "custom/reviewer.md"` is still named
-`reviewer`, so only one installs.
+Only the name counts: `reviewer = "team-reviewer"` does the same, and another folder
+(`"custom/team-reviewer.md"`) isn't used.
 To leave out `team-agents`'s copy without the
 warning:
 

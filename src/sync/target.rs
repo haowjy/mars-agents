@@ -283,8 +283,7 @@ impl TargetState {
             // With the winner's place taken by an unmanaged file, that is what gets reported.
             let is_same = self
                 .items
-                .values()
-                .find(|winner| winner.id == item.id)
+                .get(&item.dest_path)
                 .is_none_or(|winner| winner.nameless_content() == item.nameless_content());
             let (level, why) = if is_same { same } else { otherwise };
             self.leave_out(&Candidate::Item(item), level, why, diag);
@@ -311,15 +310,12 @@ impl TargetState {
             ));
     }
 
-    /// Leave `path` to the unmanaged file there: the item for it is not installed, and the project
-    /// item it displaced is not recorded in `mars.lock` as installed, or the next sync would take
-    /// the file for that item's and overwrite it.
+    /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
+    /// project item it displaced is not recorded in `mars.lock` as installed at that path, or the
+    /// next sync would take the file for that item's and overwrite it.
     pub(crate) fn prune_collision(&mut self, path: &crate::types::DestPath) -> Option<TargetItem> {
-        let pruned = self.items.shift_remove(path);
-        self.displaced_items.retain(|item| {
-            item.dest_path != *path && pruned.as_ref().is_none_or(|winner| winner.id != item.id)
-        });
-        pruned
+        self.displaced_items.retain(|item| item.dest_path != *path);
+        self.items.shift_remove(path)
     }
 
     pub(crate) fn kept_hooks(&self) -> &[KeptHook] {
@@ -391,10 +387,9 @@ impl TargetState {
             .map(|placed| &placed.dir)
     }
 
-    /// The one pass that decides which source installs each name: of the candidates with one kind
-    /// and name (on one target, for a kind chosen per target), wherever in `.mars/` each would go,
-    /// the first in `order` (`layer::ClaimOrder`) is installed and each other is left out, with one
-    /// diagnostic and a record for the lock. The lock and every target hold one item of a name.
+    /// The one pass that decides which source installs each name: of the candidates at one
+    /// destination, the first in `order` (`layer::ClaimOrder`) is installed and each other is left
+    /// out, with one diagnostic and a record for the lock.
     ///
     /// When this machine's own content wins (the user level's `.mars-src`, a host's), the project
     /// package that would have won without it is kept in `displaced_items`, so `mars.lock` records
@@ -407,13 +402,15 @@ impl TargetState {
         managed_targets: &[String],
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
-        refuse_shared_path(&offered)?;
-        let mut contests: IndexMap<ClaimKey, Vec<Candidate>> = IndexMap::new();
+        let mut contests: IndexMap<DestPath, Vec<Candidate>> = IndexMap::new();
         for candidate in offered {
-            contests.entry(candidate.key()).or_default().push(candidate);
+            contests
+                .entry(candidate.dest())
+                .or_default()
+                .push(candidate);
         }
-        for mut contest in contests.into_values() {
-            refuse_ambiguous(&contest, order)?;
+        for (dest, mut contest) in contests {
+            refuse_ambiguous(&dest, &contest, order)?;
             contest.sort_by(|a, b| claim_cmp(a, b, order));
             let mut contest = contest.into_iter();
             let winner = contest.next().expect("a contest has a candidate");
@@ -612,30 +609,14 @@ pub struct ExplicitRename {
 /// The target, the renames in claim order, and the hooks that could not be read.
 pub(crate) type CollectedTarget = (TargetState, Vec<ExplicitRename>, Vec<InvalidDependencyHook>);
 
-/// Refuse two kinds at one path in `.mars/`, which only a `rename` to a path of its own can ask for.
-fn refuse_shared_path(offered: &[Candidate]) -> Result<(), MarsError> {
-    let mut first_at: HashMap<DestPath, &Candidate> = HashMap::new();
-    for candidate in offered {
-        let first = *first_at.entry(candidate.dest()).or_insert(candidate);
-        if first.key().0 != candidate.key().0 {
-            return Err(collision(first, candidate));
-        }
-    }
-    Ok(())
-}
-
-fn collision(first: &Candidate, second: &Candidate) -> MarsError {
-    MarsError::Collision {
-        item: format!("{} at `{}`", describe_claim(&second.key()), second.dest()),
-        source_a: first.source().to_string(),
-        source_b: second.source().to_string(),
-    }
-}
-
-/// Refuse a name the order can't settle: two items of one source, or two `rename`s of one layer
-/// that give it. A package's `rename` is never the cause, because the user can't correct it: what
-/// it names so comes after the source's other items.
-fn refuse_ambiguous(contest: &[Candidate], order: &ClaimOrder<'_>) -> Result<(), MarsError> {
+/// Refuse a destination the order can't settle: two items of one source, or two `rename`s of one
+/// layer that name it. A package's `rename` is never the cause, because the user
+/// can't correct it: what it puts there comes after the source's other items.
+fn refuse_ambiguous(
+    dest: &DestPath,
+    contest: &[Candidate],
+    order: &ClaimOrder<'_>,
+) -> Result<(), MarsError> {
     let by_package = |candidate: &Candidate| package_rename(candidate).is_some();
     let renamed = |candidate: &Candidate| candidate.renamed().is_some() && !by_package(candidate);
     for (index, first) in contest.iter().enumerate() {
@@ -645,7 +626,11 @@ fn refuse_ambiguous(contest: &[Candidate], order: &ClaimOrder<'_>) -> Result<(),
                     && renamed(first)
                     && renamed(second))
             {
-                return Err(collision(first, second));
+                return Err(MarsError::Collision {
+                    item: format!("{} at `{dest}`", describe_claim(&second.key())),
+                    source_a: first.source().to_string(),
+                    source_b: second.source().to_string(),
+                });
             }
         }
     }
@@ -1032,8 +1017,7 @@ pub(crate) fn build(
             };
 
             let dest_name = ItemName::from(chosen.installed_name());
-            let is_renamed = dest_name != item.id.name;
-            let dest_path = item_dest_path(chosen);
+            let dest_path = default_dest_path(chosen.kind, chosen.installed_name());
             if item.id.kind == ItemKind::Agent
                 && let Err(message) = crate::target::validate_agent_filename(dest_name.as_str())
             {
@@ -1114,7 +1098,7 @@ pub(crate) fn build(
                 is_flat_skill,
                 rewritten_content: None,
                 ignore_meta,
-                renamed: chosen.renamed.clone().filter(|_| is_renamed),
+                renamed: chosen.renamed.clone(),
             };
 
             offered.item(target_item);
@@ -1284,15 +1268,9 @@ pub(crate) fn check_unmanaged_collisions(
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
 ) -> Vec<UnmanagedCollision> {
-    // A displaced item renamed to a path of its own is not behind the winner's file.
-    let elsewhere = target
-        .displaced_items
-        .iter()
-        .filter(|item| !target.items.contains_key(&item.dest_path));
     target
         .items
         .values()
-        .chain(elsewhere)
         .filter(|target_item| {
             unmanaged_collision(install_target, owns, target_item, ignore_rules, force)
         })
@@ -1340,47 +1318,68 @@ fn unmanaged_collision(
     !matches_install
 }
 
-/// Refuse a `rename` of the user's own that is no name for a selected item, and warn once for each
-/// package that has such entries. A nearer usable `rename` of the item, the user's own first, makes
-/// a package's no matter. Judged from the graph alone, never the lock, so it is said until fixed.
+/// Refuse a `rename` of the user's own that is no name for a selected item, and say which entries
+/// don't do what they write: each of the user's own whose folder is unused, and in one line for each
+/// package, those of its that give another name or none. A nearer usable `rename` of the item, the
+/// user's own first, makes a package's no matter. Judged from the graph alone, never the lock, so it
+/// is said until fixed.
 fn report_renames(graph: &ResolvedGraph, diag: &mut DiagnosticCollector) -> Result<(), MarsError> {
     let config_of = |source: &str| match Layer::of(source) {
         Layer::User => "the user level's mars.toml",
         _ => crate::layout::CONFIG_FILE,
     };
-    let mut unusable: IndexMap<&str, Vec<String>> = IndexMap::new();
+    let mut of_packages: IndexMap<&str, Vec<String>> = IndexMap::new();
     for item in &graph.selection.items {
         let Some(package) = item.package.as_deref() else {
             continue;
         };
         for rename in renames_of(&graph.selection.renames, package, item.kind, &item.slug) {
-            let Err(why) = &rename.place else {
-                break;
-            };
+            let folder = mars_schema::names::unused_folder(item.kind, &rename.value);
             let what = format!(
-                "{} `{}` of `{}` to `{}`, which {why}",
+                "{} `{}` of `{}` to `{}`",
                 item.kind,
                 item.slug,
                 crate::layer::source_label(package),
                 rename.value.escape_debug()
             );
-            match rename.by.as_deref() {
-                Some(by) => unusable.entry(by).or_default().push(what),
-                None => {
+            match (&rename.name, folder, rename.by.as_deref()) {
+                (Err(why), _, Some(by)) => of_packages
+                    .entry(by)
+                    .or_default()
+                    .push(format!("{what}, which {why}, so that entry is ignored")),
+                (Err(why), _, None) => {
                     return Err(ConfigError::Invalid {
-                        message: format!("{} renames {what}", config_of(package)),
+                        message: format!("{} renames {what}, which {why}", config_of(package)),
                     }
                     .into());
                 }
+                (Ok(name), Some(folder), Some(by)) => of_packages.entry(by).or_default().push(
+                    format!("{what}, whose folder `{folder}/` isn't used, so it is `{name}`"),
+                ),
+                (Ok(name), Some(folder), None) => diag.warn_advisory(
+                    "rename-folder-unused",
+                    format!(
+                        "{} renames {what}. The folder `{folder}/` isn't used: it installs as {} `{name}`, in `{}`. Write `{} = {}` instead",
+                        config_of(package),
+                        item.kind,
+                        default_dest_path(item.kind, name),
+                        toml_edit::Key::new(shortest_key(graph, package, item)),
+                        toml_edit::Value::from(name.as_str()),
+                    ),
+                ),
+                (Ok(_), None, _) => {}
+            }
+            if rename.name.is_ok() {
+                break;
             }
         }
     }
-    for (by, entries) in unusable {
-        let label = crate::layer::source_label(by);
+    for (by, entries) in of_packages {
         diag.warn_advisory(
-            "package-rename-unusable",
+            "package-rename-not-as-written",
             format!(
-                "`{label}` has a `rename` that is ignored: {}. Your own `rename` of the item, under its package's `[dependencies]` entry in {}, replaces it and ends this warning",
+                "`{}` renames {}. To name the item yourself and end this warning, `rename` it under its package's `[dependencies]` entry in {}",
+                crate::layer::source_label(by),
                 entries.join("; "),
                 config_of(by),
             ),
@@ -1389,11 +1388,20 @@ fn report_renames(graph: &ResolvedGraph, diag: &mut DiagnosticCollector) -> Resu
     Ok(())
 }
 
-/// Where a selected agent, skill or bootstrap doc installs in `.mars/`.
-pub(crate) fn item_dest_path(item: &SelectedItem) -> DestPath {
-    match item.renamed.as_ref().map(|rename| &rename.place) {
-        Some(Ok(place)) => DestPath::new(&place.path).expect("a rename's path is checked"),
-        _ => default_dest_path(item.kind, &item.slug),
+/// The shortest key that renames `item` alone: its name, unless its package has another kind of
+/// item by that name, which a bare name renames too.
+fn shortest_key(graph: &ResolvedGraph, package: &str, item: &SelectedItem) -> String {
+    let shared = graph.nodes[package]
+        .prepared
+        .definitions
+        .iter()
+        .any(|definition| {
+            definition.slug == item.slug && ItemKind::from(definition.kind) != item.kind
+        });
+    if shared {
+        default_dest_path(item.kind, &item.slug).to_string()
+    } else {
+        item.slug.clone()
     }
 }
 

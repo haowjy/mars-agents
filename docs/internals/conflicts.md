@@ -47,14 +47,11 @@ When this machine's own content wins (the user level's `.mars-src`, a host's), `
 records the package that would have won without it, so the same package is recorded on every
 machine.
 
-A clash is about the kind and name, not the path: a `rename` to `custom/x` and another package's
-`skills/x` are two skills named `x`, and one installs. The lock, and each target, can hold only one.
-
-Three clashes have no order and stop the sync with a collision error: two items of one source with
-one name, two of the consumer's own `rename`s in one layer to the same name, and two kinds at one path
-in `.mars/`. A package's `rename` never stops the sync: when one gives an item the name of another
-from the same source, the item no package renamed comes first, then the one the nearest package
-renamed, and the other is left out with the usual warning.
+Two clashes have no order and stop the sync with a collision error: two items of one source with
+one name, and two of the consumer's own `rename`s in one layer to the same name. A package's `rename`
+never stops the sync: when one gives an item the name of another from the same source, the item no
+package renamed comes first, then the one the nearest package renamed, and the other is left out with
+the usual warning.
 
 A project synced by an older Mars, which renamed both sides, can hold `reviewer__a` and `reviewer__b`. Its next sync
 installs `reviewer` and removes both, as it does any item a package no longer ships: edited copies
@@ -76,14 +73,22 @@ packages are settled the same way among themselves, and nothing at the user leve
 package, so `mars.lock` is the same on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
 `mars rename`, `mars check`, plugin builds and `selectItems` all read it there.
 
-A value the item can't install under stops the sync when it is the consumer's own: one outside
-`.mars/`, one with no name in it (`agents/.md`, `skills/`), or a name too long to write (over 250
-bytes, or 252 for an agent). A package's is ignored, and the next package's applies. Each
-sync says so in one `package-rename-unusable` warning per package, until the entry is fixed or the
-consumer's own `rename` of the item replaces it. A package's has to be good on every machine, so it is also refused when it
-isn't `agents/<name>.md` or `skills/<name>`, isn't a filename on Windows, has a control character, is
-over 250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item
-away.
+Only the name in a value counts. An item keeps its kind and installs in that kind's folder, because
+nothing looks for it anywhere else: `rev`, `rev.md`, `agents/rev.md` and `custom/rev.md` all make an
+agent `agents/rev.md`. When a value writes another folder, each sync says that the folder isn't used
+(`rename-folder-unused`), with the line to write instead. Mars 0.54.0 and earlier installed such an
+item in that folder, where no harness found it; the next sync moves it.
+
+A value with no usable name stops the sync when it is the consumer's own: a path outside `.mars/`, one
+with no name in it (`agents/.md`, `skills/`), or a name too long to write (over 250 bytes, or 252 for
+an agent). A package's is ignored, and the next package's applies. A package's has to be good on every
+machine, so it is also ignored when it isn't a filename on Windows, has a control character, is over
+250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item away.
+
+Each sync lists a package's ignored entries and unused folders in one `package-rename-not-as-written`
+warning per package. An entry leaves it when it is fixed or a nearer `rename` of the item, such as the
+consumer's own, replaces it. Neither warning is held against the lock: an edit to a path package, or an
+upgrade of Mars, can break an entry and change nothing there.
 
 A name a package gives means one item. If its `rename`s give one name to two items of a kind, from one
 dependency or two, the first in the file counts and the later is ignored with the same warning, so its

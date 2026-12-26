@@ -365,10 +365,12 @@ Adds a `rename` entry to the dependency's config in `mars.toml` and re-syncs. Ag
 item follow it, unless your project then installs another copy under the old name: only the
 agents of the item's own package follow then. What the user level or a host installs doesn't count.
 `from` is the path `mars list --status` shows, so an item renamed before can be renamed again, and
-`to` is a path of the same kind (`agents/<name>.md` or `skills/<name>`).
+`to` is a name, or a path that ends in one (`agents/<name>.md`, `skills/<name>`). Another folder isn't
+used: the item goes in its kind's own, and the command prints where.
 
 The command fails and leaves `mars.toml` unchanged when:
 
+- `to` has no name the item can take.
 - `to` is taken: any package (the item's own included), your project, the user level or a host has
   another item with that name, or a file Mars does not manage is there.
 - What installs at `from` has changed since the last sync: the package changed or dropped the item, or

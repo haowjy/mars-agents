@@ -174,58 +174,7 @@ fn validate(intent: &WriteIntent) -> Result<(), MarsError> {
                 return Err(invalid("invalid canonical write intent"));
             }
             logical_key(item)?;
-            validate_destination(dest, item.kind)?;
         }
-    }
-    Ok(())
-}
-
-fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError> {
-    let path = Path::new(dest.as_str());
-    let output = if kind == ItemKind::BootstrapDoc {
-        path.parent().unwrap_or(Path::new(""))
-    } else {
-        path
-    };
-    // Reserve case and trailing-dot/space aliases on every platform. A checkout
-    // must not gain a metadata collision when moved to a case-insensitive or
-    // Win32 filesystem, even if that spelling is distinct on the current host.
-    for reserved in [INTENT_FILE, crate::target_sync::pending_targets::FILE] {
-        let journal = Path::new(reserved);
-        let aliases_journal = output.components().next().is_some_and(|component| {
-            component
-                .as_os_str()
-                .to_string_lossy()
-                .trim_end_matches(['.', ' '])
-                .eq_ignore_ascii_case(reserved)
-        });
-        if aliases_journal || journal.starts_with(output) {
-            return Err(MarsError::InvalidRequest {
-                message: format!(
-                    "canonical destination {dest} overlaps reserved recovery state {CANONICAL_TARGET_ROOT}/{reserved}; choose a different destination"
-                ),
-            });
-        }
-    }
-    Ok(())
-}
-
-/// Check every action before config or output mutations, including dry runs.
-pub(super) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
-    for action in &plan.actions {
-        let (dest, kind) = match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } => {
-                (&target.dest_path, target.id.kind)
-            }
-            PlannedAction::Remove { locked, .. } => (&locked.dest_path, locked.kind),
-            PlannedAction::Skip {
-                item_id, dest_path, ..
-            }
-            | PlannedAction::KeepLocal {
-                item_id, dest_path, ..
-            } => (dest_path, item_id.kind),
-        };
-        validate_destination(dest, kind)?;
     }
     Ok(())
 }

@@ -215,31 +215,6 @@ fn same_source_explicit_rename_collision_stays_hard_error() {
 }
 
 #[test]
-fn mixed_kind_explicit_rename_collision_stays_hard_error() {
-    let tree = make_source_tree(&[("coder.md", "# coder")], &[("planning", "# planning")]);
-    let (mut graph, mut config) =
-        make_graph_and_config(vec![("source-a", &tree, None, FilterMode::All)]);
-    config
-        .dependencies
-        .get_mut("source-a")
-        .unwrap()
-        .rename
-        .insert("agents/coder.md".into(), "skills/planning".into());
-
-    graph.selection = crate::resolve::select_for_test(&config, &graph.nodes);
-    let err = build(
-        &graph,
-        &config,
-        &test_local_source(),
-        &mut DiagnosticCollector::new(),
-        |_, _| Ok(Vec::new()),
-    )
-    .unwrap_err();
-
-    assert!(matches!(err, MarsError::Collision { .. }));
-}
-
-#[test]
 fn duplicate_source_in_cross_source_group_stays_hard_error() {
     let tree1 = make_source_tree(
         &[

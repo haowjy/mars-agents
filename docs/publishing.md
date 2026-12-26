@@ -145,11 +145,13 @@ skill in a project that also has another `planning`.
   their project. Your agents follow the name it ends up with.
 - If the new name is taken, that is [an ordinary clash](packages.md#when-two-packages-ship-the-same-name):
   one installs, and the user is warned about the other.
-- A name that can't install everywhere is ignored with a warning, and the next package's `rename` or
-  the skill's own name applies. That is a name your package already gives another skill (the first in
-  the file counts), an empty one, a nested path (`skills/team/x`), a name with a character
+- A name that can't install everywhere is ignored, and the next package's `rename` or the skill's own
+  name applies. Your users are warned on every sync until you fix it or they rename the item themselves. That is a name your package already gives another skill (the first in
+  the file counts), an empty one, a path outside `.mars/`, a name with a character
   Windows refuses (`:`) or longer than 250 bytes, and one that ends in `__` and a lowercase word
   (`x__meridian`), which is kept for the skills of a program that starts Mars.
+- Only the name counts. `skills/team/x` installs as `x`, with the same warning that the folder isn't
+  used.
 - Only your package's agents can bring the skill in by the new name. An agent of another package that
   names `base-planning` finds it if it is installed, but doesn't add it to a project that left it out.
 - Mars 0.54.0 and earlier ignore your rename and warn that your agents name a missing skill. Set

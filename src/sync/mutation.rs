@@ -9,13 +9,13 @@ use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
 use crate::lock::CANONICAL_TARGET_ROOT;
 use crate::resolve::ResolvedGraph;
-use crate::sync::target::{TargetItem, default_dest_path, item_dest_path};
+use crate::sync::target::default_dest_path;
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
 use crate::types::{ContentHash, DestPath, SourceId, SourceName, SourceOrigin};
 use mars_schema::dependency::{Entry, RawEntry, Source};
 use mars_schema::filter::FilterConfig;
 use mars_schema::item::ItemKind;
-use mars_schema::names::{ItemName, Place, RenameMap};
+use mars_schema::names::{ItemName, RenameMap};
 use mars_schema::selection::Rename;
 
 #[derive(Debug, Clone)]
@@ -155,7 +155,7 @@ pub(crate) fn set_rename(
     // order is installed.
     let order = ClaimOrder::new(graph, &loaded.effective.dependencies, source_name.as_str());
     let found = shipped()
-        .filter(|item| item_dest_path(item) == *from)
+        .filter(|item| item.installed_name() == from.item_name(kind))
         .min_by_key(|item| {
             let by = item
                 .renamed
@@ -190,10 +190,7 @@ pub(crate) fn set_rename(
         kind,
         slug,
         value: to.to_string(),
-        place: Ok(Place {
-            path: to.to_string(),
-            name,
-        }),
+        name: Ok(name),
     });
     Ok(())
 }
@@ -270,9 +267,8 @@ pub(crate) fn check_rename(
         return Ok(());
     };
     let target = &targeted.target;
+    let winner = target.items.get(to);
     let name = to.item_name(*kind);
-    let named = |item: &TargetItem, name: &str| item.id.kind == *kind && item.id.name == name;
-    let winner = target.items.values().find(|item| named(item, &name));
     let left_out = target.yielded_items().iter().filter(|other| {
         other.target == CANONICAL_TARGET_ROOT && other.kind == *kind && other.name == name
     });
@@ -297,9 +293,8 @@ pub(crate) fn check_rename(
         &own,
     );
     let locked = resolved.loaded.old_lock.find_canonical(from);
-    let old_name = from.item_name(*kind);
     let overtaken = target.with_displaced().any(|item| {
-        named(item, &old_name)
+        item.dest_path == *from
             && order.rank(&item.source_name) < order.rank(source_name)
             && locked
                 .as_ref()

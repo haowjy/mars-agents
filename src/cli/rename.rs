@@ -14,7 +14,7 @@ use crate::progress::ProgressSink;
 pub struct RenameArgs {
     /// Current item path (e.g., agents/coder.md).
     pub from: String,
-    /// New item path (e.g., agents/base-coder.md).
+    /// New name (e.g., base-coder), or a path that ends in it (agents/base-coder.md).
     pub to: String,
 
     #[command(flatten)]
@@ -69,12 +69,8 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let refuse = |why: &str| MarsError::InvalidRequest {
         message: format!("can't rename {kind} to `{}`, which {why}", args.to),
     };
-    let place = mars_schema::names::renamed_to(kind, &args.to).map_err(|why| refuse(&why))?;
-    let to = default_dest_path(kind, &place.name);
-    if to.as_str() != place.path {
-        let place = default_dest_path(kind, "<name>");
-        return Err(refuse(&format!("is not a place for one: write `{place}`")));
-    }
+    let name = mars_schema::names::renamed_to(kind, &args.to).map_err(|why| refuse(&why))?;
+    let to = default_dest_path(kind, &name);
     let progress = TerminalProgress::new(json);
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,

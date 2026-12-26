@@ -916,8 +916,6 @@ pub(crate) fn apply_plan(
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> Result<AppliedState, MarsError> {
-    recovery::validate_plan(&planned.plan)?;
-
     // Persist config/local only after validation gate and before apply.
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
 

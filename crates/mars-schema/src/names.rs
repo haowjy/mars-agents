@@ -264,19 +264,9 @@ pub fn install_path(kind: ItemKind, name: &str) -> Option<String> {
     }
 }
 
-/// What a file system allows one part of a path.
-const MAX_PART_BYTES: usize = 255;
-
 /// The longest name Mars can write everywhere, with up to five more bytes: an Agent's extension
 /// (`.toml`), or `.<name>.old` while it replaces a folder.
 const MAX_NAME_BYTES: usize = 250;
-
-/// Where a `rename` puts an item in `.mars/`, and the name that gives it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Place {
-    pub path: String,
-    pub name: String,
-}
 
 /// The name of an item of this kind that installs at `path`.
 pub fn name_at(kind: ItemKind, path: &str) -> &str {
@@ -288,64 +278,70 @@ pub fn name_at(kind: ItemKind, path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Where a `rename` value puts an item, or why it can't. The value is the name, or a path in
-/// `.mars/`.
-pub fn renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
-    let written = value.replace('\\', "/");
-    let path = if written.contains('/') {
-        match kind {
-            ItemKind::BootstrapDoc if !written.ends_with("/BOOTSTRAP.md") => {
-                format!("{written}/BOOTSTRAP.md")
-            }
-            _ => written,
-        }
-    } else {
-        let name = match kind {
-            ItemKind::Agent => written.strip_suffix(".md").unwrap_or(&written),
-            _ => &written,
-        };
-        install_path(kind, name).ok_or("can't be renamed")?
+/// The folder items of this kind install in, in `.mars/`; `None` for a hook or an MCP server.
+fn home(kind: ItemKind) -> Option<&'static str> {
+    match kind {
+        ItemKind::Agent => Some("agents"),
+        ItemKind::Skill => Some("skills"),
+        ItemKind::BootstrapDoc => Some("bootstrap"),
+        ItemKind::Hook | ItemKind::McpServer => None,
+    }
+}
+
+/// The name a `rename` value gives, and the folder it writes when that is not the kind's own.
+fn name_and_other_folder(kind: ItemKind, value: &str) -> Result<(String, Option<String>), String> {
+    let no_name = || "has no name in it".to_string();
+    let home = home(kind).ok_or("can't be renamed")?;
+    let path = normalize_relative(value).map_err(|error| match error {
+        RelativePathError::Empty => no_name(),
+        _ => "is not a path inside `.mars/`".to_string(),
+    })?;
+    let item = match kind {
+        ItemKind::BootstrapDoc => path.strip_suffix("/BOOTSTRAP.md").unwrap_or(&path),
+        _ => &path,
     };
-    let path = normalize_relative(&path).map_err(|_| "is not a path inside `.mars/`")?;
-    if is_windows_drive_relative(&path) {
-        return Err("is not a path inside `.mars/`".to_string());
-    }
-    let name = name_at(kind, &path).to_string();
+    let (folder, name) = item.rsplit_once('/').unwrap_or(("", item));
+    let elsewhere = !folder.is_empty() && folder != home;
+    // Outside its own folder a skill can be written as a file (`agents/x.md`).
+    let name = if kind == ItemKind::Agent || elsewhere {
+        name.strip_suffix(".md").unwrap_or(name)
+    } else {
+        name
+    };
     // `skills/` is the folder of every skill.
-    let is_folder = matches!(
-        path.as_str(),
-        "agents" | "skills" | "bootstrap" | "bootstrap/BOOTSTRAP.md" | "hooks" | "mcp"
-    );
-    if name.is_empty() || is_folder {
-        return Err("has no name in it".to_string());
+    if name.is_empty() || (item == home && value != home) {
+        return Err(no_name());
     }
-    // An Agent is one file, which a target that takes `.md` can hold up to the file system's limit.
+    Ok((name.to_string(), elsewhere.then(|| folder.to_string())))
+}
+
+/// The name a `rename` value gives an item, or why it can't. The value is the name, or a path
+/// whose last part is: every item installs in its kind's own folder ([`unused_folder`]).
+pub fn renamed_to(kind: ItemKind, value: &str) -> Result<String, String> {
+    let (name, _) = name_and_other_folder(kind, value)?;
+    // An Agent is one file, which a target that takes `.md` can hold up to the file system's limit
+    // of 255 bytes.
     let longest = match kind {
-        ItemKind::Agent => MAX_PART_BYTES - ".md".len(),
+        ItemKind::Agent => 255 - ".md".len(),
         _ => MAX_NAME_BYTES,
     };
     if name.len() > longest {
         return Err(format!("is a name longer than {longest} bytes"));
     }
-    if path.split('/').any(|part| part.len() > MAX_PART_BYTES) {
-        return Err(format!(
-            "has a folder name longer than {MAX_PART_BYTES} bytes"
-        ));
-    }
-    Ok(Place { path, name })
+    Ok(name)
+}
+
+/// The folder a `rename` value writes, when it is not where items of this kind install.
+pub fn unused_folder(kind: ItemKind, value: &str) -> Option<String> {
+    name_and_other_folder(kind, value).ok()?.1
 }
 
 /// [`renamed_to`] for a package's `rename`, which has to give the same name on every machine that
 /// installs the package: a filename on every system, and none that a host can reserve
 /// (`<name>__<host>`).
-pub fn package_renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> {
-    let place = renamed_to(kind, value)?;
-    let name = &place.name;
-    if install_path(kind, name).as_ref() != Some(&place.path) {
-        let place = install_path(kind, "<name>").unwrap_or_default();
-        return Err(format!("is not a place for one: write `{place}`"));
-    }
-    validate_filename(name)?;
+pub fn package_renamed_to(kind: ItemKind, value: &str) -> Result<String, String> {
+    let name = renamed_to(kind, value)?;
+    validate_filename(&name)?;
     if name.chars().any(char::is_control) {
         return Err("has a control character".to_string());
     }
@@ -362,7 +358,7 @@ pub fn package_renamed_to(kind: ItemKind, value: &str) -> Result<Place, String> 
             "has the ending `__{host}`, kept for a host's items"
         ));
     }
-    Ok(place)
+    Ok(name)
 }
 
 const WINDOWS_INVALID_CHARS: &[char] = &[':', '*', '?', '<', '>', '|', '"', '/', '\\'];

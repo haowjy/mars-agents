@@ -892,6 +892,10 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
+The short form `coder = "base-coder"` does the same, unless the package also has a skill `coder`, which
+it would rename too. Only the name counts: an item always installs in its kind's own folder, so for
+`"custom/base-coder.md"` each sync warns that `custom/` isn't used and gives the line to write.
+
 A `rename` in a package's own `mars.toml` applies in every project that installs the package. When
 several rename one item, yours wins, then the one from the package
 [nearest your project](../packages.md#when-two-packages-ship-the-same-name). See [Rename a dependency's skill for your users](../publishing.md#rename-a-dependencys-skill-for-your-users).

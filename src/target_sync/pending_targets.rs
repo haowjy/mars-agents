@@ -20,7 +20,7 @@ use crate::lock::{LockFile, OutputRecord};
 use crate::types::ContentHash;
 
 /// In the store, beside `pending-canonical.json`.
-pub(crate) const FILE: &str = "pending-targets.json";
+const FILE: &str = "pending-targets.json";
 
 pub(crate) fn path(layout: &Layout) -> PathBuf {
     layout.store().join(FILE)

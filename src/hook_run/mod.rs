@@ -168,7 +168,7 @@ fn translate(data: &Data, agy_event: &str, payload: &Value) -> Option<String> {
         _ => served.first(),
     };
     let Some(claude_event) = claude_event else {
-        return reply(agy_event, &Outcome::default(), &args);
+        return reply(agy_event, &Outcome::default(), &args, &Map::new());
     };
 
     let mut fields = Map::new();
@@ -223,7 +223,8 @@ fn translate(data: &Data, agy_event: &str, payload: &Value) -> Option<String> {
     let outcome = fire(data, claude_event, &moment, &mut |handler| {
         exec::run(handler, moment.stdin, moment.cwd)
     });
-    reply(agy_event, &outcome, &args)
+    let sent = input.as_object().cloned().unwrap_or_default();
+    reply(agy_event, &outcome, &args, &sent)
 }
 
 /// Claude's tool name and input for one `agy` tool call; a tool Claude has no name for
@@ -232,9 +233,25 @@ fn claude_tool_call(name: &str, args: &Map<String, Value>, cwd: &Path) -> (Strin
     let Some(tool) = claude_tool(name) else {
         return (name.to_owned(), Value::Object(args.clone()));
     };
-    let mut input = Map::new();
-    for (key, value) in args {
-        input.insert(claude_arg(key).unwrap_or(key).to_owned(), value.clone());
+    let mut input = claude_keys(args);
+    if let Some(Value::Array(edits)) = input.get_mut("edits") {
+        for edit in edits.iter_mut() {
+            if let Value::Object(item) = edit {
+                *item = claude_keys(item);
+            }
+        }
+        // An `Edit` guard reads `old_string` and `new_string`: a call making several edits
+        // shows it every hunk, one per line.
+        let joined: Vec<(&str, String)> = ["old_string", "new_string"]
+            .into_iter()
+            .filter_map(|key| {
+                let parts: Vec<&str> = edits.iter().filter_map(|e| e[key].as_str()).collect();
+                (!parts.is_empty()).then(|| (key, parts.join("\n")))
+            })
+            .collect();
+        for (key, text) in joined {
+            input.entry(key).or_insert(text.into());
+        }
     }
     if let Some(path) = input.get("file_path").and_then(Value::as_str)
         && Path::new(path).is_relative()
@@ -245,29 +262,91 @@ fn claude_tool_call(name: &str, args: &Map<String, Value>, cwd: &Path) -> (Strin
     (tool.to_owned(), Value::Object(input))
 }
 
-/// `updatedInput` in `agy`'s argument names: the name the call itself used, else the first
-/// `agy` has been seen to take.
+/// `args` with each `agy` argument name replaced by Claude's input key.
+fn claude_keys(args: &Map<String, Value>) -> Map<String, Value> {
+    args.iter()
+        .map(|(key, value)| (claude_arg(key).unwrap_or(key).to_owned(), value.clone()))
+        .collect()
+}
+
+/// `updatedInput` as an `agy` overwrite: the keys the hook changed from `sent` (the input it
+/// was given), in `agy`'s argument names. `Err` when the change cannot be expressed: `agy`
+/// takes either `Edits` or `Target` and `Replacement`, and the `old_string` and `new_string` a
+/// call with `Edits` shows a hook are joined from its edits, so a change to them alone has no
+/// place to go. The call is denied then rather than run unchanged.
 fn agy_overwrite(
     updated: &Map<String, Value>,
+    sent: &Map<String, Value>,
     original: &Map<String, Value>,
-) -> Map<String, Value> {
-    updated
+) -> Result<Map<String, Value>, String> {
+    let changed = |key: &str| {
+        updated
+            .get(key)
+            .is_some_and(|value| sent.get(key) != Some(value))
+    };
+    let has_edits = sent.contains_key("edits");
+    let mut overwrite = Map::new();
+    for (key, value) in updated {
+        if !changed(key) {
+            continue;
+        }
+        if has_edits && matches!(key.as_str(), "old_string" | "new_string") {
+            if changed("edits") {
+                continue;
+            }
+            return Err(format!(
+                "the hook changed `{key}` of a call making several edits; rewrite `edits` instead"
+            ));
+        }
+        let (name, original_value) = agy_name(key, original);
+        let value = match (value, original_value) {
+            (Value::Array(edits), Some(Value::Array(before))) => agy_edits(edits, before).into(),
+            _ => value.clone(),
+        };
+        overwrite.insert(name.to_owned(), value);
+    }
+    Ok(overwrite)
+}
+
+/// Claude's `edits` items in the argument names `before` (the call's own items) used.
+fn agy_edits(edits: &[Value], before: &[Value]) -> Vec<Value> {
+    let used: Map<String, Value> = before
         .iter()
-        .map(|(key, value)| {
-            let names = agy_args(key);
-            let name = names
+        .filter_map(Value::as_object)
+        .flatten()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    edits
+        .iter()
+        .map(|edit| match edit {
+            Value::Object(item) => item
                 .iter()
-                .find(|name| original.contains_key(**name))
-                .or_else(|| names.first())
-                .map_or(key.as_str(), |name| *name);
-            (name.to_owned(), value.clone())
+                .map(|(key, value)| (agy_name(key, &used).0.to_owned(), value.clone()))
+                .collect::<Map<_, _>>()
+                .into(),
+            other => other.clone(),
         })
         .collect()
 }
 
+/// The `agy` name for Claude's `key`: the one `original` used, else the first `agy` has been
+/// seen to take; and `original`'s value under it.
+fn agy_name<'a>(key: &'a str, original: &'a Map<String, Value>) -> (&'a str, Option<&'a Value>) {
+    let names = agy_args(key);
+    names
+        .iter()
+        .find_map(|name| original.get(*name).map(|value| (*name, Some(value))))
+        .unwrap_or_else(|| (names.first().copied().unwrap_or(key), None))
+}
+
 /// The reply `agy` reads on `agy_event`; `None` is empty stdout, `PreToolUse`'s "no opinion"
 /// (`{}` there is a block).
-fn reply(agy_event: &str, outcome: &Outcome, args: &Map<String, Value>) -> Option<String> {
+fn reply(
+    agy_event: &str,
+    outcome: &Outcome,
+    args: &Map<String, Value>,
+    sent: &Map<String, Value>,
+) -> Option<String> {
     let system_message = |text: &str| json!({"systemMessage": {"systemMessage": text}});
     let reply = match agy_event {
         "PreToolUse" => match (&outcome.block, outcome.permission) {
@@ -279,7 +358,10 @@ fn reply(agy_event: &str, outcome: &Outcome, args: &Map<String, Value>) -> Optio
                 };
                 let mut reply = json!({"decision": decision});
                 if let Some(updated) = &outcome.updated_input {
-                    reply["overwrite"] = agy_overwrite(updated, args).into();
+                    match agy_overwrite(updated, sent, args) {
+                        Ok(overwrite) => reply["overwrite"] = overwrite.into(),
+                        Err(reason) => reply = json!({"decision": "deny", "reason": reason}),
+                    }
                 }
                 reply
             }
@@ -360,19 +442,51 @@ mod tests {
                 "{agy}"
             );
         }
-        let updated = json!({"new_string": "z"});
-        let legacy = json!({"ReplacementContent": "y"});
+        let obj = |v: Value| v.as_object().unwrap().clone();
+        let overwrite = |updated: Value, original: Value| {
+            let original = obj(original);
+            let (_, sent) = claude_tool_call("edit_file", &original, cwd);
+            agy_overwrite(&obj(updated), sent.as_object().unwrap(), &original).map(Value::Object)
+        };
         assert_eq!(
-            Value::Object(agy_overwrite(updated.as_object().unwrap(), &Map::new())),
-            json!({"Replacement": "z"})
+            overwrite(json!({"new_string": "z"}), json!({})),
+            Ok(json!({"Replacement": "z"}))
         );
         assert_eq!(
-            Value::Object(agy_overwrite(
-                updated.as_object().unwrap(),
-                legacy.as_object().unwrap()
-            )),
-            json!({"ReplacementContent": "z"})
+            overwrite(
+                json!({"new_string": "z"}),
+                json!({"ReplacementContent": "y"})
+            ),
+            Ok(json!({"ReplacementContent": "z"}))
         );
+
+        // A call making several edits shows a guard every hunk, and a rewrite of its edits
+        // goes back as `Edits` alone: `agy` rejects `Edits` beside `Target` or `Replacement`.
+        let multi = json!({"Path": "/a", "Edits": [
+            {"Target": "a", "Replacement": "b"},
+            {"Target": "c", "Replacement": "d", "AllowMultiple": true},
+        ]});
+        let (_, sent) = claude_tool_call("edit_file", multi.as_object().unwrap(), cwd);
+        assert_eq!(
+            sent,
+            json!({"file_path": "/a", "old_string": "a\nc", "new_string": "b\nd", "edits": [
+                {"old_string": "a", "new_string": "b"},
+                {"old_string": "c", "new_string": "d", "AllowMultiple": true},
+            ]})
+        );
+        let mut rewritten = sent.clone();
+        rewritten["edits"][1]["new_string"] = "D".into();
+        assert_eq!(
+            overwrite(rewritten, multi.clone()),
+            Ok(json!({"Edits": [
+                {"Target": "a", "Replacement": "b"},
+                {"Target": "c", "Replacement": "D", "AllowMultiple": true},
+            ]}))
+        );
+        let mut joined = sent.clone();
+        joined["new_string"] = "b\nD".into();
+        assert!(overwrite(joined, multi.clone()).is_err());
+        assert_eq!(overwrite(sent, multi), Ok(json!({})));
     }
 
     /// One stray field on a reply blocks a tool or is read as another event's answer, so
@@ -432,7 +546,7 @@ mod tests {
             ("PreInvocation", Outcome::default(), Some(json!({}))),
         ];
         for (event, outcome, expected) in cases {
-            let got = reply(event, &outcome, args)
+            let got = reply(event, &outcome, args, &Map::new())
                 .map(|text| serde_json::from_str::<Value>(&text).unwrap());
             assert_eq!(got, expected, "{event} {outcome:?}");
         }

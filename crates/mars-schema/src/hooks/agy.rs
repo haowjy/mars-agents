@@ -184,13 +184,15 @@ const TOOLS: &[Tool] = &[
 ];
 
 /// Claude's tool input keys and the argument names `agy` uses, 1.6.4's (seen in live payloads)
-/// first, then the 1.5.x names from its tool schemas.
+/// first, then the 1.5.x names from its tool schemas. `edits` is a list of objects with keys of
+/// their own from this table, as in Claude's `MultiEdit`.
 const ARGS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine"]),
     ("file_path", &["Path", "TargetFile", "AbsolutePath"]),
     ("content", &["Content", "CodeContent"]),
     ("old_string", &["Target", "TargetContent"]),
     ("new_string", &["Replacement", "ReplacementContent"]),
+    ("edits", &["Edits", "ReplacementChunks"]),
 ];
 
 /// The Claude tool name for one of `agy`'s tools; `None` for a tool Claude has no name for.
@@ -272,6 +274,20 @@ fn agy_matcher(claude_events: &[(&str, Vec<Value>)]) -> String {
     names.sort_unstable();
     names.dedup();
     names.join("|")
+}
+
+/// The tools the groups' plain-name matchers name that only older `agy` releases have, so the
+/// matcher never fires on the verified one.
+fn retired_tools(groups: &[Value]) -> Vec<&'static Tool> {
+    let named: Vec<&str> = groups
+        .iter()
+        .filter_map(|group| group["matcher"].as_str().and_then(plain_names))
+        .flatten()
+        .collect();
+    TOOLS
+        .iter()
+        .filter(|tool| tool.current.is_empty() && named.contains(&tool.claude))
+        .collect()
 }
 
 /// The seconds `agy` waits for the runner: the runner runs a group's handlers in sequence,
@@ -425,6 +441,18 @@ pub(super) fn render(
                     reason: (*limit).to_owned(),
                 });
             }
+            for tool in retired_tools(&groups) {
+                answer_limits.push(Skip {
+                    event: Some(claude_name.to_owned()),
+                    reason: format!(
+                        "{} has no `{}` tool (it searches through `run_command`), so the `{}` matcher fires only on older agy releases, as `{}`",
+                        profile.verified_against.unwrap_or("agy"),
+                        tool.claude,
+                        tool.claude,
+                        tool.legacy.join("|"),
+                    ),
+                });
+            }
             kept.push((claude_name, groups));
         }
         if kept.is_empty() {
@@ -503,6 +531,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A matcher naming a tool `agy` 1.6.4 lacks keeps its 1.5.x name and says it never fires
+    /// on 1.6.4.
+    #[test]
+    fn a_matcher_for_a_retired_tool_warns() {
+        let (hooks, _) = super::super::portable::PortableHooks::from_claude_json(
+            r#"{"PreToolUse":[{"matcher":"Grep|Glob","hooks":[{"type":"command","command":"x"}]}]}"#,
+        )
+        .unwrap();
+        let profile = targets::target(".agy").unwrap().profile;
+        let rendered = hooks.render(&profile, &Tokens::default());
+        let Output::Keyed { events, .. } = &rendered.output else {
+            panic!("agy renders keyed output");
+        };
+        assert_eq!(
+            events["PreToolUse"][0].to_json()["matcher"],
+            "find_by_name|grep_search"
+        );
+        let retired: Vec<_> = rendered
+            .answer_limits
+            .iter()
+            .filter(|limit| limit.reason.contains("run_command"))
+            .map(|limit| (limit.event.as_deref(), limit.reason.as_str()))
+            .collect();
+        assert_eq!(
+            retired,
+            [
+                (
+                    Some("PreToolUse"),
+                    "agy 1.6.4 has no `Glob` tool (it searches through `run_command`), so the `Glob` matcher fires only on older agy releases, as `find_by_name`"
+                ),
+                (
+                    Some("PreToolUse"),
+                    "agy 1.6.4 has no `Grep` tool (it searches through `run_command`), so the `Grep` matcher fires only on older agy releases, as `grep_search`"
+                ),
+            ]
+        );
     }
 
     /// A file tool shared by two Claude tools resolves to `Write`, in either release, and a

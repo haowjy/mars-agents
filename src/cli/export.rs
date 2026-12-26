@@ -138,7 +138,11 @@ pub fn run(_args: &ExportArgs, ctx: &MarsContext, _json: bool) -> Result<i32, Ma
 
     let (status, items, outputs, diagnostics) = match crate::sync::execute(ctx, &request) {
         Ok(report) => {
-            let status = ExportStatus::Complete;
+            let status = if report.exit_code() == 0 {
+                ExportStatus::Complete
+            } else {
+                ExportStatus::Failed
+            };
 
             let mut items: Vec<ExportItem> = Vec::new();
             let mut outputs: Vec<ExportOutput> = Vec::new();

@@ -8,8 +8,10 @@ use std::path::Path;
 
 use crate::config::ConfigFile;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, Owner};
+use crate::error::MarsError;
 use crate::layer::Layer;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
+use crate::lock::RecordRef;
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
@@ -305,6 +307,71 @@ impl<'a> ConfigNames<'a> {
             );
         }
     }
+}
+
+/// Say which dependency skills give a harness their base `SKILL.md` because their variant for it
+/// cannot be read. `copies` are the harness variants this run reads, each with the target it
+/// writes; a plugin build has no target, and its losses are news at once. The project's own
+/// skills are not here: a broken variant of theirs stopped the run (`skill.variant-invalid` from
+/// `package_prepare`).
+pub(crate) fn report_skill_variants(
+    target: &TargetState,
+    graph: &ResolvedGraph,
+    copies: &[(&'static str, Option<&str>)],
+    diag: &mut DiagnosticCollector,
+) -> Result<(), MarsError> {
+    for item in target
+        .items
+        .values()
+        .filter(|item| item.id.kind == ItemKind::Skill)
+    {
+        let Some(node) = graph.nodes.get(&item.source_name) else {
+            continue;
+        };
+        for &(harness, target_root) in copies {
+            if target_root.is_some_and(|root| {
+                !crate::layer::offered_to(item.source_name.as_str(), item.id.kind, root)
+            }) {
+                continue;
+            }
+            let selected = crate::compiler::variants::select_skill(&item.source_path, "", harness)?;
+            let Some(variant) = selected.unreadable else {
+                continue;
+            };
+            let owner = node.owner();
+            let fix = match owner {
+                // The item is read from a snapshot of this folder.
+                Owner::Own { dir } | Owner::Path { dir, .. } => {
+                    let file = variant
+                        .path
+                        .strip_prefix(&node.rooted_ref.package_root)
+                        .map_or_else(|_| variant.path.clone(), |file| dir.join(file));
+                    format!("Fix `{}`", file.display())
+                }
+                Owner::Dependency(source) => format!(
+                    "Its author has to fix it, and {} takes a newer release",
+                    crate::diagnostic::newer_release(source)
+                ),
+            };
+            diag.hold_any(
+                target_root
+                    .map(|root| RecordRef::output(root, item.dest_path.as_str()))
+                    .into_iter()
+                    .collect(),
+                Diagnostic::warning(
+                    "skill.variant-invalid",
+                    format!(
+                        "skill `{}`{}: `variants/{harness}/SKILL.md` cannot be read ({}), so \
+                         {harness} gets the base skill's text instead. {fix}",
+                        item.id.name,
+                        owner.whose(),
+                        variant.error
+                    ),
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Report the body links of every installed skill that stop resolving once the skills are

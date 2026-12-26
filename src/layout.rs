@@ -203,7 +203,8 @@ impl Layout {
     /// exists with `*` so git ignores everything in `.mars/` without editing the repo's
     /// `.gitignore`. An existing `.mars/.gitignore` is left alone.
     pub fn ensure_store(&self) -> Result<&Path, MarsError> {
-        std::fs::create_dir_all(&self.store)?;
+        std::fs::create_dir_all(&self.store)
+            .map_err(|error| MarsError::io("create directory", &self.store, error))?;
         if self.kind == RootKind::Project {
             let gitignore = self.store.join(".gitignore");
             match gitignore.symlink_metadata() {
@@ -211,7 +212,7 @@ impl Layout {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     crate::fs::atomic_write(&gitignore, b"*\n")?;
                 }
-                Err(err) => return Err(err.into()),
+                Err(error) => return Err(MarsError::io("inspect", &gitignore, error)),
             }
         }
         Ok(&self.store)

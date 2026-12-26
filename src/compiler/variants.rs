@@ -191,7 +191,7 @@ impl VariantLayoutWarning {
 }
 
 /// Path to a harness-level replacement document, when one exists.
-pub fn harness_skill_variant_path(skill_dir: &Path, harness_key: &str) -> Option<PathBuf> {
+fn harness_skill_variant_path(skill_dir: &Path, harness_key: &str) -> Option<PathBuf> {
     let path = skill_dir
         .join("variants")
         .join(harness_key)
@@ -199,12 +199,48 @@ pub fn harness_skill_variant_path(skill_dir: &Path, harness_key: &str) -> Option
     path.is_file().then_some(path)
 }
 
-/// Project a canonical skill tree into a fresh directory (a plugin build), after the caller has
-/// emitted the base skill's schema diagnostics once. A harness projection copies the tree except
+/// The `SKILL.md` a harness is given, before its frontmatter is lowered.
+pub(crate) struct SelectedSkill {
+    pub content: String,
+    /// The harness has a variant that cannot be read, so `content` is the base skill's.
+    pub unreadable: Option<UnreadableVariant>,
+}
+
+pub(crate) struct UnreadableVariant {
+    pub path: PathBuf,
+    pub error: String,
+}
+
+/// The one choice between a skill's harness variant and its base `SKILL.md` (`base_content`), for
+/// target copies, plugin trees, launch bundles and previews. A variant that cannot be read is
+/// never used, not even as raw bytes: it would drop the base skill's restrictions.
+pub(crate) fn select_skill(
+    skill_dir: &Path,
+    base_content: &str,
+    harness_key: &str,
+) -> Result<SelectedSkill, MarsError> {
+    let base = |unreadable| SelectedSkill {
+        content: base_content.to_owned(),
+        unreadable,
+    };
+    let Some(path) = harness_skill_variant_path(skill_dir, harness_key) else {
+        return Ok(base(None));
+    };
+    let bytes = fs::read(&path).map_err(|error| MarsError::io("read", &path, error))?;
+    Ok(match mars_schema::skill::read_variant(&bytes) {
+        Ok(_) => SelectedSkill {
+            content: String::from_utf8(bytes).expect("read_variant takes only UTF-8"),
+            unreadable: None,
+        },
+        Err(error) => base(Some(UnreadableVariant { path, error })),
+    })
+}
+
+/// Project a canonical skill tree into a fresh directory (a plugin build). A harness projection copies the tree except
 /// the top-level `variants/` subtree and renders `SKILL.md` for the harness; `None` keeps the full
 /// tree. Returns `true` when bytes were written to `dest`, `false` when an existing tree was
 /// already byte-identical and left untouched.
-pub(crate) fn project_skill_for_target_with_checked_schema(
+pub(crate) fn project_skill_for_target(
     source: &Path,
     dest: &Path,
     harness_variant_key: Option<&str>,
@@ -213,13 +249,10 @@ pub(crate) fn project_skill_for_target_with_checked_schema(
     skill_name: &str,
 ) -> Result<bool, MarsError> {
     let native_projection = match harness_variant_key {
-        Some(key) => Some(prepare_native_skill_projection_impl(
+        Some(key) => Some(prepare_native_skill_projection(
             source,
             key,
             kept_loadable,
-            diag,
-            skill_name,
-            false,
             None,
         )?),
         None => None,
@@ -304,47 +337,23 @@ impl SkillProjection {
 
 /// `kept_loadable`: this copy leaves a `model-invocable: false` skill model-invocable
 /// (`compiler::skills::kept_loadable`).
-pub(crate) fn prepare_native_skill_projection_with_ignores(
+pub(crate) fn prepare_native_skill_projection(
     source: &Path,
     harness_key: &str,
     kept_loadable: bool,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    skill_name: &str,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<SkillProjection, MarsError> {
-    prepare_native_skill_projection_impl(
-        source,
-        harness_key,
-        kept_loadable,
-        diag,
-        skill_name,
-        true,
-        item_ignore,
-    )
-}
-
-fn prepare_native_skill_projection_impl(
-    source: &Path,
-    harness_key: &str,
-    kept_loadable: bool,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    skill_name: &str,
-    emit_schema_diags: bool,
-    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
-) -> Result<SkillProjection, MarsError> {
-    let selected_skill =
-        harness_skill_variant_path(source, harness_key).unwrap_or_else(|| source.join("SKILL.md"));
-    let selected_content = fs::read_to_string(&selected_skill)?;
+    let base = source.join("SKILL.md");
+    let base_content =
+        fs::read_to_string(&base).map_err(|error| MarsError::io("read", &base, error))?;
+    let selected_content = select_skill(source, &base_content, harness_key)?.content;
     let lowered = lower_skill_content_for_harness(
         source,
-        &fs::read_to_string(source.join("SKILL.md"))?,
+        &base_content,
         &selected_content,
         harness_key,
         kept_loadable,
-        skill_name,
-        diag,
-        emit_schema_diags,
-    )?;
+    );
     let lossy_fields = lowered
         .as_ref()
         .map(|lowered| lowered.lossy_fields.clone())
@@ -384,9 +393,10 @@ fn project_prepared_skill_for_target(
     native_projection: Option<&SkillProjection>,
 ) -> Result<bool, MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent).map_err(|error| MarsError::io("create directory", parent, error))?;
 
-    let tmp_dir = tempfile::TempDir::new_in(parent)?;
+    let tmp_dir = tempfile::TempDir::new_in(parent)
+        .map_err(|error| MarsError::io("create a temporary directory in", parent, error))?;
     if native_projection.is_some() {
         copy_dir_following_symlinks_excluding_top_level_variants(source, tmp_dir.path())?;
     } else {
@@ -397,9 +407,11 @@ fn project_prepared_skill_for_target(
         for (rel_path, bytes) in &projection.overrides {
             let projected_path = tmp_dir.path().join(rel_path);
             if let Some(parent) = projected_path.parent() {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent)
+                    .map_err(|error| MarsError::io("create directory", parent, error))?;
             }
-            fs::write(projected_path, bytes)?;
+            fs::write(&projected_path, bytes)
+                .map_err(|error| MarsError::io("write", &projected_path, error))?;
         }
     }
 
@@ -422,74 +434,42 @@ pub(crate) fn emit_prepared_skill_lossiness_for_harness(
     skill_name: &str,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    let selected_content = match harness_skill_variant_path(authored_skill_dir, harness_key) {
-        Some(path) => fs::read_to_string(path)?,
-        None => prepared_base_content.to_owned(),
-    };
+    let selected = select_skill(authored_skill_dir, prepared_base_content, harness_key)?;
     if let Some(lowered) = lower_skill_content_for_harness(
         authored_skill_dir,
         prepared_base_content,
-        &selected_content,
+        &selected.content,
         harness_key,
         kept_loadable,
-        skill_name,
-        diag,
-        true,
-    )? {
+    ) {
         diag.record_lossy_fields("skill", skill_name, &lowered.lossy_fields, &[]);
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `None` when there is no frontmatter to lower: the selected content is installed as it is.
 fn lower_skill_content_for_harness(
     skill_dir: &Path,
     base_content: &str,
     selected_content: &str,
     harness_key: &str,
     kept_loadable: bool,
-    skill_name: &str,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    emit_schema_diags: bool,
-) -> Result<Option<crate::compiler::lossiness::LoweredOutput>, MarsError> {
+) -> Option<crate::compiler::lossiness::LoweredOutput> {
     use crate::compiler::skills::lower::lower_skill_for_harness;
 
-    let Some(harness) = mars_schema::harness::parse(harness_key) else {
-        return Ok(None);
-    };
-    let Some(mut profile) = mars_schema::skill::read(base_content).fields else {
-        return Ok(None);
-    };
-
+    let harness = mars_schema::harness::parse(harness_key)?;
+    let mut profile = mars_schema::skill::read(base_content).fields?;
     if !profile.has_frontmatter {
-        return Ok(None);
+        return None;
     }
-
-    let selected_fm = match mars_schema::frontmatter::parse(selected_content) {
-        Ok(fm) => fm,
-        Err(e) => {
-            let fallback = if emit_schema_diags {
-                "; raw fallback used"
-            } else {
-                ""
-            };
-            diag.error_with_category(
-                "skill-schema-error",
-                format!(
-                    "skill `{skill_name}` selected variant frontmatter is malformed{fallback}: {e}"
-                ),
-                crate::diagnostic::DiagnosticCategory::Validation,
-            );
-            return Ok(None);
-        }
-    };
+    let selected = mars_schema::frontmatter::parse(selected_content).ok()?;
     profile.model_invocable |= kept_loadable;
-    Ok(Some(lower_skill_for_harness(
+    Some(lower_skill_for_harness(
         harness,
         &profile,
-        selected_fm.body(),
+        selected.body(),
         |path| fs::read_to_string(skill_dir.join(path)).ok(),
-    )))
+    ))
 }
 
 fn collect_native_projection_hashes(
@@ -499,8 +479,10 @@ fn collect_native_projection_hashes(
     skip_variants: bool,
     compiled: Option<&crate::fs::ignore::CompiledItemIgnore<'_>>,
 ) -> Result<(), MarsError> {
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
+    for entry in
+        fs::read_dir(current).map_err(|error| MarsError::io("read directory", current, error))?
+    {
+        let entry = entry.map_err(|error| MarsError::io("read directory", current, error))?;
         let path = entry.path();
         let rel = path.strip_prefix(root).expect("path is always under root");
         if skip_variants
@@ -512,25 +494,25 @@ fn collect_native_projection_hashes(
             continue;
         }
         let rel_path = crate::fs::ignore::rel_posix(root, &path);
-        let file_type = entry.file_type()?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| MarsError::io("inspect", &path, error))?;
         let dir_hint = crate::fs::ignore::is_dir_hint(&path, file_type);
         if let Some(filter) = compiled
             && !filter.should_project(&rel_path, dir_hint)
         {
             continue;
         }
-        let metadata = fs::metadata(&path)?;
+        let metadata =
+            fs::metadata(&path).map_err(|error| MarsError::io("inspect", &path, error))?;
         if metadata.is_dir() {
             snapshot.insert_directory(rel_path);
             collect_native_projection_hashes(root, &path, snapshot, skip_variants, compiled)?;
         } else if metadata.is_file() {
-            snapshot.insert_file_hash(rel_path, crate::hash::hash_bytes(&fs::read(path)?));
+            let bytes = fs::read(&path).map_err(|error| MarsError::io("read", &path, error))?;
+            snapshot.insert_file_hash(rel_path, crate::hash::hash_bytes(&bytes));
         } else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("unsupported filesystem entry: {}", path.display()),
-            )
-            .into());
+            return Err(unsupported_entry(&path));
         }
     }
     Ok(())
@@ -540,10 +522,12 @@ fn copy_dir_following_symlinks_excluding_top_level_variants(
     source: &Path,
     dest: &Path,
 ) -> Result<(), MarsError> {
-    fs::create_dir_all(dest)?;
+    fs::create_dir_all(dest).map_err(|error| MarsError::io("create directory", dest, error))?;
 
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
+    for entry in
+        fs::read_dir(source).map_err(|error| MarsError::io("read directory", source, error))?
+    {
+        let entry = entry.map_err(|error| MarsError::io("read directory", source, error))?;
         if entry.file_name() == "variants" {
             continue;
         }
@@ -554,10 +538,12 @@ fn copy_dir_following_symlinks_excluding_top_level_variants(
 }
 
 fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsError> {
-    fs::create_dir_all(dest)?;
+    fs::create_dir_all(dest).map_err(|error| MarsError::io("create directory", dest, error))?;
 
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
+    for entry in
+        fs::read_dir(source).map_err(|error| MarsError::io("read directory", source, error))?
+    {
+        let entry = entry.map_err(|error| MarsError::io("read directory", source, error))?;
         copy_entry_following_symlinks(&entry.path(), &dest.join(entry.file_name()))?;
     }
 
@@ -565,33 +551,35 @@ fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsErr
 }
 
 fn copy_entry_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsError> {
-    let metadata = match fs::metadata(source) {
-        Ok(m) => m,
-        Err(e) => {
-            if source.symlink_metadata()?.file_type().is_symlink() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("broken symlink in source tree: {}", source.display()),
-                )
-                .into());
-            }
-            return Err(e.into());
-        }
-    };
+    let metadata = fs::metadata(source).map_err(|error| {
+        let operation = if source.is_symlink() {
+            "follow symlink"
+        } else {
+            "inspect"
+        };
+        MarsError::io(operation, source, error)
+    })?;
 
     if metadata.is_dir() {
         copy_dir_following_symlinks(source, dest)
     } else if metadata.is_file() {
-        let content = fs::read(source)?;
-        fs::write(dest, content)?;
+        let content = fs::read(source).map_err(|error| MarsError::io("read", source, error))?;
+        fs::write(dest, content).map_err(|error| MarsError::io("write", dest, error))?;
         let mode = crate::platform::fs::installed_mode(&metadata);
         crate::platform::fs::set_mode(dest, mode)?;
         Ok(())
     } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("unsupported filesystem entry: {}", source.display()),
-        )
-        .into())
+        Err(unsupported_entry(source))
     }
+}
+
+fn unsupported_entry(path: &Path) -> MarsError {
+    MarsError::io(
+        "read",
+        path,
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "it is not a file, a directory or a link to one",
+        ),
+    )
 }

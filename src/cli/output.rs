@@ -266,7 +266,7 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
         .collect();
 
     serde_json::to_value(JsonReport {
-        ok: report.recovery_halt.is_none(),
+        ok: report.exit_code() == 0,
         dry_run: report.dry_run,
         has_changes: report.has_changes(),
         installed,
@@ -503,6 +503,13 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
             "  projects install the change on their next `{}`",
             crate::types::managed_cmd("mars sync")
         );
+    }
+    if report.exit_code() != 0 && !dry {
+        drop(stdout);
+        print_error(&format!(
+            "not everything was written or removed; fix the errors above, then run `{}`",
+            crate::layout::root_cmd("sync")
+        ));
     }
 }
 

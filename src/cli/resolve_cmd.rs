@@ -93,15 +93,15 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
     }
 
+    let mut diagnostics = Vec::new();
     if !resolved_files.is_empty() {
-        for warning in crate::sync::recovery::publish(
+        diagnostics = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
             &crate::config::targets::project_targets(&crate::config::load(&ctx.layout)?),
             &[],
-        )? {
-            output::warn("recovery-publish", warning);
-        }
+        )?;
+        output::print_diagnostics(&diagnostics, false);
     }
 
     if json {
@@ -122,7 +122,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     }
 
     if still_conflicted.is_empty() {
-        Ok(0)
+        Ok(crate::diagnostic::exit_code(&diagnostics))
     } else {
         Ok(1)
     }

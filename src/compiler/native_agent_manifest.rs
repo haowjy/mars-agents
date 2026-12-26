@@ -145,21 +145,6 @@ pub fn write_native_agent_manifest_from_lock(
     write_native_agent_manifest_file(layout, &manifest)
 }
 
-/// Persist the lock first, then best-effort write the native-agent manifest projection.
-pub fn persist_lock_then_native_agent_manifest(
-    layout: &Layout,
-    lock: &crate::lock::LockFile,
-    project_targets: &std::collections::BTreeSet<String>,
-) -> Result<Option<String>, MarsError> {
-    crate::lock::write(layout, lock, project_targets)?;
-    match write_native_agent_manifest_from_lock(layout, lock) {
-        Ok(()) => Ok(None),
-        Err(err) => Ok(Some(format!(
-            "could not write native agent manifest: {err}"
-        ))),
-    }
-}
-
 /// Read `.mars/native-agents.json` for `mars agents` and diagnostics.
 pub fn read_native_agent_manifest(mars_dir: &Path) -> BTreeMap<String, Vec<String>> {
     match read_native_agent_manifest_state(mars_dir) {

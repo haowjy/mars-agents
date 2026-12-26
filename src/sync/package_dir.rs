@@ -113,12 +113,4 @@ impl PackageDir {
     pub(crate) fn lock_key(&self) -> String {
         format!("{}/{}", self.kind, self.lock_name())
     }
-
-    pub(crate) fn not_installed_label(&self) -> (&'static str, &'static str) {
-        match self.kind {
-            ItemKind::McpServer => ("mcp-not-installed", "MCP server"),
-            ItemKind::Hook => ("hook-not-installed", "hook"),
-            other => unreachable!("{other:?} installs no package-owned directory"),
-        }
-    }
 }

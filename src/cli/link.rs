@@ -131,9 +131,11 @@ fn link_target(
         }
         output::print_json(&value);
     } else {
-        output::print_success(&format!(
-            "managed target `{target_name}` (synced {synced}, removed {removed})"
-        ));
+        if report.exit_code() == 0 {
+            output::print_success(&format!(
+                "managed target `{target_name}` (synced {synced}, removed {removed})"
+            ));
+        }
         if local_only && in_project {
             output::print_info(&format!(
                 "mars.toml already links `{target_name}`: it stays a project target, shared with everyone"
@@ -142,5 +144,5 @@ fn link_target(
         output::print_sync_report(&report, false, false);
     }
 
-    Ok(0)
+    Ok(report.exit_code())
 }

@@ -1004,7 +1004,7 @@ reorder its file-mode artifact.
 and errors always print. Other commands that run a sync (`add`, `remove`, `rename`,
 `repair`, `override`, `adopt`) print no `info` lines. With `--json`, every diagnostic
 appears in `diagnostics[]`. A hook whose directory was not
-installed gets no entries (`hook-not-installed`).
+installed gets no entries; the line about the directory says why.
 
 ### Plugin builds
 

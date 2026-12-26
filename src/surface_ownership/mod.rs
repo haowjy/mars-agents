@@ -121,16 +121,6 @@ fn describe_unclaimed_by_sync(target: &str, count: usize, names: &str) -> String
     )
 }
 
-/// Whether `warn_no_installed_claim_collision` or `warn_diverged` already told the user that
-/// `dest_rel` of `target_name` was left alone, so what follows from that (a config entry that
-/// cannot name the missing copy) need not say it again.
-pub fn already_left_alone(target_name: &str, dest_rel: &str, diag: &DiagnosticCollector) -> bool {
-    let item = format!("`{dest_rel}`");
-    ["target-unmanaged-collision", "target-divergent"]
-        .iter()
-        .any(|code| diag.has_item(code, target_name, &item))
-}
-
 /// An item of `target` whose installed content was edited after Mars wrote it and whose package
 /// did not change it: it is preserved, and `--force` or `repair` resets it. One line per target.
 pub fn warn_diverged(target_name: &str, dest_rel: &str, diag: &mut DiagnosticCollector) {

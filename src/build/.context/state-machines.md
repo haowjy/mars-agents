@@ -169,8 +169,9 @@ stateDiagram-v2
   [*] --> requested
   requested --> missing: no SKILL.md at that name
   requested --> loaded: base file parses
-  requested --> missing: variant body unreadable or base frontmatter invalid
+  requested --> missing: base frontmatter invalid, or a file fails to read
   loaded --> loaded_variant: the harness variant replaces the body, frontmatter from the base
+  loaded --> loaded: a variant that is not valid UTF-8 or YAML is not used, with a warning
   loaded_variant --> [*]
   loaded --> [*]
   requested --> available: listed as available only, never loaded
@@ -179,7 +180,7 @@ stateDiagram-v2
 ```
 
 - **A variant replaces the body, never the frontmatter.** The profile stays the base file's.
+  `compiler::variants::select_skill` makes the choice, here as for installed copies.
 - **Missing is a list in the bundle, not an error.** A load error and a missing file land in the same
   place, one with a warning.
-- `loaded_variant` is not visible in the output: `source_path` is the base either way, so a broken
-  variant is seen only as a warning.
+- `loaded_variant` is not visible in the output: `source_path` is the base either way.

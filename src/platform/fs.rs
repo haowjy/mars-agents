@@ -178,8 +178,12 @@ pub(crate) fn recover_interrupted_skill_installs(mars_dir: &Path) -> Result<bool
         .map_err(|error| io_context("read canonical skills", &skills_dir, error))?;
     let mut reclaimed = false;
     for entry in entries {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() || !is_tempfile_name(&entry.file_name()) {
+        let entry =
+            entry.map_err(|error| io_context("read canonical skills", &skills_dir, error))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| io_context("inspect", &entry.path(), error))?;
+        if !kind.is_dir() || !is_tempfile_name(&entry.file_name()) {
             continue;
         }
         safe_remove(&entry.path())?;
@@ -213,7 +217,8 @@ pub fn file_content_equal(left: &Path, right: &Path) -> Result<bool, MarsError> 
     if !left_meta.is_file() || !right_meta.is_file() {
         return Ok(false);
     }
-    Ok(fs::read(left)? == fs::read(right)?)
+    let read = |path: &Path| fs::read(path).map_err(|error| io_context("read", path, error));
+    Ok(read(left)? == read(right)?)
 }
 
 /// Returns `false` when either root is a symlink, any nested entry is a symlink or
@@ -333,7 +338,7 @@ pub(crate) fn directory_tree_snapshot_filtered(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(DirectoryTreeSnapshotResult::Unavailable);
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(io_context("inspect", root, error)),
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Ok(DirectoryTreeSnapshotResult::Unavailable);
@@ -456,11 +461,7 @@ fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsErr
                     .map_err(|error| io_context("inspect", &source_path, error))?
                     .is_symlink()
                 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        format!("broken symlink in source tree: {}", source_path.display()),
-                    )
-                    .into());
+                    return Err(io_context("follow symlink", &source_path, e));
                 }
                 return Err(io_context("read metadata for", &source_path, e));
             }
@@ -474,11 +475,14 @@ fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsErr
             fs::write(&dest_path, &content).map_err(|e| io_context("write", &dest_path, e))?;
             set_mode(&dest_path, installed_mode(&metadata))?;
         } else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("unsupported filesystem entry: {}", source_path.display()),
-            )
-            .into());
+            return Err(io_context(
+                "read",
+                &source_path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "it is not a file, a directory or a link to one",
+                ),
+            ));
         }
     }
 

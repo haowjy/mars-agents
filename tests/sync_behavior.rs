@@ -1250,7 +1250,7 @@ path = "{}"
 }
 
 #[test]
-fn sync_preserves_selected_variant_raw_bytes_when_variant_frontmatter_is_malformed() {
+fn sync_installs_the_base_skill_when_a_dependency_variant_is_malformed() {
     let dir = TempDir::new().unwrap();
     let base_skill =
         "---\nname: planning\ndescription: base skill\nmodel-invocable: false\n---\n# Base\n";
@@ -1294,15 +1294,15 @@ fn sync_preserves_selected_variant_raw_bytes_when_variant_frontmatter_is_malform
         .child("SKILL.md");
     assert_eq!(
         fs::read_to_string(native_skill.path()).unwrap(),
-        malformed_variant,
-        "native projection should preserve the raw selected variant bytes"
+        "---\nname: planning\ndescription: base skill\ndisable-model-invocation: true\n---\n# Base\n",
+        "the target gets the base skill, its restriction included, never the variant's bytes"
     );
 
     assert!(
         String::from_utf8(add_output.stderr)
             .unwrap()
-            .contains("selected variant frontmatter is malformed; raw fallback used"),
-        "expected sync stderr to report the malformed selected variant fallback"
+            .contains("`variants/claude/SKILL.md` cannot be read"),
+        "expected sync stderr to name the variant that was not used"
     );
 }
 

@@ -71,12 +71,12 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    if args.bump && !json {
+    if args.bump && !json && report.exit_code() == 0 {
         print_bump_messages(&report.dependency_changes);
     }
     output::print_sync_report(&report, json, args.verbose);
 
-    Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
+    Ok(report.exit_code())
 }
 
 fn print_bump_messages(changes: &[DependencyUpsertChange]) {

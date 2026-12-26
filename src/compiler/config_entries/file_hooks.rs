@@ -182,7 +182,7 @@ pub(super) fn write_file_hook_outputs(
             ownership_lock,
             std::slice::from_ref(&output),
         ) {
-            diag.warn(
+            diag.error(
                 "config-entry-write",
                 format!(
                     "not writing file hook `{}` because its ownership cannot be recorded: {error}",
@@ -196,14 +196,16 @@ pub(super) fn write_file_hook_outputs(
                 return Ok(());
             }
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    crate::error::MarsError::io("create directory", parent, error)
+                })?;
             }
             crate::fs::atomic_write(&path, content.as_bytes())
         })();
         if let Err(error) = result {
-            diag.warn(
+            diag.error(
                 "config-entry-write",
-                format!("failed to write file hook `{}`: {error}", path.display()),
+                format!("failed to write a file hook in `{target_root}`: {error}"),
             );
             continue;
         }

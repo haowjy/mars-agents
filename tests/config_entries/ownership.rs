@@ -152,9 +152,7 @@ fn unmanaged_target_hook_directory_warns_and_withholds_entry() {
     sync(&project)
         .success()
         .stderr(predicate::str::contains("no installed-content claim"))
-        .stderr(predicate::str::contains("`hooks/audit`"))
-        // The collision above is the one cause; the entry it withholds is not reported again.
-        .stderr(predicate::str::contains("not emitting hook").not());
+        .stderr(predicate::str::contains("`hooks/audit`"));
     project
         .child(".claude/settings.local.json")
         .assert(r#"{"sentinel":true}"#);
@@ -187,10 +185,9 @@ fn a_file_where_the_hook_directory_belongs_warns_and_withholds_the_entry() {
         .unwrap();
 
     sync(&project)
-        .success()
+        .code(3)
         .stderr(predicate::str::contains("failed to copy hooks/audit"))
-        .stderr(contains_path(".claude/hooks"))
-        .stderr(predicate::str::contains("not emitting hook `audit`"));
+        .stderr(contains_path(".claude/hooks"));
     project.child(".claude/hooks").assert("user file");
     project
         .child(".claude/settings.local.json")
@@ -276,7 +273,7 @@ fn stale_managed_hook_recovers_after_transient_copy_failure() {
     let failed = sync(&project);
     fs::set_permissions(hooks_dir.path(), original_permissions).unwrap();
     failed
-        .success()
+        .code(3)
         .stderr(predicate::str::contains("failed to copy"));
     project
         .child(".claude/hooks/audit/run.sh")

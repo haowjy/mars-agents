@@ -51,7 +51,9 @@ stateDiagram-v2
   purpose and is never rolled back.
 - **The lock is held for the whole pipeline** by a keepalive field, so a second Mars blocks at
   `load_config` rather than interleaving.
-- **`sync_targets` is non-fatal by design.** `finalize` writes the lock whatever the targets did.
+- **A failed target does not stop the sync.** `finalize` writes the lock whatever the targets did, and the
+  `Error` each failure left makes `SyncReport::exit_code` 3. An `Error` in a report is always a failed
+  write or removal: input errors stop the run at `fail_on_errors`, before there is a report.
 - **Partial apply is real.** `apply::execute` returns at the first failing action, so later
   actions never run and earlier ones stay on disk with the old lock. The write journal exists to
   describe that half-applied world.

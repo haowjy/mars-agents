@@ -464,10 +464,13 @@ pub(crate) fn scan_mars_agents(mars_dir: &Path, diag: &mut DiagnosticCollector) 
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) => {
-                diag.warn(
-                    "native-agent-read",
-                    format!("could not read {}: {e}", path.display()),
-                );
+                // A folder here is the user's, not an agent Mars failed to read.
+                if !path.is_dir() {
+                    diag.error(
+                        "native-agent-read",
+                        format!("could not read {}: {e}", path.display()),
+                    );
+                }
                 failed_canonical_paths.insert(canonical_dest_path);
                 continue;
             }
@@ -545,10 +548,9 @@ pub(crate) fn reconcile_native_agent_surfaces(
                     crate::target_sync::removal::report_kept(&output.target_root, &dest_rel, diag);
                     removed.kept.push((output.target_root.clone(), dest_rel));
                 }
-                Removal::Failed(error) => diag.warn(
-                    "native-agent-remove",
-                    format!("could not remove {}: {error}", native_path.display()),
-                ),
+                Removal::Failed(error) => {
+                    crate::target_sync::removal::report_failed(&output.target_root, &error, diag);
+                }
             }
         }
     }
@@ -1165,18 +1167,20 @@ fn emit_lowered_native_agent(
         return Some(concerns);
     }
 
-    if let Err(e) = std::fs::create_dir_all(&native_agents_dir) {
-        diag.warn(
-            "dual-surface-mkdir",
-            format!("could not create {}: {e}", native_agents_dir.display()),
-        );
-        return Some(concerns);
-    }
-
-    if let Err(e) = crate::fs::atomic_write(&native_path, &lowered.bytes) {
-        diag.warn(
-            "dual-surface-write",
-            format!("could not write {}: {e}", native_path.display()),
+    let written = std::fs::create_dir_all(&native_agents_dir)
+        .map_err(|error| MarsError::io("create directory", &native_agents_dir, error))
+        .and_then(|()| crate::fs::atomic_write(&native_path, &lowered.bytes));
+    if let Err(error) = written {
+        diag.error_each(
+            crate::diagnostic::ItemGroup {
+                code: "native-agent-write",
+                subject: target_dir,
+                describe: |target, count, names| {
+                    let plural = if count == 1 { "" } else { "s" };
+                    format!("could not write {count} native agent{plural} in `{target}`: {names}")
+                },
+            },
+            format!("`{}` ({error})", agent.agent_name),
         );
     } else {
         records.push(CompiledNativeOutput {

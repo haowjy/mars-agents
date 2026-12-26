@@ -113,7 +113,7 @@ impl ConflictSaves {
         let Err(error) = self.save(target, dest_rel, path, Loss::Replaced, diag) else {
             return true;
         };
-        diag.warn(
+        diag.error(
             "conflict-save-failed",
             format!(
                 "target `{target}` item `{dest_rel}` has local modifications, and saving them to \

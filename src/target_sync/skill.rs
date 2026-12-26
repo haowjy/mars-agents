@@ -29,24 +29,20 @@ pub(crate) fn prepare(
     target_name: &str,
     kept_loadable: bool,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
-    diag: &mut crate::diagnostic::DiagnosticCollector,
-    skill_name: &str,
 ) -> Result<SkillProjection, MarsError> {
     match skill_variant_key(target_name) {
-        Some(key) => crate::compiler::variants::prepare_native_skill_projection_with_ignores(
+        Some(key) => crate::compiler::variants::prepare_native_skill_projection(
             source,
             key,
             kept_loadable,
-            diag,
-            skill_name,
             item_ignore,
         ),
         None => SkillProjection::plain_with_ignores(source, item_ignore),
     }
 }
 
-/// [`prepare`] without diagnostics, for a copy Mars reads but does not install; `None` when
-/// `source` is not a directory or cannot be read.
+/// [`prepare`] for a copy Mars reads but does not install; `None` when `source` is not a directory
+/// or cannot be read.
 pub(crate) fn prepare_quiet(
     source: &Path,
     target_name: &str,
@@ -54,17 +50,7 @@ pub(crate) fn prepare_quiet(
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Option<SkillProjection> {
     is_real_dir(source)
-        .then(|| {
-            prepare(
-                source,
-                target_name,
-                kept_loadable,
-                item_ignore,
-                &mut crate::diagnostic::DiagnosticCollector::new(),
-                "",
-            )
-            .ok()
-        })
+        .then(|| prepare(source, target_name, kept_loadable, item_ignore).ok())
         .flatten()
 }
 

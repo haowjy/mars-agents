@@ -294,9 +294,16 @@ The compiled native `SKILL.md` has: base frontmatter (lowered for target) + vari
 
 Variant frontmatter is **not** used for metadata — it is ignored. Only the body of a variant file matters.
 
+The frontmatter still has to be valid YAML, because Mars has to tell it from the body. When it isn't, `mars check`, `mars validate` and `mars sync` in the package that holds the variant fail with `skill.variant-invalid`, naming the file. In a package you depend on it is a warning instead, and the harness gets the base skill's body, so a base `model-invocable: false` still holds:
+
+```text
+$ mars sync
+  warning: skill `planning` (from `base`): `variants/claude/SKILL.md` cannot be read (malformed YAML frontmatter: ...), so claude gets the base skill's text instead. Its author has to fix it, and `mars upgrade base` takes a newer release
+```
+
 ### Launch-time selection (launch bundle)
 
-`mars build launch-bundle` makes the same choice for each loaded skill: the body of `variants/<harness>/SKILL.md` when it exists, otherwise the base body. The bundle's `skills.loaded[].body` carries the selected body; `source_path` points at the base `SKILL.md`. Meridian composes that body into the agent's system prompt and does no variant selection of its own.
+`mars build launch-bundle` makes the same choice for each loaded skill: the body of `variants/<harness>/SKILL.md` when it exists and can be read, otherwise the base body (with a warning when the variant is broken). The bundle's `skills.loaded[].body` carries the selected body; `source_path` points at the base `SKILL.md`. Meridian composes that body into the agent's system prompt and does no variant selection of its own.
 
 ### Example
 
@@ -351,6 +358,6 @@ against the project's configured managed targets.
 | `skill-kept-loadable` | info | A `model-invocable: false` skill is written model-invocable in the named targets, because the named Agents list it (see [`model-invocable`](#model-invocable)) |
 | `skill-variant-unknown-harness` | warning | Unknown harness key under `variants/` |
 | `skill-variant-missing-skill` | warning | Model variant directory has no `SKILL.md` |
-| `skill-schema-error` | error | A selected variant's frontmatter is malformed |
+| `skill.variant-invalid` | error, warning | A `variants/<harness>/SKILL.md` has malformed frontmatter or is not UTF-8. An error in your own package; a warning for a dependency's skill, whose base body is used |
 
 A skill with an error fails `mars sync`, `mars check` and `mars validate` for its package before any content is written. `skill-field-dropped` and `skill-field-approximate` are warnings, not errors.

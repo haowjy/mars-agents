@@ -158,9 +158,12 @@ pub(crate) fn finalize(
                     .map(|synced| (outcome.target.clone(), synced.dest_path.clone()))
             })
             .collect();
-        for warning in recovery::publish(layout, &new_lock, &project_targets, &completed)? {
-            diag.warn("recovery-publish", warning);
-        }
+        diag.extend(recovery::publish(
+            layout,
+            &new_lock,
+            &project_targets,
+            &completed,
+        )?);
         save_installed_ignore_rules(layout.store(), &new_lock, &state.applied.ignore_rules)?;
     }
 
@@ -361,11 +364,13 @@ fn retry_tombstone_removals(
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, String)> {
+    use crate::target_sync::removal::{self, Removal};
+
     let mut removed = Vec::new();
     let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
         Ok(pending) => pending,
         Err(error) => {
-            diag.warn("tombstone-remove", error.to_string());
+            diag.error("output-remove-failed", error.to_string());
             return removed;
         }
     };
@@ -399,7 +404,6 @@ fn retry_tombstone_removals(
             if item.kind == ItemKind::Skill {
                 // A skill loses only the files it shipped, as any removal of one does, and one
                 // Mars was already removing keeps a file the user changed since.
-                use crate::target_sync::removal::{self, Removal};
                 let judged = removal::judge(
                     layout.store(),
                     &layout.target(&output.target_root),
@@ -415,13 +419,7 @@ fn retry_tombstone_removals(
                         removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)
                     }
                     Removal::Failed(error) => {
-                        diag.warn(
-                            "tombstone-remove",
-                            format!(
-                                "could not remove tombstoned output `{}`: {error}",
-                                path.display()
-                            ),
-                        );
+                        removal::report_failed(&output.target_root, &error, diag);
                         continue;
                     }
                 }
@@ -437,7 +435,7 @@ fn retry_tombstone_removals(
                 match std::fs::remove_file(&path) {
                     Ok(()) => Ok(()),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    Err(error) => Err(error.into()),
+                    Err(error) => Err(MarsError::io("remove file", &path, error)),
                 }
             } else {
                 crate::platform::fs::safe_remove(&path)
@@ -448,13 +446,7 @@ fn retry_tombstone_removals(
                     output.target_root.clone(),
                     output.dest_path.as_str().to_string(),
                 )),
-                Err(error) => diag.warn(
-                    "tombstone-remove",
-                    format!(
-                        "could not remove tombstoned output `{}`: {error}",
-                        path.display()
-                    ),
-                ),
+                Err(error) => removal::report_failed(&output.target_root, &error, diag),
             }
         }
     }

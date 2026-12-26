@@ -68,7 +68,7 @@ fn read_blocks(exclude: &Path) -> Result<(String, Blocks), MarsError> {
     let content = match std::fs::read_to_string(exclude) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(MarsError::io("read", exclude, error)),
     };
     let mut blocks = Blocks {
         kept: Vec::new(),
@@ -120,14 +120,31 @@ pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), Ma
         return Ok(());
     };
     let exclude = tree.exclude();
-    let key = tree.key();
     // With no file there are no blocks: an empty block needs none.
     if paths.is_empty() && !exclude.is_file() {
         return Ok(());
     }
-    std::fs::create_dir_all(exclude.parent().expect("info/exclude has a parent"))?;
+    // Checked before the lock: a git directory Mars cannot write (a sandbox's) fails nothing while
+    // the file already says this.
+    let (content, wanted) = settled(&tree, &paths)?;
+    if wanted == content {
+        return Ok(());
+    }
+    let info = exclude.parent().expect("info/exclude has a parent");
+    std::fs::create_dir_all(info)
+        .map_err(|error| MarsError::io("create directory", info, error))?;
     let _lock = crate::fs::FileLock::acquire(&tree.common_dir.join("mars-exclude.lock"))?;
-    let (content, blocks) = read_blocks(&exclude)?;
+    let (content, wanted) = settled(&tree, &paths)?;
+    if wanted != content {
+        crate::fs::atomic_write(&exclude, wanted.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// The exclude file as it is, and as it should be when `tree`'s block lists `paths`.
+fn settled(tree: &WorkTree, paths: &BTreeSet<PathBuf>) -> Result<(String, String), MarsError> {
+    let key = tree.key();
+    let (content, blocks) = read_blocks(&tree.exclude())?;
     let Blocks { mut kept, owners } = blocks;
 
     for (owner, lines) in owners {
@@ -148,14 +165,11 @@ pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), Ma
         kept.extend(lines);
         kept.push(format!("{END}{key}"));
     }
-    let mut out = kept.join("\n");
-    if !out.is_empty() {
-        out.push('\n');
+    let mut wanted = kept.join("\n");
+    if !wanted.is_empty() {
+        wanted.push('\n');
     }
-    if out != content {
-        crate::fs::atomic_write(&exclude, out.as_bytes())?;
-    }
-    Ok(())
+    Ok((content, wanted))
 }
 
 fn slash(relative: &Path) -> String {

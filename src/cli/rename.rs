@@ -93,11 +93,11 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    if !json {
+    if !json && report.exit_code() == 0 {
         output::print_info(&format!("renamed {} → {}", args.from, to));
     }
 
     output::print_sync_report(&report, json, false);
 
-    Ok(0)
+    Ok(report.exit_code())
 }

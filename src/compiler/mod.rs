@@ -42,7 +42,7 @@ pub(crate) fn warn_unknown_visibility(
     );
 }
 
-pub use native_agent_manifest::persist_lock_then_native_agent_manifest;
+pub use native_agent_manifest::write_native_agent_manifest_from_lock;
 pub use native_agents::native_agent_orphan_preserve_paths;
 pub(crate) use native_agents::{NativeRemovals, effective_native_profile, installed_agent_tools};
 

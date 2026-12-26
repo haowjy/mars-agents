@@ -158,6 +158,7 @@ impl Open {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Reconciled {
     pub records: BTreeMap<String, ConfigEntryRecord>,
     pub removed: Vec<String>,
@@ -185,12 +186,16 @@ pub(crate) fn reconcile(
         .iter()
         .filter_map(|(key, record)| Some((key.strip_prefix(kind.key_prefix)?, record)))
         .collect();
+    // Nothing to write or remove: the user's file is not opened, so a broken one fails nothing.
+    if prior.is_empty() && desired.is_empty() {
+        return Reconciled::default();
+    }
     match try_reconcile(
         kind, section, layout, target, &prior, desired, force, dry_run, diag,
     ) {
         Ok(reconciled) => reconciled,
         Err(error) => {
-            diag.warn(
+            diag.error(
                 "config-entry-write",
                 format!("failed to reconcile {} in `{target}`: {error}", kind.plural),
             );

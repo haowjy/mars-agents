@@ -81,6 +81,17 @@ pub struct SyncReport {
 }
 
 impl SyncReport {
+    /// Whether the sync failed, as the command's exit code: 2 for a recovery halt, 3 for a write
+    /// or removal that failed. JSON `ok` is this being 0, and a command prints what it did only
+    /// then.
+    pub fn exit_code(&self) -> i32 {
+        if self.recovery_halt.is_some() {
+            2
+        } else {
+            crate::diagnostic::exit_code(&self.diagnostics)
+        }
+    }
+
     /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
     /// not a change.
     pub fn has_changes(&self) -> bool {
@@ -703,6 +714,19 @@ pub(crate) fn build_target(
     );
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
+
+    let managed =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
+    let copies: Vec<(&str, Option<&str>)> = managed
+        .iter()
+        .filter_map(|target| {
+            Some((
+                crate::target_sync::skill::skill_variant_key(target)?,
+                Some(target.as_str()),
+            ))
+        })
+        .collect();
+    validate::report_skill_variants(&target_state, &resolved.graph, &copies, diag)?;
 
     validate::warn_misapplied_config_names(&renames, &target_state, &resolved.loaded, diag);
 

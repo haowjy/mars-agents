@@ -503,14 +503,7 @@ fn require_validate_pass(
         progress.clear();
     }
     match result {
-        Ok(report)
-            if report
-                .diagnostics
-                .iter()
-                .all(|d| d.level != DiagnosticLevel::Error) =>
-        {
-            Ok(())
-        }
+        Ok(report) if report.exit_code() == 0 => Ok(()),
         Ok(report) if force => {
             for d in &report.diagnostics {
                 if d.level == DiagnosticLevel::Error {

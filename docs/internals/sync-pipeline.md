@@ -263,11 +263,9 @@ registrations and lifecycle hooks from all packages in the resolved graph and
 writes them to per-target config files. Target construction picks one server per name and
 target and makes a token-using winner's directory a target-scoped item, the same way a hook
 directory is installed and pruned; this phase consumes that selection. A hook's or token-using
-server's entry is withheld with a `hook-not-installed` / `mcp-not-installed` warning naming the
-path when target sync did not install that directory and did not already say why: an unmanaged
-path (preserved without a claim, reported as `target-unmanaged-collision`) and a user-edited copy
-(preserved, reported as `target-divergent`) both leave the entry out, and their own line is the
-only one. A server
+server's entry is withheld when target sync did not install that directory, and target sync's own
+line says why: an unmanaged path (`target-unmanaged-collision`), a user-edited copy
+(`target-divergent`) or a failed copy (`target-sync-error`). A server
 that never names the token has no directory and needs none.
 
 **Steps:**
@@ -300,7 +298,7 @@ that never names the token has no directory and needs none.
     ones written, one save), hooks through the adapter (`settings.local.json`,
     `hooks.json`) and, for OpenCode and Pi, as generated files
     (`.opencode/plugins/mars-<name>.hooks.ts`, `.pi/extensions/mars-<name>.hooks.ts`). A same-named MCP entry the lock does not own is kept.
-    Non-fatal per-target.
+    A failure is an `Error`, and the other targets still finish.
 
 In `--diff` (dry run) mode, stale entries are reported as warnings but not
 removed; writes are skipped.
@@ -315,7 +313,7 @@ Copies content from `.mars/` canonical store to each configured target directory
 - All targets get file copies
 - Uses `platform::fs` for atomic operations (tmp+rename)
 - Orphan cleanup: scoped per target via `output_dest_paths_for_target(target_root)` — only removes paths Mars previously managed **in that target** (`target_root` + `dest_path` on lock `OutputRecord`). A `.mars`-only record does not authorize deletes under `.claude` or other targets. Untracked collisions are preserved unless `mars sync --force` adopts them (see `src/target_sync/.context/CONTEXT.md`)
-- Non-fatal per-target: errors on one target are recorded in `TargetSyncOutcome` but don't stop other targets from syncing
+- An error on one target does not stop the others. It is recorded in `TargetSyncOutcome` and reported as an `Error`, so the sync exits 3 after `finalize` has written the lock
 
 ### 7. Finalize (`finalize`)
 

@@ -150,12 +150,12 @@ pub fn run(
         let report = crate::sync::execute(ctx, &request)?;
         progress.clear();
 
-        if !json {
+        if !json && report.exit_code() == 0 {
             print_dependency_messages(&report.dependency_changes);
         }
 
         output::print_sync_report(&report, json, false);
-        return Ok(0);
+        return Ok(report.exit_code());
     }
 
     let request = SyncRequest {
@@ -175,12 +175,12 @@ pub fn run(
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    if !json {
+    if !json && report.exit_code() == 0 {
         print_dependency_messages(&report.dependency_changes);
     }
 
     output::print_sync_report(&report, json, false);
-    Ok(0)
+    Ok(report.exit_code())
 }
 
 fn build_filter_config(args: &AddArgs) -> FilterConfig {

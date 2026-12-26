@@ -60,8 +60,8 @@ pub struct TargetSyncContext<'a> {
 /// into the target directory.
 /// Cleans up orphaned items that are no longer in the apply outcomes.
 ///
-/// Target sync is non-fatal by default (D9) — errors per-target are recorded but don't
-/// stop other targets from being synced.
+/// A failure in one target does not stop the others. Each is an `Error`, so the sync fails once
+/// it is done.
 pub fn sync_managed_targets(
     layout: &Layout,
     targets: &[String],
@@ -74,18 +74,20 @@ pub fn sync_managed_targets(
     for target_name in targets {
         match sync_one_target(layout, target_name, outcomes, ctx, diag) {
             Ok(outcome) => {
-                if !outcome.errors.is_empty() {
-                    for err in &outcome.errors {
-                        diag.warn(
-                            "target-sync-error",
-                            format!("target `{target_name}`: {err}"),
-                        );
-                    }
+                for error in &outcome.errors {
+                    diag.error_each(
+                        crate::diagnostic::ItemGroup {
+                            code: "target-sync-error",
+                            subject: target_name,
+                            describe: describe_failed,
+                        },
+                        error,
+                    );
                 }
                 results.push(outcome);
             }
             Err(e) => {
-                diag.warn(
+                diag.error(
                     "target-sync-failed",
                     format!("target `{target_name}` sync failed: {e}"),
                 );
@@ -102,6 +104,14 @@ pub fn sync_managed_targets(
     }
 
     results
+}
+
+fn describe_failed(target: &str, count: usize, names: &str) -> String {
+    if count == 1 {
+        format!("target `{target}`: {names}")
+    } else {
+        format!("target `{target}`: {count} items failed: {names}")
+    }
 }
 
 /// Where `outcome`'s copy lands inside `target_name`; `None` when it belongs to another target
@@ -475,7 +485,8 @@ fn sync_one_target(
     let mut synced_outputs = Vec::new();
     let mut removed_dest_paths = Vec::new();
 
-    std::fs::create_dir_all(&target_root)?;
+    std::fs::create_dir_all(&target_root)
+        .map_err(|error| MarsError::io("create directory", &target_root, error))?;
     let mut pending = PendingTargets::load(layout)?;
 
     let mut expected_paths: HashSet<String> = HashSet::new();
@@ -585,7 +596,7 @@ fn plan_copy<'a>(
             crate::compiler::variants::validate_skill_variants(&source, name, diag);
         }
         let kept = keeps_loadable(ctx.kept_loadable, outcome, target_name);
-        let copy = skill::prepare(&source, target_name, kept, item_ignore, diag, name)
+        let copy = skill::prepare(&source, target_name, kept, item_ignore)
             .map_err(|e| (dest_rel.clone(), e))?;
         let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
         let mut shipped = skill::shipped(

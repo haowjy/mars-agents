@@ -268,6 +268,6 @@ below has its full account in
 | `hook-event-skipped` | The target has no counterpart for an event, handler type or matcher. The hook's other events still install. The table in [Which harness gets what](config/mcp-and-hooks.md#which-harness-gets-what) shows what each harness runs |
 | `field.removed` (`fragment`) | A `hook.toml` target table uses `fragment`, the old name of `native-hook`, removed in 0.28; use `native-hook`, or delete `fragment` when `native-hook` is set. For a dependency's hook, see `hook-invalid-kept` below |
 | `hook-invalid-kept` | A dependency's `hook.toml` failed validation under this Mars. Mars keeps that hook as the last sync installed it, or installs nothing if there was none. Update Mars, or ask the package for a fix |
-| `hook-not-installed` | Mars withheld the hook's config entry because its directory was not installed into that target (an unmanaged or edited copy sits at the path the warning names). Resolve that path, then sync again |
+| A `hooks/<name>` line under `target-unmanaged-collision`, `target-divergent` or `target-sync-error` | The hook's directory was not installed into that target, so Mars wrote no config entry for it. Resolve the path the line names, then sync again |
 | The hook is on neither warning list and still does nothing | Check the target is linked (`mars link`) and not in the hook's `skip-targets` |
 | `mars sync` fails on a package's `hook.toml` | The package uses `[hooks]` and your Mars is older than 0.25. Update Mars |

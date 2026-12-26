@@ -134,7 +134,7 @@ pub fn run(
 
     if json {
         output::print_json(&AdoptJson {
-            ok: true,
+            ok: report.exit_code() == 0,
             kind: plan.kind,
             name: &plan.name,
             source_path: &plan.source_display,
@@ -142,14 +142,20 @@ pub fn run(
             sync: Some(output::sync_report_json(&report)),
         });
     } else {
-        output::print_success(&format!(
-            "adopted {} `{}`: {} -> {}",
+        let moved = format!(
+            "{} `{}`: {} -> {}",
             plan.kind, plan.name, plan.source_display, plan.dest_display
-        ));
+        );
+        if report.exit_code() == 0 {
+            output::print_success(&format!("adopted {moved}"));
+        } else {
+            // The project owns the content now, and the next sync installs it.
+            output::print_info(&format!("moved {moved}"));
+        }
         output::print_sync_report(&report, false, false);
     }
 
-    Ok(0)
+    Ok(report.exit_code())
 }
 
 fn source_target_membership(

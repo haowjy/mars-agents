@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-26
+
+### Added
+- `@meridian-flow/mars-schema`: `selectItems` returns `renames`, every name a `rename` gives an item and the package that wrote it. Use it to point an Agent that names a skill or another Agent at the name it was installed under. It is absent when nothing is renamed.
+
 ## [0.55.0] - 2026-12-26
 
 ### Upgrade notes

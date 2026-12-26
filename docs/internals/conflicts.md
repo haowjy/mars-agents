@@ -39,8 +39,9 @@ or when a host's own item gives way.
 
 One case under a host is a warning: a host's skill wins the name in `.mars/` for every target but is written
 only to targets that take the host's skills (`.agy`). If the project also links one that doesn't
-(`.claude`), the best other copy would have been there, so its record names the targets left without a
-copy, identical content included.
+(`.claude`), the best other copy that is written there would have been there, so its record names the
+targets left without a copy, identical content included. A second host's copy isn't written there
+either, so between hosts nothing is lost.
 
 When this machine's own content wins (the user level's `.mars-src`, a host's), `mars.lock` still
 records the package that would have won without it, so the same package is recorded on every

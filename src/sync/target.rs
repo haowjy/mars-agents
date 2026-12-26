@@ -422,10 +422,13 @@ impl TargetState {
             let mut contest = contest.into_iter();
             let winner = contest.next().expect("a contest has a candidate");
             let mut displaces = crate::layer::is_machine_local(winner.source());
-            // Only the first loser would be there without the winner.
-            let mut no_copy = targets_without_copy(&winner, managed_targets);
+            let mut without_copy = targets_without_copy(&winner, managed_targets);
             for loser in contest {
-                let no_copy = std::mem::take(&mut no_copy);
+                // The first loser written to a target would be there without the winner.
+                let (no_copy, rest) = without_copy.into_iter().partition::<Vec<_>, _>(|target| {
+                    crate::layer::offered_to(loser.source(), loser.key().0, target)
+                });
+                without_copy = rest;
                 let otherwise = left_out_because(&winner, &loser, &no_copy, renames, order, config);
                 // An identical winner is no copy on a target it is not written to.
                 let same = if no_copy.is_empty() {
@@ -675,7 +678,7 @@ fn winner_label(winner: &Candidate, order: &ClaimOrder<'_>) -> String {
 /// The managed targets that get no copy of `winner` though it holds the name for every target: a
 /// host's skill is written only where the host's content goes (`layer::offered_to`). Bootstrap docs
 /// are copied to no target, and hooks and MCP servers are chosen for each target on its own.
-fn targets_without_copy(winner: &Candidate, managed_targets: &[String]) -> Vec<String> {
+fn targets_without_copy<'t>(winner: &Candidate, managed_targets: &'t [String]) -> Vec<&'t String> {
     let kind = winner.key().0;
     if kind != ItemKind::Skill {
         return Vec::new();
@@ -683,7 +686,6 @@ fn targets_without_copy(winner: &Candidate, managed_targets: &[String]) -> Vec<S
     managed_targets
         .iter()
         .filter(|target| !crate::layer::offered_to(winner.source(), kind, target))
-        .map(|target| format!("`{target}`"))
         .collect()
 }
 
@@ -693,7 +695,7 @@ fn targets_without_copy(winner: &Candidate, managed_targets: &[String]) -> Vec<S
 fn left_out_because(
     winner: &Candidate,
     loser: &Candidate,
-    no_copy: &[String],
+    no_copy: &[&String],
     renames: &[Rename],
     order: &ClaimOrder<'_>,
     config: &EffectiveConfig,
@@ -701,11 +703,12 @@ fn left_out_because(
     let by = winner_label(winner, order);
     let undo = given_name(loser, renames) + &keep_or_silence(loser, config);
     if !no_copy.is_empty() {
+        let targets: Vec<String> = no_copy.iter().map(|target| format!("`{target}`")).collect();
         return (
             DiagnosticLevel::Warning,
             format!(
                 "{by} provides it, but not to {}, so no copy is installed there{undo}",
-                no_copy.join(" or "),
+                targets.join(" or "),
             ),
         );
     }

@@ -57,7 +57,8 @@ impl ProvideSpec {
 /// spell them `\`), sorted and without repeats, so neither spelling nor order changes the lock.
 /// Sync, lookup and `HostSkills` all read this list, by the rule
 /// `mars_schema::selection::excludes` applies: an entry names a bundle item by slug (`explorer`)
-/// or by path (`agents/explorer.md`, `skills/<name>`).
+/// or by path (`agents/explorer.md`, `skills/<name>`), an MCP server only by path
+/// (`mcp/<directory>`).
 pub(crate) fn excluded_items(values: &[String]) -> Result<Vec<ItemName>, MarsError> {
     if values.iter().any(|value| value.trim().is_empty()) {
         return Err(crate::error::ConfigError::Invalid {

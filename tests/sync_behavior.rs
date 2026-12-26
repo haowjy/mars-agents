@@ -864,7 +864,7 @@ Run focused integration checks.
         .write_str(&format!(
             r#"[settings]
 targets = [".codex", ".opencode"]
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.base]
 path = "{}"
@@ -955,7 +955,7 @@ fn sync_keeps_edited_native_agent_output() {
     project
         .child("mars.toml")
         .write_str(&format!(
-            "[settings]\ntargets = [\".codex\"]\nagent_emission = \"always\"\n\n[dependencies.base]\npath = \"{}\"\n",
+            "[settings]\ntargets = [\".codex\"]\nnative_agents = {{ every_agent = true }}\n\n[dependencies.base]\npath = \"{}\"\n",
             source.display().to_string().replace('\\', "/")
         ))
         .unwrap();
@@ -1022,7 +1022,7 @@ Use OpenCode-native markdown.
         .write_str(&format!(
             r#"[settings]
 targets = [".opencode"]
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.base]
 path = "{}"
@@ -1627,7 +1627,7 @@ fn sync_preserves_handwritten_opencode_agents_when_lock_only_tracks_mars() {
         .write_str(&format!(
             r#"[settings]
 targets = [".opencode"]
-agent_emission = "never"
+native_agents = {{ harnesses = [], every_agent = false }}
 
 [dependencies.base]
 path = "{}"
@@ -1673,7 +1673,7 @@ path = "{}"
 }
 
 #[test]
-fn sync_preserves_handwritten_opencode_agent_with_agent_emission_always() {
+fn sync_preserves_handwritten_opencode_agent_that_would_get_a_native_file() {
     let dir = TempDir::new().unwrap();
     let source = create_source(
         &dir,
@@ -1689,7 +1689,7 @@ fn sync_preserves_handwritten_opencode_agent_with_agent_emission_always() {
         .write_str(&format!(
             r#"[settings]
 targets = [".opencode"]
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.base]
 path = "{}"
@@ -1850,7 +1850,7 @@ tools:
             r#"
 [settings]
 targets = [".claude"]
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.base]
 path = "{}"

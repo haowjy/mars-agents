@@ -304,13 +304,13 @@ Explicitly unsupported in v1:
 
 #### Filter fields
 
-Filters control which agents, skills and hooks from a source are installed; MCP servers are never filtered (see [Dependency filters](mcp-and-hooks.md#declaring-mcp-servers-in-a-package)). Only one filter mode is active at a time.
+Filters control which agents, skills and hooks from a source are installed. MCP servers come with the source whatever you pick from it, and only `exclude` leaves one out, by its path (see [Dependency filters](mcp-and-hooks.md#declaring-mcp-servers-in-a-package)). Only one filter mode is active at a time.
 
 | Field | Type | Description |
 |---|---|---|
 | `agents` | string[] | Install only these named agents (include mode) |
 | `skills` | string[] | Install only these named skills (include mode) |
-| `exclude` | string[] | Install everything except these named items |
+| `exclude` | string[] | Install everything except these named items: agents, skills and hooks by name or path, MCP servers by path |
 | `only_skills` | bool | Install only skills, no agents |
 | `only_agents` | bool | Install only agents plus their transitive skill dependencies (skills those agents declare and therefore require) |
 | `rename` | table | Rename mappings (see [Renaming](#renaming)) |
@@ -365,7 +365,16 @@ An entry for `base` with `exclude = ["proofreader"]` also keeps `proofreader` ou
 
 A package's `exclude` narrows only its own entry. It never blocks an item that you or another package asks for, or a skill that an installed Agent declares. Bootstrap documents travel with any requested part of a package. Your `exclude` also keeps an item out when an Agent's skill ref would pull it in.
 
-An `exclude` entry matches an item by name or by its path in the package (`skills/planning`).
+An `exclude` entry matches an agent, skill or hook by name or by its path in the package (`skills/planning`). It matches an MCP server only by its path, `mcp/<directory>`. If a package ships both a skill and an MCP server called `github`:
+
+```toml
+[dependencies.base]
+url = "https://github.com/acme/base"
+exclude = ["github"]            # drops the skill, keeps the MCP server
+# exclude = ["mcp/github"]      # drops the MCP server, keeps the skill
+```
+
+If `base` ships only the server, `exclude = ["github"]` drops nothing, and `mars sync` warns with the entry to write.
 
 #### Include mode behavior
 
@@ -440,8 +449,6 @@ harnesses = ["claude"]
 |---|---|---|---|
 | `targets` | string[] | unset | Managed target directories copied from `.mars/`. A sync writes and removes only what it recorded in these targets. The next sync removes what Mars installed in a target you take out of the list (as `mars unlink <target>` does) when neither `mars.toml` nor `mars.local.toml` names it, except an output you changed after Mars wrote it: that stays, is no longer tracked, and the sync says which; `mars link <target>` installs it again. `mars.local.toml`'s `targets` adds to `mars.toml`'s on this machine (`mars link --local <target>` writes it); a target only the local file names has its lock records in `.mars/machine.lock`, not the committed `mars.lock`. `.cursor` is retired: a sync warns (`retired-target`) while it is listed and writes nothing there ([Cursor](retired-keys.md#cursor)) |
 | `native_agents` | table | unset | Controls which harnesses receive native agent files (`harnesses`) and whether every agent is written (`every_agent`). Also accepted as `native-agents`. Needs Mars 0.50.0 (older Mars ignores it as `field.unknown`). See [`[settings.native_agents]`](#settingsnative_agents) |
-| `agent_emission` | string | unset | **Deprecated in Mars 0.50 (removed in 0.53).** Replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
-| `agent_copy` | table | unset | **Deprecated in Mars 0.50 (removed in 0.53).** Under `[settings.meridian.agent_copy]`; replaced by `[settings.native_agents]`. Still read when no config file sets `[settings.native_agents]`, with a warning naming the replacement |
 | `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
@@ -648,7 +655,7 @@ Each default is independent of the other field: `every_agent = true` alone under
 agents = ["reviewer", "prober"]
 ```
 
-The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list is where that choice lives now, because it is consumer configuration. If a [rename](#renaming) leaves a listed name pointing at no installed agent, sync warns (`config-rename-dangle`).
+The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list is where that choice lives now, because it is consumer configuration. If a [rename](#renaming) leaves a listed name pointing at no installed agent, or it is the name Mars before 0.54 gave one side of a clash your packages still have (`reviewer__base`), each sync warns (`config-rename-dangle`) with the name to write instead.
 
 ### `[agents.<name>]` (overlay)
 

@@ -766,6 +766,7 @@ mod tests {
         let fm = Frontmatter::parse(&content).unwrap();
         let out = lower_for_harness_with_model(
             HarnessId::OpenCode,
+            "a",
             &profile,
             fm.body(),
             &NativeModel::Inherit,

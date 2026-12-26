@@ -35,10 +35,22 @@ pub struct TargetState {
     // machine-local layer. `mars.lock` keeps their canonical `.mars` records, because without
     // them `mars sync --frozen` fails on a machine that has no such layer and installs them.
     displaced_items: Vec<TargetItem>,
+    // Items left out whose source text is the winner's. Whether the winner stands in for them is
+    // known only once package rules and renames are applied to both ([`Self::settle_copies`]).
+    same_source: Vec<SameSource>,
     pub(super) kept_hooks: Vec<KeptHook>,
     // A dependency's MCP scan failed, so its servers are unknown: MCP records of the last
     // sync stay installed instead of being read as "wants no servers".
     pub(super) mcp_scan_failed: bool,
+}
+
+/// An item left out for another with the same source text.
+#[derive(Debug, Clone)]
+struct SameSource {
+    item: TargetItem,
+    /// What to say if the winner installs something else.
+    otherwise: (DiagnosticLevel, String),
+    same: (DiagnosticLevel, String),
 }
 
 #[derive(Debug, Clone)]
@@ -106,7 +118,9 @@ impl Candidate {
         }
     }
 
-    fn same_content(&self, other: &Self) -> bool {
+    /// Whether both sources ship the same thing. For an agent or a skill that is not yet the same
+    /// installed copy: see [`TargetState::settle_copies`].
+    fn same_source(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Mcp(a), Self::Mcp(b)) => {
                 let files = |server: &SelectedMcp| {
@@ -232,8 +246,59 @@ impl TargetState {
         self.items.values().chain(&self.displaced_items)
     }
 
-    pub(crate) fn with_displaced_mut(&mut self) -> impl Iterator<Item = &mut TargetItem> {
-        self.items.values_mut().chain(&mut self.displaced_items)
+    /// Every item whose installed text matters, installed or not: [`Self::with_displaced`], then
+    /// the ones [`Self::settle_copies`] compares.
+    pub(crate) fn with_left_out(&self) -> impl Iterator<Item = &TargetItem> {
+        self.with_displaced()
+            .chain(self.same_source.iter().map(|copy| &copy.item))
+    }
+
+    /// [`Self::with_left_out`], in the same order.
+    pub(crate) fn with_left_out_mut(&mut self) -> impl Iterator<Item = &mut TargetItem> {
+        self.items
+            .values_mut()
+            .chain(&mut self.displaced_items)
+            .chain(self.same_source.iter_mut().map(|copy| &mut copy.item))
+    }
+
+    /// Report the items left out for one with the same source text. Two packages can ship one
+    /// file and mean different things by it, through `[package.tools]` or a rename of what it
+    /// names, so they are one copy only when what each installs is.
+    pub(crate) fn settle_copies(&mut self, diag: &mut DiagnosticCollector) {
+        for SameSource {
+            item,
+            otherwise,
+            same,
+        } in std::mem::take(&mut self.same_source)
+        {
+            // With the winner's place taken by an unmanaged file, that is what gets reported.
+            let is_same = self
+                .items
+                .get(&item.dest_path)
+                .is_none_or(|winner| winner.nameless_content() == item.nameless_content());
+            let (level, why) = if is_same { same } else { otherwise };
+            self.leave_out(&Candidate::Item(item), level, why, diag);
+        }
+    }
+
+    fn leave_out(
+        &mut self,
+        loser: &Candidate,
+        level: DiagnosticLevel,
+        why: String,
+        diag: &mut DiagnosticCollector,
+    ) {
+        let key = loser.key();
+        self.yielded_items
+            .push(crate::sync::machine_local::leave_out(
+                diag,
+                level,
+                "provided-shadowed",
+                key.clone(),
+                loser.source(),
+                describe_claim(&key),
+                why,
+            ));
     }
 
     /// Leave `path` to the unmanaged file there: the winning item is not installed, and the
@@ -342,18 +407,22 @@ impl TargetState {
             let winner = contest.next().expect("a contest has a candidate");
             let mut displaces = crate::layer::is_machine_local(winner.source());
             for loser in contest {
-                let (level, why) = left_out_because(&winner, &loser, order, config);
-                let key = loser.key();
-                self.yielded_items
-                    .push(crate::sync::machine_local::leave_out(
-                        diag,
-                        level,
-                        "provided-shadowed",
-                        key.clone(),
-                        loser.source(),
-                        describe_claim(&key),
-                        why,
-                    ));
+                let otherwise = left_out_because(&winner, &loser, order, config);
+                let same = (
+                    DiagnosticLevel::Info,
+                    format!("{} provides the same copy", winner_label(&winner, order)),
+                );
+                match &loser {
+                    _ if !winner.same_source(&loser) => {
+                        self.leave_out(&loser, otherwise.0, otherwise.1, diag);
+                    }
+                    Candidate::Item(item) => self.same_source.push(SameSource {
+                        item: item.clone(),
+                        otherwise,
+                        same,
+                    }),
+                    _ => self.leave_out(&loser, same.0, same.1, diag),
+                }
                 if displaces && order.layer(loser.source()) == Layer::Project {
                     displaces = false;
                     self.displaced_items.extend(loser.into_item());
@@ -457,6 +526,30 @@ pub struct TargetItem {
 }
 
 impl TargetItem {
+    /// The text of an Agent, or of a skill's `SKILL.md`, as the sync installs it. An unreadable
+    /// file fails or warns where the item is installed.
+    pub(crate) fn content(&self) -> String {
+        match &self.rewritten_content {
+            Some(content) => content.clone(),
+            None if self.id.kind == ItemKind::Skill => {
+                std::fs::read_to_string(self.source_path.join("SKILL.md")).unwrap_or_default()
+            }
+            None => std::fs::read_to_string(&self.source_path).unwrap_or_default(),
+        }
+    }
+
+    /// [`Self::content`] without its `name`, which the file's place gives it and a rename rewrites.
+    fn nameless_content(&self) -> String {
+        let content = self.content();
+        match mars_schema::frontmatter::parse(&content) {
+            Ok(mut frontmatter) => {
+                frontmatter.remove("name");
+                frontmatter.render()
+            }
+            Err(_) => content,
+        }
+    }
+
     pub(crate) fn expected_installed_hash(&self) -> Result<ContentHash, MarsError> {
         let Some(content) = &self.rewritten_content else {
             return Ok(self.source_hash.clone());
@@ -524,7 +617,16 @@ fn refuse_ambiguous(
     Ok(())
 }
 
-/// Why `loser` is not installed. Nothing is lost when the copies are the same, or when the user
+/// The source of `winner`, as a reason names it.
+fn winner_label(winner: &Candidate, order: &ClaimOrder<'_>) -> String {
+    match order.layer(winner.source()) {
+        Layer::Own => crate::layout::root_noun().to_string(),
+        Layer::Project => format!("`{}`", winner.source()),
+        Layer::UserOwn | Layer::Host | Layer::User => crate::layer::source_label(winner.source()),
+    }
+}
+
+/// Why `loser` is not installed when `winner` is something else. Nothing is lost when the user
 /// level or a host is meant to stand in for it; anything else is a loss, with how to undo it.
 fn left_out_because(
     winner: &Candidate,
@@ -532,24 +634,13 @@ fn left_out_because(
     order: &ClaimOrder<'_>,
     config: &EffectiveConfig,
 ) -> (DiagnosticLevel, String) {
-    let winner_layer = order.layer(winner.source());
-    let by = match winner_layer {
-        Layer::Own => crate::layout::root_noun().to_string(),
-        Layer::Project => format!("`{}`", winner.source()),
-        Layer::UserOwn | Layer::Host | Layer::User => crate::layer::source_label(winner.source()),
-    };
-    if winner.same_content(loser) {
-        return (
-            DiagnosticLevel::Info,
-            format!("{by} provides the same copy"),
-        );
-    }
-    if matches!(winner_layer, Layer::UserOwn | Layer::Host)
+    let by = winner_label(winner, order);
+    if matches!(order.layer(winner.source()), Layer::UserOwn | Layer::Host)
         || order.layer(loser.source()) == Layer::Host
     {
         return (DiagnosticLevel::Info, format!("{by} provides it"));
     }
-    let undo = keep_or_silence(loser.key().0, loser.source(), config);
+    let undo = keep_or_silence(loser, config);
     (
         DiagnosticLevel::Warning,
         format!("{by} also provides it{undo}"),
@@ -557,10 +648,10 @@ fn left_out_because(
 }
 
 /// What the user can write to install a left-out item under another name, or to stop hearing
-/// about it. Only what works for that source: an MCP server takes neither `rename` nor a filter, a
-/// hook takes only `exclude`, an entry that picks its items can't also `exclude`, and a package
+/// about it. Only what works for that source: a hook or an MCP server takes only `exclude`, an entry that picks its items can't also `exclude`, and a package
 /// only another package depends on has no entry to write them in yet.
-fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> String {
+fn keep_or_silence(loser: &Candidate, config: &EffectiveConfig) -> String {
+    let source = loser.source();
     let (name, file) = match Layer::of(source) {
         Layer::UserOwn => {
             return ". To keep both, rename yours in the user level's `.mars-src`".to_string();
@@ -572,14 +663,18 @@ fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> St
         Layer::Own | Layer::Host | Layer::Project => (source, "mars.toml"),
     };
     let entry = config.dependencies.get(source);
-    let rename = RenamableKind::of(kind).is_some();
-    let exclude =
-        kind != ItemKind::McpServer && entry.is_none_or(|entry| entry.filter.takes_package());
-    let how = match (rename, exclude) {
-        (true, true) => "`rename` it to keep both, or `exclude` it to silence this",
-        (true, false) => "`rename` it to keep both",
-        (false, true) => "`exclude` it to silence this",
-        (false, false) => return String::new(),
+    let rename = RenamableKind::of(loser.key().0).is_some();
+    let exclude = entry.is_none_or(|entry| entry.filter.takes_package());
+    let how = match (loser, rename, exclude) {
+        (_, true, true) => "`rename` it to keep both, or `exclude` it to silence this".to_string(),
+        (_, true, false) => "`rename` it to keep both".to_string(),
+        // The bare name would not exclude a server.
+        (Candidate::Mcp(server), _, true) => format!(
+            "write `exclude = [\"{}\"]` to silence this",
+            server.item.package_path()
+        ),
+        (_, false, true) => "`exclude` it to silence this".to_string(),
+        (_, false, false) => return String::new(),
     };
     let table = format!("`[dependencies.{}]`", toml_edit::Key::new(name));
     match entry {
@@ -666,6 +761,13 @@ pub(crate) fn build(
         .iter()
         .filter_map(|item| Some((item.package.as_deref()?, item.kind, item.slug.as_str())))
         .collect();
+    let selected_servers: HashSet<(&str, &str)> = graph
+        .selection
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::McpServer)
+        .filter_map(|item| Some((item.package.as_deref()?, item.path.as_str())))
+        .collect();
 
     for source_name in &graph.order {
         let node = &graph.nodes[source_name];
@@ -742,11 +844,10 @@ pub(crate) fn build(
             diag,
         )?;
 
-        // Filters select agents, skills and bootstrap docs; a dependency's MCP
-        // servers stay visible to a consumer that includes nothing else.
         match crate::compiler::mcp::discover_mcp_items(
             &node.rooted_ref.package_root,
             source_name.as_str(),
+            |path| selected_servers.contains(&(source_name.as_str(), path)),
             diag,
         ) {
             Ok(items) => {
@@ -951,6 +1052,7 @@ pub(crate) fn build(
         accepted_hooks: offered.accepted_hooks,
         yielded_items: left_out,
         displaced_items: Vec::new(),
+        same_source: Vec::new(),
         kept_hooks: Vec::new(),
         mcp_scan_failed,
     };
@@ -1149,7 +1251,7 @@ impl RenamableKind {
     }
 }
 
-fn apply_item_rename(
+pub(crate) fn apply_item_rename(
     kind: RenamableKind,
     item_name: &str,
     renames: &RenameMap,

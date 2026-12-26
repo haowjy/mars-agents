@@ -25,12 +25,7 @@ enum NativeAgentManifestRead {
     Unreadable,
 }
 
-/// Agent identity for manifest keys.
-///
-/// Native compile writes to `agents/{logical_name}.{ext}` where logical name is
-/// `profile.name` (falling back to the canonical file stem). `mars agents` lookup
-/// uses the same identity, so the manifest must derive from the native dest
-/// path, not the canonical `.mars` owner path (which follows on-disk filename).
+/// The agent a native file is for: `agents/<agent>.<ext>`, named after the installed file.
 fn agent_name_from_native_dest(path: &str) -> Option<String> {
     let name = path.strip_prefix("agents/")?;
     let stem = Path::new(name).file_stem()?.to_str()?;

@@ -3,11 +3,11 @@
     "agents/coder.md": [
       {
         "code": "definition.name-mismatch",
-        "severity": "info",
+        "severity": "warning",
         "path": [
           "name"
         ],
-        "message": "agent file `coder.md` doesn't match its `name` `other`; the item loads under both"
+        "message": "agent file `coder.md` doesn't match its `name` `other`; the file name is the agent's name everywhere, so `name` has no effect"
       }
     ],
     "skills/review/SKILL.md": [

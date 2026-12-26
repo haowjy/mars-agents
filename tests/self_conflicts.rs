@@ -424,7 +424,7 @@ fn self_layer_transitions_preserve_unique_ownership_and_native_outputs() {
         let dependency = create_source(&dir, "dep", &[], &[("craft", "# Dependency")]);
         let project = dir.child("project");
         let config = format!(
-            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\ntargets = ['.codex']\nagent_emission = 'never'\n[dependencies.dep]\npath = '{}'\n",
+            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\ntargets = ['.codex']\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath = '{}'\n",
             portable_path(&dependency)
         );
         project.child("mars.toml").write_str(&config).unwrap();
@@ -478,7 +478,7 @@ fn canonical_collision_aborts_before_other_outputs_or_lock_change() {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml")
         .write_str(
-            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\nagent_emission = 'never'\n",
+            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\nnative_agents = { harnesses = [], every_agent = false }\n",
         )
         .unwrap();
     dir.child("agents/owned.md")
@@ -578,7 +578,7 @@ fn self_updates_keep_existing_managed_modification_policy() {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml")
         .write_str(
-            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\nagent_emission = 'never'\n",
+            "[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\nnative_agents = { harnesses = [], every_agent = false }\n",
         )
         .unwrap();
     dir.child("agents/muse.md")
@@ -627,7 +627,7 @@ fn self_native_force_replaces_only_selected_link_and_preserves_referent() {
     use std::os::unix::fs::symlink;
     let dir = TempDir::new().unwrap();
     let project = dir.child("project");
-    project.child("mars.toml").write_str("[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\ntargets = ['.codex']\nagent_emission = 'never'\n").unwrap();
+    project.child("mars.toml").write_str("[package]\nname = 'demo'\nversion = '1.0.0'\nschema = 1\n[settings]\ntargets = ['.codex']\nnative_agents = { harnesses = [], every_agent = false }\n").unwrap();
     project
         .child("skills/craft/SKILL.md")
         .write_str("# Selected")

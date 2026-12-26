@@ -4,8 +4,29 @@
       "name": "p",
       "exclude": [
         "reviewer",
-        "skills/planning"
+        "skills/planning",
+        "mcp/docs-server",
+        "search"
       ]
     }
-  ]
+  ],
+  "extra_items": {
+    "p": [
+      {
+        "kind": "mcp-server",
+        "slug": "reviewer",
+        "path": "mcp/reviewer"
+      },
+      {
+        "kind": "mcp-server",
+        "slug": "docs",
+        "path": "mcp/docs-server"
+      },
+      {
+        "kind": "mcp-server",
+        "slug": "search",
+        "path": "mcp/search"
+      }
+    ]
+  }
 }

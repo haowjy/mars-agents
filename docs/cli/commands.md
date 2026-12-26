@@ -200,7 +200,7 @@ mars sync --provided-root meridian@0.70.0=/path/to/meridian/mars \
   --exclude-provided explorer --exclude-provided session-miner --exclude-provided web-researcher
 ```
 
-`NAME` is an item's name (`explorer`) or its path in the bundle (`agents/explorer.md`, `skills/<name>`), the rule a dependency's `exclude` follows. The sync removes what it had installed of those items from `.mars/` and `.agy/`, and records the list, sorted, as `exclude` on the bundle's `[dependencies._provided-<HOST>]` row in `.mars/machine.lock`, so a later sync without the flags keeps them out; the order and repeats of the flags change nothing. A sync with `--provided-root` and no `--exclude-provided` clears the list and installs them again. A package's, the user level's or the project's own item of the same name is not affected: it installs and resolves as before. An excluded skill no longer counts as provided here for agents' `skills` refs: the sync that excludes one an agent references warns `missing-skill`. On Windows a path may be written with `\`; the lock records it with `/`. `--exclude-provided` without `--provided-root` fails the command. Give the same flags to lookups so they hide the same items ([Provided content](json-output.md#provided-content)). Mars before 0.47 ignores the recorded list: its sync installs the excluded items again, until the host's next sync with the flags.
+`NAME` is an item's name (`explorer`) or its path in the bundle (`agents/explorer.md`, `skills/<name>`), the rule a dependency's `exclude` follows. An MCP server is named only by its path, `mcp/<directory>`. The sync removes what it had installed of those items from `.mars/` and `.agy/`, and records the list, sorted, as `exclude` on the bundle's `[dependencies._provided-<HOST>]` row in `.mars/machine.lock`, so a later sync without the flags keeps them out; the order and repeats of the flags change nothing. A sync with `--provided-root` and no `--exclude-provided` clears the list and installs them again. A package's, the user level's or the project's own item of the same name is not affected: it installs and resolves as before. An excluded skill no longer counts as provided here for agents' `skills` refs: the sync that excludes one an agent references warns `missing-skill`. On Windows a path may be written with `\`; the lock records it with `/`. `--exclude-provided` without `--provided-root` fails the command. Give the same flags to lookups so they hide the same items ([Provided content](json-output.md#provided-content)). Mars before 0.47 ignores the recorded list: its sync installs the excluded items again, until the host's next sync with the flags.
 
 This is the core operation. It runs the full sync pipeline: resolve → prepare → target → diff → apply. A project whose `min_mars_version` the running Mars does not meet fails with `[compat-version]` and exit 2 before anything is resolved or written. Mars reads every dependency's and the project's own definitions as [schema v1](../config/schema-v1.md) before it writes any installed content. An error (`field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*` and `frontmatter.*`) fails the sync with exit 2 and changes no installed content, target file or `mars.lock` (a fresh project still gains `.mars/sync.lock`, created before the gate). A dependency's `hook.toml` that fails validation (a removed `fragment` key, say) does not fail the sync: Mars warns, naming the package, and keeps the hook as the last sync installed it. Warnings (a restriction a translation could not keep, the lossiness a target cannot express) are printed and the sync goes on. A key or table Mars does not read in the project's own `mars.toml` or `mars.local.toml` (`field.unknown`) is a warning that names the closest key it does read (`target` → `targets`, `[setting]` → `[settings]`), because a misspelt `targets` leaves no targets and the sync removes what Mars installed in them. In a dependency or the user config it is an `info` note: `--verbose` prints it, a default sync does not. A dependency whose `[package]` has no `schema` is refused (`manifest.schema-missing`). A key Mars no longer reads is a `field.retired` warning that links to [Retired keys](../config/retired-keys.md). Which harnesses get native agent files, and whether every agent or only the ones routed there, follows `[settings.native_agents]` ([Emission Control](../config/agent-compilation.md#emission-control)).
 
@@ -364,9 +364,20 @@ mars rename <from> <to>
 Adds a `rename` entry to the dependency's config in `mars.toml` and re-syncs. Agents that name the
 item follow it, unless your project then installs another copy under the old name: only the
 agents of the item's own package follow then. What the user level or a host installs doesn't count.
-`from` is the path `mars list --status` shows, so an item renamed before can be renamed again. When two packages
-ship one name, only the installed one can be named here; to keep the other too, write its
-`rename` in `mars.toml` ([same name](../packages.md#when-two-packages-ship-the-same-name)).
+`from` is the path `mars list --status` shows, so an item renamed before can be renamed again, and
+`to` is a path of the same kind (`agents/<name>.md` or `skills/<name>`).
+
+The command fails and leaves `mars.toml` unchanged when:
+
+- `to` is taken: any package, your project, the user level or a host has another item with that
+  name, or a file Mars does not manage is there.
+- What installs at `from` has changed since the last sync: the package changed or dropped the item, or
+  another source's now comes first. Run `mars sync`, then choose again from `mars list`. After
+  upgrading from a Mars before 0.54, this is also the answer for a name that Mars made up for a clash
+  (`agents/reviewer__base.md`), which the sync replaces.
+
+When two packages ship one name, only the installed one can be named here; to keep the other too,
+write its `rename` in `mars.toml` ([same name](../packages.md#when-two-packages-ship-the-same-name)).
 
 When a host's bundle (`--provided-root`) installs an agent over a package's agent of the
 same name, `mars rename agents/<name>.md agents/<new>.md` renames the package's copy: the
@@ -515,13 +526,14 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | Code | Level | When |
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
-| `definition.duplicate-name` | error | two Agents, or two skills, with one `name`; reported on each file |
+| `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
 | `selection.duplicate-slug` | warning, info | two dependencies install one slug (warning); a root item and a dependency's (info: the root's is installed) |
 | `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
-| `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a `name` that differs from the file or folder, a value quoted so YAML could read it |
+| `definition.name-mismatch` | warning, info | a `name` that differs from the Agent's file name, where it has no effect (warning), or from the skill's folder (info) |
+| `agent.description-missing`, `agent.name-missing`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a value quoted so YAML could read it |
 
 Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 

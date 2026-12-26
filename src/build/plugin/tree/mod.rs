@@ -577,9 +577,6 @@ fn lower_agent(
         overlay,
         &crate::config::EffectiveProjectConfig::default(),
     );
-    effective
-        .name
-        .get_or_insert_with(|| item.id.name.to_string());
     let lowering = crate::compiler::lowering::lowering(tree_profile.harness);
     if lowering.needs_description && effective.description.is_none() {
         diag.warn(
@@ -663,6 +660,7 @@ fn lower_agent(
         });
     let lowered = lower_for_harness_with_instructions(
         tree_profile.harness,
+        item.id.name.as_str(),
         &effective,
         &body,
         native_model,

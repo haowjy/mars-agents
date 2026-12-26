@@ -151,7 +151,7 @@ fn assert_claude_collision_unchanged(project: &assert_fs::fixture::ChildPath) {
 }
 
 #[test]
-fn agent_copy_mixed_selective_only_qualifying_emitted() {
+fn selective_copy_mixed_selective_only_qualifying_emitted() {
     let dir = TempDir::new().unwrap();
     let source = create_source(
         &dir,
@@ -171,7 +171,7 @@ fn agent_copy_mixed_selective_only_qualifying_emitted() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [dependencies.src]
@@ -185,7 +185,7 @@ path = "{}"
     assert!(project.child(".claude/agents/coder.md").exists());
     assert!(
         !project.child(".claude/agents/explorer.md").exists(),
-        "codex-only agent must not be emitted when agent_copy allowlist is claude"
+        "codex-only agent must not be emitted when harnesses is claude"
     );
     assert!(
         !project.child(".claude/agents/explorer.toml").exists(),
@@ -194,7 +194,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_names_no_model_when_the_agent_has_no_default() {
+fn selective_copy_names_no_model_when_the_agent_has_no_default() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
     let project = dir.child("project");
@@ -206,7 +206,7 @@ fn agent_copy_names_no_model_when_the_agent_has_no_default() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [models.sonnet]
@@ -235,7 +235,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_names_the_settings_default_model_when_the_agent_has_none() {
+fn selective_copy_names_the_settings_default_model_when_the_agent_has_none() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("policy-picker", DUAL_POLICY_AGENT)], &[]);
     let project = dir.child("project");
@@ -248,7 +248,7 @@ fn agent_copy_names_the_settings_default_model_when_the_agent_has_none() {
 targets = [".claude"]
 default_model = "opus"
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [models.sonnet]
@@ -275,7 +275,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_link_keeps_handwritten_native_collision() {
+fn selective_copy_link_keeps_handwritten_native_collision() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("coder", CLAUDE_HARNESS_AGENT)], &[]);
     let project = dir.child("project");
@@ -287,7 +287,7 @@ fn agent_copy_link_keeps_handwritten_native_collision() {
 [settings]
 targets = []
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [dependencies.src]
@@ -324,7 +324,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_model_binding_qualifies_without_profile_harness() {
+fn selective_copy_model_binding_qualifies_without_profile_harness() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("reviewer", MODEL_BOUND_AGENT)], &[]);
     let project = dir.child("project");
@@ -336,7 +336,7 @@ fn agent_copy_model_binding_qualifies_without_profile_harness() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [models.opus]
@@ -361,21 +361,21 @@ path = "{}"
 }
 
 #[test]
-fn sync_uses_effective_agent_emission_from_local_override() {
+fn sync_uses_effective_native_agents_from_local_override() {
     let dir = TempDir::new().unwrap();
     let project = setup_with_settings(
         &dir,
         r#"
 [settings]
 targets = [".claude"]
-agent_emission = "never"
+native_agents = { harnesses = [], every_agent = false }
 "#,
         CLAUDE_HARNESS_AGENT,
         Some("1"),
     );
     project
         .child("mars.local.toml")
-        .write_str("[settings]\nagent_emission = \"always\"\n")
+        .write_str("[settings]\nnative_agents = { harnesses = [\"claude\"], every_agent = true }\n")
         .unwrap();
     sync_project(&project, Some("1"));
 
@@ -385,7 +385,7 @@ agent_emission = "never"
             .child("agents")
             .child("coder.md")
             .exists(),
-        "mars.local.toml agent_emission=always should override project never via effective settings"
+        "mars.local.toml native_agents should override the project's"
     );
 }
 
@@ -407,7 +407,7 @@ fn link_installs_native_agents_into_the_requested_target() {
 [settings]
 targets = []
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude", "codex"]
 "#,
         Some("1"),
@@ -434,7 +434,7 @@ harnesses = ["claude", "codex"]
             r#"
 [settings]
 targets = []
-agent_emission = "never"
+native_agents = { harnesses = [], every_agent = false }
 "#,
             None,
         );
@@ -444,7 +444,7 @@ agent_emission = "never"
                 r#"
 [settings]
 targets = []
-agent_emission = "always"
+native_agents = {{ every_agent = true }}
 
 [dependencies.src]
 path = "{}"
@@ -482,7 +482,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_sync_diff_does_not_materialize_native_or_lock() {
+fn selective_copy_sync_diff_does_not_materialize_native_or_lock() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("coder", CLAUDE_HARNESS_AGENT)], &[]);
     let project = dir.child("project");
@@ -494,7 +494,7 @@ fn agent_copy_sync_diff_does_not_materialize_native_or_lock() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [dependencies.src]
@@ -639,7 +639,7 @@ path = "{source_path}"
 }
 
 #[test]
-fn agent_copy_steady_state_survives_consecutive_syncs() {
+fn selective_copy_steady_state_survives_consecutive_syncs() {
     let dir = TempDir::new().unwrap();
     let project = setup_with_settings(
         &dir,
@@ -647,7 +647,7 @@ fn agent_copy_steady_state_survives_consecutive_syncs() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 "#,
         CLAUDE_HARNESS_AGENT,
@@ -679,7 +679,7 @@ harnesses = ["claude"]
 }
 
 #[test]
-fn agent_copy_stale_native_removed_when_config_cleared() {
+fn selective_copy_stale_native_removed_when_config_cleared() {
     let dir = TempDir::new().unwrap();
     let project = setup_with_settings(
         &dir,
@@ -687,7 +687,7 @@ fn agent_copy_stale_native_removed_when_config_cleared() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 "#,
         CLAUDE_HARNESS_AGENT,
@@ -726,7 +726,7 @@ path = "{}"
             .child("agents")
             .child("coder.md")
             .exists(),
-        "removing agent_copy should reconcile stale native agent"
+        "removing native_agents should reconcile stale native agent"
     );
     assert!(
         !lock_has_native_agent(&project, "coder"),
@@ -735,7 +735,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_link_materializes_selective_native_agents() {
+fn selective_copy_link_materializes_selective_native_agents() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "src", &[("coder", CLAUDE_HARNESS_AGENT)], &[]);
     let project = dir.child("project");
@@ -747,7 +747,7 @@ fn agent_copy_link_materializes_selective_native_agents() {
 [settings]
 targets = []
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 
 [dependencies.src]
@@ -792,7 +792,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_link_lock_tracks_codex_native_output() {
+fn selective_copy_link_lock_tracks_codex_native_output() {
     const CODEX_AGENT: &str = r#"---
 name: explorer
 description: Codex explorer
@@ -813,7 +813,7 @@ model: gpt-5.3-codex
 [settings]
 targets = []
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["codex"]
 
 [dependencies.src]
@@ -841,7 +841,7 @@ path = "{}"
 }
 
 #[test]
-fn agent_copy_warns_once_when_the_launch_route_does_not_resolve() {
+fn selective_copy_warns_once_when_the_launch_route_does_not_resolve() {
     let dir = TempDir::new().unwrap();
     let project = setup_with_settings(
         &dir,
@@ -849,7 +849,7 @@ fn agent_copy_warns_once_when_the_launch_route_does_not_resolve() {
 [settings]
 targets = [".claude"]
 
-[settings.meridian.agent_copy]
+[settings.native_agents]
 harnesses = ["claude"]
 "#,
         "---\nname: coder\ndescription: Writes code\n---\n# Coder\n",

@@ -58,6 +58,15 @@
       "message": "[settings] unknown key `unknown_setting` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
     },
     {
+      "code": "field.retired",
+      "severity": "warning",
+      "path": [
+        "settings",
+        "agent_emission"
+      ],
+      "message": "`settings.agent_emission` and `settings.meridian.agent_copy` are keys Mars no longer reads, so what they set has no effect. This file already sets `native_agents`, so only the old setting is left to delete: config/retired-keys.md (section \"agent_emission and agent_copy\")"
+    },
+    {
       "code": "field.unknown",
       "severity": "info",
       "path": [
@@ -123,13 +132,7 @@
       ],
       "every_agent": false
     },
-    "agent_emission": "never",
     "meridian": {
-      "agent_copy": {
-        "harnesses": [
-          "claude"
-        ]
-      },
       "fanout": {
         "agents": [
           "orchestrator"

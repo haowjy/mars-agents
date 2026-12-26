@@ -272,12 +272,29 @@ name    = "custom-name"
 command = "node"
 ```
 
-**Dependency filters** — a dependency's include filter (`agents`, `skills`,
+**Dependency filters** — picking items from a dependency (`agents`, `skills`,
 `only_skills`, `only_agents`) narrows its agents, skills and hooks, never its
 MCP servers: every server a dependency makes visible to you is registered
 (all of a direct dependency's servers, and only the `exported` ones of a
-transitive dependency). `exclude` never matches an MCP server, so there is
-currently no way to drop one server from a dependency.
+transitive dependency). To leave one out, write its path in the package,
+`mcp/<directory>`, in `exclude`:
+
+```toml
+[dependencies.acme-agents]
+url = "https://github.com/acme/agents"
+exclude = ["mcp/context7"]
+```
+
+The bare name `context7` drops an agent, skill or hook called that, never a
+server. If the package has only a server called that, `mars sync` warns that the
+entry excludes nothing and gives the path to write.
+
+The next `mars sync` removes the server from every target. If another package
+ships a server of the same name, that one is registered instead. `exclude` can't
+be combined with `agents`, `skills`, `only_skills` or `only_agents`, so an entry
+that picks items gets all of the servers. A dependency that is itself a package
+can exclude a server from one of its own dependencies; you still get that server
+if you, or another package, take it without excluding it.
 
 ### Make a tool visible up front in Antigravity
 
@@ -1140,7 +1157,7 @@ its name, whatever its events, because a target holds one `hooks/<name>/` direct
 The first sync that leaves one out warns, and later syncs stay quiet unless the reason changes:
 
 ```
-warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it
+warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to silence this
 ```
 
 **Choosing yourself.** Put your own copy in the project's `.mars-src/`, and it is installed
@@ -1150,8 +1167,8 @@ instead of every package's. For the server above:
 .mars-src/mcp/context7/mcp.toml
 ```
 
-A hook can also be left out with `exclude = ["<hook name>"]` on its dependency, which silences the
-warning. A dependency's MCP server cannot be excluded or renamed.
+To use the other package's copy, or to silence the warning, leave out the one you don't want with
+`exclude` on its dependency: `["mcp/<directory>"]` for a server, `["<name>"]` for a hook. Hooks and MCP servers can't be renamed.
 
 ## Stale Config Entry Cleanup
 

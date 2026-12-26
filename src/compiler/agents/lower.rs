@@ -339,6 +339,7 @@ fn yv(s: &str) -> serde_yaml::Value {
 struct AgentLoweringCtx<'a> {
     harness: HarnessId,
     policy: &'static AgentLoweringPolicy,
+    name: &'a str,
     profile: &'a AgentProfile,
     model_field: &'a NativeModel,
     eff: Effective<'a>,
@@ -355,6 +356,7 @@ impl<'a> AgentLoweringCtx<'a> {
     fn new(
         harness: HarnessId,
         policy: &'static AgentLoweringPolicy,
+        name: &'a str,
         profile: &'a AgentProfile,
         body: &str,
         model_field: &'a NativeModel,
@@ -372,6 +374,7 @@ impl<'a> AgentLoweringCtx<'a> {
         Self {
             harness,
             policy,
+            name,
             profile,
             model_field,
             eff,
@@ -401,9 +404,7 @@ impl<'a> AgentLoweringCtx<'a> {
     }
 
     fn insert_identity(&mut self) {
-        if let Some(name) = &self.profile.name {
-            self.yaml.insert(yk("name"), yv(name));
-        }
+        self.yaml.insert(yk("name"), yv(self.name));
         if let Some(desc) = &self.profile.description {
             self.yaml.insert(yk("description"), yv(desc));
         }
@@ -785,6 +786,7 @@ fn render_markdown(yaml: serde_yaml::Mapping, body: &str) -> Vec<u8> {
 fn lower_markdown_agent(
     harness: HarnessId,
     policy: &'static AgentLoweringPolicy,
+    name: &str,
     profile: &AgentProfile,
     body: &str,
     model_field: &NativeModel,
@@ -793,6 +795,7 @@ fn lower_markdown_agent(
     let mut ctx = AgentLoweringCtx::new(
         harness,
         policy,
+        name,
         profile,
         body,
         model_field,
@@ -818,6 +821,7 @@ fn lower_markdown_agent(
 ///   mcp (approximate), network, mode, model-policies, cross-family, fanout
 /// - harness-overrides.codex entries are added as TOML keys unless Mars lowers that key itself
 fn lower_to_codex(
+    name: &str,
     profile: &AgentProfile,
     body: &str,
     model_field: &NativeModel,
@@ -924,8 +928,7 @@ fn lower_to_codex(
 
     #[derive(serde::Serialize)]
     struct CodexAgentToml<'a> {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        name: Option<&'a str>,
+        name: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -941,7 +944,7 @@ fn lower_to_codex(
     }
 
     let doc = CodexAgentToml {
-        name: profile.name.as_deref(),
+        name,
         description: profile.description.as_deref(),
         model: model_field.resolve(profile),
         model_reasoning_effort: effort_str,
@@ -989,20 +992,23 @@ fn lower_to_codex(
     }
 }
 
-/// Lower an agent to the native format of `harness`.
+/// Lower the agent installed as `name` (its filename) to the native format of `harness`. The
+/// frontmatter `name` is not read: the file goes to `agents/<name>`, and both must agree.
 pub fn lower_for_harness_with_model(
     harness: HarnessId,
+    name: &str,
     profile: &AgentProfile,
     body: &str,
     model_field: &NativeModel,
 ) -> LoweredOutput {
-    lower_for_harness_with_instructions(harness, profile, body, model_field, None)
+    lower_for_harness_with_instructions(harness, name, profile, body, model_field, None)
 }
 
 /// Lower an agent to the native format of `harness`, appending `append_instructions` to its body
 /// (skipped for `.agy`).
 pub fn lower_for_harness_with_instructions(
     harness: HarnessId,
+    name: &str,
     profile: &AgentProfile,
     body: &str,
     model_field: &NativeModel,
@@ -1012,12 +1018,15 @@ pub fn lower_for_harness_with_instructions(
         AgentFormat::Markdown(policy) => lower_markdown_agent(
             harness,
             policy,
+            name,
             profile,
             body,
             model_field,
             append_instructions,
         ),
-        AgentFormat::CodexToml => lower_to_codex(profile, body, model_field, append_instructions),
+        AgentFormat::CodexToml => {
+            lower_to_codex(name, profile, body, model_field, append_instructions)
+        }
     }
 }
 
@@ -1042,6 +1051,7 @@ mod tests {
         assert!(diags.is_empty());
         let out = lower_for_harness_with_model(
             HarnessId::Claude,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1069,6 +1079,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Claude,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1111,6 +1122,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Claude,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1133,8 +1145,13 @@ mod tests {
     fn pi_agent_records_mcp_lossiness_when_mcp_refs_present() {
         let content = "---\nname: r\nharness: pi\ntools:\n  mcp(plugin:demo): allow\n---\n# body";
         let (profile, fm, _) = profile_from(content);
-        let out =
-            lower_for_harness_with_model(HarnessId::Pi, &profile, fm.body(), &NativeModel::Inherit);
+        let out = lower_for_harness_with_model(
+            HarnessId::Pi,
+            "coder",
+            &profile,
+            fm.body(),
+            &NativeModel::Inherit,
+        );
         assert!(out.lossy_fields.iter().any(|field| {
             field.field.starts_with("mcp")
                 && field.target == "Pi"
@@ -1147,6 +1164,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Claude,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1169,6 +1187,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Claude,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1193,6 +1212,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Codex,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1219,6 +1239,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Codex,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1239,6 +1260,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Codex,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1265,6 +1287,7 @@ mod tests {
 
         let opencode = lower_for_harness_with_model(
             HarnessId::OpenCode,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,
@@ -1293,6 +1316,7 @@ mod tests {
         let (profile, fm, _) = profile_from(content);
         let out = lower_for_harness_with_model(
             HarnessId::Agy,
+            "coder",
             &profile,
             fm.body(),
             &NativeModel::Inherit,

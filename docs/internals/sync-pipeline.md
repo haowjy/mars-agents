@@ -94,6 +94,8 @@ Under the sync lock, applies the command's mutation atomically:
 
 For `UpsertDependency`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 
+`SetRename` carries the lock's record of the item at the given path: its source, kind and source checksum. `set_rename` finds the item that source installs there in the resolved graph and writes its full path in the package. `check_rename` then requires the built target to install that same item, by checksum, at the new path, with no other item offered under that name and none that now comes before it at the old one. Otherwise the command fails before `mars.toml` is written.
+
 Then folds the layers into `EffectiveConfig`, lowest first: user `config.toml`, `mars.toml`, then `mars.local.toml` (`config::layering::fold`). For each dependency:
 
 - Validates `url` XOR `path` (exactly one required)
@@ -196,7 +198,7 @@ Constructs the desired target state from the resolved graph.
 
 For each source in alphabetical order:
 
-The graph already carries the selection: which Agents, skills and bootstrap documents the consumer's entries install. Agents and skills come from each package's `Prepared` result, and this step only checks membership in that selection. For project-local (`_self`) items, `staging::materialize_local_prepared` projects the selected definition and its crate-listed payload into the scratch generation before hashing, so the sync diff compares the installed form, not the raw source.
+The graph already carries the selection: which Agents, skills, hooks, MCP servers and bootstrap documents the consumer's entries install. Agents and skills come from each package's `Prepared` result, and this step only checks membership in that selection. For project-local (`_self`) items, `staging::materialize_local_prepared` projects the selected definition and its crate-listed payload into the scratch generation before hashing, so the sync diff compares the installed form, not the raw source.
 1. **Select** the prepared Agents and skills; the binary discovers only hooks, MCP servers and bootstrap documents itself (`bootstrap/` directories at non-hidden depth up to `MAX_DISCOVERY_WALK_DEPTH = 5`)
 2. **Keep the selected items** (the filter ran earlier, inside `select`)
 3. **Apply rename** mappings from config
@@ -206,7 +208,7 @@ After building all items:
 5. **Pick one source per name** — `TargetState::select` installs the first source in `layer::ClaimOrder` at each destination and leaves the others out, the project's own items, hooks and MCP servers included; explicit `rename` mappings run first, so a renamed item no longer clashes (see [conflicts](conflicts.md#naming-collisions))
 6. **Check unmanaged collisions** — prune items that would overwrite a canonical path Mars does not own (`mars.lock` / `.mars/machine.lock` does not claim it; see [canonical ownership](lock-file.md#canonical-ownership)). MCP server directories take the same check.
 7. **Rewrite frontmatter** — build one `RenameIndex` from the explicit renames, then apply one rewrite pass per agent; which references follow a rename is in [conflicts](conflicts.md#keeping-both-explicit-renames) (`frontmatter` is the YAML metadata block at the top of each agent Markdown file)
-8. **Validate** — validate skill references in agent frontmatter; report the body links of dependency skills that no longer land on anything in the installed tree (`skill.reference-to-skill`, `skill.outside-reference`, judged after filters and renames by `mars_schema::links::check`; the project's own `.mars-src` skills are judged by the same check, against the installed tree); and warn on `config-rename-dangle` (config-side references to names that renames have replaced)
+8. **Validate** — validate skill references in agent frontmatter; report the body links of dependency skills that no longer land on anything in the installed tree (`skill.reference-to-skill`, `skill.outside-reference`, judged after filters and renames by `mars_schema::links::check`; the project's own `.mars-src` skills are judged by the same check, against the installed tree); and warn when a config name (`[agents.*]`, `[skills.*]`, `fanout`) no longer means the item it was written for: `config-rename-dangle` for a name a rename replaced, or the name an older Mars gave one side of a clash the packages still have, `config-agent-not-filename` for another agent's frontmatter `name`. Both are judged from the current files, not the lock, so they repeat until fixed
 
 ### 4. Create Plan (`create_plan`)
 

@@ -333,9 +333,7 @@ export interface Settings {
   provider_order?: string[];
   catalog_providers?: string[];
   native_agents?: { harnesses?: string[]; every_agent?: boolean };
-  agent_emission?: "auto" | "always" | "never";
   meridian?: {
-    agent_copy?: { harnesses: string[] };
     fanout?: { agents: string[] };
   };
   "model-policies"?: ModelPolicyRule[];
@@ -615,7 +613,8 @@ export interface Prepared {
    * convert (`skill.*`, `agent.*`, `import.*`). A file's own reading diagnostics are on its
    * `reading`. `manifest.version-missing`, `skill.name-invalid` and `skill.description-too-long`
    * are `info`: nothing the author wrote is lost. `skill.name-mismatch` no longer exists;
-   * `check` reports `definition.name-mismatch` (`info`) for every dialect.
+   * `check` reports `definition.name-mismatch` for every dialect: `warning` for an Agent, whose
+   * file name is its name, `info` for a skill.
    */
   diagnostics: { [sourcePath: string]: Diagnostic[] };
   /**
@@ -882,11 +881,12 @@ export interface FilterConfig {
   only_agents?: boolean;
 }
 
-/** `selectItems` decides only agents, skills and bootstrap documents; the caller selects hooks and MCP servers, and an `mcp-server` in `extra_items` throws. */
+/** `mars sync` also drops a hook or MCP server its package does not export, which `selectItems` does not judge. */
 export type ItemKind = "agent" | "skill" | "hook" | "mcp-server" | "bootstrap-doc";
 
 /**
- * An item `prepare` does not read (a bootstrap document, a hook), found by the caller.
+ * An item that is not in `Prepared.selection` (a bootstrap document, a hook, an MCP server), found by
+ * the caller. An MCP server's `slug` is its name, and its `path` is `mcp/<directory>`.
  */
 export interface ExtraItem {
   kind: ItemKind;
@@ -925,7 +925,7 @@ export interface SelectionPackage {
 export type Requester =
   /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
   | { by: "consumer" }
-  /** An entry of this dependency's manifest; the dependency is reached only through entries with no filter or with `exclude`. */
+  /** An entry of this dependency's manifest; except for an MCP server, the dependency is reached only through entries with no filter or with `exclude`. */
   | { by: "package"; package: string }
   /** A skill ref of this Agent. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };
@@ -935,7 +935,7 @@ export interface SelectedItem {
   package: string | null;
   kind: ItemKind;
   slug: string;
-  /** An Agent's file, a skill's directory (`.` for a flat skill), a document's or hook's directory. */
+  /** An Agent's file, a skill's directory (`.` for a flat skill), a document's, hook's or MCP server's directory. */
   path: string;
   required_by: Requester[];
 }
@@ -961,7 +961,8 @@ export interface SelectionResult {
    * `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug.
    * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
    * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
-   * the package does not ship, or an `exclude` name that matches no item by slug or path. Its
+   * the package does not ship, or an `exclude` name that matches no item by slug or path (an MCP server
+   * only by path, `mcp/<directory>`; the message gives it when the name is only a server's). Its
    * `path` is `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`. A
    * dependency's own entry is not checked, nor is a package `prepare` could not read.
    */
@@ -969,9 +970,9 @@ export interface SelectionResult {
 }
 
 /**
- * The Agents, skills and bootstrap documents an install of `root` and its dependencies
- * yields, and why each is selected. Hooks and MCP servers are selected by `mars sync` (visibility
- * and depth), so Flow and sync are guaranteed to agree only on these three kinds. `{ root, packages }` is the whole call for an
+ * The Agents, skills and `extra_items` an install of `root` and its dependencies yields, and why
+ * each is selected. `mars sync` also drops hooks and MCP servers by visibility and depth, so Flow
+ * and sync are guaranteed to agree only on Agents, skills and bootstrap documents. `{ root, packages }` is the whole call for an
  * imported package: `root` is selected whole, and its manifest entries (`[dependencies]`, with
  * their filters and `exclude`) are applied as the consumer's own requests, so a filtered
  * dependency contributes what its filter names plus the skills the selected Agents name.

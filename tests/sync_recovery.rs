@@ -22,7 +22,7 @@ fn retry_recovers_canonical_writes_after_a_later_apply_error() {
     for established in [false, true] {
         let dir = TempDir::new().unwrap();
         dir.child("mars.toml").write_str(
-            "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=['.codex']\nagent_emission='never'\n",
+            "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=['.codex']\nnative_agents = { harnesses = [], every_agent = false }\n",
         ).unwrap();
         if established {
             dir.child("agents/existing.md")
@@ -89,7 +89,7 @@ fn retry_recovers_canonical_writes_after_a_later_apply_error() {
 fn interrupted_package() -> TempDir {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml").write_str(
-        "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nagent_emission='never'\n",
+        "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n",
     ).unwrap();
     dir.child("agents/muse.md")
         .write_str("---\n---\n# Muse\n")
@@ -259,7 +259,7 @@ fn pending_output_and_parent_symlinks_never_authorize_referent_mutation() {
 fn failed_repair_keeps_corrupt_lock_evidence_across_recovery_attempts() {
     let dir = TempDir::new().unwrap();
     dir.child("mars.toml").write_str(
-        "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nagent_emission='never'\n",
+        "[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n",
     ).unwrap();
     dir.child("mars.lock")
         .write_str("preserve this corrupt lock\n")
@@ -321,7 +321,7 @@ fn frozen_sync_does_not_publish_pending_ownership_even_when_bytes_are_complete()
 #[test]
 fn malformed_intent_identity_cannot_replace_another_items_ownership() {
     let dir = TempDir::new().unwrap();
-    dir.child("mars.toml").write_str("[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nagent_emission='never'\n").unwrap();
+    dir.child("mars.toml").write_str("[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n").unwrap();
     dir.child("agents/existing.md")
         .write_str("---\n---\n# Existing\n")
         .unwrap();
@@ -358,7 +358,7 @@ fn malformed_intent_identity_cannot_replace_another_items_ownership() {
 #[test]
 fn recovered_install_replaces_pending_deletion_for_the_same_path() {
     let dir = TempDir::new().unwrap();
-    dir.child("mars.toml").write_str("[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nagent_emission='never'\n").unwrap();
+    dir.child("mars.toml").write_str("[package]\nname='demo'\nversion='1.0.0'\nschema=1\n[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n").unwrap();
     dir.child("agents/muse.md")
         .write_str("---\n---\n# Muse\n")
         .unwrap();
@@ -399,7 +399,7 @@ fn recovery_journal_path_is_reserved_before_any_canonical_writes() {
         ("bootstrap", "./BOOTSTRAP.md"),
     ] {
         let dir = TempDir::new().unwrap();
-        dir.child("mars.toml").write_str(&format!("[settings]\ntargets=[]\nagent_emission='never'\n[dependencies.dep]\npath='./source'\nrename={{reserved='{destination}'}}\n")).unwrap();
+        dir.child("mars.toml").write_str(&format!("[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{reserved='{destination}'}}\n")).unwrap();
         dir.child("source/mars.toml")
             .write_str("[package]\nname='dep'\nversion='1.0.0'\nschema=1\n")
             .unwrap();
@@ -509,7 +509,7 @@ fn recovered_output_is_pruned_when_source_was_removed() {
 #[test]
 fn dependency_rename_to_custom_canonical_path_survives_interrupted_apply() {
     let dir = TempDir::new().unwrap();
-    dir.child("mars.toml").write_str("[settings]\ntargets=[]\nagent_emission='never'\n[dependencies.dep]\npath='./source'\nrename={muse='custom/muse.md'}\n").unwrap();
+    dir.child("mars.toml").write_str("[settings]\ntargets=[]\nnative_agents = { harnesses = [], every_agent = false }\n[dependencies.dep]\npath='./source'\nrename={muse='custom/muse.md'}\n").unwrap();
     dir.child("source/mars.toml")
         .write_str("[package]\nname='dep'\nversion='1.0.0'\nschema=1\n")
         .unwrap();
@@ -538,7 +538,7 @@ fn interrupted_destination_move_preserves_old_claim_until_removal() {
     let dir = TempDir::new().unwrap();
     let config = |dest: &str| {
         format!(
-            "[settings]\ntargets=[]\nagent_emission='never'\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+            "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
         )
     };
     dir.child("mars.toml").write_str(&config("old")).unwrap();
@@ -578,7 +578,7 @@ fn repeated_interrupted_destination_moves_keep_every_uncommitted_path_owned() {
         let dir = TempDir::new().unwrap();
         let config = |dest: &str| {
             format!(
-                "[settings]\ntargets=[]\nagent_emission='never'\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+                "[settings]\ntargets=[]\nnative_agents = {{ harnesses = [], every_agent = false }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
             )
         };
         dir.child("source/mars.toml")
@@ -633,7 +633,7 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
         let dir = TempDir::new().unwrap();
         let config = |dest: &str| {
             format!(
-                "[settings]\ntargets=['.claude']\nagent_emission='always'\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
+                "[settings]\ntargets=['.claude']\nnative_agents = {{ every_agent = true }}\n[dependencies.dep]\npath='./source'\nrename={{muse='{dest}/muse.md'}}\n"
             )
         };
         let agent = |body: &str| format!("---\nname: muse\ndescription: Muse\n---\n{body}\n");

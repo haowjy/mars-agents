@@ -6,5 +6,14 @@
         "top"
       ]
     }
-  ]
+  ],
+  "extra_items": {
+    "q": [
+      {
+        "kind": "mcp-server",
+        "slug": "search",
+        "path": "mcp/search"
+      }
+    ]
+  }
 }

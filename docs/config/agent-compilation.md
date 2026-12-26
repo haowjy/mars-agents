@@ -10,7 +10,7 @@ names the harnesses that should receive them.
 
 ## The Two Surfaces
 
-Every agent produces a `.mars/agents/<name>.md` artifact regardless of whether `harness:` is set. This is the canonical compiled output: all frontmatter fields preserved, body unchanged. Meridian reads from here at spawn time.
+Every agent produces a `.mars/agents/<name>.md` artifact regardless of whether `harness:` is set. This is the canonical compiled output: all frontmatter fields preserved, body unchanged. Meridian reads from here at spawn time. Every native file is named after this one, and carries that name inside; the frontmatter `name` is not read ([`name`](agent-profiles.md#name)).
 
 When native emission selects an agent for a harness, a second artifact is emitted in the harness-native directory:
 
@@ -78,7 +78,7 @@ Both paths pick the model the way `meridian spawn` and `mars build launch-bundle
 
 **`MERIDIAN_DELIVERS_AGENTS`** — set by Meridian beside `MERIDIAN_MANAGED=1`: a comma-separated list of plugin-hosted harness IDs (`agy`) whose agents Meridian delivers itself. Any configured plugin-hosted harness not named in `MERIDIAN_DELIVERS_AGENTS` always receives every agent in its native directory (today: `.agy/agents/` for `agy --agent <profile>`), regardless of `harnesses` or `every_agent`, both inside and outside Meridian. When Meridian's agy custom-agent setting is off, Meridian sets `MERIDIAN_DELIVERS_AGENTS=agy`, so Mars treats `agy` like any other delivered harness and withholds `.agy/agents/` unless `agy` is listed in `harnesses`. Nothing else changes for it: Antigravity keeps its skills, hooks, and MCP servers in `.agy/`, and routing is independent of agent delivery.
 
-> **Deprecated in Mars 0.50 (removed in 0.53):** `settings.agent_emission` and `settings.meridian.agent_copy` still work through 0.52 and emit a deprecation warning with the exact `[settings.native_agents]` replacement. If any config file sets `[settings.native_agents]`, old keys are ignored with a warning. `agent_copy.include_fanout` was removed in Mars 0.50.
+Mars 0.54 no longer reads `settings.agent_emission` or `[settings.meridian.agent_copy]`, which this table replaced. For the line that does what each old value did, see [Retired keys](retired-keys.md#agent_emission-and-agent_copy).
 
 When a native artifact is not emitted because `harnesses` excludes it or
 routing-filtered mode does not qualify it, Mars reconciles all harness shapes in
@@ -145,7 +145,7 @@ YAML frontmatter + markdown body. Claude Code reads this directly.
 
 | Source field | Claude native | Classification |
 |---|---|---|
-| `name` | `name:` | exact |
+| the filename | `name:` | exact |
 | `description` | `description:` | exact |
 | `model` | `model:` | exact |
 | `skills.load` | `skills:` plus the end-of-body reminder used by `claude --agent` | exact for subagents; approximate for `--agent` |
@@ -293,7 +293,7 @@ TOML format. Codex reads this for native agent invocation.
 
 | Source field | Codex native key | Classification |
 |---|---|---|
-| `name` | `name` | exact |
+| the filename | `name` | exact |
 | `description` | `description` | exact |
 | `model` | `model` | exact |
 | `effort` | `model_reasoning_effort` | exact: the level the model takes. Codex passes any level through, so the model's models.dev row decides; a level it lacks moves to the nearest with an `agent.effort-moved` warning |
@@ -349,7 +349,7 @@ YAML frontmatter + markdown body.
 
 | Source field | OpenCode native | Classification |
 |---|---|---|
-| `name` | `name:` | exact |
+| the filename | `name:` | exact |
 | `description` | `description:` | exact |
 | `model` | `model:` | exact |
 | `mode` | `mode:` | approximate |
@@ -485,7 +485,7 @@ Under Meridian with `MERIDIAN_DELIVERS_AGENTS=agy`, none is written ([Emission C
 
 | Source field | Antigravity native | Classification |
 |---|---|---|
-| `name`, `description` | `name:`, `description:` | exact |
+| the filename, `description` | `name:`, `description:` | exact |
 | `mode` | not written: `agy` takes `mainAgent: false` to mean "not selectable by `--agent`" and runs the default agent instead, so Mars writes neither role key | meridian-only |
 | `tools` | `tools:` (see below) | exact for an allowlist, for no rules and for whole-tool denies; scoped denies and `ask` are dropped |
 | `model`, `effort` | not written: the model and effort come per session from `meridian agy -m`/`--effort` (or `agy --model` by hand), as one `--model` slug ([below](#agy-model-and-effort)) | meridian-only |
@@ -555,7 +555,7 @@ YAML frontmatter + markdown body.
 
 | Source field | Pi native | Classification |
 |---|---|---|
-| `name` | `name:` | exact |
+| the filename | `name:` | exact |
 | `description` | `description:` | exact |
 | `model` | `model:` | exact |
 | `mode` | `mode:` | approximate |
@@ -711,7 +711,7 @@ Compact per-field, per-target classification:
 
 | Field | `.mars/` | Claude | Codex | OpenCode | Pi | Agy |
 |---|---|---|---|---|---| --- |
-| `name` | preserved | exact | exact | exact | exact | exact |
+| `name` | preserved, not read: native files carry the filename | exact | exact | exact | exact | exact |
 | `description` | preserved | exact | exact | exact | exact | exact |
 | `model` | preserved | exact | exact | exact | exact | meridian-only (not written) |
 | `harness` | preserved | dropped | dropped | dropped | dropped | dropped |

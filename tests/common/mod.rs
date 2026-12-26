@@ -64,14 +64,21 @@ visibility = "exported"
     source_dir.to_path_buf()
 }
 
-/// The mars binary with no user `config.toml`, no user level and its own cache root: the
-/// developer's own settings and items must not reach a fixture. Helpers that test the user layer
+/// The mars binary with no user `config.toml`, no user level and its own cache root, which holds a
+/// fresh models snapshot: the developer's own settings and items must not reach a fixture, and no
+/// test may depend on fetching the real catalog. Helpers that test the user layer
 /// set `MARS_HOME` again.
 pub fn mars() -> Command {
+    let cache = fresh_cache_dir();
+    write_snapshot(
+        &cache.join(SNAPSHOT_FILE),
+        sample_cached_models(),
+        &fresh_fetched_at(),
+    );
     let mut cmd = Command::cargo_bin("mars").unwrap();
     cmd.env("MARS_HOME", no_user_home())
         .env_remove("MARS_CONFIG_DIR")
-        .env("MARS_CACHE_DIR", fresh_cache_dir())
+        .env("MARS_CACHE_DIR", cache)
         .env(
             "MARS_NATIVE_HARNESS_AUTH_TIMEOUT_SECS",
             FIXTURE_AUTH_TIMEOUT_SECS,
@@ -244,10 +251,12 @@ pub fn cache_dir(project_root: &Path) -> PathBuf {
         .join("mars-cache")
 }
 
+const SNAPSHOT_FILE: &str = "models-catalog-v2.json";
+
 /// The shared models snapshot of a project whose test root is its parent directory, as
 /// `configure_assert_cmd` lays out `MARS_CACHE_DIR`.
 pub fn cache_path(project_root: &Path) -> PathBuf {
-    cache_dir(project_root).join("models-catalog-v2.json")
+    cache_dir(project_root).join(SNAPSHOT_FILE)
 }
 
 pub fn write_local_source_with_model_alias(
@@ -296,7 +305,10 @@ pub fn model_ids_from_catalog_json(stdout: &[u8]) -> BTreeSet<String> {
 /// Writes the shared snapshot: `models` are flat rows, grouped here by provider key the way
 /// the snapshot stores them (a row without `provider_key` is keyed by its lowercased display name).
 pub fn write_cache(project_root: &Path, models: Vec<Value>, fetched_at: &str) {
-    let path = cache_path(project_root);
+    write_snapshot(&cache_path(project_root), models, fetched_at);
+}
+
+fn write_snapshot(path: &Path, models: Vec<Value>, fetched_at: &str) {
     fs::create_dir_all(path.parent().unwrap()).expect("failed to create cache directory");
     let mut providers: Vec<(String, Vec<Value>)> = Vec::new();
     for mut model in models {

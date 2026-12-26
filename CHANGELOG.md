@@ -7,6 +7,25 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-26
+
+### Upgrade notes
+- If a package you use has a `rename` for one of its own dependencies, it now takes effect, so items can change name. Run `mars sync` once before `mars sync --frozen`, and upgrade everyone on the project together: 0.54 and 0.55 write different `mars.lock` files. See [when two packages ship the same name](https://github.com/haowjy/mars-agents/blob/main/docs/packages.md#when-two-packages-ship-the-same-name).
+- If your own `rename` puts something in another folder (`custom/rev.md`), the next sync moves it to its normal place under the same name. A skill's path that ends in `.md` loses that ending in its name: update any `skills:` list that has it. If the sync says an item was left out until the next one, run `mars sync` again.
+- A project with no `rename`, in its own `mars.toml` or in its packages, needs no change.
+
+### Changed
+- A `rename` in a package's own `mars.toml` now applies in the projects that install it. It was ignored without a message. Your project's own `rename` wins, then the nearest package's, and agents follow the final name. A name that can't be used on every machine, or that the package already gave another item, is ignored, and each sync says so until it is fixed or your project renames the item itself. If a package you use already has such a `rename`, run `mars sync` once before `mars sync --frozen`, and upgrade everyone on the project together: 0.54.0 and this version write different locks.
+- `@meridian-flow/mars-schema`: `selectItems` returns `name` when a `rename` gives an item another name. Find the item by `slug` and install it under `name ?? slug`. `requests` now accepts `rename`. `missing_skills` no longer lists a skill that is installed under the name a `rename` gave it.
+
+### Fixed
+- A `rename` to any folder, such as `custom/rev.md`, now installs the item under its name in its normal place. It used to land where no harness found it. Each sync says that the folder isn't used and gives the line to write. An item already in such a folder moves on the next sync; if its folder was inside another skill's new one, a second sync finishes the move, and the first says so. (#653)
+- A skill renamed to a path in another folder that ends in `.md`, such as `custom/y.md`, is now named `y`; 0.54.0 named it `y.md`. Update any `skills:` list that names it; `mars validate` shows them.
+- When a host such as Meridian provides a skill that a package also ships, and a linked target such as `.claude` takes no host skills, `mars sync` warns that the target has no copy and says how to get one. (#644)
+- Two agents or two skills with one name no longer both install when a `rename` puts one at its own path, which left `mars.lock` incomplete. One installs. If a sync then reports a file as unmanaged, copy aside any edits you made to it, then run `mars sync --force` to take it over.
+- `mars rename` accepts a plain name, refuses one that is taken, and prints the entry to add when the package isn't in your `mars.toml`.
+- A `rename` in your `mars.toml` with no usable name, such as an empty or too long one, is an error that names the entry.
+
 ## [0.54.0] - 2026-12-26
 
 ### Upgrade notes

@@ -28,9 +28,10 @@
 //!    declares the provider, and is a [`MissingSkill`] otherwise.
 //! 4. **MCP servers.** A package's servers come with it however it is reached: every request for
 //!    it, and every manifest entry that names it, takes them all, whatever items it picks and
-//!    whether or not its own package was opened. Only an `exclude` that names a server leaves it
-//!    out, by the rule of step 1: the consumer's always does, a dependency's only for its own
-//!    entry.
+//!    whether or not its own package was opened. Only an `exclude` that names a server by its path
+//!    leaves it out, by the rule of step 1: the consumer's always does, a dependency's only for
+//!    its own entry. A bare name never means a server, because an entry written for a skill of
+//!    that name would silently take the server away, or hand its name to another package's.
 //!
 //! Each name in one of the consumer's own requests that no item of its package has is a
 //! [`ITEM_MISSING`] warning: an `agents` or `skills` entry the package does not ship, or an
@@ -513,6 +514,9 @@ pub struct UnmatchedName {
     /// The name's position in its list.
     pub index: usize,
     pub name: ItemName,
+    /// For a name in `exclude`, the paths of the MCP servers with that name or directory: what
+    /// the entry must say to leave one out.
+    pub servers: Vec<String>,
 }
 
 /// Each name of a request that seeds items (the module's rule, step 1) that no item of its package
@@ -553,6 +557,16 @@ pub fn unmatched_names(view: &GraphView) -> Vec<UnmatchedName> {
                         field,
                         index,
                         name: name.clone(),
+                        servers: items
+                            .iter()
+                            .filter(|item| {
+                                field == RequestField::Exclude
+                                    && item.kind == ItemKind::McpServer
+                                    && (item.slug == name.as_str()
+                                        || item.path.strip_prefix("mcp/") == Some(name.as_str()))
+                            })
+                            .map(|item| item.path.clone())
+                            .collect(),
                     });
                 }
             }
@@ -585,6 +599,17 @@ pub fn unmatched_name_message(unmatched: &UnmatchedName) -> String {
         }
         RequestField::Skills => {
             format!("skill `{name}` is not in `{package}`; check the name in `skills`")
+        }
+        RequestField::Exclude if !unmatched.servers.is_empty() => {
+            let paths: Vec<String> = unmatched
+                .servers
+                .iter()
+                .map(|path| format!("`{path}`"))
+                .collect();
+            format!(
+                "`exclude` names `{name}`, which excludes nothing from `{package}`; to leave out its MCP server, write {}",
+                paths.join(" and ")
+            )
         }
         RequestField::Exclude => format!(
             "`exclude` names `{name}`, which excludes nothing from `{package}`; check the name or path"
@@ -736,12 +761,16 @@ fn seed_accepts(filter: &FilterMode, item: &Item) -> bool {
 }
 
 fn names_item(excluded: &[ItemName], item: &Item) -> bool {
-    excludes(excluded, &item.slug, &item.path)
+    match item.kind {
+        ItemKind::McpServer => excluded.iter().any(|name| name.as_str() == item.path),
+        _ => excludes(excluded, &item.slug, &item.path),
+    }
 }
 
 /// Whether an exclude list names the item with this slug and package-relative path: an entry
-/// names an item by slug or by path, whatever the item's kind. Sync's `FilterMode::Exclude` and
-/// launch lookup's `--exclude-provided` both read a list by this rule.
+/// names any item but an MCP server by slug or by path (a server only by path: the module's step 4).
+/// Sync's `FilterMode::Exclude` and launch lookup's `--exclude-provided` both read a list by this
+/// rule.
 pub fn excludes(excluded: &[ItemName], slug: &str, path: &str) -> bool {
     excluded
         .iter()

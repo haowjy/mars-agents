@@ -289,13 +289,20 @@ fn native_agents_note(settings: &toml::Table) -> Option<SchemaDiagnostic> {
                     .filter(|harness| targets.contains(&harness.target_dir().as_str()))
                     .map(|harness| harness.as_str())
                     .collect();
+                // The file is read alone, so a target linked in another one is not in `linked`.
                 let (harnesses, which) = if linked.is_empty() {
-                    (list(vec!["claude"]), ", naming each harness you use")
+                    (
+                        list(vec!["claude"]),
+                        "naming each harness you use, in whichever config file it is linked",
+                    )
                 } else {
-                    (list(linked), "")
+                    (
+                        list(linked),
+                        "adding each harness you link in another config file",
+                    )
                 };
                 format!(
-                    "{}{which}, or delete it if you do not run Mars through Meridian, where every Agent is written by default",
+                    "{}, {which}, or delete it if you do not run Mars through Meridian, where every Agent is written by default",
                     write(format!("{{ harnesses = {harnesses}, every_agent = true }}"))
                 )
             }

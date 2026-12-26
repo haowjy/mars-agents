@@ -276,14 +276,18 @@ command = "node"
 `only_skills`, `only_agents`) narrows its agents, skills and hooks, never its
 MCP servers: every server a dependency makes visible to you is registered
 (all of a direct dependency's servers, and only the `exported` ones of a
-transitive dependency). To leave one out, name it in `exclude`, by the server's
-name or by its directory:
+transitive dependency). To leave one out, write its path in the package,
+`mcp/<directory>`, in `exclude`:
 
 ```toml
 [dependencies.acme-agents]
 url = "https://github.com/acme/agents"
-exclude = ["context7"]        # or "mcp/context7"
+exclude = ["mcp/context7"]
 ```
+
+The bare name `context7` drops an agent, skill or hook called that, never a
+server. If the package has only a server called that, `mars sync` warns that the
+entry excludes nothing and gives the path to write.
 
 The next `mars sync` removes the server from every target. If another package
 ships a server of the same name, that one is registered instead. `exclude` can't
@@ -1153,7 +1157,7 @@ its name, whatever its events, because a target holds one `hooks/<name>/` direct
 The first sync that leaves one out warns, and later syncs stay quiet unless the reason changes:
 
 ```
-warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, `exclude` it to silence this
+warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to silence this
 ```
 
 **Choosing yourself.** Put your own copy in the project's `.mars-src/`, and it is installed
@@ -1164,7 +1168,7 @@ instead of every package's. For the server above:
 ```
 
 To use the other package's copy, or to silence the warning, leave out the one you don't want with
-`exclude = ["<name>"]` on its dependency. Hooks and MCP servers can't be renamed.
+`exclude` on its dependency: `["mcp/<directory>"]` for a server, `["<name>"]` for a hook. Hooks and MCP servers can't be renamed.
 
 ## Stale Config Entry Cleanup
 

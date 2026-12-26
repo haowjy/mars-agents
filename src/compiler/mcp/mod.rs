@@ -43,6 +43,11 @@ impl ParsedMcpItem {
             .expect("discovered MCP definition belongs to a server directory")
     }
 
+    /// The server's path in its package, `mcp/<directory>`: what `exclude` names it by.
+    pub(crate) fn package_path(&self) -> String {
+        format!("mcp/{}", server_dir_name(&self.source_path))
+    }
+
     /// Whether `command` or `args` reference the server's own directory. Only
     /// such a server gets its directory installed beside a target's config.
     pub fn uses_dir_token(&self) -> bool {

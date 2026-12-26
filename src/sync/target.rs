@@ -561,7 +561,7 @@ fn left_out_because(
     {
         return (DiagnosticLevel::Info, format!("{by} provides it"));
     }
-    let undo = keep_or_silence(loser.key().0, loser.source(), config);
+    let undo = keep_or_silence(loser, config);
     (
         DiagnosticLevel::Warning,
         format!("{by} also provides it{undo}"),
@@ -571,7 +571,8 @@ fn left_out_because(
 /// What the user can write to install a left-out item under another name, or to stop hearing
 /// about it. Only what works for that source: a hook or an MCP server takes only `exclude`, an entry that picks its items can't also `exclude`, and a package
 /// only another package depends on has no entry to write them in yet.
-fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> String {
+fn keep_or_silence(loser: &Candidate, config: &EffectiveConfig) -> String {
+    let source = loser.source();
     let (name, file) = match Layer::of(source) {
         Layer::UserOwn => {
             return ". To keep both, rename yours in the user level's `.mars-src`".to_string();
@@ -583,13 +584,18 @@ fn keep_or_silence(kind: ItemKind, source: &str, config: &EffectiveConfig) -> St
         Layer::Own | Layer::Host | Layer::Project => (source, "mars.toml"),
     };
     let entry = config.dependencies.get(source);
-    let rename = RenamableKind::of(kind).is_some();
+    let rename = RenamableKind::of(loser.key().0).is_some();
     let exclude = entry.is_none_or(|entry| entry.filter.takes_package());
-    let how = match (rename, exclude) {
-        (true, true) => "`rename` it to keep both, or `exclude` it to silence this",
-        (true, false) => "`rename` it to keep both",
-        (false, true) => "`exclude` it to silence this",
-        (false, false) => return String::new(),
+    let how = match (loser, rename, exclude) {
+        (_, true, true) => "`rename` it to keep both, or `exclude` it to silence this".to_string(),
+        (_, true, false) => "`rename` it to keep both".to_string(),
+        // The bare name would not exclude a server.
+        (Candidate::Mcp(server), _, true) => format!(
+            "write `exclude = [\"{}\"]` to silence this",
+            server.item.package_path()
+        ),
+        (_, false, true) => "`exclude` it to silence this".to_string(),
+        (_, false, false) => return String::new(),
     };
     let table = format!("`[dependencies.{}]`", toml_edit::Key::new(name));
     match entry {

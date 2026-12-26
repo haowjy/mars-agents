@@ -254,7 +254,8 @@ exclude = ["reviewer"]
 
 A package that only another package depends on has no entry to write these in. Add it to
 `mars.toml` under the name the warning gives, with its `url` or `path`, and put `rename` or
-`exclude` there. Hooks and MCP servers follow the same order but can only be excluded, not renamed.
+`exclude` there. Hooks and MCP servers follow the same order but can only be excluded, not renamed;
+exclude a server by its path, `exclude = ["mcp/context7"]`.
 To use a server of your own instead of either package's, put it in `.mars-src/mcp/`.
 
 To rename an installed item, `mars rename` writes the table and syncs:

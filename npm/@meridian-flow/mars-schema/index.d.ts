@@ -961,7 +961,8 @@ export interface SelectionResult {
    * `selection.duplicate-slug`: two packages (the root counts) install the same Agent or skill slug.
    * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
    * `[dependencies]` or `requests`) that no item of its package has: an `agents` or `skills` name
-   * the package does not ship, or an `exclude` name that matches no item by slug or path. Its
+   * the package does not ship, or an `exclude` name that matches no item by slug or path (an MCP server
+   * only by path, `mcp/<directory>`; the message gives it when the name is only a server's). Its
    * `path` is `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`. A
    * dependency's own entry is not checked, nor is a package `prepare` could not read.
    */

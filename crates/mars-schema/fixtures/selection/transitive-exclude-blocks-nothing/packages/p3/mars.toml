@@ -5,4 +5,4 @@ schema = 1
 
 [dependencies.q]
 path = "../q"
-exclude = ["qx"]
+exclude = ["qx", "mcp/qx"]

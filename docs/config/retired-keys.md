@@ -108,7 +108,7 @@ targets = [".claude"]
 | What the file had | Write under `[settings]` |
 |---|---|
 | `agent_emission = "auto"` | nothing: delete the key |
-| `agent_emission = "always"` | `native_agents = { harnesses = ["claude", "codex"], every_agent = true }`, naming each harness you use. If you never run Mars through Meridian, delete the key: every agent is written by default |
+| `agent_emission = "always"` | `native_agents = { harnesses = ["claude", "codex"], every_agent = true }`, naming each harness you use. The warning lists the ones `targets` names in that file, so add any you link in another config file (`mars.local.toml`, `~/.mars/config.toml`). If you never run Mars through Meridian, delete the key: every agent is written by default |
 | `agent_emission = "never"` | `native_agents = { harnesses = [], every_agent = false }` |
 | `[settings.meridian.agent_copy]` with `harnesses = ["claude"]` | `native_agents = { harnesses = ["claude"] }` |
 | both `agent_emission = "never"` and `agent_copy` with `harnesses = ["claude"]` | `native_agents = { harnesses = ["claude"], every_agent = false }` |

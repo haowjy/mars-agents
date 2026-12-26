@@ -117,11 +117,16 @@ copying the raw field:
   preload `skills:`, and `claude --agent` sessions, which do not. The instruction says "unless
   they are already in your context" so the subagent path does not reload them.
 
-Mars appends one paragraph after a blank line at the end of the authored body:
+Mars appends a paragraph for each list after a blank line at the end of the authored body:
 
 ```text
-Load these skills before starting, unless they are already in your context: /review. Load these skills when the task fits: /diagnose.
+Load these skills before starting, unless they are already in your context: /review.
+
+Additional skills are available if relevant to the task (check their descriptions before loading): /diagnose.
 ```
+
+The available skills get their own paragraph, worded as an offer, so a model does not read them
+as more skills to load at startup.
 
 Keeping the guidance last leaves the authored instructions intact and gives every harness a
 native `/name` reference to resolve. Mars does not inline skill bodies: doing so would duplicate

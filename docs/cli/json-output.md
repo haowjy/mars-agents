@@ -61,6 +61,8 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 
 ## The launch bundle
 
+The bundle's wire types live in `mars_schema::launch_bundle` (`crates/mars-schema/src/launch_bundle.rs`), shared by the binary that prints the bundle and launchers that read it. `launch_bundle::read` checks `version` before it reads the rest and refuses any version but `LAUNCH_BUNDLE_VERSION` (4), naming the version found and the one supported. Bump `LAUNCH_BUNDLE_VERSION` when a field a launcher must act on (a restriction, instructions, a setting) is added, removed or changed: a reader that ignores it would launch an agent with less than its author wrote. A field that is only informative does not bump it, and a reader ignores unknown fields.
+
 **Output JSON structure:**
 
 ```jsonc

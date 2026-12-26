@@ -112,11 +112,10 @@ impl ToolRule {
         pattern: Option<&str>,
         action: ToolAction,
     ) -> Result<Self, crate::tool_names::ToolNameParseError> {
-        let key = match (capability, pattern) {
-            ("mcp", Some(pattern)) => format!("mcp({pattern})"),
-            _ => render_scoped(capability, pattern),
-        };
-        Ok(Self::from_parsed(parse_mars_tool_name(&key)?, action))
+        Ok(Self::from_parsed(
+            parse_mars_tool_name(&wire_key(capability, pattern))?,
+            action,
+        ))
     }
 
     pub fn with_origin(mut self, origin: RuleOrigin) -> Self {
@@ -160,6 +159,33 @@ impl Serialize for ToolRule {
         map.serialize_entry("action", self.action.as_str())?;
         map.serialize_entry("origin", self.origin.as_str())?;
         map.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ToolRule {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            capability: String,
+            pattern: Option<String>,
+            action: ToolAction,
+            origin: RuleOrigin,
+        }
+        let wire = <Wire as serde::Deserialize>::deserialize(deserializer)?;
+        let key = wire_key(&wire.capability, wire.pattern.as_deref());
+        Self::from_wire(&wire.capability, wire.pattern.as_deref(), wire.action)
+            .map(|rule| rule.with_origin(wire.origin))
+            .map_err(|_| {
+                serde::de::Error::custom(format!("`{key}` is not a tool name Mars accepts"))
+            })
+    }
+}
+
+/// The authored tool name a wire `{capability, pattern}` pair came from.
+fn wire_key(capability: &str, pattern: Option<&str>) -> String {
+    match (capability, pattern) {
+        ("mcp", Some(pattern)) => format!("mcp({pattern})"),
+        _ => render_scoped(capability, pattern),
     }
 }
 

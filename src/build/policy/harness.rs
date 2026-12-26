@@ -112,7 +112,7 @@ where
             .and_then(|assessment| assessment.eligibility_reason())
     })
     .unwrap_or("no_model_match");
-    let why = routing::reason_text(code, inherited);
+    let why = mars_schema::launch_bundle::reason_text(code, inherited);
     let next = harness_preference(input, alias, overlay, model_source, false);
     let mut attempt = match next {
         Some(_) => resolve_harness(next, evidence, probe_resolver, &auth_check)?,

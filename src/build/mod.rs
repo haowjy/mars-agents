@@ -1,5 +1,4 @@
 pub(crate) mod agent_rules;
-pub mod bundle;
 pub mod plugin;
 pub mod policy;
 pub mod prompt;
@@ -9,10 +8,16 @@ use std::path::PathBuf;
 
 use crate::compiler::agents::{agy_permission, opencode_permission};
 use crate::content::ContentRoots;
-use bundle::{CapabilityNativeSpec, LaunchBundle, ScaffoldSlots, Skills, ToolRuleSpec, ToolsSpec};
 use mars_schema::HarnessId;
+use mars_schema::launch_bundle::{
+    CapabilityNativeSpec, LAUNCH_BUNDLE_VERSION, LaunchBundle, NativeStatus as BundleNativeStatus,
+    PromptSurface, Root, RootKind as BundleRootKind, ScaffoldSlots, Skills, ToolRuleSpec,
+    ToolsSpec,
+};
 use mars_schema::tool_policy::ToolAction;
-use mars_schema::tool_project::{NativeStatus, RuleKind, project, project_platform_capability};
+use mars_schema::tool_project::{
+    NativeStatus as ProjectedNativeStatus, RuleKind, project, project_platform_capability,
+};
 use policy::{InheritedDefaults, PolicyInput, resolve_policy};
 use prompt::compile_prompt_surface;
 
@@ -23,8 +28,6 @@ use crate::error::{ConfigError, MarsError};
 use mars_schema::agent::{AgentProfile, EffortRequest};
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
-
-pub const LAUNCH_BUNDLE_VERSION: u32 = 4;
 
 pub struct LaunchBundleRequest {
     pub agent: Option<String>,
@@ -206,13 +209,14 @@ pub fn build_launch_bundle(
 
     Ok(LaunchBundle {
         version: LAUNCH_BUNDLE_VERSION,
+        root: bundle_root(&ctx.layout),
         agent: request.agent,
         agent_source_path,
         agent_body,
         append_instructions: policy.append_instructions,
         routing: policy.routing,
         execution_policy: policy.execution_policy,
-        prompt_surface: bundle::PromptSurface {
+        prompt_surface: PromptSurface {
             system_instruction: prompt.system_instruction,
             supplemental_documents: prompt.supplemental_documents,
         },
@@ -271,13 +275,25 @@ pub(crate) fn load_effective_project_config_or_default(
     }
 }
 
+fn bundle_root(layout: &crate::layout::Layout) -> Root {
+    Root {
+        kind: match layout.kind() {
+            crate::layout::RootKind::Project => BundleRootKind::Project,
+            crate::layout::RootKind::User => BundleRootKind::User,
+        },
+        path: layout.root().to_string_lossy().into_owned(),
+    }
+}
+
 /// The bundle's `native_status`, which has three values. A rule Mars cannot apply as written
 /// on this harness, for any reason, is `unknown`, and its `note` gives the reason.
-fn bundle_native_status(status: NativeStatus) -> &'static str {
+fn bundle_native_status(status: ProjectedNativeStatus) -> BundleNativeStatus {
     match status {
-        NativeStatus::Known => "known",
-        NativeStatus::Absent => "absent",
-        NativeStatus::Unknown(_) | NativeStatus::Unscopable => "unknown",
+        ProjectedNativeStatus::Known => BundleNativeStatus::Known,
+        ProjectedNativeStatus::Absent => BundleNativeStatus::Absent,
+        ProjectedNativeStatus::Unknown(_) | ProjectedNativeStatus::Unscopable => {
+            BundleNativeStatus::Unknown
+        }
     }
 }
 
@@ -349,7 +365,7 @@ pub(crate) fn resolve_bundle_tools(
                 CapabilityNativeSpec {
                     native: projected.native(),
                     native_status: bundle_native_status(status),
-                    note: status.note(),
+                    note: status.note().map(str::to_string),
                 },
             )
         })

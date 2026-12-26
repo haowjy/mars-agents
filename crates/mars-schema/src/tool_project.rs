@@ -15,8 +15,8 @@ use crate::tool_cover::{covered, match_tool_pattern};
 use crate::tool_names::{Capability, is_mcp_wire_token, render_scoped};
 use crate::tool_natives::{self, Native};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
-use serde::Serialize;
 use serde::ser::{SerializeStruct, Serializer};
+use serde::{Deserialize, Serialize};
 
 /// An MCP ref as `mcp` names it. Server and tool segments are kept verbatim, never re-cased.
 /// Only the hosts that name MCP tools in a tool list reach here: `project_rule` routes
@@ -89,7 +89,7 @@ const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so th
 const NO_NATIVE_NAME: &str = "no native name known for this tool on this harness; left out";
 
 /// The stricter rule that wins a covered rule's calls, as its author wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoveredBy {
     pub action: ToolAction,
     pub key: String,

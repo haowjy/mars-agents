@@ -468,3 +468,82 @@ autocompact_pct = 70"#;
         Some("alias")
     );
 }
+
+#[test]
+fn build_launch_bundle_round_trips_through_schema_reader() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["opencode"]);
+    let agent_content = r#"---
+name: reviewer
+model: claude-opus-4-6
+skills: [planning]
+append-instructions: Follow the house style.
+network: allowlist
+network-allow: [docs.example]
+network-deny: [blocked.example]
+tools:
+  Bash: allow
+  Edit: deny
+  Write: allow
+  Agent: ask
+  CustomTool: allow
+  mcp(plugin:context7:context7): allow
+---
+Review code changes."#;
+    let skills = [
+        (
+            "planning",
+            "---\nname: planning\ndescription: Plan tasks\n---\nUse this skill to plan.",
+        ),
+        (
+            "helper",
+            "---\nname: helper\ndescription: Help tasks\n---\nUse this skill to help.",
+        ),
+    ];
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &skills, "");
+
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.args([
+        "build",
+        "launch-bundle",
+        "--agent",
+        "reviewer",
+        "--harness",
+        "opencode",
+        "--skill",
+        "missing_skill",
+    ]);
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    let output = cmd.assert().success().get_output().clone();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let original: Value = serde_json::from_str(&stdout).unwrap();
+
+    let bundle = mars_schema::launch_bundle::read(&stdout).expect("bundle should read");
+    assert_eq!(
+        bundle.version,
+        mars_schema::launch_bundle::LAUNCH_BUNDLE_VERSION
+    );
+    assert_eq!(serde_json::to_value(&bundle).unwrap(), original);
+
+    let mut with_extra = original.clone();
+    with_extra["future_field"] = serde_json::json!({"note": "ignored"});
+    let reread = mars_schema::launch_bundle::read(&with_extra.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&reread).unwrap(), original);
+}
+
+#[test]
+fn launch_bundle_reader_refuses_another_version_before_reading_fields() {
+    let error = mars_schema::launch_bundle::read(r#"{"version": 5}"#).unwrap_err();
+    assert!(matches!(
+        error,
+        mars_schema::launch_bundle::LaunchBundleError::UnsupportedVersion {
+            found: 5,
+            supported: 4,
+        }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "unsupported launch bundle version 5; this reader supports version 4"
+    );
+}

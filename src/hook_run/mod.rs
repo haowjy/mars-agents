@@ -448,31 +448,37 @@ mod tests {
     /// `updatedInput` goes back in the names the call used.
     #[test]
     fn agy_file_calls_translate_both_ways() {
-        let cwd = Path::new("/w");
+        let cwd = if cfg!(windows) {
+            Path::new(r"C:\w")
+        } else {
+            Path::new("/w")
+        };
+        let abs = cwd.join("a").to_string_lossy().into_owned();
+        let joined = cwd.join("a.txt").to_string_lossy().into_owned();
         for (agy, args, claude, input) in [
             (
                 "write_file",
                 json!({"Path": "a.txt", "Content": "x"}),
                 "Write",
-                json!({"file_path": "/w/a.txt", "content": "x"}),
+                json!({"file_path": joined, "content": "x"}),
             ),
             (
                 "edit_file",
-                json!({"Path": "/a", "Target": "x", "Replacement": "y"}),
+                json!({"Path": abs, "Target": "x", "Replacement": "y"}),
                 "Edit",
-                json!({"file_path": "/a", "old_string": "x", "new_string": "y"}),
+                json!({"file_path": abs, "old_string": "x", "new_string": "y"}),
             ),
             (
                 "read_file",
-                json!({"Path": "/a"}),
+                json!({"Path": abs}),
                 "Read",
-                json!({"file_path": "/a"}),
+                json!({"file_path": abs}),
             ),
             (
                 "replace_file_content",
-                json!({"TargetFile": "/a", "TargetContent": "x"}),
+                json!({"TargetFile": abs, "TargetContent": "x"}),
                 "Edit",
-                json!({"file_path": "/a", "old_string": "x"}),
+                json!({"file_path": abs, "old_string": "x"}),
             ),
         ] {
             let args = args.as_object().unwrap();
@@ -500,7 +506,7 @@ mod tests {
 
         // A call making several edits shows a guard every hunk, and a rewrite of its edits
         // goes back as `Edits` alone: `agy` rejects `Edits` beside `Target` or `Replacement`.
-        let multi = json!({"Path": "/a", "Edits": [
+        let multi = json!({"Path": abs, "Edits": [
             {"Target": "a", "Replacement": "b"},
             {"Target": "c", "Replacement": "d", "AllowMultiple": true},
         ]});
@@ -508,7 +514,7 @@ mod tests {
         let sent = call.input.clone();
         assert_eq!(
             sent,
-            json!({"file_path": "/a", "old_string": "a\nc", "new_string": "b\nd", "edits": [
+            json!({"file_path": abs, "old_string": "a\nc", "new_string": "b\nd", "edits": [
                 {"old_string": "a", "new_string": "b"},
                 {"old_string": "c", "new_string": "d", "AllowMultiple": true},
             ]})

@@ -840,6 +840,7 @@ pub(crate) fn build(
     let mut explicit_renames = Vec::new();
     let managed_target_roots = crate::config::targets::managed_targets(&config.project.settings);
     let order = ClaimOrder::new(graph, &config.dependencies, local_source.as_str());
+    report_renames(graph, diag)?;
 
     let selected: HashMap<(&str, ItemKind, &str), &SelectedItem> = graph
         .selection
@@ -1030,7 +1031,6 @@ pub(crate) fn build(
                 ContentHash::from(hash::compute_hash(&source_content_path, item.id.kind)?)
             };
 
-            report_unusable_renames(graph, source_name, &item.id, diag)?;
             let dest_name = ItemName::from(chosen.installed_name());
             let is_renamed = dest_name != item.id.name;
             let dest_path = item_dest_path(chosen);
@@ -1340,37 +1340,49 @@ fn unmanaged_collision(
     !matches_install
 }
 
-/// Refuse the user's own `rename` of `item` when it is no name for it, and warn about each
-/// package's that is not, up to the one that names it.
-fn report_unusable_renames(
-    graph: &ResolvedGraph,
-    source: &SourceName,
-    item: &ItemId,
-    diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
-    for rename in renames_of(&graph.selection.renames, source, item.kind, &item.name) {
-        let Err(why) = &rename.place else {
-            break;
+/// Refuse a `rename` of the user's own that is no name for a selected item, and warn once for each
+/// package that has such entries. A nearer usable `rename` of the item, the user's own first, makes
+/// a package's no matter. Judged from the graph alone, never the lock, so it is said until fixed.
+fn report_renames(graph: &ResolvedGraph, diag: &mut DiagnosticCollector) -> Result<(), MarsError> {
+    let config_of = |source: &str| match Layer::of(source) {
+        Layer::User => "the user level's mars.toml",
+        _ => crate::layout::CONFIG_FILE,
+    };
+    let mut unusable: IndexMap<&str, Vec<String>> = IndexMap::new();
+    for item in &graph.selection.items {
+        let Some(package) = item.package.as_deref() else {
+            continue;
         };
-        let source = crate::layer::source_label(source);
-        let what = format!(
-            "{} `{}` of `{source}` to `{}`, which {why}",
-            item.kind,
-            item.name,
-            rename.value.escape_debug()
-        );
-        let Some(by) = &rename.by else {
-            return Err(ConfigError::Invalid {
-                message: format!("{} renames {what}", crate::layout::CONFIG_FILE),
+        for rename in renames_of(&graph.selection.renames, package, item.kind, &item.slug) {
+            let Err(why) = &rename.place else {
+                break;
+            };
+            let what = format!(
+                "{} `{}` of `{}` to `{}`, which {why}",
+                item.kind,
+                item.slug,
+                crate::layer::source_label(package),
+                rename.value.escape_debug()
+            );
+            match rename.by.as_deref() {
+                Some(by) => unusable.entry(by).or_default().push(what),
+                None => {
+                    return Err(ConfigError::Invalid {
+                        message: format!("{} renames {what}", config_of(package)),
+                    }
+                    .into());
+                }
             }
-            .into());
-        };
-        diag.hold_warning(
-            crate::lock::RecordRef::Dependency(by.clone()),
+        }
+    }
+    for (by, entries) in unusable {
+        let label = crate::layer::source_label(by);
+        diag.warn_advisory(
             "package-rename-unusable",
             format!(
-                "`{}` renames {what}; that `rename` is ignored",
-                crate::layer::source_label(by)
+                "`{label}` has a `rename` that is ignored: {}. Your own `rename` of the item, under its package's `[dependencies]` entry in {}, replaces it and ends this warning",
+                entries.join("; "),
+                config_of(by),
             ),
         );
     }

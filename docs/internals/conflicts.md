@@ -78,8 +78,9 @@ package, so `mars.lock` is the same on every machine. `mars_schema::selection` d
 
 A value the item can't install under stops the sync when it is the consumer's own: one outside
 `.mars/`, one with no name in it (`agents/.md`, `skills/`), or a name too long to write (over 250
-bytes, or 252 for an agent). A package's is ignored with a `package-rename-unusable` warning, and the
-next package's applies. A package's has to be good on every machine, so it is also refused when it
+bytes, or 252 for an agent). A package's is ignored, and the next package's applies. Each
+sync says so in one `package-rename-unusable` warning per package, until the entry is fixed or the
+consumer's own `rename` of the item replaces it. A package's has to be good on every machine, so it is also refused when it
 isn't `agents/<name>.md` or `skills/<name>`, isn't a filename on Windows, has a control character, is
 over 250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item
 away.

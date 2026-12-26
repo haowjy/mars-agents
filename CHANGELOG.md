@@ -7,6 +7,24 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.3] - 2026-12-26
+
+### Upgrade notes
+- Projects synced under Meridian (`MERIDIAN_MANAGED=1`) should upgrade the `meridian` binary on `PATH` before syncing `.agy/` hooks so `meridian mars hook run` recognizes `agy 1.6.4`'s `write_file`, `edit_file`, and `Edits` payloads. See [MCP and hooks](https://github.com/haowjy/mars-agents/blob/main/docs/config/mcp-and-hooks.md).
+
+### Added
+- Canonical `generate_image` (alias `image_generation`, mapped on Codex and Agy), `generate_speech`, and `generate_music` tool capabilities.
+
+### Changed
+- Native agent bodies now place `skills.available` in its own passive paragraph separated by a blank line from `skills.load`, so models check skill descriptions when relevant instead of treating optional skills as startup instructions.
+
+### Fixed
+- `agy`: unrestricted Mars-lowered agents now expose all 16 canonical built-in `agy 1.6.4` tools (including `generate_image`, `generate_speech`, `generate_music`, `ask_question`, `define_subagent`, `manage_subagents`, `send_message`, `run_workflow`, `schedule`, and `update_steps`) using `write_file` and `edit_file` instead of deprecated aliases and silent no-ops (`find_by_name`, `grep_search`, `list_dir`, `multi_replace_file_content`).
+- `agy`: translated `PreToolUse` / `PostToolUse` hooks and `mars hook run` now match and translate `agy 1.6.4`'s `write_file`, `edit_file`, and `read_file` tool names and `Path`, `Content`, `Target`, and `Replacement` arguments while keeping 1.5.x compatibility.
+- `agy`: a translated `Edit` hook now sees every edit of a multi-edit `edit_file` call (`tool_input.edits`, plus `old_string`/`new_string` joining all hunks) so guards can block bad edits, and rewrites of `edits` go back as `agy`'s `Edits`.
+- `agy`: a hook matcher naming `Glob` or `Grep` now warns that `agy 1.6.4` has no such tool (it searches through `run_command`), so the matcher fires only on older 1.5.x releases.
+- `agy`: hook `updatedInput` rewrites on untranslated tools (such as MCP tools) now preserve the tool's original argument names and array shapes instead of renaming colliding keys like `content`.
+
 ## [0.55.2] - 2026-12-26
 
 ### Fixed

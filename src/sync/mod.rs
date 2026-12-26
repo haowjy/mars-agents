@@ -640,7 +640,25 @@ pub(crate) fn build_target(
         &resolved.loaded.ignore_rules,
         request.options.force,
     ) {
-        if let Some(item) = built.target.items.get(&collision.path) {
+        let inside = format!("{}/", collision.path);
+        if resolved
+            .loaded
+            .old_lock
+            .canonical_flat_items()
+            .iter()
+            .any(|(recorded, _)| recorded.as_str().starts_with(&inside))
+        {
+            // An older lock's item is in that folder, and this sync moves it out.
+            diag.warn(
+                "install-next-sync",
+                format!(
+                    "`{}` of `{}` is left out of this sync, because an item that moves out of that folder is still in it. Run `{}` again to install it",
+                    collision.path,
+                    crate::layer::source_label(&collision.source_name),
+                    crate::layout::root_cmd("sync"),
+                ),
+            );
+        } else if let Some(item) = built.target.items.get(&collision.path) {
             report_unmanaged_collision(mars_dir, item, diag);
         } else {
             report_unmanaged_collision_path(&collision.source_name, &collision.path, true, diag);
@@ -916,6 +934,8 @@ pub(crate) fn apply_plan(
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> Result<AppliedState, MarsError> {
+    recovery::validate_plan(&planned.plan)?;
+
     // Persist config/local only after validation gate and before apply.
     persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
 

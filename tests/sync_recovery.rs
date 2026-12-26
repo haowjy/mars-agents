@@ -388,6 +388,35 @@ fn recovered_install_replaces_pending_deletion_for_the_same_path() {
 }
 
 #[test]
+fn an_edited_lock_cannot_have_a_sync_remove_the_recovery_journal() {
+    for reserved in [
+        "pending-canonical.json",
+        "PENDING-CANONICAL.JSON",
+        "pending-targets.json",
+    ] {
+        let dir = interrupted_package();
+        fs::remove_file(dir.path().join(".mars/skills")).unwrap();
+        sync(dir.path()).assert().success();
+        let lock_path = dir.path().join("mars.lock");
+        let edited = fs::read_to_string(&lock_path)
+            .unwrap()
+            .replace("agents/muse.md", reserved);
+        assert!(edited.contains(reserved));
+        fs::write(&lock_path, &edited).unwrap();
+        fs::remove_file(dir.path().join(".mars/agents/muse.md")).unwrap();
+        for args in [&["--diff"][..], &[], &["--force"]] {
+            sync(dir.path())
+                .args(args)
+                .assert()
+                .failure()
+                .stderr(predicates::str::contains("reserved recovery state"));
+            assert_eq!(fs::read_to_string(&lock_path).unwrap(), edited);
+            assert!(!dir.path().join(".mars/agents/muse.md").exists());
+        }
+    }
+}
+
+#[test]
 fn invalid_write_record_shapes_preserve_recovery_evidence() {
     // Characterization of the journal decoding boundary, not a new recovery rule.
     for shape in ["empty", "multiple", "native", "deletion"] {

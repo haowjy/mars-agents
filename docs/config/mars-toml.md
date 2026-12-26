@@ -895,6 +895,9 @@ rename = { "agents/coder.md" = "agents/base-coder.md" }
 The short form `coder = "base-coder"` does the same, unless the package also has a skill `coder`, which
 it would rename too. Only the name counts: an item always installs in its kind's own folder, so for
 `"custom/base-coder.md"` each sync warns that `custom/` isn't used and gives the line to write.
+Under another folder, a skill's name also loses a `.md` ending: `"custom/y.md"` installs skill `y`.
+Mars 0.54.0 called that skill `y.md`, so after upgrading, write `y` in any `skills:` list that names
+it (`mars validate` lists them).
 
 A `rename` in a package's own `mars.toml` applies in every project that installs the package. When
 several rename one item, yours wins, then the one from the package

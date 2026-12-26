@@ -479,7 +479,7 @@ fn sync_one_target(
     let mut pending = PendingTargets::load(layout)?;
 
     let mut expected_paths: HashSet<String> = HashSet::new();
-    let mut planned = Vec::new();
+    let mut copies = Vec::new();
     for outcome in outcomes {
         let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
             continue;
@@ -489,6 +489,28 @@ fn sync_one_target(
             continue;
         }
         expected_paths.insert(dest_rel.clone());
+        copies.push((outcome, dest_rel));
+    }
+    if let Some(preserve) = ctx.orphan_preserve_paths
+        && let Some(paths) = preserve.get(target_name)
+    {
+        expected_paths.extend(paths.iter().cloned());
+    }
+
+    // Before any copy: a path an older lock records can be inside one of them.
+    let items_removed = cleanup_orphans(
+        layout,
+        target_name,
+        &expected_paths,
+        ctx,
+        &mut pending,
+        &mut removed_dest_paths,
+        &mut errors,
+        diag,
+    );
+
+    let mut planned = Vec::new();
+    for (outcome, dest_rel) in copies {
         let source = mars_dir.join(outcome.dest_path.as_str());
         if !surface_ownership::target_dest_exists(&source) {
             continue;
@@ -528,23 +550,6 @@ fn sync_one_target(
             Err(e) => errors.push(format!("failed to copy {dest_rel}: {e}")),
         }
     }
-
-    if let Some(preserve) = ctx.orphan_preserve_paths
-        && let Some(paths) = preserve.get(target_name)
-    {
-        expected_paths.extend(paths.iter().cloned());
-    }
-
-    let items_removed = cleanup_orphans(
-        layout,
-        target_name,
-        &expected_paths,
-        ctx,
-        &mut pending,
-        &mut removed_dest_paths,
-        &mut errors,
-        diag,
-    );
 
     Ok(TargetSyncOutcome {
         target: target_name.to_string(),

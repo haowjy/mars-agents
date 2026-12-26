@@ -171,6 +171,10 @@ stateDiagram-v2
   `Unchanged`, and a target that missed the update would keep an edit it should have replaced. A
   second package change before the retry still reads as a `Conflict`, and saves Mars's own
   earlier copy as if it were an edit.
+- **A removal never takes a file of an item that stays.** The path an older lock records can be inside
+  an item (`skills/team/a` in `skills/team`) or hold items (`skills`), so `apply::remove_around`
+  deletes only what is outside them. A target copy is written around what is there, so
+  `sync_one_target` removes old outputs before it plans any copy.
 - **A `Kept` hook directory must not be an `Orphan`.** The kept set excludes those paths from the
   orphan sweep, so an invalid dependency hook keeps its install.
 - In a dry run `installed_checksum` is `None` ("Can't know without actually installing"), so

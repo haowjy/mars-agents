@@ -135,7 +135,7 @@ Mars overwrites or deletes **only** what it installed and recorded in `mars.lock
 | Invariant | Enforcement Mechanism | Source Anchor |
 | --- | --- | --- |
 | **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:227` |
-| **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:287` |
+| **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:277` |
 | **Structured diagnostics once per change** | All problems are `Diagnostic` values settled in `finalize` against the old vs new `mars.lock` (`DiagnosticCollector::settle`). | `src/diagnostic.rs:1` |
 | **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:272` |
 | **First-class Windows & no VCS lock-in** | No POSIX-only assumptions; project root found by walking `Path::parent()`, never `.git`. | `src/layout.rs:1` |

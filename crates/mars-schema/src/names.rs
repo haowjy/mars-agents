@@ -309,7 +309,7 @@ fn name_and_other_folder(kind: ItemKind, value: &str) -> Result<(String, Option<
         name
     };
     // `skills/` is the folder of every skill.
-    if name.is_empty() || (item == home && value != home) {
+    if matches!(name, "" | "." | "..") || (item == home && value != home) {
         return Err(no_name());
     }
     Ok((name.to_string(), elsewhere.then(|| folder.to_string())))

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::fs::{atomic_install_dir, atomic_write};
@@ -43,12 +43,13 @@ pub fn execute(
     options: &SyncOptions,
 ) -> Result<ApplyResult, MarsError> {
     let mut outcomes = Vec::new();
+    let staying = staying(root, plan);
 
     for action in &plan.actions {
         let outcome = if options.dry_run {
             dry_run_action(action)
         } else {
-            execute_action(root, action)?
+            execute_action(root, action, &staying)?
         };
         outcomes.push(outcome);
     }
@@ -56,7 +57,43 @@ pub fn execute(
     Ok(ApplyResult { outcomes })
 }
 
-fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, MarsError> {
+/// Where each item this sync leaves installed sits, and whether all in it is that item's: not when
+/// the user edited it and it is kept.
+fn staying(root: &Path, plan: &SyncPlan) -> Vec<(PathBuf, bool)> {
+    plan.actions
+        .iter()
+        .filter(|action| !matches!(action, PlannedAction::Remove { .. }))
+        .map(|action| {
+            let (dest, kind) = action.dest();
+            let whole = !matches!(action, PlannedAction::KeepLocal { .. });
+            (installed_path(root, dest, kind), whole)
+        })
+        .collect()
+}
+
+/// Remove what is at `path` but nothing of an item that stays: an older lock can record a path
+/// inside one, or one that holds it.
+fn remove_around(path: &Path, staying: &[(PathBuf, bool)]) -> Result<(), MarsError> {
+    if staying
+        .iter()
+        .any(|(item, whole)| item == path || *whole && path.starts_with(item))
+    {
+        return Ok(());
+    }
+    if staying.iter().any(|(item, _)| item.starts_with(path)) {
+        for entry in std::fs::read_dir(path)? {
+            remove_around(&entry?.path(), staying)?;
+        }
+        return Ok(());
+    }
+    fs_ops::safe_remove(path)
+}
+
+fn execute_action(
+    root: &Path,
+    action: &PlannedAction,
+    staying: &[(PathBuf, bool)],
+) -> Result<ActionOutcome, MarsError> {
     match action {
         PlannedAction::Install { target } => {
             let dest = target.dest_path.resolve(root);
@@ -91,7 +128,7 @@ fn execute_action(root: &Path, action: &PlannedAction) -> Result<ActionOutcome, 
         PlannedAction::Remove { locked, .. } => {
             let dest = installed_path(root, &locked.dest_path, locked.kind);
             if dest.exists() {
-                fs_ops::safe_remove(&dest)?;
+                remove_around(&dest, staying)?;
                 crate::target_sync::removal::remove_emptied_parents(
                     &dest,
                     locked.dest_path.as_str(),
@@ -302,7 +339,6 @@ mod tests {
     use crate::sync::plan::{PlannedAction, SyncPlan};
     use crate::sync::target::TargetItem;
     use std::fs;
-    use std::path::PathBuf;
     use tempfile::TempDir;
 
     fn make_agent_target(name: &str, source_path: PathBuf, content: &[u8]) -> TargetItem {

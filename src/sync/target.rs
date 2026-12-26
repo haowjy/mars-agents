@@ -1364,7 +1364,7 @@ fn report_renames(graph: &ResolvedGraph, diag: &mut DiagnosticCollector) -> Resu
                         item.kind,
                         default_dest_path(item.kind, name),
                         toml_edit::Key::new(shortest_key(graph, package, item)),
-                        toml_edit::Value::from(name.as_str()),
+                        toml_edit::Value::from(shortest_value(item.kind, name)),
                     ),
                 ),
                 (Ok(_), None, _) => {}
@@ -1402,6 +1402,14 @@ fn shortest_key(graph: &ResolvedGraph, package: &str, item: &SelectedItem) -> St
         default_dest_path(item.kind, &item.slug).to_string()
     } else {
         item.slug.clone()
+    }
+}
+
+/// The shortest `rename` value that gives `name`: the name, unless reading it takes off a `.md`.
+fn shortest_value(kind: ItemKind, name: &str) -> String {
+    match mars_schema::names::renamed_to(kind, name) {
+        Ok(read) if read == name => read,
+        _ => default_dest_path(kind, name).to_string(),
     }
 }
 

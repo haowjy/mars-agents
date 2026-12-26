@@ -150,7 +150,7 @@ stateDiagram-v2
 Mars can be killed at any instant during apply or target sync. Two on-disk crash journals keep partial writes recoverable without ever claiming user files, while projected package trees live strictly in an ephemeral `TempDir`.
 
 ### Canonical Write Journal
-`.mars/pending-canonical.json` (`src/sync/recovery.rs:287`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes `mars.lock` **before** deleting the journal.
+`.mars/pending-canonical.json` (`src/sync/recovery.rs:277`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes `mars.lock` **before** deleting the journal.
 
 ```mermaid
 stateDiagram-v2

@@ -77,10 +77,11 @@ Only the name in a value counts. An item keeps its kind and installs in that kin
 nothing looks for it anywhere else: `rev`, `rev.md`, `agents/rev.md` and `custom/rev.md` all make an
 agent `agents/rev.md`. When a value writes another folder, each sync says that the folder isn't used
 (`rename-folder-unused`), with the line to write instead. Mars 0.54.0 and earlier installed such an
-item in that folder, where no harness found it; the next sync moves it.
+item in that folder, where no harness found it; the next sync moves it. A skill it had at
+`custom/y.md` was named `y.md` and is now `y`, and references to `y.md` don't follow.
 
 A value with no usable name stops the sync when it is the consumer's own: a path outside `.mars/`, one
-with no name in it (`agents/.md`, `skills/`), or a name too long to write (over 250 bytes, or 252 for
+with no name in it (`agents/.md`, `skills/`, `custom/..md`), or a name too long to write (over 250 bytes, or 252 for
 an agent). A package's is ignored, and the next package's applies. A package's has to be good on every
 machine, so it is also ignored when it isn't a filename on Windows, has a control character, is over
 250 bytes, or ends in `__<host>` for any host name: a sync with that host would take the item away.
@@ -152,6 +153,10 @@ warning: source `base` collides with 1 unmanaged path in `.mars/`: `agents/custo
 ```
 
 One line per source lists its colliding paths (three names, then a count; `--verbose` lists all). A path can be the user's own copy, or a file Mars wrote and lost track of (a lock that was reset or an older Mars). A skill held back this way is not also reported as missing from the agents that name it.
+
+A folder can be in the way because an item of Mars's own is still in it: Mars 0.54.0 could put a skill at
+`skills/team/a`, where a skill `team` now goes. The sync that moves the old item leaves the new one out
+and says to run `mars sync` again (`install-next-sync`); the second sync installs it.
 
 The item is removed from the target state, so the unmanaged file is preserved. This protects user-created local agents and skills from being overwritten.
 

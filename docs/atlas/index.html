@@ -32,7 +32,7 @@ group inputs "Inputs & Sources"
 end
 group core "Mars Core"
   schema["mars-schema\nPure Read & Resolve"]:::violet file="crates/mars-schema/src/lib.rs:1"
-  pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:224"
+  pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:227"
   store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:18"
 end
 group outputs "Targets & Runtime"
@@ -71,7 +71,7 @@ Pure, zero-I/O crate (`crates/mars-schema`) shared with `mars-schema-wasm`. Owns
 
 ## pipeline
 Seven typed phases (`LoadedConfig` → `ResolvedState` → `TargetedState` → `PlannedState` → `AppliedState` → `SyncedState` → `finalize`) under `.mars/sync.lock`. Nothing on disk changes until all preparation and diagnostic gates pass.
-- File: src/sync/mod.rs:224
+- File: src/sync/mod.rs:227
 - Opens: sync-pipeline.html
 
 ## store
@@ -98,7 +98,7 @@ Drill into each subsystem page for typed pipelines, state machines verified agai
 ### Sync & Upgrade Pipeline {#sub-sync .primary} [Pipeline] [Core]
 Seven typed phases from `load_config` through `finalize`, dual-checksum diffing, crash journals (`.mars/pending-canonical.json`, `.mars/pending-targets.json`), ephemeral `TempDir` staging, offline locked `mars sync`, and `mars upgrade --diff`.
 - Scope: `src/sync/`, `src/staging/`, `src/lock/`
-- File: src/sync/mod.rs:224
+- File: src/sync/mod.rs:227
 - Opens: sync-pipeline.html
 
 ### Resolution & Source Caching {#sub-resolve .teal} [Core] [I/O]
@@ -134,7 +134,7 @@ Mars overwrites or deletes **only** what it installed and recorded in `mars.lock
 
 | Invariant | Enforcement Mechanism | Source Anchor |
 | --- | --- | --- |
-| **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:224` |
+| **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:227` |
 | **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:287` |
 | **Structured diagnostics once per change** | All problems are `Diagnostic` values settled in `finalize` against the old vs new `mars.lock` (`DiagnosticCollector::settle`). | `src/diagnostic.rs:1` |
 | **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:272` |

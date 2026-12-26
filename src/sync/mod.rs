@@ -436,6 +436,7 @@ pub(crate) fn resolve_graph(
         diag,
     )?;
     validate_targets(&request.resolution, &graph)?;
+    mutation::set_rename(&mut loaded, &graph, request)?;
     // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
     // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
     let kept = match request.resolution {
@@ -595,6 +596,7 @@ pub(crate) fn apply_target_renames(
     let rename_index = rewrite::RenameIndex::new(&explicit_renames, &target);
     rewrite::apply_renames(&mut target, &rename_index, diag)?;
     package_tools::fold(&mut target, graph, local_tools, diag);
+    target.settle_copies(diag);
 
     Ok(PreparedTarget {
         target,
@@ -684,7 +686,7 @@ pub(crate) fn build_target(
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
 
-    validate::warn_dangling_config_names(&renames, &target_state, &resolved.loaded, diag);
+    validate::warn_misapplied_config_names(&renames, &target_state, &resolved.loaded, diag);
 
     Ok(TargetedState {
         resolved,

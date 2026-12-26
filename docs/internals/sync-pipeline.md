@@ -94,6 +94,8 @@ Under the sync lock, applies the command's mutation atomically:
 
 For `UpsertDependency`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 
+`SetRename` waits for the resolved graph: the package item to rename is the one that installs at the given path, by source and kind, and the key written is its full path in the package. When none does, or it wouldn't install at the new path, the command fails before `mars.toml` is written.
+
 Then folds the layers into `EffectiveConfig`, lowest first: user `config.toml`, `mars.toml`, then `mars.local.toml` (`config::layering::fold`). For each dependency:
 
 - Validates `url` XOR `path` (exactly one required)
@@ -206,7 +208,7 @@ After building all items:
 5. **Pick one source per name** — `TargetState::select` installs the first source in `layer::ClaimOrder` at each destination and leaves the others out, the project's own items, hooks and MCP servers included; explicit `rename` mappings run first, so a renamed item no longer clashes (see [conflicts](conflicts.md#naming-collisions))
 6. **Check unmanaged collisions** — prune items that would overwrite a canonical path Mars does not own (`mars.lock` / `.mars/machine.lock` does not claim it; see [canonical ownership](lock-file.md#canonical-ownership)). MCP server directories take the same check.
 7. **Rewrite frontmatter** — build one `RenameIndex` from the explicit renames, then apply one rewrite pass per agent; which references follow a rename is in [conflicts](conflicts.md#keeping-both-explicit-renames) (`frontmatter` is the YAML metadata block at the top of each agent Markdown file)
-8. **Validate** — validate skill references in agent frontmatter; report the body links of dependency skills that no longer land on anything in the installed tree (`skill.reference-to-skill`, `skill.outside-reference`, judged after filters and renames by `mars_schema::links::check`; the project's own `.mars-src` skills are judged by the same check, against the installed tree); and warn on `config-rename-dangle` (config-side references to names that renames have replaced)
+8. **Validate** — validate skill references in agent frontmatter; report the body links of dependency skills that no longer land on anything in the installed tree (`skill.reference-to-skill`, `skill.outside-reference`, judged after filters and renames by `mars_schema::links::check`; the project's own `.mars-src` skills are judged by the same check, against the installed tree); and warn when a config name (`[agents.*]`, `[skills.*]`, `fanout`) no longer means the item it was written for: `config-rename-dangle` for a name a rename or an older Mars's clash replaced, `config-agent-not-filename` for another agent's frontmatter `name`. Both are judged from the current files, not the lock, so they repeat until fixed
 
 ### 4. Create Plan (`create_plan`)
 

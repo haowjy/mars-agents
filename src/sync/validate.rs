@@ -6,13 +6,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::config::ConfigFile;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, Owner};
 use crate::layer::Layer;
 use crate::local_source::{LocalDiscoveredItem, LocalItemContent};
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
-use crate::sync::target::{ExplicitRename, RenamableKind, TargetState, default_dest_path};
+use crate::sync::target::{
+    ExplicitRename, RenamableKind, TargetState, default_dest_path, old_collision_name,
+};
 use crate::types::{DestPath, SourceName};
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
@@ -110,84 +113,200 @@ pub(crate) fn validate_skill_refs(
     }
 }
 
-/// The installed agents whose frontmatter `name` is `name`.
-fn agents_declaring(target: &TargetState, name: &str) -> Vec<String> {
-    target
-        .items
-        .values()
-        .filter(|item| item.id.kind == ItemKind::Agent)
-        .filter(|item| {
-            mars_schema::agent::read(&item.content())
-                .fields
-                .is_some_and(|profile| profile.name.as_deref() == Some(name))
-        })
-        .map(|item| format!("`{}`", item.id.name))
-        .collect()
-}
-
-/// Warns of a `fanout`, `[agents.<name>]` or `[skills.<name>]` name that a rename left behind, or
-/// that is an agent's frontmatter `name` and not its filename.
-pub(crate) fn warn_dangling_config_names(
+/// Warns of a `fanout`, `[agents.<name>]` or `[skills.<name>]` name that no longer means the item it
+/// was written for: a rename left it behind, or a Mars before 0.54 matched it to another item. That
+/// Mars applied `[agents.<name>]` and `fanout` in native agent files by an agent's frontmatter
+/// `name`, and gave both sides of a clash the names of [`old_collision_name`]. Judged from what is
+/// written now, never from the lock, so it is said until it is fixed. A name that fits nothing here
+/// says nothing: a user-level entry serves every project.
+pub(crate) fn warn_misapplied_config_names(
     explicit_renames: &[ExplicitRename],
     target: &TargetState,
     loaded: &LoadedConfig,
     diag: &mut DiagnosticCollector,
 ) {
-    let mut renamed: HashMap<(ItemKind, String), Vec<String>> = HashMap::new();
-    for r in explicit_renames {
-        renamed
-            .entry((r.kind, r.original_name.to_string()))
-            .or_default()
-            .push(r.new_name.to_string());
-    }
-
-    let installed: HashSet<(ItemKind, String)> = target
-        .items
-        .values()
-        .map(|item| (item.id.kind, item.id.name.to_string()))
-        .collect();
-
-    let check = |name: &str, kind: ItemKind, location: &str, diag: &mut DiagnosticCollector| {
-        if installed.contains(&(kind, name.to_string())) {
-            return;
+    let names = ConfigNames::new(explicit_renames, target);
+    let project = &loaded.effective.project;
+    let files = |in_file: &dyn Fn(ConfigFile) -> bool| {
+        let found: Vec<String> = [ConfigFile::Project, ConfigFile::Local]
+            .into_iter()
+            .filter(|tier| in_file(*tier))
+            .map(|tier| config_label(project.file(tier), tier))
+            .collect();
+        if found.is_empty() {
+            config_label(project.file(ConfigFile::User), ConfigFile::User)
+        } else {
+            found.join(" and ")
         }
-        let Some(new_names) = renamed.get(&(kind, name.to_string())) else {
-            if kind == ItemKind::Agent {
-                let files = agents_declaring(target, name);
-                if !files.is_empty() {
-                    diag.warn_advisory(
-                        "config-agent-not-filename",
-                        format!(
-                            "`{name}` in {location} matches no installed agent, so it has no effect: an agent goes by its filename, and `{name}` is only the `name` inside {}; use the filename",
-                            files.join(", "),
-                        ),
-                    );
-                }
-            }
-            return;
-        };
-        diag.warn_advisory(
-            "config-rename-dangle",
-            format!(
-                "`{name}` in {location} no longer matches an installed {kind} after rename (now: {}); update the config",
-                new_names.join(", "),
-            ),
-        );
     };
 
-    for name in loaded.effective.project.settings.meridian_fanout_agents() {
-        check(
-            name,
-            ItemKind::Agent,
-            "[settings.meridian.fanout].agents",
-            diag,
-        );
+    let fanout = files(&|tier| match tier {
+        ConfigFile::Local => loaded.local.settings.meridian.fanout.is_some(),
+        _ => {
+            loaded.config.settings.meridian.fanout.is_some()
+                && loaded.local.settings.meridian.fanout.is_none()
+        }
+    });
+    for name in project.settings.meridian_fanout_agents() {
+        let location = format!("`{name}` in [settings.meridian.fanout] of {fanout}");
+        names.check(name, ItemKind::Agent, &location, diag);
     }
-    for name in loaded.effective.project.agents.keys() {
-        check(name, ItemKind::Agent, "[agents.<name>] overlay", diag);
+    for name in project.agents.keys() {
+        let file = files(&|tier| match tier {
+            ConfigFile::Local => loaded.local.agents.contains_key(name),
+            _ => loaded.config.agents.contains_key(name),
+        });
+        let location = format!("[agents.{}] in {file}", toml_edit::Key::new(name));
+        names.check(name, ItemKind::Agent, &location, diag);
     }
-    for name in loaded.effective.project.skills.keys() {
-        check(name, ItemKind::Skill, "[skills.<name>] overlay", diag);
+    for name in project.skills.keys() {
+        let file = files(&|tier| match tier {
+            ConfigFile::Local => loaded.local.skills.contains_key(name),
+            _ => loaded.config.skills.contains_key(name),
+        });
+        let location = format!("[skills.{}] in {file}", toml_edit::Key::new(name));
+        names.check(name, ItemKind::Skill, &location, diag);
+    }
+}
+
+fn config_label(file: Option<&Path>, tier: ConfigFile) -> String {
+    match (tier, file) {
+        (ConfigFile::Project, _) => crate::layout::CONFIG_FILE.to_string(),
+        (ConfigFile::Local, _) => crate::layout::LOCAL_CONFIG_FILE.to_string(),
+        (ConfigFile::User, Some(file)) => file.display().to_string(),
+        (ConfigFile::User, None) => "your user config".to_string(),
+    }
+}
+
+/// What the names in config can mean.
+struct ConfigNames<'a> {
+    /// The source of each installed item.
+    installed: HashMap<(ItemKind, &'a str), &'a str>,
+    /// The installed agents whose frontmatter `name` is another name, by that name.
+    declared: HashMap<String, Vec<(&'a str, &'a str)>>,
+    renames: &'a [ExplicitRename],
+    /// The items a Mars before 0.54 could have given a clash name, by that name: the name the item
+    /// goes by now, and its source.
+    clash: HashMap<(ItemKind, String), (&'a str, &'a str)>,
+}
+
+impl<'a> ConfigNames<'a> {
+    fn new(renames: &'a [ExplicitRename], target: &'a TargetState) -> Self {
+        let mut installed = HashMap::new();
+        let mut declared: HashMap<String, Vec<(&str, &str)>> = HashMap::new();
+        let mut clash = HashMap::new();
+        for item in target.items.values() {
+            let (kind, name, source) = (
+                item.id.kind,
+                item.id.name.as_str(),
+                item.source_name.as_str(),
+            );
+            installed.insert((kind, name), source);
+            clash.insert((kind, old_collision_name(name, source)), (name, source));
+            if kind == ItemKind::Agent
+                && let Some(other) = mars_schema::agent::read(&item.content())
+                    .fields
+                    .and_then(|profile| profile.name)
+                    .filter(|other| other != name)
+            {
+                declared.entry(other).or_default().push((name, source));
+            }
+        }
+        for left_out in target.yielded_items() {
+            let (name, source) = (left_out.name.as_str(), left_out.source.as_str());
+            clash.insert(
+                (left_out.kind, old_collision_name(name, source)),
+                (name, source),
+            );
+        }
+        for rename in renames {
+            let source = rename.source_name.as_str();
+            clash.insert(
+                (
+                    rename.kind,
+                    old_collision_name(&rename.original_name, source),
+                ),
+                (rename.new_name.as_str(), source),
+            );
+        }
+        Self {
+            installed,
+            declared,
+            renames,
+            clash,
+        }
+    }
+
+    /// `location` is the entry and its file.
+    fn check(&self, name: &str, kind: ItemKind, location: &str, diag: &mut DiagnosticCollector) {
+        let from = |source: &str| match Layer::of(source) {
+            Layer::Own => crate::layout::root_noun().to_string(),
+            _ => format!("`{}`", crate::layer::source_label(source)),
+        };
+        let now = self.installed.get(&(kind, name)).copied();
+        let declared = match kind {
+            ItemKind::Agent => self.declared.get(name),
+            _ => None,
+        };
+        if let Some(agents) = declared {
+            let meant = agents
+                .iter()
+                .map(|(agent, source)| format!("`{agent}` from {}", from(source)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let effect = match now {
+                Some(source) => format!("applies to agent `{name}` from {}", from(source)),
+                None => "applies to no agent".to_string(),
+            };
+            let until = match now {
+                Some(_) => format!(
+                    ". This warning stops once no other agent's `name` is `{name}`: correct it, or `mars rename` that agent"
+                ),
+                None => String::new(),
+            };
+            diag.warn_advisory(
+                "config-agent-not-filename",
+                format!(
+                    "{location} {effect}. In native agent files, Mars before 0.54 applied it to {meant}, whose `name` is `{name}`; an agent now goes by its filename, so write that if you meant it{until}",
+                ),
+            );
+            return;
+        }
+        if now.is_some() {
+            return;
+        }
+        let renamed: Vec<&str> = self
+            .renames
+            .iter()
+            .filter(|rename| rename.kind == kind && rename.original_name == name)
+            .map(|rename| rename.new_name.as_str())
+            .collect();
+        if !renamed.is_empty() {
+            diag.warn_advisory(
+                "config-rename-dangle",
+                format!(
+                    "{location} no longer matches an installed {kind} after rename (now: {}); update the config",
+                    renamed.join(", "),
+                ),
+            );
+        } else if let Some(&(current, source)) = self.clash.get(&(kind, name.to_string())) {
+            let now = match self.installed.get(&(kind, current)).copied() {
+                Some(winner) if winner == source => format!("Write `{current}` instead"),
+                Some(winner) => format!(
+                    "That copy is not installed now: `{current}` is the one from {}. Write `{current}` if you want it there, or `rename` the copy from {} to install both",
+                    from(winner),
+                    from(source),
+                ),
+                None => "That copy is not installed now".to_string(),
+            };
+            diag.warn_advisory(
+                "config-rename-dangle",
+                format!(
+                    "{location} applies to no {kind}: it is the name Mars before 0.54 gave `{current}` from {}. {now}",
+                    from(source),
+                ),
+            );
+        }
     }
 }
 

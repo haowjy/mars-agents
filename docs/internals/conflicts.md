@@ -33,7 +33,8 @@ A reference to a plain name needs no rewriting: an agent that names `planning` g
 Each item left out is a `provided-shadowed` diagnostic and a `yielded` record in
 `.mars/machine.lock`, which `mars list` and `mars why` read. It is a warning on the sync that first
 records it, naming the winner and what the user can write to keep both or to silence it. It is info
-when the copies are the same, when the user level's `.mars-src` or a host stands in for a package,
+when the installed copies would be the same (compared after `[package.tools]` and renames, because one file can install with
+different restrictions from two packages), when the user level's `.mars-src` or a host stands in for a package,
 or when a host's own item gives way.
 
 When this machine's own content wins (the user level's `.mars-src`, a host's), `mars.lock` still
@@ -80,7 +81,8 @@ rule to skill names in Markdown bodies too.
 ### Config references dangled by rename
 
 A rename can leave config-side name
-references pointing at an agent or skill name that no longer exists. Mars
+references pointing at an agent or skill name that no longer exists, and so can the names an older Mars made up for a
+clash (`reviewer__a`). Mars
 warns with a `config-rename-dangle` diagnostic for each affected reference:
 
 - `[settings.meridian.fanout].agents` entries
@@ -88,15 +90,14 @@ warns with a `config-rename-dangle` diagnostic for each affected reference:
 - `[skills.<name>]` overlay keys
 
 ```
-warning: `web-researcher` in [settings.meridian.fanout].agents no longer
-matches an installed agent after rename (now: base-researcher); update the config
+warning: `web-researcher` in [settings.meridian.fanout] of mars.toml no longer matches an installed agent after rename (now: base-researcher); update the config
 ```
 
 The warning lists the new installed names so the user can update the reference. It is not held
 against the lock (the config it names is not in the lock), so every sync and `mars validate`
-repeats it until the config is fixed. It fires only when the original name is no longer installed — if
+repeats it until the config is fixed. It fires only when the original name is no longer installed: if
 another source still provides the unrenamed name, the reference is left
-alone.
+alone. A user-level entry for an agent this project doesn't have says nothing.
 
 ## Unmanaged File Collisions
 

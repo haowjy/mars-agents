@@ -139,7 +139,7 @@ pub fn apply_renames(
         return Ok(());
     }
 
-    for item in target.with_displaced_mut().filter(|item| {
+    for item in target.with_left_out_mut().filter(|item| {
         item.id.kind == ItemKind::Skill
             && index.renamed.contains(&(
                 item.source_name.clone(),
@@ -177,7 +177,7 @@ pub fn apply_renames(
     }
 
     let mut rewritten = Vec::new();
-    for (position, item) in target.with_displaced().enumerate() {
+    for (position, item) in target.with_left_out().enumerate() {
         if item.id.kind != ItemKind::Agent {
             continue;
         }
@@ -251,7 +251,7 @@ pub fn apply_renames(
         }
     }
     let mut rewritten = rewritten.into_iter().peekable();
-    for (position, item) in target.with_displaced_mut().enumerate() {
+    for (position, item) in target.with_left_out_mut().enumerate() {
         if let Some((_, content)) = rewritten.next_if(|(at, _)| *at == position) {
             item.rewritten_content = Some(content);
         }

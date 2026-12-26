@@ -298,7 +298,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
         .collect();
     assert_eq!(dangles.len(), 1, "got: {dangles:?}");
     assert!(dangles[0].contains("planning"), "{}", dangles[0]);
-    assert!(dangles[0].contains("[skills.<name>]"), "{}", dangles[0]);
+    assert!(dangles[0].contains("[skills.planning]"), "{}", dangles[0]);
 }
 
 fn graph_with_versions(entries: &[(&str, &str, &str)]) -> ResolvedGraph {

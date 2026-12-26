@@ -230,7 +230,8 @@ the reason changes:
 
 Any agent that names `reviewer`, whichever package it comes from, gets the installed one. So the
 packages' own agents also use a skill or agent you put in your `.mars-src/`. If both
-packages ship the same content, you lose nothing and Mars says nothing. `mars list` shows what was
+packages install the same content, you lose nothing and Mars says nothing. The same file with different
+`[package.tools]` rules, or naming a skill one package renamed, is not the same content. `mars list` shows what was
 left out under NOT INSTALLED HERE, and `mars why reviewer` gives the reason.
 
 To install the other one instead, move its entry up in `mars.toml`, or exclude the one you don't
@@ -275,7 +276,8 @@ In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames t
 winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out
 copy instead, write `[dependencies.team-agents.rename]` in `mars.toml` as shown above. If config
 names a renamed agent (`[agents.reviewer]`, `[settings.meridian.fanout].agents`) and nothing else installs under that
-name, sync warns `config-rename-dangle` and lists the new names; update the config.
+name, each sync warns `config-rename-dangle` with the file and the new names until you update it.
+A name an older Mars gave one side of a clash (`reviewer__strict`) gets the same warning.
 
 Two items of one kind with one name inside a **single** package fail the sync. A file you made yourself at a
 path Mars wants is left alone with a warning that names it, and `mars sync --force` takes it over.

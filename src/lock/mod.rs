@@ -110,12 +110,13 @@ impl LockFile {
         }
     }
 
-    pub fn find_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        find_item_by_dest_path(&self.items, dest_path)
+    /// The item installed at `dest_path` in the store.
+    pub fn find_canonical(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_canonical_item(&self.items, dest_path)
     }
 
-    pub fn find_displaced_by_dest_path(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        find_item_by_dest_path(&self.displaced_committed, dest_path)
+    pub fn find_displaced(&self, dest_path: &DestPath) -> Option<LockedItem> {
+        find_canonical_item(&self.displaced_committed, dest_path)
     }
 
     pub fn contains_dest_path(&self, dest_path: &DestPath) -> bool {
@@ -213,13 +214,17 @@ impl LockFile {
     }
 }
 
-fn find_item_by_dest_path(
+fn find_canonical_item(
     items: &IndexMap<String, LockedItemV2>,
     dest_path: &DestPath,
 ) -> Option<LockedItem> {
     for item_v2 in items.values() {
         for output in &item_v2.outputs {
-            if crate::target::dest_paths_equivalent(output.dest_path.as_str(), dest_path.as_str())
+            if output.target_root == CANONICAL_TARGET_ROOT
+                && crate::target::dest_paths_equivalent(
+                    output.dest_path.as_str(),
+                    dest_path.as_str(),
+                )
                 && let Some(installed_checksum) = output.installed_checksum()
             {
                 return Some(LockedItem {
@@ -554,12 +559,65 @@ pub fn load_for_runtime_aliases(layout: &Layout) -> Result<LockFile, MarsError> 
 /// [`write`] for how that happens.
 pub fn load_with_diagnostics(layout: &Layout) -> Result<(LockFile, Vec<Diagnostic>), MarsError> {
     let (committed, mut diagnostics) = read_lock_file(layout, &layout.lock(), false)?;
-    let Some(local_path) = layout.machine_lock().filter(|path| path.exists()) else {
-        return Ok((committed, diagnostics));
+    let mut lock = match layout.machine_lock().filter(|path| path.exists()) {
+        None => committed,
+        Some(local_path) => {
+            let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
+            diagnostics.extend(local_diagnostics);
+            machine::join(committed, local)
+        }
     };
-    let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
-    diagnostics.extend(local_diagnostics);
-    Ok((machine::join(committed, local), diagnostics))
+    settle_shared_agent_files(layout, &mut lock);
+    Ok((lock, diagnostics))
+}
+
+/// Leave each native agent file one owner. A Mars before 0.54 named the file after the agent's
+/// frontmatter `name`, so two agents with one `name` wrote the same file and both recorded it,
+/// each with its own checksum. Only the record that matches the file says who wrote it last; with
+/// none, the file was edited, and any installed record says so.
+fn settle_shared_agent_files(layout: &Layout, lock: &mut LockFile) {
+    let mut claims: HashMap<(String, String), Vec<(usize, OutputState)>> = HashMap::new();
+    for (index, item) in lock.items.values().enumerate() {
+        if item.kind != ItemKind::Agent {
+            continue;
+        }
+        for output in &item.outputs {
+            if output.target_root != CANONICAL_TARGET_ROOT {
+                claims
+                    .entry((
+                        output.target_root.clone(),
+                        normalize_dest_path(output.dest_path.as_str()),
+                    ))
+                    .or_default()
+                    .push((index, output.state.clone()));
+            }
+        }
+    }
+    for ((target_root, dest), claims) in claims {
+        if claims.len() < 2 {
+            continue;
+        }
+        let actual = crate::hash::hash_file(&layout.in_target(&target_root, &dest))
+            .ok()
+            .map(ContentHash::from);
+        let rank = |state: &OutputState| match state {
+            OutputState::Installed { installed_checksum } => {
+                u8::from(actual.as_ref() != Some(installed_checksum))
+            }
+            OutputState::PendingDeletion => 2,
+        };
+        let owner = claims
+            .iter()
+            .min_by_key(|(_, state)| rank(state))
+            .expect("two claims")
+            .0;
+        for (index, _) in claims.iter().filter(|(index, _)| *index != owner) {
+            lock.items[*index].outputs.retain(|output| {
+                output.target_root != target_root
+                    || normalize_dest_path(output.dest_path.as_str()) != dest
+            });
+        }
+    }
 }
 
 fn read_lock_file(

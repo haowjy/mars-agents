@@ -513,58 +513,47 @@ pub(crate) fn reconcile_native_agent_surfaces(
     desired: &HashSet<(String, String)>,
     diag: &mut DiagnosticCollector,
 ) -> NativeRemovals {
-    let mut stale: BTreeMap<(&str, &str), Vec<&crate::lock::OutputRecord>> = BTreeMap::new();
-    for output in ctx
+    let mut removed = NativeRemovals::default();
+    for item in ctx
         .old_lock
         .items
         .values()
         .filter(|item| item.kind == mars_schema::item::ItemKind::Agent)
-        .flat_map(|item| &item.outputs)
     {
-        let (target_root, dest_rel) = (output.target_root.as_str(), output.dest_path.as_str());
-        if crate::harness::registry::harness_for_target(target_root).is_some()
-            && is_native_agent_dest_path(dest_rel)
-            && !desired.contains(&(target_root.to_string(), dest_rel.to_string()))
-        {
-            stale
-                .entry((target_root, dest_rel))
-                .or_default()
-                .push(output);
-        }
-    }
-
-    let mut removed = NativeRemovals::default();
-    for ((target_root, dest_rel), records) in stale {
-        let native_path = ctx.layout.in_target(target_root, dest_rel);
-        if ctx.dry_run && native_path.symlink_metadata().is_ok() {
-            continue;
-        }
-        // A Mars before 0.54 gave two agents with one frontmatter `name` the same file and
-        // recorded it for both, so the file is the user's only when it matches neither record.
-        let outcome = records
-            .into_iter()
-            .map(|record| {
-                crate::target_sync::removal::remove_recorded(
-                    &native_path,
-                    mars_schema::item::ItemKind::Agent,
-                    record,
-                )
-            })
-            .find(|outcome| !matches!(outcome, Removal::Kept))
-            .unwrap_or(Removal::Kept);
-        let output = (target_root.to_string(), dest_rel.to_string());
-        match outcome {
-            Removal::Absent | Removal::Removed => removed.deleted.push(output),
-            Removal::Kept => {
-                crate::target_sync::removal::report_kept(target_root, dest_rel, diag);
-                removed.kept.push(output);
+        for output in &item.outputs {
+            if crate::harness::registry::harness_for_target(&output.target_root).is_none() {
+                continue;
             }
-            Removal::Failed(error) => diag.warn(
-                "native-agent-remove",
-                format!("could not remove {}: {error}", native_path.display()),
-            ),
+            if !is_native_agent_dest_path(output.dest_path.as_str())
+                || desired.contains(&(
+                    output.target_root.clone(),
+                    output.dest_path.as_str().to_string(),
+                ))
+            {
+                continue;
+            }
+            let dest_rel = output.dest_path.as_str().to_string();
+            let native_path = ctx.layout.in_target(&output.target_root, &dest_rel);
+            if ctx.dry_run && native_path.symlink_metadata().is_ok() {
+                continue;
+            }
+            match crate::target_sync::removal::remove_recorded(&native_path, item.kind, output) {
+                Removal::Absent | Removal::Removed => {
+                    removed.deleted.push((output.target_root.clone(), dest_rel));
+                }
+                Removal::Kept => {
+                    crate::target_sync::removal::report_kept(&output.target_root, &dest_rel, diag);
+                    removed.kept.push((output.target_root.clone(), dest_rel));
+                }
+                Removal::Failed(error) => diag.warn(
+                    "native-agent-remove",
+                    format!("could not remove {}: {error}", native_path.display()),
+                ),
+            }
         }
     }
+    removed.deleted.sort();
+    removed.kept.sort();
     removed
 }
 

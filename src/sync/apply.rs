@@ -81,6 +81,10 @@ fn remove_around(path: &Path, staying: &[(PathBuf, bool)]) -> Result<(), MarsErr
         return Ok(());
     }
     if staying.iter().any(|(item, _)| item.starts_with(path)) {
+        // What a link leads to is not Mars's to remove.
+        if path.is_symlink() {
+            return Ok(());
+        }
         for entry in std::fs::read_dir(path)? {
             remove_around(&entry?.path(), staying)?;
         }
@@ -531,6 +535,45 @@ mod tests {
         let result = execute(root.path(), &plan, &options).unwrap();
         assert!(matches!(result.outcomes[0].action, ActionTaken::Removed));
         assert!(!root.path().join("skills/old-skill").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_around_a_staying_item_does_not_follow_a_link() {
+        let root = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        fs::create_dir(outside.path().join("stays")).unwrap();
+        fs::write(outside.path().join("userfile"), b"mine").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("skills")).unwrap();
+
+        let plan = SyncPlan {
+            actions: vec![
+                PlannedAction::Skip {
+                    item_id: ItemId {
+                        kind: ItemKind::Skill,
+                        name: "stays".into(),
+                    },
+                    dest_path: "skills/stays".into(),
+                    source_name: "base".into(),
+                    installed_checksum: None,
+                },
+                PlannedAction::Remove {
+                    locked: LockedItem {
+                        source: "base".into(),
+                        kind: ItemKind::Skill,
+                        version: None,
+                        source_checksum: "sha256:aaa".into(),
+                        installed_checksum: "sha256:bbb".into(),
+                        dest_path: "skills".into(),
+                    },
+                    edited: false,
+                },
+            ],
+        };
+
+        execute(root.path(), &plan, &SyncOptions::default()).unwrap();
+        assert!(outside.path().join("userfile").exists());
+        assert!(root.path().join("skills/stays").exists());
     }
 
     #[test]

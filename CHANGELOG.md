@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.2] - 2026-12-26
+
+### Fixed
+- A sync killed while installing a renamed skill no longer blocks every later sync, or reports the skill as your own edit (#654).
+
 ## [0.55.1] - 2026-12-26
 
 ### Added

@@ -391,6 +391,7 @@ impl TargetState {
         explicit_renames: &[ExplicitRename],
         order: &ClaimOrder<'_>,
         config: &EffectiveConfig,
+        managed_targets: &[String],
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
         let mut contests: IndexMap<DestPath, Vec<Candidate>> = IndexMap::new();
@@ -406,12 +407,20 @@ impl TargetState {
             let mut contest = contest.into_iter();
             let winner = contest.next().expect("a contest has a candidate");
             let mut displaces = crate::layer::is_machine_local(winner.source());
+            // Only the first loser would be there without the winner.
+            let mut no_copy = targets_without_copy(&winner, managed_targets);
             for loser in contest {
-                let otherwise = left_out_because(&winner, &loser, order, config);
-                let same = (
-                    DiagnosticLevel::Info,
-                    format!("{} provides the same copy", winner_label(&winner, order)),
-                );
+                let no_copy = std::mem::take(&mut no_copy);
+                let otherwise = left_out_because(&winner, &loser, &no_copy, order, config);
+                // An identical winner is no copy on a target it is not written to.
+                let same = if no_copy.is_empty() {
+                    (
+                        DiagnosticLevel::Info,
+                        format!("{} provides the same copy", winner_label(&winner, order)),
+                    )
+                } else {
+                    otherwise.clone()
+                };
                 match &loser {
                     _ if !winner.same_source(&loser) => {
                         self.leave_out(&loser, otherwise.0, otherwise.1, diag);
@@ -626,15 +635,42 @@ fn winner_label(winner: &Candidate, order: &ClaimOrder<'_>) -> String {
     }
 }
 
+/// The managed targets that get no copy of `winner` though it holds the name for every target: a
+/// host's skill is written only where the host's content goes (`layer::offered_to`). Bootstrap docs
+/// are copied to no target, and hooks and MCP servers are chosen for each target on its own.
+fn targets_without_copy(winner: &Candidate, managed_targets: &[String]) -> Vec<String> {
+    let kind = winner.key().0;
+    if kind != ItemKind::Skill {
+        return Vec::new();
+    }
+    managed_targets
+        .iter()
+        .filter(|target| !crate::layer::offered_to(winner.source(), kind, target))
+        .map(|target| format!("`{target}`"))
+        .collect()
+}
+
 /// Why `loser` is not installed when `winner` is something else. Nothing is lost when the user
-/// level or a host is meant to stand in for it; anything else is a loss, with how to undo it.
+/// level or a host is meant to stand in for it, unless it stands in on only some targets and the
+/// targets in `no_copy` are left with nothing; anything else is a loss, with how to undo it.
 fn left_out_because(
     winner: &Candidate,
     loser: &Candidate,
+    no_copy: &[String],
     order: &ClaimOrder<'_>,
     config: &EffectiveConfig,
 ) -> (DiagnosticLevel, String) {
     let by = winner_label(winner, order);
+    if !no_copy.is_empty() {
+        return (
+            DiagnosticLevel::Warning,
+            format!(
+                "{by} provides it, but not to {}, so no copy is installed there{}",
+                no_copy.join(" or "),
+                keep_or_silence(loser, config)
+            ),
+        );
+    }
     if matches!(order.layer(winner.source()), Layer::UserOwn | Layer::Host)
         || order.layer(loser.source()) == Layer::Host
     {
@@ -1061,7 +1097,14 @@ pub(crate) fn build(
             .rank(a.source_name.as_str())
             .cmp(&order.rank(b.source_name.as_str()))
     });
-    target.select(offered.candidates, &explicit_renames, &order, config, diag)?;
+    target.select(
+        offered.candidates,
+        &explicit_renames,
+        &order,
+        config,
+        &managed_target_roots,
+        diag,
+    )?;
 
     Ok((target, explicit_renames, invalid_hooks))
 }

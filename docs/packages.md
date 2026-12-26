@@ -234,6 +234,17 @@ packages install the same content, you lose nothing and Mars says nothing. The s
 `[package.tools]` rules, or naming a skill one package renamed, is not the same content. `mars list` shows what was
 left out under NOT INSTALLED HERE, and `mars why reviewer` gives the reason.
 
+A program that starts Mars, such as Meridian, can ship skills of its own, and its skill beats a
+package's skill of the same name. Its skills go only to some targets (`.agy`), so a project that also
+links `.claude` gets no copy there, and the sync says so:
+
+```text
+  warning: skill `planning` from base is not installed here: meridian provides it, but not to `.claude`, so no copy is installed there. Under `[dependencies.base]` in mars.toml, `rename` it to keep both, or `exclude` it to silence this
+```
+
+Rename the package's skill as shown below, and every target gets it under the new name, `.claude`
+included.
+
 To install the other one instead, move its entry up in `mars.toml`, or exclude the one you don't
 want. To keep both, rename one by its path inside its package:
 

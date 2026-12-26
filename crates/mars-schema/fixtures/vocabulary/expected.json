@@ -183,6 +183,20 @@
       "aliases": [
         "view_image"
       ]
+    },
+    {
+      "name": "generate_image",
+      "aliases": [
+        "image_generation"
+      ]
+    },
+    {
+      "name": "generate_speech",
+      "aliases": []
+    },
+    {
+      "name": "generate_music",
+      "aliases": []
     }
   ],
   "natives": {
@@ -190,11 +204,17 @@
       "agent": {
         "kind": "tools",
         "tools": [
-          "invoke_subagent"
+          "invoke_subagent",
+          "define_subagent",
+          "manage_subagents",
+          "send_message"
         ]
       },
       "ask_user": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "ask_question"
+        ]
       },
       "bash": {
         "kind": "tools",
@@ -203,36 +223,51 @@
         ]
       },
       "cron": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "schedule"
+        ]
       },
       "edit": {
         "kind": "tools",
         "tools": [
-          "replace_file_content",
-          "multi_replace_file_content",
-          "write_to_file"
+          "edit_file",
+          "write_file"
+        ]
+      },
+      "generate_image": {
+        "kind": "tools",
+        "tools": [
+          "generate_image"
+        ]
+      },
+      "generate_music": {
+        "kind": "tools",
+        "tools": [
+          "generate_music"
+        ]
+      },
+      "generate_speech": {
+        "kind": "tools",
+        "tools": [
+          "generate_speech"
         ]
       },
       "glob": {
-        "kind": "tools",
-        "tools": [
-          "find_by_name"
-        ]
+        "kind": "no-switch",
+        "note": "agy finds files through its shell; no switch"
       },
       "grep": {
-        "kind": "tools",
-        "tools": [
-          "grep_search"
-        ]
+        "kind": "no-switch",
+        "note": "agy searches files through its shell; no switch"
       },
       "image": {
-        "kind": "absent"
+        "kind": "no-switch",
+        "note": "agy views images through read_file; no switch"
       },
       "ls": {
-        "kind": "tools",
-        "tools": [
-          "list_dir"
-        ]
+        "kind": "no-switch",
+        "note": "agy lists directories through its shell; no switch"
       },
       "lsp": {
         "kind": "absent"
@@ -259,7 +294,10 @@
         "kind": "absent"
       },
       "schedule_wakeup": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "schedule"
+        ]
       },
       "send_user_file": {
         "kind": "absent"
@@ -269,7 +307,10 @@
         "note": "agy loads skills by reading files; no switch"
       },
       "task": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "update_steps"
+        ]
       },
       "tool_search": {
         "kind": "absent"
@@ -293,7 +334,10 @@
         "kind": "absent"
       },
       "workflow": {
-        "kind": "absent"
+        "kind": "tools",
+        "tools": [
+          "run_workflow"
+        ]
       },
       "worktree": {
         "kind": "absent"
@@ -301,7 +345,7 @@
       "write": {
         "kind": "tools",
         "tools": [
-          "write_to_file"
+          "write_file"
         ]
       }
     },
@@ -349,6 +393,15 @@
           "Edit"
         ],
         "note": "Claude uses Edit(path) to scope every built-in file-editing tool"
+      },
+      "generate_image": {
+        "kind": "absent"
+      },
+      "generate_music": {
+        "kind": "absent"
+      },
+      "generate_speech": {
+        "kind": "absent"
       },
       "glob": {
         "kind": "scoped-tools",
@@ -542,6 +595,18 @@
           "apply_patch"
         ]
       },
+      "generate_image": {
+        "kind": "tools",
+        "tools": [
+          "image_generation"
+        ]
+      },
+      "generate_music": {
+        "kind": "absent"
+      },
+      "generate_speech": {
+        "kind": "absent"
+      },
       "glob": {
         "kind": "no-switch",
         "note": "codex finds files through its shell; no switch"
@@ -663,6 +728,15 @@
         "tools": [
           "write"
         ]
+      },
+      "generate_image": {
+        "kind": "absent"
+      },
+      "generate_music": {
+        "kind": "absent"
+      },
+      "generate_speech": {
+        "kind": "absent"
       },
       "glob": {
         "kind": "absent"
@@ -789,6 +863,15 @@
         "tools": [
           "edit"
         ]
+      },
+      "generate_image": {
+        "kind": "absent"
+      },
+      "generate_music": {
+        "kind": "absent"
+      },
+      "generate_speech": {
+        "kind": "absent"
       },
       "glob": {
         "kind": "tools",
@@ -921,6 +1004,15 @@
           "edit",
           "write"
         ]
+      },
+      "generate_image": {
+        "kind": "absent"
+      },
+      "generate_music": {
+        "kind": "absent"
+      },
+      "generate_speech": {
+        "kind": "absent"
       },
       "glob": {
         "kind": "tools",

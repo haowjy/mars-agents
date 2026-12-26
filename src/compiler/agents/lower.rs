@@ -1383,7 +1383,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            !text.contains("write_to_file") && !text.contains("replace_file_content"),
+            !text.contains("write_file") && !text.contains("edit_file"),
             "a denied tool is not listed: {text}"
         );
         assert!(

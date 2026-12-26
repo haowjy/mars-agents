@@ -216,31 +216,34 @@ The table follows
 |---|---|---|---|---|---|---|
 | `bash` | shell commands | `Bash` | `exec_command` | `bash` | `bash` | `run_command` |
 | `read` | read a file | `Read` | no switch | `read` | `read` | `read_file` |
-| `write` | create or overwrite a file | `Write` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `write` | `write_to_file` |
-| `edit` | change a file (on Claude and Pi this also covers writing) | `Edit`, `Write`, `NotebookEdit` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `edit`, `write` | `replace_file_content`, `multi_replace_file_content`, `write_to_file` |
-| `agent` | start or message sub-agents | `Agent`, `SendMessage`, `ListAgents` | `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` | `task` | absent | `invoke_subagent` |
-| `task` | the task list (todo tools) | `TaskCreate`, `TaskGet`, `TaskList`, `TaskOutput`¹, `TaskUpdate`, `TaskStop`, `TodoWrite` | `update_plan` | `todowrite` | absent | absent |
+| `write` | create or overwrite a file | `Write` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `write` | `write_file` |
+| `edit` | change a file (on Claude and Pi this also covers writing) | `Edit`, `Write`, `NotebookEdit` (scoped: `Edit(path)`) | `apply_patch` | `edit` | `edit`, `write` | `edit_file`, `write_file` |
+| `agent` | start or message sub-agents | `Agent`, `SendMessage`, `ListAgents` | `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` | `task` | absent | `invoke_subagent`, `define_subagent`, `manage_subagents`, `send_message` |
+| `task` | the task list (todo tools) | `TaskCreate`, `TaskGet`, `TaskList`, `TaskOutput`¹, `TaskUpdate`, `TaskStop`, `TodoWrite` | `update_plan` | `todowrite` | absent | `update_steps` |
 | `skill` | load a skill on demand | `Skill` | no switch | `skill` | no switch | no switch |
-| `workflow` | Claude's multi-agent workflow tool | `Workflow` | absent | absent | absent | absent |
-| `glob` | find files by name | `Glob` (scoped: `Read(path)`) | no switch | `glob` | `find` | `find_by_name` |
-| `grep` | search file contents | `Grep` (scoped: `Read(path)`) | no switch | `grep` | `grep` | `grep_search` |
+| `workflow` | run a multi-agent workflow | `Workflow` | absent | absent | absent | `run_workflow` |
+| `glob` | find files by name | `Glob` (scoped: `Read(path)`) | no switch | `glob` | `find` | no switch |
+| `grep` | search file contents | `Grep` (scoped: `Read(path)`) | no switch | `grep` | `grep` | no switch |
 | `notebook` | edit a Jupyter notebook | `NotebookEdit` (scoped: `Edit(path)`) | absent | absent | absent | absent |
 | `web` | `web_search` and `web_fetch` together | `WebSearch`, `WebFetch` | `web_search` | `websearch`, `webfetch` | absent | `search_web` |
 | `web_search` | search the web | `WebSearch` | `web_search` | `websearch` | absent | `search_web` |
 | `web_fetch` | fetch a URL | `WebFetch` | no switch | `webfetch` | absent | absent |
-| `ask_user` | ask the human a question | `AskUserQuestion` | `request_user_input` | `question` | absent | absent |
-| `cron` | scheduled jobs | `CronCreate`, `CronDelete`, `CronList` | absent | absent | absent | absent |
+| `ask_user` | ask the human a question | `AskUserQuestion` | `request_user_input` | `question` | absent | `ask_question` |
+| `cron` | scheduled jobs | `CronCreate`, `CronDelete`, `CronList` | absent | absent | absent | `schedule` |
 | `notifications` | push notifications | `PushNotification` | absent | absent | absent | absent |
 | `plan_mode` | enter or leave plan mode | `EnterPlanMode`, `ExitPlanMode` | absent | `plan_enter`, `plan_exit` | absent | absent |
 | `worktree` | enter or leave a git worktree | `EnterWorktree`, `ExitWorktree` | absent | absent | absent | absent |
 | `lsp` | language-server queries | `LSP` | absent | `lsp` | absent | absent |
 | `monitor` | watch a background process | `Monitor` | absent | absent | absent | absent |
 | `send_user_file` | send the user a file | `SendUserFile` | absent | absent | absent | absent |
-| `schedule_wakeup` | schedule its own wake-up | `ScheduleWakeup` | absent | absent | absent | absent |
+| `schedule_wakeup` | schedule its own wake-up | `ScheduleWakeup` | absent | absent | absent | `schedule` |
 | `remote_trigger` | remote triggers | `RemoteTrigger` | absent | absent | absent | absent |
 | `tool_search` | load deferred tool definitions | `ToolSearch` | `tool_search` | absent | absent | absent |
-| `image` | view an image file | no switch | `view_image` | no switch | no switch | absent |
-| `ls` | list one folder | absent | absent | `list` | `ls` | `list_dir` |
+| `image` | view an image file | no switch | `view_image` | no switch | no switch | no switch |
+| `generate_image` | generate an image | absent | `image_generation` | absent | absent | `generate_image` |
+| `generate_speech` | generate speech audio | absent | absent | absent | absent | `generate_speech` |
+| `generate_music` | generate music | absent | absent | absent | absent | `generate_music` |
+| `ls` | list one folder | absent | absent | `list` | `ls` | no switch |
 | `work` | Meridian Flow's work tool | absent | absent | absent | absent | absent |
 
 ¹ `TaskOutput` was removed from Claude in 2.1.277, which ignores the name. It stays because
@@ -252,7 +255,7 @@ vocabulary; the consumer that knows the running OpenCode version translates to v
 `write` and patch, so `write` and `edit` share a name there. Codex `bash` names `exec_command`
 alone: `write_stdin` only feeds a session `exec_command` opened. Each row is pinned by a test
 against the harness's real tool list, with the source (docs, binary, probe) written beside the
-table. Antigravity (`agy` 1.5.31) lists only names a probe loaded as agent tools, including `invoke_subagent` for subagent delegation (verified on `agy` 1.5.31): `absent` there means Mars knows no name to write, not that `agy` has no such tool. `view_file` is the same tool as `read_file`, and Mars never writes both.
+table. Antigravity (`agy` 1.6.4) lists only names a probe loaded as agent tools: `absent` there means Mars knows no name to write, not that `agy` has no such tool. Mars writes only 1.6.4's canonical names. `write_to_file`, `replace_file_content` and `view_file` are deprecated aliases of `write_file`, `edit_file` and `read_file`, and an agent that lists a name beside its alias fails to start. `find_by_name`, `grep_search`, `list_dir` and `multi_replace_file_content` still load but do nothing, so `glob`, `grep` and `ls` are no switch: `agy` does them through its shell. `cron` and `schedule_wakeup` share `schedule`, so a deny of either removes both. `manage_task` is given to every agent, even one with `tools: []`, so no capability can deny it.
 
 The table shows bare Claude tool rules. Claude uses permission categories for scoped file
 rules instead: `write(path)`, `edit(path)` and `notebook(path)` project to `Edit(path)`;
@@ -497,7 +500,7 @@ Under Meridian with `MERIDIAN_DELIVERS_AGENTS=agy`, none is written ([Emission C
 it is the native names of the allowed tools. Mars never writes `call_mcp_tool`: an agent whose
 `tools` lists it fails at its first prompt, and `agy` gives every agent every MCP server whatever
 `tools` says. `tools` is an allowlist, so a deny of a whole tool (`edit: deny`) is carried by leaving
-that tool's names out of the list. Two capabilities that share a native name (`write` and `edit` both name `write_to_file`) resolve as everywhere else, the deny wins: `write: allow` beside `edit: deny` leaves `write_to_file` out, and sync reports the allow as lost. `agy` has no deny list and its shell takes no pattern, so a scoped
+that tool's names out of the list. Two capabilities that share a native name (`write` and `edit` both name `write_file`) resolve as everywhere else, the deny wins: `write: allow` beside `edit: deny` leaves `write_file` out, and sync reports the allow as lost. `agy` has no deny list and its shell takes no pattern, so a scoped
 deny (`bash(rm *)`), an `ask` and an MCP deny stay out of the file and sync reports each as a lost restriction, and so
 is an allow the file cannot name or scope (`bash(npx test *)`, which would otherwise need the whole shell): the agent
 has less than the profile grants. The native agent file does not enforce those lost restrictions. Meridian 0.31 runs agy headless for spawns and execs it for `meridian agy`; launch-time scoped permissions are described below. An allowlist that names no tool Mars

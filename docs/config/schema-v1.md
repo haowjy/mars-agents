@@ -254,6 +254,8 @@ Names are case-insensitive, and harness spellings and aliases (`Bash`, `shell`, 
 | `web` | `web_search` and `web_fetch` together | |
 | `web_search`, `web_fetch` | one of the two | `websearch`; `webfetch`, `fetch`, `curl` |
 | `image` | view an image file | `view_image` |
+| `generate_image` | generate an image | `image_generation` |
+| `generate_speech`, `generate_music` | generate speech audio, music | |
 | `ask_user` | ask the user a question | `askuser`, `request_user_input`, `ask_question`, `ask_user_question` |
 | `work` | Meridian Flow's work tool | |
 | `plan_mode`, `worktree`, `lsp`, `cron`, `monitor`, `notifications`, `send_user_file`, `schedule_wakeup`, `remote_trigger`, `tool_search` | features some harnesses have | `planmode`, `switch_mode`; `pushnotification`; `senduserfile`; `schedulewakeup`; `remotetrigger`; `toolsearch` |

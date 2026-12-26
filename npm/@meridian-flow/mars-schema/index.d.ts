@@ -958,6 +958,18 @@ export interface MissingSkill {
   hint: string | null;
 }
 
+/** A name one entry's `rename` gives an item. */
+export interface ItemRename {
+  /** The package whose manifest has the entry; `null` for the consumer's own (`root`'s included). */
+  by: string | null;
+  /** The item's package. */
+  package: string;
+  kind: ItemKind;
+  /** The item's name inside its package. */
+  slug: string;
+  name: string;
+}
+
 export interface SelectionResult {
   /** In registry order (below), the root first, then each package's own item order. */
   items: SelectedItem[];
@@ -972,6 +984,12 @@ export interface SelectionResult {
    * dependency's own entry is not checked, nor is a package `prepare` could not read.
    */
   diagnostics: Diagnostic[];
+  /**
+   * Every name a `rename` gives an item of the graph, selected or not. An item's first is the one it
+   * installs under. The others lead to it too: the Agents of `by` were written to use them. An entry
+   * whose value is no name is left out. Absent when empty.
+   */
+  renames?: ItemRename[];
 }
 
 /**

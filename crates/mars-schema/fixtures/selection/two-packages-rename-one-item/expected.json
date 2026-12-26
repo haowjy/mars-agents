@@ -1,0 +1,95 @@
+{
+  "items": [
+    {
+      "package": "writing",
+      "kind": "agent",
+      "slug": "writer",
+      "path": "agents/writer.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "reviewer",
+      "path": "agents/reviewer.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        },
+        {
+          "by": "package",
+          "package": "other"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "planning",
+      "name": "base-planning",
+      "path": "skills/planning",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        },
+        {
+          "by": "package",
+          "package": "other"
+        },
+        {
+          "by": "item",
+          "package": "writing",
+          "kind": "agent",
+          "slug": "writer"
+        },
+        {
+          "by": "item",
+          "package": "other",
+          "kind": "agent",
+          "slug": "editor"
+        },
+        {
+          "by": "item",
+          "package": "base",
+          "kind": "agent",
+          "slug": "reviewer"
+        }
+      ]
+    },
+    {
+      "package": "other",
+      "kind": "agent",
+      "slug": "editor",
+      "path": "agents/editor.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "diagnostics": [],
+  "renames": [
+    {
+      "by": "writing",
+      "package": "base",
+      "kind": "skill",
+      "slug": "planning",
+      "name": "base-planning"
+    },
+    {
+      "by": "other",
+      "package": "base",
+      "kind": "skill",
+      "slug": "planning",
+      "name": "plan"
+    }
+  ]
+}

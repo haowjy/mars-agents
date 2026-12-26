@@ -1,0 +1,8 @@
+[package]
+name = "other"
+version = "1.0.0"
+schema = 1
+
+[dependencies.base]
+url = "https://github.com/acme/base"
+rename = { planning = "plan" }

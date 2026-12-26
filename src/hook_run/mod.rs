@@ -322,6 +322,59 @@ mod tests {
         }
     }
 
+    /// `agy` 1.6.4's file tools and arguments reach the hook as Claude's, and an
+    /// `updatedInput` goes back in the names the call used.
+    #[test]
+    fn agy_file_calls_translate_both_ways() {
+        let cwd = Path::new("/w");
+        for (agy, args, claude, input) in [
+            (
+                "write_file",
+                json!({"Path": "a.txt", "Content": "x"}),
+                "Write",
+                json!({"file_path": "/w/a.txt", "content": "x"}),
+            ),
+            (
+                "edit_file",
+                json!({"Path": "/a", "Target": "x", "Replacement": "y"}),
+                "Edit",
+                json!({"file_path": "/a", "old_string": "x", "new_string": "y"}),
+            ),
+            (
+                "read_file",
+                json!({"Path": "/a"}),
+                "Read",
+                json!({"file_path": "/a"}),
+            ),
+            (
+                "replace_file_content",
+                json!({"TargetFile": "/a", "TargetContent": "x"}),
+                "Edit",
+                json!({"file_path": "/a", "old_string": "x"}),
+            ),
+        ] {
+            let args = args.as_object().unwrap();
+            assert_eq!(
+                claude_tool_call(agy, args, cwd),
+                (claude.to_owned(), input),
+                "{agy}"
+            );
+        }
+        let updated = json!({"new_string": "z"});
+        let legacy = json!({"ReplacementContent": "y"});
+        assert_eq!(
+            Value::Object(agy_overwrite(updated.as_object().unwrap(), &Map::new())),
+            json!({"Replacement": "z"})
+        );
+        assert_eq!(
+            Value::Object(agy_overwrite(
+                updated.as_object().unwrap(),
+                legacy.as_object().unwrap()
+            )),
+            json!({"ReplacementContent": "z"})
+        );
+    }
+
     /// One stray field on a reply blocks a tool or is read as another event's answer, so
     /// each event's reply is pinned whole.
     #[test]

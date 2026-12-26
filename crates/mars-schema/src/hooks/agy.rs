@@ -122,51 +122,91 @@ impl Translation {
     }
 }
 
-/// Claude's tool names and the `agy` tools each stands for. Every `agy` name is in the
-/// `agy` row of `tool_natives`, which a test pins. `Edit` takes `write_to_file` too, as the
-/// `edit` capability does, but a payload's tool resolves to `Write` first ([`claude_tool`]).
-const TOOLS: &[(&str, &[&str])] = &[
-    ("Bash", &["run_command"]),
-    ("Read", &["read_file"]),
-    ("Write", &["write_to_file"]),
-    (
-        "Edit",
-        &[
+/// A Claude tool name and the `agy` tools it stands for: `current` in the `agy` release
+/// `targets::AGY` is verified against, `legacy` in older releases, whose payloads and matchers
+/// a hook still meets. Every `current` name is in the `agy` row of `tool_natives`, which a test
+/// pins. `Edit` takes `write_file` too, as the `edit` capability does, but a payload's tool
+/// resolves to `Write` first ([`claude_tool`]).
+struct Tool {
+    claude: &'static str,
+    current: &'static [&'static str],
+    legacy: &'static [&'static str],
+}
+
+impl Tool {
+    fn agy(&self) -> impl Iterator<Item = &'static str> {
+        self.current.iter().chain(self.legacy).copied()
+    }
+}
+
+/// `agy` 1.6.4 names, then the 1.5.x names it replaced. Glob and Grep have no current name:
+/// 1.6.4 finds and searches through its shell.
+const TOOLS: &[Tool] = &[
+    Tool {
+        claude: "Bash",
+        current: &["run_command"],
+        legacy: &[],
+    },
+    Tool {
+        claude: "Read",
+        current: &["read_file"],
+        legacy: &["view_file"],
+    },
+    Tool {
+        claude: "Write",
+        current: &["write_file"],
+        legacy: &["write_to_file"],
+    },
+    Tool {
+        claude: "Edit",
+        current: &["edit_file", "write_file"],
+        legacy: &[
             "replace_file_content",
             "multi_replace_file_content",
             "write_to_file",
         ],
-    ),
-    ("Glob", &["find_by_name"]),
-    ("Grep", &["grep_search"]),
-    ("WebSearch", &["search_web"]),
+    },
+    Tool {
+        claude: "Glob",
+        current: &[],
+        legacy: &["find_by_name"],
+    },
+    Tool {
+        claude: "Grep",
+        current: &[],
+        legacy: &["grep_search"],
+    },
+    Tool {
+        claude: "WebSearch",
+        current: &["search_web"],
+        legacy: &[],
+    },
 ];
 
-/// Claude's tool input keys and the argument names `agy` has been seen to use. `Path` and
-/// `CommandLine` are observed payloads; the others are
-/// names from `agy`'s tool schemas that no probe has shown a payload for.
+/// Claude's tool input keys and the argument names `agy` uses, 1.6.4's (seen in live payloads)
+/// first, then the 1.5.x names from its tool schemas.
 const ARGS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine"]),
     ("file_path", &["Path", "TargetFile", "AbsolutePath"]),
-    ("content", &["CodeContent"]),
-    ("old_string", &["TargetContent"]),
-    ("new_string", &["ReplacementContent"]),
+    ("content", &["Content", "CodeContent"]),
+    ("old_string", &["Target", "TargetContent"]),
+    ("new_string", &["Replacement", "ReplacementContent"]),
 ];
 
 /// The Claude tool name for one of `agy`'s tools; `None` for a tool Claude has no name for.
 pub fn claude_tool(agy_tool: &str) -> Option<&'static str> {
     TOOLS
         .iter()
-        .find(|(_, agy)| agy.contains(&agy_tool))
-        .map(|(claude, _)| *claude)
+        .find(|tool| tool.agy().any(|name| name == agy_tool))
+        .map(|tool| tool.claude)
 }
 
-/// The `agy` tools a Claude tool name stands for.
-pub fn agy_tools(claude_tool: &str) -> &'static [&'static str] {
+/// The `agy` tools a Claude tool name stands for, in every release a hook may meet.
+fn agy_tools(claude_tool: &str) -> Vec<&'static str> {
     TOOLS
         .iter()
-        .find(|(claude, _)| *claude == claude_tool)
-        .map_or(&[], |(_, agy)| agy)
+        .find(|tool| tool.claude == claude_tool)
+        .map_or_else(Vec::new, |tool| tool.agy().collect())
 }
 
 /// The Claude input key for an `agy` argument name.
@@ -225,7 +265,7 @@ fn agy_matcher(claude_events: &[(&str, Vec<Value>)]) -> String {
                 if tools.is_empty() {
                     return "*".into();
                 }
-                names.extend(tools.iter().copied());
+                names.extend(tools);
             }
         }
     }
@@ -454,13 +494,32 @@ mod tests {
             .filter_map(|capability| lookup(capability, HarnessId::Agy))
             .flat_map(|native| native.native_tools().iter().copied())
             .collect();
-        for (claude, tools) in TOOLS {
-            for tool in *tools {
+        for tool in TOOLS {
+            for name in tool.current {
                 assert!(
-                    known.contains(tool),
-                    "{claude}: `{tool}` is not an agy tool"
+                    known.contains(name),
+                    "{}: `{name}` is not an agy tool",
+                    tool.claude
                 );
             }
         }
+    }
+
+    /// A file tool shared by two Claude tools resolves to `Write`, in either release, and a
+    /// Claude matcher covers both releases' names.
+    #[test]
+    fn file_tools_resolve_across_agy_releases() {
+        for (agy, claude) in [
+            ("write_file", "Write"),
+            ("write_to_file", "Write"),
+            ("edit_file", "Edit"),
+            ("replace_file_content", "Edit"),
+            ("read_file", "Read"),
+            ("view_file", "Read"),
+        ] {
+            assert_eq!(claude_tool(agy), Some(claude), "{agy}");
+        }
+        assert_eq!(agy_tools("Write"), ["write_file", "write_to_file"]);
+        assert_eq!(agy_tools("Read"), ["read_file", "view_file"]);
     }
 }

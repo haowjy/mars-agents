@@ -368,7 +368,7 @@ const AGY: Target = Target {
     },
     profile: Profile {
         events: AGY_EVENTS,
-        verified_against: Some("agy 1.5.12"),
+        verified_against: Some("agy 1.6.4"),
         rules: Rules::Translated(&agy::AGY),
     },
     other_events: &[],

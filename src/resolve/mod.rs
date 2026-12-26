@@ -409,6 +409,10 @@ fn finish(
     }
 
     if prefix.is_some() {
+        for rename in &mut selection.renames {
+            rename.package = layer_name(prefix, &rename.package);
+            rename.by = rename.by.take().map(|by| layer_name(prefix, &by));
+        }
         for item in &mut selection.items {
             if let Some(package) = &mut item.package {
                 *package = layer_name(prefix, package);

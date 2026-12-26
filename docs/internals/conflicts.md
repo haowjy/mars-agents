@@ -47,7 +47,10 @@ records the package that would have won without it, so the same package is recor
 machine.
 
 Three clashes have no order and stop the sync with a collision error: two items of one source at
-one destination, two kinds at one destination, and two `rename`s in one layer to the same name.
+one destination, two kinds at one destination, and two of the consumer's own `rename`s in one layer to
+the same name. A package's `rename` never stops the sync: when one puts two items of one source at one
+destination, the item no package renamed comes first, then the one the nearest package renamed, and
+the other is left out with the usual warning.
 
 A project synced by an older Mars, which renamed both sides, can hold `reviewer__a` and `reviewer__b`. Its next sync
 installs `reviewer` and removes both, as it does any item a package no longer ships: edited copies
@@ -63,17 +66,26 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
+An item takes one name. The consumer's own `rename` decides it, or else that of the nearest package
+whose `[dependencies]` entry renames the item (steps 2 to 4 of the order above). The user level's
+packages are settled the same way among themselves, and nothing at the user level renames a project's
+package, so `mars.lock` is the same on every machine. `mars_schema::selection` computes this one list
+of renames, and sync, `mars check`, plugin builds and `selectItems` all read it. A package's value
+that is not a usable name is ignored with a `package-rename-unusable` warning, and the next package's
+applies.
+
 A renamed agent's or skill's `name:` becomes the new name. Each name in an agent's `skills:` and
 `subagents:` is then settled by the first of these that applies (`RenameIndex`,
 `src/sync/rewrite.rs`):
 
-1. The agent's own package had that item renamed: the reference follows the rename.
+1. The item is from the agent's own package, or the agent's package wrote a `rename` to the name it
+   uses: the reference follows the item to its installed name, even when another `rename` won.
 2. Something is installed under the plain name: the reference stays as written.
 3. Otherwise it follows the renamed copy, the first in the order above if there are several.
 
 So with `planning` from `other` installed beside `base-planning`, `base`'s agents use
 `base-planning` and every other agent keeps `planning`. Without `other`, they all use
-`base-planning`. Which package depends on which makes no difference.
+`base-planning`. Which package depends on which makes no other difference.
 
 For an agent of the project or its packages, "installed" and "renamed" mean by the project itself:
 its own items and its packages, including a copy that this machine's user level or host displaces.

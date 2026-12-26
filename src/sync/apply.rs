@@ -318,6 +318,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -336,6 +337,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         }
     }
 
@@ -661,6 +663,7 @@ mod tests {
             is_flat_skill: false,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {
@@ -714,6 +717,7 @@ mod tests {
             is_flat_skill: true,
             rewritten_content: None,
             ignore_meta: None,
+            renamed: None,
         };
 
         let plan = SyncPlan {

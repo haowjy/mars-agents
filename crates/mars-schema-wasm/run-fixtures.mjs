@@ -250,7 +250,6 @@ for (const name of cases("selection")) {
 {
   const input = selectionCase("cws-v0.6.1-as-root");
   const refuses = (change) => attempt(() => wasm.selectItems(change(structuredClone(input)))).error?.code;
-  assert.equal(refuses(i => ({ ...i, requests: [{ name: "writing-sync", rename: { a: "b" } }] })), "input.invalid", "rename");
   assert.equal(refuses(i => ({ ...i, requests: [{ name: "writing-sync", agnets: ["a"] }] })), "input.invalid", "a typo in a filter");
   assert.equal(refuses(i => ({ ...i, root: { ...i.root, extraItems: [] } })), "input.invalid", "camelCase");
   assert.equal(refuses(i => ({ ...i, requests: [{ name: "writing-sync", agents: ["a"], exclude: ["b"] }] })), "filter.inconsistent");

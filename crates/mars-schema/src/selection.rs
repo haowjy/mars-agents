@@ -4,8 +4,8 @@
 //! A pure pass over the graph the resolver settled. It seeds items from the consumer's own
 //! requests and from the manifest entries of the packages taken whole, then closes over the skills
 //! the selected Agents name. Nothing here reads the filesystem, so the answer does not depend on the order the
-//! resolver met the packages in. Items are identified by package, kind and slug; the names they
-//! install under (renames), and which package installs a shared name, are the caller's.
+//! resolver met the packages in. Items are identified by package, kind and slug, and each says the
+//! name it installs under ([`Rename`]); which package installs a shared name is the caller's.
 //!
 //! The rule, in four steps:
 //!
@@ -21,8 +21,9 @@
 //!    slug, and the package's bootstrap documents; `Exclude` takes all but the items it names by
 //!    slug or path; `only_skills` and `only_agents` take one kind. Hooks are taken by `All` and
 //!    `Exclude` only.
-//! 3. **Skill refs.** Every selected Agent's `skills` resolve to a package: its own, then its
-//!    dependencies breadth first, then any other package in registry order. The skill is selected
+//! 3. **Skill refs.** Every selected Agent's `skills` resolve to a package: its own, then the one
+//!    its own manifest renames to that name, then its dependencies breadth first, then any other
+//!    package in registry order, then one that any package renames to it. The skill is selected
 //!    unless the consumer excluded it, and a package it lands in also selects its bootstrap
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
 //!    declares the provider, and is a [`MissingSkill`] otherwise.
@@ -51,13 +52,15 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::filter::FilterMode;
 use crate::item::{DefinitionKind, ItemKind};
-use crate::names::ItemName;
+use crate::names::{ItemName, RenameMap, renamed_to};
 
 /// A dependency entry as selection sees it: the package it names and the items it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub name: String,
     pub filter: FilterMode,
+    #[serde(default, skip_serializing_if = "RenameMap::is_empty")]
+    pub rename: RenameMap,
 }
 
 /// An item of a package, found by the caller: what the crate does not prepare (bootstrap
@@ -168,10 +171,50 @@ pub struct SelectedItem {
     pub package: Option<String>,
     pub kind: ItemKind,
     pub slug: String,
+    /// The name it installs under, when a `rename` gives it another than its slug ([`Rename`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Location in the prepared package: an Agent's file, a skill's directory (`.` for a flat
     /// skill), a document's, hook's or MCP server's directory.
     pub path: String,
     pub required_by: Vec<Requester>,
+}
+
+impl SelectedItem {
+    /// The name it installs under.
+    pub fn installed_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.slug)
+    }
+}
+
+/// One entry's `rename` of one item. An item installs once, under the name the consumer's own
+/// entry gives it, else the entry of the nearest package ([`nearness`]) that renames it. The other
+/// packages' names for it lead to it too: their Agents were written to use them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rename {
+    /// The package whose manifest has the entry; `None` for the consumer's own (the root's
+    /// included).
+    pub by: Option<String>,
+    /// The item's package.
+    pub package: String,
+    pub kind: ItemKind,
+    pub slug: String,
+    /// As the entry writes it.
+    pub value: String,
+    /// `None` when `value` is no place for an item of this kind: the entry names nothing.
+    pub name: Option<String>,
+}
+
+/// The renames of one item, each with its place in `renames`. The first with a name names it.
+pub fn renames_of<'r>(
+    renames: &'r [Rename],
+    package: &str,
+    kind: ItemKind,
+    slug: &str,
+) -> impl Iterator<Item = (usize, &'r Rename)> {
+    renames.iter().enumerate().filter(move |(_, rename)| {
+        rename.package == package && rename.kind == kind && rename.slug == slug
+    })
 }
 
 /// A skill ref no package ships.
@@ -193,11 +236,14 @@ pub struct SelectionResult {
     /// In package order of the graph, then the package's own item order.
     pub items: Vec<SelectedItem>,
     pub missing_skills: Vec<MissingSkill>,
-    /// `selection.duplicate-slug`: an Agent or skill slug that two packages both install, of
-    /// which the caller installs one unless a rename parts them. [`ITEM_MISSING`]: a
+    /// `selection.duplicate-slug`: an Agent or skill name that two packages both install (after
+    /// renames), of which the caller installs one. [`ITEM_MISSING`]: a
     /// name in the consumer's own request that no item of the package has; its path is
     /// `["dependencies", <package>, "agents" | "skills" | "exclude", <index>]`.
     pub diagnostics: Vec<SchemaDiagnostic>,
+    /// Every rename of an item of the graph, selected or not, nearest entry first.
+    #[serde(skip)]
+    pub renames: Vec<Rename>,
 }
 
 /// An item with the definition it came from, when it has one.
@@ -277,6 +323,7 @@ pub fn select(view: &GraphView) -> SelectionResult {
         .map(|&name| (name, package_entries(graph.packages[name])))
         .collect();
 
+    let renames = renames(view, &graph, &entries);
     let seeds = seeds(view, &graph);
     let excluded: HashMap<&str, Vec<&FilterMode>> = {
         let mut excluded: HashMap<&str, Vec<&FilterMode>> = HashMap::new();
@@ -339,17 +386,15 @@ pub fn select(view: &GraphView) -> SelectionResult {
             .definition
             .map_or(&[][..], |definition| definition.skills.as_slice())
         {
-            match resolve_skill(&graph, &entries, package, skill) {
+            match resolve_skill(&graph, &entries, &renames, package, skill) {
                 Resolved::Deferred => {}
                 Resolved::Missing => {
                     missing_skills.push(missing_skill(&graph, package, slug, skill))
                 }
-                Resolved::In(target) => {
+                Resolved::In(target, slug) => {
                     let target_entry = entries[target]
                         .iter()
-                        .find(|entry| {
-                            entry.item.kind == ItemKind::Skill && entry.item.slug == *skill
-                        })
+                        .find(|entry| entry.item.kind == ItemKind::Skill && entry.item.slug == slug)
                         .expect("a package that has the skill lists it");
                     if is_excluded(&excluded, target, &target_entry.item) {
                         continue;
@@ -402,6 +447,9 @@ pub fn select(view: &GraphView) -> SelectionResult {
                     package: (package != ROOT).then(|| package.to_string()),
                     kind: entry.item.kind,
                     slug: entry.item.slug.clone(),
+                    name: renames_of(&renames, package, entry.item.kind, &entry.item.slug)
+                        .find_map(|(_, rename)| rename.name.clone())
+                        .filter(|name| *name != entry.item.slug),
                     path: entry.item.path.clone(),
                     required_by: required_by.clone(),
                 });
@@ -414,19 +462,125 @@ pub fn select(view: &GraphView) -> SelectionResult {
         items,
         missing_skills,
         diagnostics,
+        renames,
     }
 }
 
-/// An Agent or skill slug that more than one package installs.
+/// How near the consumer each package is, nearest first when compared: its distance (1 for one of
+/// `direct`), then the place in `direct` of the first entry that reaches it.
+pub fn nearness<N: Clone + Eq + std::hash::Hash>(
+    direct: &[N],
+    dependencies: impl Fn(&N) -> Vec<N>,
+) -> HashMap<N, (usize, usize)> {
+    let mut depths: HashMap<N, usize> = HashMap::new();
+    let mut places: HashMap<N, usize> = HashMap::new();
+    let mut queue: VecDeque<N> = VecDeque::new();
+    for (index, name) in direct.iter().enumerate() {
+        if !depths.contains_key(name) {
+            depths.insert(name.clone(), 1);
+            places.insert(name.clone(), index + 1);
+            queue.push_back(name.clone());
+        }
+    }
+    let first: Vec<N> = queue.iter().cloned().collect();
+    while let Some(name) = queue.pop_front() {
+        for dependency in dependencies(&name) {
+            if !depths.contains_key(&dependency) {
+                depths.insert(dependency.clone(), depths[&name] + 1);
+                queue.push_back(dependency);
+            }
+        }
+    }
+    // In the order of `direct`, so the first entry to reach a package is the one that places it.
+    for entry in first {
+        let place = places[&entry];
+        let mut stack = vec![entry];
+        while let Some(name) = stack.pop() {
+            for dependency in dependencies(&name) {
+                if !places.contains_key(&dependency) {
+                    places.insert(dependency.clone(), place);
+                    stack.push(dependency);
+                }
+            }
+        }
+    }
+    depths
+        .into_iter()
+        .map(|(name, depth)| {
+            let place = places[&name];
+            (name, (depth, place))
+        })
+        .collect()
+}
+
+/// Each entry's rename of each item its package has, nearest entry first.
+fn renames<'a>(
+    view: &'a GraphView,
+    graph: &Graph<'a>,
+    entries: &HashMap<&str, Vec<Entry>>,
+) -> Vec<Rename> {
+    let consumer: Vec<&Request> = view
+        .root
+        .iter()
+        .flat_map(|root| &root.facts.edges)
+        .chain(&view.requests)
+        .collect();
+    let direct: Vec<&str> = consumer
+        .iter()
+        .map(|request| request.name.as_str())
+        .filter(|name| graph.packages.contains_key(name))
+        .collect();
+    let near = nearness(&direct, |name| {
+        graph.packages[name]
+            .facts
+            .edges
+            .iter()
+            .map(|edge| edge.name.as_str())
+            .filter(|name| graph.packages.contains_key(name))
+            .collect()
+    });
+    let mut packages: Vec<&str> = near.keys().copied().collect();
+    packages.sort_by_key(|name| (near[name], *name));
+    let declared = packages.into_iter().flat_map(|package| {
+        graph.packages[package]
+            .facts
+            .edges
+            .iter()
+            .map(move |edge| (Some(package), edge))
+    });
+    let mut renames = Vec::new();
+    for (by, request) in consumer.into_iter().map(|own| (None, own)).chain(declared) {
+        if request.rename.is_empty() {
+            continue;
+        }
+        for Entry { item, .. } in entries.get(request.name.as_str()).into_iter().flatten() {
+            let Some(value) = request.rename.rule(item.kind, &item.slug) else {
+                continue;
+            };
+            renames.push(Rename {
+                by: by.map(str::to_owned),
+                package: request.name.clone(),
+                kind: item.kind,
+                slug: item.slug.clone(),
+                value: value.to_string(),
+                name: renamed_to(item.kind, value.as_str()),
+            });
+        }
+    }
+    renames
+}
+
+/// An Agent or skill name that more than one item installs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateSlug {
     pub kind: ItemKind,
+    /// The name, which is each item's slug unless a rename gives it another.
     pub slug: String,
     /// The packages that ship it, in package order; `None` is the root.
     pub packages: Vec<Option<String>>,
 }
 
-/// The slugs two or more of `items` share, in item order.
+/// The names two or more of `items` install under, in item order.
 pub fn duplicate_slugs(items: &[SelectedItem]) -> Vec<DuplicateSlug> {
     let mut packages: IndexMap<(ItemKind, &str), Vec<Option<String>>> = IndexMap::new();
     for item in items
@@ -434,7 +588,7 @@ pub fn duplicate_slugs(items: &[SelectedItem]) -> Vec<DuplicateSlug> {
         .filter(|item| matches!(item.kind, ItemKind::Agent | ItemKind::Skill))
     {
         packages
-            .entry((item.kind, item.slug.as_str()))
+            .entry((item.kind, item.installed_name()))
             .or_default()
             .push(item.package.clone());
     }
@@ -787,17 +941,20 @@ fn is_excluded(excluded: &HashMap<&str, Vec<&FilterMode>>, package: &str, item: 
 }
 
 enum Resolved<'a> {
-    In(&'a str),
+    /// The package and the skill's slug there.
+    In(&'a str, String),
     /// A ref `<skill>__<provider>` to a provider the requester declares, which no package ships.
     Deferred,
     Missing,
 }
 
-/// The package that supplies a skill ref: the requester's own, then its dependencies breadth
-/// first, then any other package in registry order.
+/// The skill a ref means: the requester's own, then the one the requester's own entry renames to
+/// it, then its dependencies' breadth first, then any other package's in registry order, then the
+/// one any package renames to it.
 fn resolve_skill<'a>(
     graph: &Graph<'a>,
     entries: &HashMap<&str, Vec<Entry>>,
+    renames: &[Rename],
     requester: &'a str,
     skill: &str,
 ) -> Resolved<'a> {
@@ -806,8 +963,20 @@ fn resolve_skill<'a>(
             .iter()
             .any(|entry| entry.item.kind == ItemKind::Skill && entry.item.slug == skill)
     };
+    let renamed = |by: Option<&str>| {
+        let rename = renames.iter().find(|rename| {
+            rename.kind == ItemKind::Skill
+                && rename.name.as_deref() == Some(skill)
+                && by.is_none_or(|by| rename.by.as_deref().unwrap_or(ROOT) == by)
+        })?;
+        let (&package, _) = graph.packages.get_key_value(rename.package.as_str())?;
+        Some(Resolved::In(package, rename.slug.clone()))
+    };
     if has_skill(requester) {
-        return Resolved::In(requester);
+        return Resolved::In(requester, skill.to_string());
+    }
+    if let Some(renamed) = renamed(Some(requester)) {
+        return renamed;
     }
 
     // Breadth first keeps direct dependencies ahead of transitive ones.
@@ -827,12 +996,15 @@ fn resolve_skill<'a>(
         }
     }
     if let Some(package) = closure.into_iter().find(|package| has_skill(package)) {
-        return Resolved::In(package);
+        return Resolved::In(package, skill.to_string());
     }
     for &name in &graph.order {
         if !seen.contains(name) && has_skill(name) {
-            return Resolved::In(name);
+            return Resolved::In(name, skill.to_string());
         }
+    }
+    if let Some(renamed) = renamed(None) {
+        return renamed;
     }
 
     if crate::provider::deferred_provider(

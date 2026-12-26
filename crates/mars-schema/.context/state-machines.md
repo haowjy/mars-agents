@@ -206,22 +206,25 @@ One `skills:` ref of one Agent, inside the selection closure. `resolve_skill` re
 ```mermaid
 stateDiagram-v2
   [*] --> Own: the requester ships a skill with that slug
-  [*] --> Closure: it does not
+  [*] --> OwnRename: its manifest renames a dependency's skill to that name
+  [*] --> Closure: neither
   Closure --> Direct: a package in the requester's breadth-first closure ships it
   Closure --> Registry: none does, and a package outside the closure ships it
-  Closure --> Deferred: no package ships it, and the ref names a provider the requester declares
-  Closure --> Missing: no package ships it and no provider explains it
-  Own --> InOwn
-  Direct --> InPackage
-  Registry --> InPackage
-  InOwn --> [*]
-  InPackage --> [*]
+  Closure --> AnyRename: no package ships it, and another package's rename gives a skill that name
+  Closure --> Deferred: none of these, and the ref names a provider the requester declares
+  Closure --> Missing: none of these, and no provider explains it
+  Own --> In
+  OwnRename --> In
+  Direct --> In
+  Registry --> In
+  AnyRename --> In
+  In --> [*]
   Deferred --> [*]
   Missing --> [*]
 ```
 
-- **Order is the rule**: own package, then breadth-first so a direct dependency beats a transitive
-  one, then registry order. Sorting the closure alphabetically lets a transitive package supply a
+- **Order is the rule**: own package, then the names its own `rename`s give, then breadth-first so a direct dependency beats a transitive
+  one, then registry order, then names other packages' `rename`s give. Sorting the closure alphabetically lets a transitive package supply a
   skill its direct dependency also ships.
 - **`Deferred` is not `Missing`.** A `<skill>__<provider>` ref to a provider the requester
   declares is left for the caller to fill in. Reporting it as missing makes every

@@ -7,23 +7,9 @@ use serde_yaml::Value;
 use crate::config::SkillOverlay;
 use crate::skill_source_name::flat_root_skill_source_name;
 use mars_schema::frontmatter::Frontmatter;
-use mars_schema::names::RenameMap;
 
-/// Installed skill name for `[skills.<name>]` overlay lookup.
-///
-/// Keys match the post-materialization name users configure in mars.toml
-/// (after explicit rename), not the source directory basename alone.
-pub(crate) fn skill_overlay_lookup_name(
-    skill_md_path: &Path,
-    package_root: &Path,
-    renames: &RenameMap,
-    fallback_skill_name: Option<&str>,
-) -> Option<String> {
-    let source_name = skill_source_name(skill_md_path, package_root, fallback_skill_name)?;
-    Some(installed_skill_name(&source_name, renames))
-}
-
-fn skill_source_name(
+/// A skill's slug in its package, from the path of its `SKILL.md`.
+pub(crate) fn skill_source_name(
     skill_md_path: &Path,
     package_root: &Path,
     fallback_skill_name: Option<&str>,
@@ -40,26 +26,6 @@ fn skill_source_name(
         .and_then(|parent| parent.file_name())
         .and_then(|name| name.to_str())
         .map(str::to_owned)
-}
-
-fn installed_skill_name(source_name: &str, renames: &RenameMap) -> String {
-    let default_key = format!("skills/{source_name}");
-    match renames
-        .get(default_key.as_str())
-        .or_else(|| renames.get(source_name))
-    {
-        Some(dest) => skill_name_from_rename_dest(dest.as_str()),
-        None => source_name.to_string(),
-    }
-}
-
-fn skill_name_from_rename_dest(rename_value: &str) -> String {
-    let normalized = rename_value.replace('\\', "/");
-    normalized
-        .rsplit('/')
-        .next()
-        .unwrap_or(&normalized)
-        .to_string()
 }
 
 /// Merge overlay fields into lifted canonical frontmatter.

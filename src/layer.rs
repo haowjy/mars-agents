@@ -186,8 +186,8 @@ pub(crate) struct ClaimOrder<'a> {
     /// The consumer's own package: `_self` in a sync, the root package in a plugin build, where
     /// it is a graph node like its dependencies.
     own: &'a str,
-    depths: HashMap<SourceName, usize>,
-    decl_orders: HashMap<SourceName, usize>,
+    /// Each package's distance and place in `mars.toml`.
+    nearness: HashMap<SourceName, (usize, usize)>,
 }
 
 impl<'a> ClaimOrder<'a> {
@@ -198,8 +198,7 @@ impl<'a> ClaimOrder<'a> {
     ) -> Self {
         Self {
             own,
-            depths: graph.dependency_depths(dependencies),
-            decl_orders: graph.dependency_decl_orders(dependencies),
+            nearness: graph.nearness(dependencies),
         }
     }
 
@@ -217,12 +216,12 @@ impl<'a> ClaimOrder<'a> {
         if source == self.own {
             return 0;
         }
-        self.depths.get(source).copied().unwrap_or(usize::MAX)
+        self.nearness.get(source).map_or(usize::MAX, |near| near.0)
     }
 
     /// The place in `mars.toml` of the first entry that reaches `source`.
     pub(crate) fn decl_order(&self, source: &str) -> usize {
-        self.decl_orders.get(source).copied().unwrap_or(usize::MAX)
+        self.nearness.get(source).map_or(usize::MAX, |near| near.1)
     }
 
     /// Lower wins.

@@ -9,10 +9,10 @@ use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
 use crate::lock::CANONICAL_TARGET_ROOT;
 use crate::resolve::ResolvedGraph;
-use crate::sync::target::{RenamableKind, apply_item_rename, default_dest_path};
+use crate::sync::target::{RenamableKind, Renamed, default_dest_path, name_item};
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
-use crate::types::{ContentHash, DestPath, SourceName, SourceOrigin};
-use mars_schema::dependency::{Entry, RawEntry};
+use crate::types::{ContentHash, DestPath, SourceId, SourceName, SourceOrigin};
+use mars_schema::dependency::{Entry, RawEntry, Source};
 use mars_schema::filter::FilterConfig;
 use mars_schema::item::ItemKind;
 use mars_schema::names::{ItemName, RenameMap};
@@ -122,16 +122,8 @@ pub(crate) fn apply_mutation(
             Ok(Vec::new())
         }
         ConfigMutation::LinkTarget { local: true, .. } => Ok(Vec::new()),
-        ConfigMutation::SetRename { source_name, .. } => {
-            if !config.dependencies.contains_key(source_name) {
-                return Err(dependency_not_found(
-                    config.dependencies.keys(),
-                    source_name,
-                    "mars.toml",
-                ));
-            }
-            Ok(Vec::new())
-        }
+        // Written once the graph is known: [`set_rename`].
+        ConfigMutation::SetRename { .. } => Ok(Vec::new()),
     }
 }
 
@@ -152,29 +144,98 @@ pub(crate) fn set_rename(
     else {
         return Ok(());
     };
-    let renames = loaded
-        .config
-        .dependencies
-        .get_mut(source_name)
-        .expect("`apply_mutation` found the entry")
-        .filter
-        .rename
-        .get_or_insert_with(RenameMap::new);
     let kind = RenamableKind::of(*kind).expect("the caller renames only agents, skills and docs");
-    let mut path = None;
+    let entry = loaded.effective.dependencies.get(source_name);
+    let mut found: Option<(Option<Renamed>, &str)> = None;
     for item in &graph.selection.items {
-        if item.package.as_deref() == Some(source_name.as_str())
-            && RenamableKind::of(item.kind) == Some(kind)
-            && apply_item_rename(kind, &item.slug, renames, source_name)?.1 == *from
+        if item.package.as_deref() != Some(source_name.as_str())
+            || RenamableKind::of(item.kind) != Some(kind)
         {
-            path = Some(default_dest_path(kind, &item.slug));
+            continue;
+        }
+        let (_, dest, renamed) = name_item(
+            kind,
+            &item.slug,
+            entry.map(|entry| &entry.rename),
+            source_name,
+            &graph.selection.renames,
+        )?;
+        let rank = |renamed: Option<Renamed>| renamed.and_then(Renamed::rank);
+        if dest == *from && found.is_none_or(|(first, _)| rank(renamed) < rank(first)) {
+            found = Some((renamed, &item.slug));
         }
     }
-    let path = path.ok_or_else(|| stale_rename(from))?;
+    let Some(entry) = loaded.config.dependencies.get_mut(source_name) else {
+        return Err(match found {
+            Some((_, slug)) => no_entry_to_rename_in(source_name, kind, slug, to, graph),
+            None => {
+                dependency_not_found(loaded.config.dependencies.keys(), source_name, "mars.toml")
+            }
+        });
+    };
+    let (_, slug) = found.ok_or_else(|| stale_rename(from))?;
+    let renames = entry.filter.rename.get_or_insert_with(RenameMap::new);
     // The path wins over a bare name in the table, which keeps renaming the other kinds' items.
-    renames.insert(ItemName::from(path.as_str()), ItemName::from(to.as_str()));
+    renames.insert(
+        ItemName::from(default_dest_path(kind, slug).as_str()),
+        ItemName::from(to.as_str()),
+    );
     loaded.effective.dependencies[source_name].rename = renames.clone();
     Ok(())
+}
+
+/// The error for renaming an item whose package only another package depends on, with the entry to
+/// add: the nearest package's own for it, picking just this item.
+fn no_entry_to_rename_in(
+    source_name: &SourceName,
+    kind: RenamableKind,
+    slug: &str,
+    to: &DestPath,
+    graph: &ResolvedGraph,
+) -> MarsError {
+    let declared = graph.nodes.values().find_map(|node| {
+        let manifest = node.prepared.manifest.as_ref()?;
+        let dependencies = &manifest.reading.dependencies.dependencies;
+        dependencies.get(source_name.as_str()).cloned()
+    });
+    let entry = declared.map(|mut entry| {
+        if let Some(SourceId::Path { canonical, .. }) =
+            graph.nodes.get(source_name).map(|node| &node.source_id)
+        {
+            entry.source = Source::Path {
+                path: canonical.clone(),
+            };
+        }
+        let only = Some(vec![ItemName::from(slug)]);
+        let mut rename = RenameMap::new();
+        rename.insert(
+            ItemName::from(default_dest_path(kind, slug).as_str()),
+            ItemName::from(to.as_str()),
+        );
+        entry.filter = FilterConfig {
+            rename: Some(rename),
+            ..FilterConfig::default()
+        };
+        match kind {
+            RenamableKind::Agent => entry.filter.agents = only,
+            // A package's docs come with any part of it, so picking nothing else leaves only them.
+            RenamableKind::BootstrapDoc => entry.filter.skills = Some(Vec::new()),
+            RenamableKind::Skill => entry.filter.skills = only,
+        }
+        let table = std::collections::BTreeMap::from([(
+            "dependencies",
+            std::collections::BTreeMap::from([(source_name.as_str(), entry)]),
+        )]);
+        toml::to_string(&table).unwrap_or_default()
+    });
+    MarsError::InvalidRequest {
+        message: format!(
+            "only another package depends on `{source_name}`, so {} has no entry to write this rename in. Add one, which takes nothing else from `{source_name}`, and run `{}`:\n\n{}",
+            crate::layout::CONFIG_FILE,
+            crate::layout::root_cmd("sync"),
+            entry.unwrap_or_default().trim_end(),
+        ),
+    }
 }
 
 /// Refuse a rename unless the renamed item is the one the lock records at `from`, still the one to

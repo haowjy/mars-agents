@@ -83,6 +83,7 @@ fn consumer_requests(config: &crate::config::EffectiveConfig) -> Vec<Request> {
         .map(|(name, dependency)| Request {
             name: name.to_string(),
             filter: portable_filter(&dependency.filter),
+            rename: dependency.rename.clone(),
         })
         .collect()
 }

@@ -1,7 +1,7 @@
 //! Rewriting names after renames: a renamed item's own `name:`, and the skills and agents that
 //! agents name.
 //!
-//! Every `rename` of `mars.toml` is indexed before any content is rewritten, against the target
+//! Every `rename`, of `mars.toml` and of the packages, is indexed before any content is rewritten, against the target
 //! state left after unmanaged collisions are pruned. Then each agent gets one rewrite pass.
 
 use crate::diagnostic::DiagnosticCollector;
@@ -15,14 +15,14 @@ use crate::sync::target::{ExplicitRename, TargetItem, TargetState};
 use crate::types::SourceName;
 use mars_schema::frontmatter;
 use mars_schema::item::ItemKind;
-use mars_schema::names::ItemName;
 
 type ContentRewriteFn =
     fn(&str, &IndexMap<String, String>) -> Result<Option<String>, frontmatter::FrontmatterError>;
 
 /// Which references follow a rename. An item that names a skill or agent:
 ///
-/// 1. follows the rename, if its own package's copy was renamed;
+/// 1. follows the rename, if its own package's copy was renamed, or its package's `rename` gave the
+///    copy a name that another `rename` then won over;
 /// 2. else keeps the plain name, if anything is installed under it;
 /// 3. else follows the renamed copy that ranks first in `layer::ClaimOrder`.
 ///
@@ -32,8 +32,6 @@ type ContentRewriteFn =
 /// a host is recorded in `machine.lock` and is settled by everything installed here.
 #[derive(Debug, Default)]
 pub struct RenameIndex {
-    /// Renamed items by installed name.
-    renamed: HashSet<(SourceName, ItemKind, ItemName)>,
     for_project: References,
     for_machine: References,
 }
@@ -41,7 +39,8 @@ pub struct RenameIndex {
 /// Old name to new, as one set of installed items settles it.
 #[derive(Debug, Default)]
 struct References {
-    /// For the items of the package whose copy was renamed.
+    /// For the items of a package that means a renamed copy by the old name
+    /// ([`ExplicitRename::follower`]).
     own: HashMap<(SourceName, ItemKind), IndexMap<String, String>>,
     /// For every other item. Holds only names nothing is installed under.
     others: HashMap<ItemKind, IndexMap<String, String>>,
@@ -75,7 +74,7 @@ impl References {
             }
             references
                 .own
-                .entry((rename.source_name.clone(), kind))
+                .entry((rename.follower.clone(), kind))
                 .or_default()
                 .insert(old, new);
         }
@@ -88,16 +87,6 @@ impl RenameIndex {
     pub fn new(explicit_renames: &[ExplicitRename], target: &TargetState) -> Self {
         let of_project = |source: &SourceName| !is_machine_local(source.as_str());
         Self {
-            renamed: explicit_renames
-                .iter()
-                .map(|rename| {
-                    (
-                        rename.source_name.clone(),
-                        rename.kind,
-                        rename.new_name.clone(),
-                    )
-                })
-                .collect(),
             for_project: References::new(
                 explicit_renames
                     .iter()
@@ -108,6 +97,10 @@ impl RenameIndex {
             ),
             for_machine: References::new(explicit_renames.iter(), target.items.values()),
         }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.for_project.own.is_empty() && self.for_machine.own.is_empty()
     }
 
     /// Old name to new, for the references to `kind` in an item of `source_name`. Plugin builds
@@ -135,18 +128,14 @@ pub fn apply_renames(
     index: &RenameIndex,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
-    if index.renamed.is_empty() {
+    if index.is_empty() && target.with_left_out().all(|item| item.renamed.is_none()) {
         return Ok(());
     }
 
-    for item in target.with_left_out_mut().filter(|item| {
-        item.id.kind == ItemKind::Skill
-            && index.renamed.contains(&(
-                item.source_name.clone(),
-                ItemKind::Skill,
-                item.id.name.clone(),
-            ))
-    }) {
+    for item in target
+        .with_left_out_mut()
+        .filter(|item| item.id.kind == ItemKind::Skill && item.renamed.is_some())
+    {
         let skill_path = item.source_path.join("SKILL.md");
         let content = match std::fs::read_to_string(&skill_path) {
             Ok(content) => content,
@@ -199,10 +188,7 @@ pub fn apply_renames(
 
         let skill_renames = index.references(&source_name, ItemKind::Skill);
         let subagent_renames = index.references(&source_name, ItemKind::Agent);
-        let rewrite_name =
-            index
-                .renamed
-                .contains(&(source_name.clone(), ItemKind::Agent, installed_name.clone()));
+        let rewrite_name = item.renamed.is_some();
         if skill_renames.is_empty() && subagent_renames.is_empty() && !rewrite_name {
             continue;
         }

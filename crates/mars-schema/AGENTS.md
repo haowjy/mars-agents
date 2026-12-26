@@ -21,6 +21,8 @@ and rules, so never add a binary-side copy.
   `PrepareContext::Project` reads the project root as a `Package`, or, for consumer
   configuration, `.mars-src` as `AuthoredLocal`. A `[package]` with no `schema` is an error
   (`manifest.schema-missing`), not a package to upgrade.
+- `selection` owns installed names: it settles the consumer's and the packages' `rename`s into one
+  list, which references follow too. Callers read `SelectedItem::installed_name`, never `slug`.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its

@@ -379,6 +379,10 @@ The command fails and leaves `mars.toml` unchanged when:
 When two packages ship one name, only the installed one can be named here; to keep the other too,
 write its `rename` in `mars.toml` ([same name](../packages.md#when-two-packages-ship-the-same-name)).
 
+A name that a package's own `rename` gave the item can be renamed too: your entry wins. If
+the item's package isn't in your `mars.toml`, the command fails and prints the entry to add there. That
+entry picks only this item, so it doesn't install the rest of the package.
+
 When a host's bundle (`--provided-root`) installs an agent over a package's agent of the
 same name, `mars rename agents/<name>.md agents/<new>.md` renames the package's copy: the
 host's agent keeps `<name>`, the package's installs as `<new>`, and `mars.lock` is the same
@@ -530,7 +534,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
-| `selection.duplicate-slug` | warning, info | two dependencies install one slug (warning); a root item and a dependency's (info: the root's is installed) |
+| `selection.duplicate-slug` | warning, info | two dependencies install one name after `rename` (warning); a root item and a dependency's (info: the root's is installed) |
 | `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |
 | `definition.name-mismatch` | warning, info | a `name` that differs from the Agent's file name, where it has no effect (warning), or from the skill's folder (info) |
 | `agent.description-missing`, `agent.name-missing`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a value quoted so YAML could read it |

@@ -892,6 +892,10 @@ url = "https://github.com/haowjy/meridian-base"
 rename = { "agents/coder.md" = "agents/base-coder.md" }
 ```
 
+A `rename` in a package's own `mars.toml` applies in every project that installs the package. When
+several rename one item, yours wins, then the one from the package
+[nearest your project](../packages.md#when-two-packages-ship-the-same-name). See [Rename a dependency's skill for your users](../publishing.md#rename-a-dependencys-skill-for-your-users).
+
 ## `[models]`
 
 Model aliases map short names (e.g. `opus`, `sonnet`) to concrete model IDs or resolution patterns. Packages distribute aliases in their `mars.toml` under `[models]`; consumers can define their own to override or supplement.

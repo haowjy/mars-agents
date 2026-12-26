@@ -36,7 +36,7 @@ The rules that go wrong in practice:
 | Machine | The candidates |
 |---|---|
 | [Version choice](../../crates/mars-schema/.context/state-machines.md) | a pin, the locked version, the newest allowed tag |
-| [Skill ref resolution](../../crates/mars-schema/.context/state-machines.md) | own package, direct dependencies breadth first, then any package |
+| [Skill ref resolution](../../crates/mars-schema/.context/state-machines.md) | own package, its own `rename`s, direct dependencies breadth first, any package, then any `rename` |
 | [Source version and commit](../../src/resolve/.context/state-machines.md) | locked commit, tag scan, HEAD |
 | [Engine-requirement fallback](../../src/resolve/.context/state-machines.md) | versions, each refused until one meets `requires-*` |
 | [Native model decision](../../src/compiler/.context/state-machines.md) | `profile.model`, then each model-policy entry |

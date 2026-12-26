@@ -124,6 +124,34 @@ uses-providers = ["meridian"]
 The rest of what `uses-providers` does is in
 [Provided skills and `uses-providers`](config/mars-toml.md#provided-skills-and-uses-providers).
 
+## Rename a dependency's skill for your users
+
+If `base`, which your package depends on, ships a skill `planning` that is likely to share its name
+with another package's, only one of the two installs in your users' projects. Rename it once in your
+package, so that no user has to:
+
+```toml
+[dependencies.base]
+url = "https://github.com/acme/base"
+version = "^1.0"
+rename = { "skills/planning" = "skills/base-planning" }
+```
+
+Every project that depends on your package now installs that skill as `base-planning`, and `base`'s
+own agents follow. In your agents, write `skills: [base-planning]`, so the name still means `base`'s
+skill in a project that also has another `planning`.
+
+- A user's own `rename` of the skill wins over yours, and so does the `rename` of a package nearer
+  their project. Your agents follow the name it ends up with.
+- If the new name is taken, that is [an ordinary clash](packages.md#when-two-packages-ship-the-same-name):
+  one installs, and the user is warned about the other.
+- A new name that is not a plain file name (`skills/../x`) is ignored with a warning.
+- Mars 0.54.0 and earlier ignore your rename and warn that your agents name a missing skill. Set
+  [`requires-mars = ">0.54.0"`](config/mars-toml.md) if your agents need it.
+
+Agents are renamed the same way (`"agents/reviewer.md" = "agents/base-reviewer.md"`). Hooks and MCP
+servers can't be renamed.
+
 ## Ship model aliases without agents or skills
 
 A package does not need agents or skills if it ships something else a consumer can receive:

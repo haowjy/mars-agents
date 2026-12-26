@@ -1,6 +1,7 @@
 //! Names and relative coordinates the dependency vocabulary is built from: item names, source
 //! subpaths, and rename maps. Pure string handling; separators normalize to `/` on every host.
 
+use crate::item::ItemKind;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -247,6 +248,64 @@ pub enum SourceSubpathError {
     Escaping { input: String },
 }
 
+/// Where an item that can be renamed installs in `.mars/`; `None` for a hook or an MCP server.
+pub fn install_path(kind: ItemKind, name: &str) -> Option<String> {
+    match kind {
+        ItemKind::Agent => Some(format!("agents/{name}.md")),
+        ItemKind::Skill => Some(format!("skills/{name}")),
+        ItemKind::BootstrapDoc => Some(format!("bootstrap/{name}/BOOTSTRAP.md")),
+        ItemKind::Hook | ItemKind::McpServer => None,
+    }
+}
+
+/// The name a `rename` value gives an item: the value is the name, or the path the item then
+/// installs at. `None` when it is no place for an item of this kind, or no filename on every host.
+pub fn renamed_to(kind: ItemKind, value: &str) -> Option<String> {
+    let value = value.replace('\\', "/");
+    let name = match kind {
+        ItemKind::Agent => {
+            let file = value.strip_prefix("agents/").unwrap_or(&value);
+            file.strip_suffix(".md").unwrap_or(file)
+        }
+        ItemKind::Skill => value.strip_prefix("skills/").unwrap_or(&value),
+        ItemKind::BootstrapDoc => {
+            let dir = value.strip_prefix("bootstrap/").unwrap_or(&value);
+            dir.strip_suffix("/BOOTSTRAP.md").unwrap_or(dir)
+        }
+        ItemKind::Hook | ItemKind::McpServer => return None,
+    };
+    let usable = !matches!(name, "" | "." | "..") && validate_filename(name).is_ok();
+    usable.then(|| name.to_string())
+}
+
+const WINDOWS_INVALID_CHARS: &[char] = &[':', '*', '?', '<', '>', '|', '"', '/', '\\'];
+
+/// Why `name` cannot be a filename on every host (Windows included), if it cannot.
+pub fn validate_filename(name: &str) -> Result<(), String> {
+    if let Some(ch) = name.chars().find(|ch| WINDOWS_INVALID_CHARS.contains(ch)) {
+        return Err(format!(
+            "contains portable filename-invalid character `{ch}`"
+        ));
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+    let numbered = |device: &str| {
+        stem.strip_prefix(device)
+            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+    };
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+    {
+        return Err(format!(
+            "would create reserved Windows device filename `{stem}`"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameRule {
     pub from: ItemName,
@@ -272,6 +331,17 @@ impl RenameMap {
 
     pub fn get(&self, from: &str) -> Option<&ItemName> {
         self.0.iter().find(|r| r.from == from).map(|r| &r.to)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The rule for the item with this kind and slug, written with its path (`skills/planning`) or
+    /// else its bare slug. Hooks and MCP servers are never renamed.
+    pub fn rule(&self, kind: ItemKind, slug: &str) -> Option<&ItemName> {
+        self.get(&install_path(kind, slug)?)
+            .or_else(|| self.get(slug))
     }
 
     /// Each rule as `(from, to)`, as written.

@@ -277,6 +277,7 @@ impl LocalMerge<'_> {
             is_flat_skill,
             rewritten_content: None,
             ignore_meta,
+            renamed: None,
         });
         Ok(())
     }

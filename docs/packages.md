@@ -264,9 +264,17 @@ warning:
 exclude = ["reviewer"]
 ```
 
+A package can also rename its own dependency's items
+([Rename a dependency's skill for your users](publishing.md#rename-a-dependencys-skill-for-your-users)),
+so `mars list` can show a name you didn't choose: `base-planning` for `base`'s `planning`. A `rename`
+in your own `mars.toml` for the same item wins, and the agents that used the package's name follow
+yours. If several packages rename one item, the first in the order above decides. The item installs
+once, under one name.
+
 A package that only another package depends on has no entry to write these in. Add it to
 `mars.toml` under the name the warning gives, with its `url` or `path`, and put `rename` or
-`exclude` there. Hooks and MCP servers follow the same order but can only be excluded, not renamed;
+`exclude` there. An entry installs the whole package; to add nothing but the renamed item, pick it
+too: `skills = ["planning"]`. Hooks and MCP servers follow the same order but can only be excluded, not renamed;
 exclude a server by its path, `exclude = ["mcp/context7"]`.
 To use a server of your own instead of either package's, put it in `.mars-src/mcp/`.
 
@@ -283,8 +291,8 @@ The new name must be free, and the item must be as the last sync left it; otherw
 and changes nothing ([`mars rename`](cli/commands.md#mars-rename)).
 
 When nothing else in your project installs under the old name, every agent that names it follows
-the rename. Your project's agents follow only the project's own renames, whatever you have installed
-at the [user level](cli/user-level.md), so a teammate gets the same agents.
+the rename. Your project's agents follow the renames in your `mars.toml` and in your packages, never
+the ones at your [user level](cli/user-level.md), so a teammate gets the same agents.
 
 In a clash, `mars rename agents/reviewer.md agents/strict-reviewer.md` renames the installed
 winner (`strict`), so `team-agents`'s copy then installs as `reviewer`. To rename the left-out

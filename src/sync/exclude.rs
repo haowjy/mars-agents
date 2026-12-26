@@ -58,40 +58,44 @@ fn work_tree(root: &Path) -> Option<WorkTree> {
     })
 }
 
-/// The lines outside every block, and each block's patterns by owner, in file order.
+/// The bytes outside every block, and each block's patterns by owner. The user's lines need not be
+/// UTF-8: git takes a path in any encoding.
+#[derive(Default)]
 struct Blocks {
-    kept: Vec<String>,
-    owners: BTreeMap<String, Vec<String>>,
+    kept: Vec<u8>,
+    owners: BTreeMap<String, BTreeSet<String>>,
 }
 
-fn read_blocks(exclude: &Path) -> Result<(String, Blocks), MarsError> {
-    let content = match std::fs::read_to_string(exclude) {
+fn read_blocks(exclude: &Path) -> Result<Blocks, MarsError> {
+    let content = match std::fs::read(exclude) {
         Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(MarsError::io("read", exclude, error)),
     };
-    let mut blocks = Blocks {
-        kept: Vec::new(),
-        owners: BTreeMap::new(),
+    let mut blocks = Blocks::default();
+    let text = |line: &[u8]| {
+        String::from_utf8_lossy(line)
+            .trim_end_matches(['\r', '\n'])
+            .to_string()
     };
-    let mut lines = content.lines();
+    let mut lines = content.split_inclusive(|byte| *byte == b'\n');
     while let Some(line) = lines.next() {
-        let Some(owner) = line.strip_prefix(BEGIN) else {
-            blocks.kept.push(line.to_string());
+        let marker = text(line);
+        let Some(owner) = marker.strip_prefix(BEGIN) else {
+            blocks.kept.extend_from_slice(line);
             continue;
         };
-        let block: Vec<String> = lines
+        let block = lines
             .by_ref()
-            .take_while(|line| line.strip_prefix(END) != Some(owner))
-            .map(str::to_string)
-            .collect();
+            .map(text)
+            .take_while(|line| line.strip_prefix(END) != Some(owner));
         blocks
             .owners
             .entry(owner.to_string())
             .or_default()
             .extend(block);
     }
-    Ok((content, blocks))
+    Ok(blocks)
 }
 
 /// The paths this work tree's block lists, as absolute paths. Empty without a work tree or an
@@ -100,7 +104,7 @@ pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
     let Some(tree) = work_tree(layout.root()) else {
         return BTreeSet::new();
     };
-    let Ok((_, blocks)) = read_blocks(&tree.exclude()) else {
+    let Ok(blocks) = read_blocks(&tree.exclude()) else {
         return BTreeSet::new();
     };
     blocks
@@ -124,52 +128,53 @@ pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), Ma
     if paths.is_empty() && !exclude.is_file() {
         return Ok(());
     }
+    let lines: BTreeSet<String> = paths
+        .iter()
+        .filter_map(|path| path.strip_prefix(&tree.root).ok())
+        .map(pattern)
+        .collect();
     // Checked before the lock: a git directory Mars cannot write (a sandbox's) fails nothing while
     // the file already says this.
-    let (content, wanted) = settled(&tree, &paths)?;
-    if wanted == content {
+    if rewritten(&tree, &lines)?.is_none() {
         return Ok(());
     }
     let info = exclude.parent().expect("info/exclude has a parent");
     std::fs::create_dir_all(info)
         .map_err(|error| MarsError::io("create directory", info, error))?;
     let _lock = crate::fs::FileLock::acquire(&tree.common_dir.join("mars-exclude.lock"))?;
-    let (content, wanted) = settled(&tree, &paths)?;
-    if wanted != content {
-        crate::fs::atomic_write(&exclude, wanted.as_bytes())?;
+    if let Some(content) = rewritten(&tree, &lines)? {
+        crate::fs::atomic_write(&exclude, &content)?;
     }
     Ok(())
 }
 
-/// The exclude file as it is, and as it should be when `tree`'s block lists `paths`.
-fn settled(tree: &WorkTree, paths: &BTreeSet<PathBuf>) -> Result<(String, String), MarsError> {
+/// The exclude file with `tree`'s block listing `lines` and no block of a work tree that is gone;
+/// `None` when it is so already.
+fn rewritten(tree: &WorkTree, lines: &BTreeSet<String>) -> Result<Option<Vec<u8>>, MarsError> {
     let key = tree.key();
-    let (content, blocks) = read_blocks(&tree.exclude())?;
-    let Blocks { mut kept, owners } = blocks;
+    let Blocks {
+        kept: mut content,
+        mut owners,
+    } = read_blocks(&tree.exclude())?;
+    let listed = owners.remove(&key).unwrap_or_default();
+    let found = owners.len();
+    owners.retain(|owner, _| Path::new(owner).join(".git").exists());
+    if listed == *lines && owners.len() == found {
+        return Ok(None);
+    }
+    owners.insert(key, lines.clone());
 
-    for (owner, lines) in owners {
-        if owner != key && Path::new(&owner).join(".git").exists() {
-            kept.push(format!("{BEGIN}{owner}"));
-            kept.extend(lines);
-            kept.push(format!("{END}{owner}"));
+    if !content.is_empty() && !content.ends_with(b"\n") {
+        content.push(b'\n');
+    }
+    for (owner, lines) in owners.iter().filter(|(_, lines)| !lines.is_empty()) {
+        content.extend_from_slice(format!("{BEGIN}{owner}\n").as_bytes());
+        for line in lines {
+            content.extend_from_slice(format!("{line}\n").as_bytes());
         }
+        content.extend_from_slice(format!("{END}{owner}\n").as_bytes());
     }
-
-    let lines: BTreeSet<String> = paths
-        .iter()
-        .filter_map(|path| path.strip_prefix(&tree.root).ok())
-        .map(pattern)
-        .collect();
-    if !lines.is_empty() {
-        kept.push(format!("{BEGIN}{key}"));
-        kept.extend(lines);
-        kept.push(format!("{END}{key}"));
-    }
-    let mut wanted = kept.join("\n");
-    if !wanted.is_empty() {
-        wanted.push('\n');
-    }
-    Ok((content, wanted))
+    Ok(Some(content))
 }
 
 fn slash(relative: &Path) -> String {

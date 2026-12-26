@@ -430,3 +430,87 @@ fn a_provided_lock_naming_a_path_outside_the_store_removes_nothing() {
     assert!(root.join(".mars/skills/foo__meridian").is_dir());
     assert!(root.join(".mars/provided.lock").is_file());
 }
+
+/// `mars.lock` is committed, so whether this machine has a host or a user-level copy of a
+/// package's skill or agent must not change it (#645).
+#[test]
+fn mars_lock_is_the_same_whether_or_not_a_machines_own_copy_wins() {
+    let dir = TempDir::new().unwrap();
+    let write_items = |root: &Path, from: &str| {
+        for (path, name) in [
+            ("skills/planning/SKILL.md", "planning"),
+            ("agents/helper.md", "helper"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = format!("---\nname: {name}\ndescription: from {from}\n---\nBody\n");
+            fs::write(path, text).unwrap();
+        }
+    };
+    let package = dir.child("pkg");
+    write_items(package.path(), "pkg");
+    let bundle = dir.child("bundle");
+    write_items(bundle.path(), "host");
+    let root = dir.path().join("project");
+    dir.child("project/mars.toml")
+        .write_str(
+            "[settings]\nmin_mars_version = \"0.50.0\"\ntargets = [\".claude\", \".codex\", \".agy\"]\n\
+             [settings.native_agents]\nharnesses = [\"claude\", \"codex\", \"agy\"]\nevery_agent = true\n\
+             [dependencies.pkg]\npath = \"../pkg\"\n",
+        )
+        .unwrap();
+    let user_level = dir.child("user-level");
+    let run = |args: &[&str]| {
+        mars()
+            .env("MARS_HOME", user_level.path())
+            .args(args)
+            .assert()
+            .success();
+    };
+    let root_arg = root.to_str().unwrap();
+    let host = format!("meridian@0.1={}", bundle.path().display());
+    let lock = || fs::read_to_string(root.join("mars.lock")).unwrap();
+    let installed = |from: &str| {
+        let skill = fs::read_to_string(root.join(".mars/skills/planning/SKILL.md")).unwrap();
+        assert!(skill.contains(&format!("from {from}")), "{skill}");
+    };
+
+    run(&["sync", "--root", root_arg]);
+    let without = lock();
+    for target in [".claude", ".codex", ".agy"] {
+        let row = format!("target_root = \"{target}\"");
+        assert_eq!(without.matches(&row).count(), 2, "{without}");
+    }
+
+    // The first sync reads the package's own records, the second the displaced ones.
+    for frozen in [&[][..], &["--frozen"]] {
+        run(&[
+            &["sync", "--root", root_arg, "--provided-root", &host],
+            frozen,
+        ]
+        .concat());
+        installed("host");
+        assert_eq!(lock(), without, "with the host, {frozen:?}");
+    }
+    // The kept records don't make a file the user put there since Mars's.
+    let own = root.join(".claude/skills/planning/SKILL.md");
+    assert!(!own.exists());
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "mine\n").unwrap();
+    fs::rename(bundle.path(), dir.path().join("host-removed")).unwrap();
+    run(&["sync", "--root", root_arg]);
+    installed("pkg");
+    assert_eq!(fs::read_to_string(&own).unwrap(), "mine\n");
+    fs::remove_dir_all(own.parent().unwrap()).unwrap();
+    run(&["sync", "--root", root_arg]);
+    assert_eq!(lock(), without, "the host is gone");
+
+    user_level.child("mars.toml").write_str("").unwrap();
+    write_items(&user_level.path().join(".mars-src"), "user");
+    run(&["--user", "sync"]);
+    for frozen in [&[][..], &["--frozen"]] {
+        run(&[&["sync", "--root", root_arg], frozen].concat());
+        installed("user");
+        assert_eq!(lock(), without, "with the user's own copy, {frozen:?}");
+    }
+}

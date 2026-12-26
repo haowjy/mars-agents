@@ -34,6 +34,12 @@ never sees those records, so their sync neither warns about nor removes them.
 - **Moving.** Naming a target in `mars.toml` moves its records to `mars.lock` on the next write,
   and naming it only in `mars.local.toml` moves them back. The write is ordered so a kill leaves a
   record in both files, never in neither.
+- **An item another source displaces.** When the user level's own item or a host's wins the name of a
+  project package's item, `machine.lock` holds the winner and `mars.lock` keeps the package item's
+  record, so the file is the same on a machine without the winner. The kept output rows give Mars no
+  claim on this machine's files. If the package item changes while the winner is there, only its
+  `.mars` row is recorded; the next sync on a machine without the winner adds the other rows. A
+  displaced hook's or MCP server's config entries leave `mars.lock` until such a sync.
 - **`provided_entries`.** `machine.lock` lists the config entries the user level's or a host's
   content wrote (the name predates the user level), because
   a local-only target's entries sit in the same file and must follow their target when it moves.

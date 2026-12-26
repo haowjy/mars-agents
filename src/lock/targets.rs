@@ -17,6 +17,66 @@ fn item_target(key: &str, item: &LockedItemV2) -> Option<String> {
     PackageDir::from_lock_key(item.kind, key).map(|dir| dir.target().to_string())
 }
 
+type Items = IndexMap<String, LockedItemV2>;
+
+/// `(kept, rest)` of a split's items.
+fn split_items(items: Items, away: &Away) -> (Items, Items) {
+    let target_away = |target: &str| target != CANONICAL_TARGET_ROOT && (away.target)(target);
+    let mut kept = Items::new();
+    let mut rest = Items::new();
+    for (key, mut item) in items {
+        let source_away = (away.source)(item.source.as_ref());
+        if let Some(target) = item_target(&key, &item) {
+            if source_away || target_away(&target) {
+                rest.insert(key, item);
+            } else {
+                kept.insert(key, item);
+            }
+            continue;
+        }
+        let had_outputs = !item.outputs.is_empty();
+        let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut item.outputs)
+            .into_iter()
+            .partition(|output| source_away || target_away(&output.target_root));
+        if !gone.is_empty() || (source_away && !had_outputs) {
+            rest.insert(
+                key.clone(),
+                LockedItemV2 {
+                    outputs: gone,
+                    ..item.clone()
+                },
+            );
+        }
+        if !source_away && (!stay.is_empty() || !had_outputs) {
+            item.outputs = stay;
+            kept.insert(key, item);
+        }
+    }
+    (kept, rest)
+}
+
+/// Inverse of [`split_items`].
+fn join_items(items: &mut Items, rest: Items) {
+    for (key, item) in rest {
+        match items.get_mut(&key) {
+            Some(mine) if mine.source == item.source => {
+                mine.outputs.retain(|output| {
+                    item.outputs.iter().all(|other| {
+                        other.target_root != output.target_root
+                            || other.dest_path != output.dest_path
+                    })
+                });
+                mine.outputs.extend(item.outputs);
+            }
+            Some(_) => {}
+            None => {
+                items.insert(key, item);
+            }
+        }
+    }
+    items.sort_keys();
+}
+
 /// What goes to the other half of a split.
 pub(super) struct Away<'a> {
     /// A record that serves this target. The canonical store never goes by target.
@@ -42,39 +102,11 @@ impl LockFile {
 
     /// The one split: a per-output and per-entry choice of the half a record goes to.
     pub(super) fn split_by(mut self, away: &Away) -> (LockFile, LockFile) {
-        let target_away = |target: &str| target != CANONICAL_TARGET_ROOT && (away.target)(target);
         let mut rest = LockFile::empty();
         rest.version = self.version;
-        let mut kept_items = IndexMap::new();
-        for (key, mut item) in std::mem::take(&mut self.items) {
-            let source_away = (away.source)(item.source.as_ref());
-            if let Some(target) = item_target(&key, &item) {
-                if source_away || target_away(&target) {
-                    rest.items.insert(key, item);
-                } else {
-                    kept_items.insert(key, item);
-                }
-                continue;
-            }
-            let had_outputs = !item.outputs.is_empty();
-            let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut item.outputs)
-                .into_iter()
-                .partition(|output| source_away || target_away(&output.target_root));
-            if !gone.is_empty() || (source_away && !had_outputs) {
-                rest.items.insert(
-                    key.clone(),
-                    LockedItemV2 {
-                        outputs: gone,
-                        ..item.clone()
-                    },
-                );
-            }
-            if !source_away && (!stay.is_empty() || !had_outputs) {
-                item.outputs = stay;
-                kept_items.insert(key, item);
-            }
-        }
-        self.items = kept_items;
+        (self.items, rest.items) = split_items(std::mem::take(&mut self.items), away);
+        (self.displaced_committed, rest.displaced_committed) =
+            split_items(std::mem::take(&mut self.displaced_committed), away);
         let (gone, stay) = std::mem::take(&mut self.dependencies)
             .into_iter()
             .partition(|(name, _)| (away.source)(name.as_ref()));
@@ -106,26 +138,8 @@ impl LockFile {
     /// `rest` from a different source never displaces `self`'s record. A record in both halves is
     /// what a crash mid-move leaves, and joining collapses it.
     pub fn join(&mut self, rest: LockFile) {
-        for (key, item) in rest.items {
-            match self.items.get_mut(&key) {
-                Some(mine) if mine.source == item.source => {
-                    mine.outputs.retain(|output| {
-                        item.outputs.iter().all(|other| {
-                            other.target_root != output.target_root
-                                || other.dest_path != output.dest_path
-                        })
-                    });
-                    mine.outputs.extend(item.outputs);
-                }
-                Some(_) => {}
-                None => {
-                    self.items.insert(key, item);
-                }
-            }
-        }
-        self.items.sort_keys();
-        self.displaced_committed.extend(rest.displaced_committed);
-        self.displaced_committed.sort_keys();
+        join_items(&mut self.items, rest.items);
+        join_items(&mut self.displaced_committed, rest.displaced_committed);
         self.dependencies.extend(rest.dependencies);
         for (target, records) in rest.config_entries {
             self.config_entries
@@ -143,6 +157,7 @@ impl LockFile {
     pub fn recorded_targets(&self) -> BTreeSet<String> {
         self.items
             .iter()
+            .chain(&self.displaced_committed)
             .flat_map(|(key, item)| {
                 item_target(key, item)
                     .into_iter()

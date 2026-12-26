@@ -36,10 +36,10 @@ pub struct LockFile {
     pub yielded: Vec<YieldedRecord>,
     /// Project-package records displaced on this machine by a host's or the user level's
     /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
-    /// and `mars sync --frozen` would fail there. Never serialized directly,
-    /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`
-    /// output only (never recording native target outputs that were not written) while
-    /// `machine.lock` overrides them on read.
+    /// and `mars sync --frozen` would fail there. Their outputs are what a sync without the
+    /// displacing item recorded, so they claim nothing on this machine: only `items` decides what
+    /// Mars may overwrite or delete. Never serialized directly, but folded into the committed
+    /// `mars.lock` by `machine::split`, while `machine.lock` overrides them on read.
     pub(crate) displaced_committed: IndexMap<String, LockedItemV2>,
 }
 

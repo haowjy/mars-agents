@@ -66,19 +66,26 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     }
     let removed_dir = target_was_managed && had_dir && !target_dir.exists();
 
+    let mut saved = Vec::new();
     if settings_updated {
         crate::config::save(&ctx.layout, &config)?;
+        saved.push(format!("removal of target `{target_name}` in mars.toml"));
     }
     if local_updated {
         crate::config::save_local(&ctx.layout, &local)?;
+        saved.push(format!(
+            "removal of target `{target_name}` in mars.local.toml"
+        ));
     }
     if target_was_managed {
-        diagnostics.extend(crate::sync::recovery::publish(
+        let published = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
             &crate::config::targets::project_targets(&config),
             &[],
-        )?);
+        )
+        .map_err(|error| error.after_saving(saved))?;
+        diagnostics.extend(published);
     }
     let exit_code = crate::diagnostic::exit_code(&diagnostics);
 
@@ -94,7 +101,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     } else if exit_code != 0 {
         output::print_diagnostics(&diagnostics, false);
         output::print_error(&format!(
-            "`{target_name}` is no longer a target, but not everything Mars installed there was removed; \
+            "`{target_name}` is no longer a target, but not everything was written or removed; \
              fix the errors above, then run `{}`",
             crate::layout::root_cmd("sync")
         ));

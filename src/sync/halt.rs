@@ -163,9 +163,10 @@ pub(crate) fn persist_pending_config_mutation(
             crate::config::save_local(&ctx.layout, &loaded.local)?;
         }
         Some(ConfigMutation::LinkTarget { local: true, .. }) => {
-            if loaded.local_changed {
-                crate::config::save_local(&ctx.layout, &loaded.local)?;
+            if !loaded.local_changed {
+                return Ok(Vec::new());
             }
+            crate::config::save_local(&ctx.layout, &loaded.local)?;
         }
         Some(
             ConfigMutation::UpsertDependencies(..)

@@ -247,7 +247,7 @@ pub(crate) fn temp_dir_in(parent: &Path) -> Result<tempfile::TempDir, MarsError>
 
 /// `tempfile` ends the OS error with ` at path "<the random name it tried>"`, which tells the
 /// reader nothing, and gives no way to the error inside.
-fn without_temp_name(error: std::io::Error) -> std::io::Error {
+pub(crate) fn without_temp_name(error: std::io::Error) -> std::io::Error {
     let text = error.to_string();
     match text.split_once(" at path ") {
         Some((os_error, _)) => std::io::Error::new(error.kind(), os_error),

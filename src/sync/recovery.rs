@@ -297,9 +297,7 @@ pub(crate) fn publish(
         ));
     };
     if let Err(error) = crate::compiler::write_native_agent_manifest_from_lock(layout, lock) {
-        fail(format!(
-            "could not write the native agent manifest: {error}"
-        ));
+        fail(error.to_string());
     }
     complete(layout)?;
     if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {

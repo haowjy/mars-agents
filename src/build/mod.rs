@@ -139,12 +139,12 @@ pub fn build_launch_bundle(
         .and_then(|agent| effective_project_config.agents.get(agent))
         .map(|overlay| &overlay.tools);
     let effective_tools = match request.agent_tool_rules.take() {
-        Some(rules) => crate::compiler::effective_tools::effective_tools_for_rules(
+        Some(rules) => mars_schema::effective_tools::effective_tools_for_rules(
             &effective_project_config.settings.tools,
             rules,
             overlay,
         ),
-        None => crate::compiler::effective_tools::effective_tools(
+        None => mars_schema::effective_tools::effective_tools(
             &effective_project_config.settings.tools,
             &profile.tools,
             overlay,

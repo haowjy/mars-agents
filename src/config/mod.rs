@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticLevel};
 use crate::error::{ConfigError, MarsError};
 use crate::types::{SourceId, SourceName, SourceOrigin, SourceUrl};
+use mars_schema::agent::AgentProfile;
 pub use mars_schema::config::{
     AgentOverlay, Config, FanoutConfig, MeridianSettings, NativeAgentsConfig, Settings,
     SkillOverlay,
@@ -19,6 +20,7 @@ use mars_schema::dialect::Dialect;
 use mars_schema::filter::FilterMode;
 use mars_schema::keys;
 use mars_schema::manifest::ManifestRead;
+use mars_schema::model_list::ModelList;
 use mars_schema::model_policy::ModelPolicyRule;
 use mars_schema::names::{RenameMap, SourceSubpath};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
@@ -38,8 +40,8 @@ mod user;
 
 pub use user::UserConfig;
 
-pub use layering::ComposedOverlay;
 use layering::{fold, stack};
+pub use mars_schema::agent_overlay::ComposedOverlay;
 
 pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<(), ConfigError> {
     const SOURCE_DIRS: &[&str] = &["agents", "skills", "hooks", "bootstrap"];
@@ -308,6 +310,16 @@ impl EffectiveProjectConfig {
         self.agent_list_layers.get(agent).map_or(&[], Vec::as_slice)
     }
 
+    /// The list a launch of `agent` walks: its profile, each config file's model lines for it,
+    /// and `[settings] default_model` when neither sets a default.
+    pub(crate) fn model_list(&self, agent: Option<&str>, profile: &AgentProfile) -> ModelList {
+        ModelList::build(
+            profile,
+            agent.map_or(&[], |name| self.list_layers(name)),
+            self.settings.default_model.as_deref(),
+        )
+    }
+
     /// The file the layer `tier` was read from.
     pub(crate) fn file(&self, tier: ConfigFile) -> Option<&Path> {
         self.files[tier as usize].as_deref()
@@ -327,31 +339,8 @@ pub enum ConfigFile {
     Local,
 }
 
-/// One config file's model lines for an agent: `model`, `models` and `model-policies` of its
-/// `[agents.<name>]` table, and the file. `ModelList::build` applies an agent's layers lowest
-/// first, so each file's lines edit the list the files below it left.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ListLayer {
-    pub tier: ConfigFile,
-    pub file: Option<PathBuf>,
-    pub model: Option<String>,
-    pub models: Option<Vec<mars_schema::model_policy::ModelsItem>>,
-    pub model_policies: Vec<mars_schema::model_policy::ModelPolicyRule>,
-}
-
-impl ListLayer {
-    pub fn of(tier: ConfigFile, file: Option<PathBuf>, overlay: &AgentOverlay) -> Option<Self> {
-        let layer = Self {
-            tier,
-            file,
-            model: overlay.model.clone(),
-            models: overlay.models.clone(),
-            model_policies: overlay.model_policies.clone().unwrap_or_default(),
-        };
-        (layer.model.is_some() || layer.models.is_some() || !layer.model_policies.is_empty())
-            .then_some(layer)
-    }
-}
+/// One config file's model lines for an agent, with the file it is.
+pub type ListLayer = mars_schema::model_list::ListLayer<ConfigFile>;
 
 /// Each agent's [`ListLayer`]s, lowest first.
 pub type AgentListLayers = IndexMap<String, Vec<ListLayer>>;

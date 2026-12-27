@@ -12,75 +12,8 @@ use super::{
 use crate::layout::{CONFIG_FILE, LOCAL_CONFIG_FILE};
 use crate::models::ModelAlias;
 use mars_schema::alias::overlay_aliases;
-use mars_schema::network::{NetworkHost, NetworkPolicy};
-use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
-use mars_schema::skill_overlay::AgentSkillsOverlay;
 use mars_schema::tool_rule_map::ToolRuleMap;
-
-/// An agent's overlay composed across the config files: every field but the model lines and
-/// `append_instructions`, which stay with their file ([`super::ListLayer`],
-/// `EffectiveProjectConfig::layers`) so nothing can read a merged copy of them.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ComposedOverlay {
-    pub description: Option<String>,
-    pub harness: Option<String>,
-    pub effort: Option<mars_schema::agent::EffortRequest>,
-    pub approval: Option<String>,
-    pub sandbox: Option<String>,
-    pub network: Option<NetworkPolicy>,
-    pub network_allow: PermissionSet<NetworkHost>,
-    pub network_deny: PermissionSet<NetworkHost>,
-    pub model_invocable: Option<bool>,
-    pub user_invocable: Option<bool>,
-    pub cross_family: Option<Vec<String>>,
-    /// The file whose overlay set `cross_family`.
-    pub cross_family_file: Option<PathBuf>,
-    pub tools: ToolRuleMap,
-    /// The files' `skills` tables as one, to apply to the agent's own.
-    pub skills: AgentSkillsOverlay,
-}
-
-impl ComposedOverlay {
-    /// This overlay with a higher layer's on top, field by field: a field the higher layer leaves
-    /// unset stays what the lower one set. Host sets and tool rules compose by their own rules.
-    /// `file` is the higher layer's.
-    fn under(&self, higher: &AgentOverlay, file: Option<&PathBuf>) -> Self {
-        Self {
-            description: higher
-                .description
-                .clone()
-                .or_else(|| self.description.clone()),
-            harness: higher.harness.clone().or_else(|| self.harness.clone()),
-            effort: higher.effort.or(self.effort),
-            approval: higher.approval.clone().or_else(|| self.approval.clone()),
-            sandbox: higher.sandbox.clone().or_else(|| self.sandbox.clone()),
-            network: higher.network.clone().or_else(|| self.network.clone()),
-            network_allow: compose_permission_sets(&self.network_allow, &higher.network_allow),
-            network_deny: compose_permission_sets(&self.network_deny, &higher.network_deny),
-            model_invocable: higher.model_invocable.or(self.model_invocable),
-            user_invocable: higher.user_invocable.or(self.user_invocable),
-            cross_family: higher
-                .cross_family
-                .clone()
-                .or_else(|| self.cross_family.clone()),
-            cross_family_file: match higher.cross_family {
-                Some(_) => file.cloned(),
-                None => self.cross_family_file.clone(),
-            },
-            tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
-            skills: (higher.skills.as_ref())
-                .map_or_else(|| self.skills.clone(), |skills| skills.over(&self.skills)),
-        }
-    }
-}
-
-impl From<&AgentOverlay> for ComposedOverlay {
-    /// One file's overlay alone.
-    fn from(overlay: &AgentOverlay) -> Self {
-        Self::default().under(overlay, None)
-    }
-}
 
 /// One config file as a layer of the stack: the file it is, so a value can say which file decided it.
 pub(crate) struct Layer<'a> {

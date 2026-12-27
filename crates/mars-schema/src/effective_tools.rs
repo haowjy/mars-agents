@@ -4,10 +4,10 @@
 //! Every path that needs an agent's rules (the launch bundle, native agent files and the
 //! plugin build) goes through [`effective_tools`], so they cannot disagree.
 
-use mars_schema::tool_cover::{Relation, ToolKey, relation};
-use mars_schema::tool_names::ParsedToolName;
-use mars_schema::tool_policy::{EffectiveToolPolicy, RuleOrigin, ToolAction, ToolRule};
-use mars_schema::tool_rule_map::ToolRuleMap;
+use crate::tool_cover::{Relation, ToolKey, relation};
+use crate::tool_names::ParsedToolName;
+use crate::tool_policy::{EffectiveToolPolicy, RuleOrigin, ToolAction, ToolRule};
+use crate::tool_rule_map::ToolRuleMap;
 
 /// The rules for one agent:
 ///
@@ -30,7 +30,7 @@ use mars_schema::tool_rule_map::ToolRuleMap;
 /// The result is the agent's side followed by the project-wide rules it did not already hold.
 /// Nothing the agent wrote is dropped: a rule a stricter one covers stays, and [`covered`]
 /// names the pairs.
-pub(crate) fn effective_tools(
+pub fn effective_tools(
     project: &ToolRuleMap,
     profile: &EffectiveToolPolicy,
     overlay: Option<&ToolRuleMap>,
@@ -62,7 +62,7 @@ pub(crate) fn effective_tools(
 /// and action as the overlay's entry. An exemption added or changed since the caller stored its
 /// rules would otherwise drop the project rule without the rule that replaces it; the project
 /// rule then joins and the strictest decides.
-pub(crate) fn effective_tools_for_rules(
+pub fn effective_tools_for_rules(
     project: &ToolRuleMap,
     agent_rules: Vec<ToolRule>,
     overlay: Option<&ToolRuleMap>,
@@ -165,11 +165,11 @@ fn parsed_key(rule: &ToolRule) -> ParsedToolName {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mars_schema::tool_cover::covered;
-    use mars_schema::tool_names::parse_mars_tool_name;
+    use crate::tool_cover::covered;
+    use crate::tool_names::parse_mars_tool_name;
 
     fn agent_policy(yaml: &str) -> EffectiveToolPolicy {
-        let reading = mars_schema::agent::read(yaml);
+        let reading = crate::agent::read(yaml);
         assert!(
             reading.diagnostics.is_empty(),
             "agent diags: {:?}",

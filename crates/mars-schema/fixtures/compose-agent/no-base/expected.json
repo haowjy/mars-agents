@@ -1,0 +1,19 @@
+{
+  "models": [
+    {
+      "model": "luna"
+    }
+  ],
+  "has-default": true,
+  "lost-default": null,
+  "effort": "low",
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": "only",
+  "model-invocable": true,
+  "user-invocable": null,
+  "tools": []
+}

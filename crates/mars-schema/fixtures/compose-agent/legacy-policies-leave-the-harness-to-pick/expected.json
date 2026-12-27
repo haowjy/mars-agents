@@ -1,0 +1,41 @@
+{
+  "models": [
+    {
+      "model": "sonnet",
+      "match": "alias",
+      "effort": "low",
+      "when": "drafts"
+    },
+    {
+      "model": "gpt-6",
+      "match": "id",
+      "effort": "medium",
+      "no-fallback": true
+    },
+    {
+      "model": "luna"
+    },
+    {
+      "model": "gpt-*",
+      "match": "glob",
+      "effort": "medium"
+    },
+    {
+      "model": "claude-*",
+      "match": "glob",
+      "effort": "high"
+    }
+  ],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

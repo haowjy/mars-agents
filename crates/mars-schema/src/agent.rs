@@ -310,7 +310,7 @@ pub fn cross_family_unknown_diagnostics(
 /// - Compile-time validation (mode values, passthrough shape)
 /// - Dual-surface routing (harness → output target)
 /// - Per-target lowering (field lowering per agent-compilation-mapping.md)
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct AgentProfile {
     // --- Identity fields ---

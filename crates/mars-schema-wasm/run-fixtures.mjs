@@ -392,6 +392,17 @@ for (const layer of [
 ]) {
   assert.equal(attempt(() => wasm.composeSkills(null, [layer])).error?.code, "input.invalid", `composeSkills ${JSON.stringify(layer)}`);
 }
+// composeAgent takes the Agent and the overlays as `read` returns them.
+for (const name of cases("compose-agent")) {
+  const { overlays } = json("compose-agent", name, "request.json");
+  const base = existsSync(join(fixtures, "compose-agent", name, "agent.md"))
+    ? wasm.read("agents/agent.md", text("compose-agent", name, "agent.md")).fields : null;
+  const tables = overlays.map(file => wasm.read("mars.toml", file).agents.agent);
+  check(wasm.composeAgent(base, tables), json("compose-agent", name, "expected.json"), `compose-agent/${name}`);
+}
+for (const overlay of [{ modle: "x" }, { models: ["...", "..."] }, { skills: ["a"] }, ["a"]]) {
+  assert.equal(attempt(() => wasm.composeAgent(null, [overlay])).error?.code, "input.invalid", `composeAgent ${JSON.stringify(overlay)}`);
+}
 for (const name of cases("append-instructions")) {
   const { rows, ...launch } = json("append-instructions", name, "request.json");
   const errors = [];

@@ -1,0 +1,6 @@
+{
+  "overlays": [
+    "[agents.agent]\neffort = \"auto\"",
+    "[agents.agent]\nmodels = [\"...\", { model = \"sol\", effort = \"xhigh\" }]"
+  ]
+}

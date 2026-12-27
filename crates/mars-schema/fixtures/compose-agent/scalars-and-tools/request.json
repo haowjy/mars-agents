@@ -1,0 +1,6 @@
+{
+  "overlays": [
+    "[agents.agent]\ndescription = \"package\"\nuser-invocable = false\ntools = { bash = \"ask\" }",
+    "[agents.agent]\nmodel-invocable = true\ntools = { edit = \"deny\" }"
+  ]
+}

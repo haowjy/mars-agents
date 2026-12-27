@@ -142,7 +142,7 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         let Some(profile) = reading.fields.as_ref() else {
             continue;
         };
-        let list = crate::build::policy::ModelList::build(profile, &[], None);
+        let list = crate::build::policy::ModelList::build::<()>(profile, &[], None);
         warn_unrunnable_on_pinned_harness(
             profile,
             &list,

@@ -1,0 +1,24 @@
+{
+  "models": [
+    {
+      "model": "fable",
+      "no-fallback": true
+    },
+    {
+      "model": "opus",
+      "no-fallback": true
+    }
+  ],
+  "has-default": false,
+  "lost-default": "on-request",
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

@@ -1,0 +1,28 @@
+{
+  "models": [
+    {
+      "model": "luna"
+    },
+    {
+      "model": "terra"
+    },
+    {
+      "model": "sol"
+    },
+    {
+      "model": "opus"
+    }
+  ],
+  "has-default": true,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

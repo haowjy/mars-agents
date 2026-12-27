@@ -1,6 +1,6 @@
 # Config contracts
 
-A higher layer's agent overlay merges over the lower one field by field (`ComposedOverlay::under`): a scalar the higher entry leaves unset keeps the lower layer's value, and a repeated one replaces it. Permission sets and tool rules compose by their own rules, so an omitted set preserves the one below.
+A higher layer's agent overlay merges over the lower one field by field (`ComposedOverlay::under` in `mars_schema::agent_overlay`, which the WASM `composeAgent` folds too): a scalar the higher entry leaves unset keeps the lower layer's value, and a repeated one replaces it. Permission sets and tool rules compose by their own rules, so an omitted set preserves the one below.
 
 Target configuration controls both materialization and harness permission. Known harness targets grant permission; generic targets and paths do not. An explicitly supplied empty scope denies all harnesses, while absent targets are unrestricted. Provenance records the winning field and file even when two layers have equal values.
 

@@ -1,0 +1,5 @@
+{
+  "overlays": [
+    "[agents.agent]\nmodel = \"luna\"\nmodels = [\"...\", \"opus\"]"
+  ]
+}

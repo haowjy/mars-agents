@@ -1407,6 +1407,71 @@ export function composeSkills(
 ): AgentFields["skills"];
 
 /**
+ * One model of `ComposedAgent.models`. A `match`-less entry names an alias, else a model ID, as a
+ * `models` entry does; `"alias"` and `"id"` come from an Agent's older `model-policies` rules.
+ */
+export interface ComposedModelEntry {
+  model: string;
+  /** Unset for a `models` entry. A `"glob"` entry is a `model-glob` rule: it names no model to
+   * run, and only sets what a model it matches runs with. */
+  match?: "alias" | "id" | "glob";
+  /** The effort the rules about this model ask for, highest layer first: an overlay's entry or
+   * rule, then the overlays' `effort`, then the profile's entry or rule. Unset leaves it to
+   * `ComposedAgent.effort`; an overlay's `effort` that decides first leaves the profile's entries
+   * none. Matched by the name as written: a glob rule counts here only when it matches the name
+   * itself, so for a model named by alias, read the `"glob"` entries against the model ID it runs. */
+  effort?: Effort | "auto";
+  when?: string;
+  /** Used only when a caller asks for it: never the default, and no backup. */
+  "no-fallback"?: true;
+}
+
+/** An Agent with the layers above it applied, as `mars sync` and a launch apply them. */
+export interface ComposedAgent {
+  /**
+   * The list's entries in launch order, then every `"glob"` entry, the overlays' (highest first)
+   * above the profile's. The default is the first entry without `"no-fallback"` when
+   * `has-default` is true; the others are backups, tried in order.
+   */
+  models: ComposedModelEntry[];
+  /**
+   * False when the harness picks the model: an Agent whose `model-policies` name no `model`
+   * (its entries are then backups after the harness's pick), a list of only on-request entries,
+   * or one the overlays emptied.
+   */
+  "has-default": boolean;
+  /** Why a list that had entries has no default: all are on request, or the overlays dropped
+   * them all. `null` otherwise, a harness-picks list included. */
+  "lost-default": "on-request" | "emptied" | null;
+  /** The highest layer's `effort`; `"auto"` from a higher layer overrides a lower one's level. */
+  effort: Effort | "auto" | null;
+  skills: AgentFields["skills"];
+  /** The texts the Agent gets on every model, in order, `"..."` and replacements applied. Join
+   * them with a blank line. What a model's entry adds is `resolveAppendInstructions`'s. */
+  "append-instructions": string[];
+  /** The highest layer's that sets one, else the Agent's; `null` when none does. */
+  description: string | null;
+  "model-invocable": boolean | null;
+  "user-invocable": boolean | null;
+  /** The Agent's rules without each key an overlay's `tools` names, then the overlays' rules
+   * (`origin: "overlay"`). `[settings.tools]` is not applied. */
+  tools: ToolRule[];
+}
+
+/**
+ * An Agent with the layers above it, lowest first: the packages' `[package.agents.<name>]`
+ * (`PackageAgentExtension`, renamed as for `composeSkills`), then each config file's
+ * `[agents.<name>]`, as `read` returns them. `base` is the Agent's `read(...).fields`, `null` for
+ * none. The code `mars sync` and a launch run, so a caller never composes a layer itself. A table
+ * with a key `AgentOverlay` lacks, or a `models` line a config file may not hold, throws
+ * `input.invalid`.
+ */
+export function composeAgent(
+  base: Partial<AgentFields> | null,
+  overlays: (AgentOverlay | PackageAgentExtension)[],
+): ComposedAgent;
+
+/**
  * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to
  * the model, the agent, then the agent on that model. Join them with a blank line. The code that
  * fills the launch bundle. A `model` that is an ID takes the entries and rules of every alias that

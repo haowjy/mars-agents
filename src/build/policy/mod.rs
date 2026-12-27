@@ -26,13 +26,12 @@ use mars_schema::permission_set::PermissionSet;
 
 mod execution;
 mod harness;
-mod list;
 mod model;
 pub(crate) use model::model_id_of_token;
 mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
-pub(crate) use list::{ListEntry, LostDefault, ModelList, Role};
+pub(crate) use mars_schema::model_list::{ListEntry, LostDefault, ModelList, Role};
 use walk::Evaluation;
 
 /// Where inherited defaults rank relative to the agent's profile and `[agents.NAME]` overlay.
@@ -910,7 +909,7 @@ pub fn resolve_policy(
 ) -> Result<ResolvedPolicy, MarsError> {
     let mut env = RouteEnv::load(effective_config, layout, refresh, true, input.aliases)
         .with_spawner_model(input.spawner_model.map(str::to_owned));
-    let list = ModelList::for_agent(effective_config, input.agent, input.profile);
+    let list = effective_config.model_list(input.agent, input.profile);
     resolve_policy_in(&mut env, effective_config, input, &list)
 }
 

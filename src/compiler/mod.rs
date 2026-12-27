@@ -7,7 +7,6 @@
 /// Agent-profile schema parser, routing prepass, and per-target lowering.
 pub mod agents;
 pub mod config_entries;
-pub(crate) mod effective_tools;
 /// Typed native harness descriptor table shared by compiler lowering lanes.
 pub mod hooks;
 /// Hook compiler lane: native event discovery, validation, and ordering.

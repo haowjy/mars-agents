@@ -7,7 +7,7 @@ use super::models_common::{
     catalog_providers, load_project_config_layers_optional, models_cache_ttl_hours,
 };
 use super::output;
-use crate::build::policy::{Matcher, ModelList, PolicyInput, RouteEnv, resolve_policy_in};
+use crate::build::policy::{Matcher, PolicyInput, RouteEnv, resolve_policy_in};
 use crate::error::MarsError;
 use crate::models::{self, ModelAlias};
 use crate::types::MarsContext;
@@ -194,7 +194,7 @@ fn prompt_target_for_agent(
     let effective_config = project_config
         .map(|loaded| loaded.effective.clone())
         .unwrap_or_default();
-    let list = ModelList::for_agent(&effective_config, Some(&agent.name), &agent.profile);
+    let list = effective_config.model_list(Some(&agent.name), &agent.profile);
     let policy = resolve_policy_in(
         &mut RouteEnv::load(&effective_config, &ctx.layout, refresh, true, aliases),
         &effective_config,

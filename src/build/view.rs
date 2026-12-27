@@ -150,7 +150,7 @@ impl<'a> AgentViews<'a> {
 
     /// The agent's list, as a launch builds it: what [`Self::assess`] reads.
     pub(crate) fn list(&self, name: &str, profile: &AgentProfile) -> ModelList {
-        ModelList::for_agent(self.config, Some(name), profile)
+        self.config.model_list(Some(name), profile)
     }
 
     /// What a launch with no `-m` runs on and every entry of the list, from one walk over the

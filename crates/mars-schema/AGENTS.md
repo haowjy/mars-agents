@@ -100,6 +100,18 @@ with a match (approval, sandbox, effort, network precedence) and the model list.
 `append_instructions` is a step of `instructions`, a `source` in `index.d.ts` and a case under
 `fixtures/append-instructions/`.
 
+`model_list.rs` is an agent's one ordered list of models (`ModelList`: the profile's, each config file's
+`model` then `models` applied lowest first, the default and roles), and `agent_overlay.rs` is the one fold
+of an agent's `[agents.<name>]` layers (`ComposedOverlay`). The CLI builds every list and overlay with
+them, and `compose_agent` (the WASM `composeAgent`) runs the same list, fold, `skill_overlay`,
+`append_instructions` and `effective_tools` over an Agent's `read` fields and the overlays a JavaScript
+caller holds, so no caller composes a layer itself. `composeAgent` has no alias table: an entry's
+`effort` comes from `ConfigLayers::match_policies` with the entry's name standing for itself, ranked
+as the CLI's `effort_layer` ranks a launch (overlay rules, the overlays' `effort`, profile rules), and
+glob rules follow the entries for the caller to match against a model ID. A change to that ranking in
+`effort_layer` changes `rule_effort` with it, and a new field of the composed agent is a case under
+`fixtures/compose-agent/`.
+
 `effort.rs` is the one effort rule (`resolve_effort`, `harness_levels`): a request moves to the nearest level on the ladder (a tie goes up, set by `TIES_GO_UP`)
 the model's row and the host both take, and the move is reported. Both the CLI and the WASM
 `resolveEffort` call it; a host's accepted levels come from its `HostSpec`, not from an adapter. A model's

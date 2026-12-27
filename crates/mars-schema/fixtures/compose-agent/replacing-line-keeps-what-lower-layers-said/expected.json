@@ -1,0 +1,31 @@
+{
+  "models": [
+    {
+      "model": "fable"
+    },
+    {
+      "model": "terra",
+      "effort": "high",
+      "when": "review"
+    },
+    {
+      "model": "luna"
+    },
+    {
+      "model": "x",
+      "no-fallback": true
+    }
+  ],
+  "has-default": true,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

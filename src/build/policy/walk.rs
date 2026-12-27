@@ -13,7 +13,7 @@
 //! differ only in what they do with the chosen route.
 
 use super::InheritedRank;
-use super::list::{ListEntry, ModelList, Role};
+use super::{ListEntry, ModelList, Role};
 
 /// What one step of the walk evaluates.
 #[derive(Debug, Clone, Copy)]
@@ -300,7 +300,7 @@ mod tests {
             mars_schema::agent::read(&format!("---\nname: a\n{frontmatter}\n---\n"))
                 .fields
                 .expect("profile");
-        ModelList::build(&profile, &[], None)
+        ModelList::build::<()>(&profile, &[], None)
     }
 
     fn token(candidate: Candidate<'_>) -> &str {

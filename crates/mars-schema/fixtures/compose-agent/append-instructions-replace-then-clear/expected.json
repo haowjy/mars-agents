@@ -1,0 +1,15 @@
+{
+  "models": [],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": null,
+  "user-invocable": null,
+  "tools": []
+}

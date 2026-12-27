@@ -1,0 +1,34 @@
+{
+  "models": [],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": "package",
+  "model-invocable": true,
+  "user-invocable": false,
+  "tools": [
+    {
+      "capability": "read",
+      "pattern": null,
+      "action": "allow",
+      "origin": "profile"
+    },
+    {
+      "capability": "bash",
+      "pattern": null,
+      "action": "ask",
+      "origin": "overlay"
+    },
+    {
+      "capability": "edit",
+      "pattern": null,
+      "action": "deny",
+      "origin": "overlay"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "overlays": [
+    "[agents.agent]\nmodels = [\"...\", \"luna\"]\n[[agents.agent.model-policies]]\nmatch = { model-glob = \"gpt-*\" }\noverride = { effort = \"medium\" }"
+  ]
+}

@@ -567,7 +567,8 @@ Each setting comes from the highest matching source that sets it: within a layer
 A glob is never an entry, and an entry repeated in the list is one entry. Distinct aliases are not merged because they resolve to the same model. A rule with no `override` is a candidate-only entry, and a concrete rule whose `override` only sets `append-instructions` is a backup too: give it `no-fallback: true` to add the text without the backup.
 
 These rules describe automatic fallback, not equivalent explicit overrides:
-`--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID.
+`--model TOKEN` resolves an alias named `TOKEN` before treating it as a model ID. A model ID
+takes the settings written for its alias ([Schema v1](schema-v1.md#model-policies)).
 
 **Guide.** `mars models prompting NAME` lists each entry that has a `when`, in list order, ahead of the model alias's own `prompting` text. `mars agents show NAME` lists the whole list with each entry's role (`default`, `backup` or `on-request`), where it would run now and why an entry can't; see [what an agent runs on](../cli/json-output.md#what-an-agent-runs-on).
 

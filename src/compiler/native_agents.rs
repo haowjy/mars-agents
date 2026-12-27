@@ -8,7 +8,7 @@ use super::NativeAgentsPolicy;
 use super::agents::opencode_permission;
 use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
-use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv, RoutedModel};
+use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
@@ -21,6 +21,7 @@ use crate::routing::acceptance::MatchPolicy;
 use crate::target_sync::removal::Removal;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
+use mars_schema::alias::name_model;
 
 /// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
 /// written (`every_agent = true` writes one for every agent). `mars agents` reads this too.
@@ -384,21 +385,20 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
-        let resolved = token
-            .and_then(|token| RoutedModel::resolve(token, &self.aliases.merged, self.env.cache()));
+        let rows = &self.env.cache().models;
+        let named = token.and_then(|token| {
+            let named = name_model(token, &self.aliases.merged, rows).ok()?;
+            (!named.unresolved && !named.id.trim().is_empty()).then_some((token, named))
+        });
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
             &self.config.layers,
             &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
-            &self.aliases.view(&self.env.cache().models),
-            resolved
+            &self.aliases.view(rows),
+            named
                 .as_ref()
-                .map(|resolved| crate::build::policy::ModelRef {
-                    token: &resolved.token,
-                    canonical_id: &resolved.model_id,
-                    alias: self.aliases.merged.get(&resolved.token),
-                }),
+                .map(|(token, named)| crate::build::policy::ModelRef::new(token, named, rows)),
             &crate::build::policy::EffortRoute {
                 harness,
                 catalog: &self.env.cache().catalog,

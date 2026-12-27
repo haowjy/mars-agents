@@ -61,11 +61,11 @@ pub(super) fn model_instructions_for(
     let none = ConfigLayers::default();
     let layers = layers(project_config, &none);
     let agent = AgentRules::default();
+    let aliases = aliases.view(&cache.models);
     layers.instructions(
         &agent,
-        model,
-        &aliases.view(&cache.models),
-        &layers.match_policies(&agent, model),
+        aliases.dependency,
+        &layers.match_policies(&agent, model, &aliases),
     )
 }
 

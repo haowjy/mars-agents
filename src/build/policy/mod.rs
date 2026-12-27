@@ -1,4 +1,5 @@
 use mars_schema::agent::CrossFamilyCategory;
+use mars_schema::alias::NamedModel;
 use mars_schema::config_layers::{AgentRules, AliasView, ConfigLayers};
 use mars_schema::model_rules::{
     MatchedModelPolicy, MatchedPolicies, MatchedPolicyRuleRef, ModelName,
@@ -25,7 +26,7 @@ mod execution;
 mod harness;
 mod list;
 mod model;
-pub(crate) use model::{RoutedModel, model_id_of_token};
+pub(crate) use model::model_id_of_token;
 mod runnable;
 pub(crate) mod walk;
 use crate::models::reasoning;
@@ -338,11 +339,13 @@ fn unrouted<T>(
     }
 }
 
-fn model_name<'a>(model: &'a model::ResolvedModel<'_>) -> ModelName<'a> {
-    ModelName {
-        id: &model.model,
-        alias: model.alias.is_some().then_some(model.model_token.as_str()),
-    }
+fn model_name<'a>(model: &'a model::ResolvedModel<'_>, env: &'a RouteEnv) -> ModelName<'a> {
+    ModelName::new(
+        &model.model,
+        model.provider_constraint.as_deref(),
+        model.alias.is_some().then_some(model.model_token.as_str()),
+        &env.cache.models,
+    )
 }
 
 /// What went wrong with one entry, without the error's category prefix.
@@ -660,10 +663,11 @@ impl<'a> Routes<'a> {
                 return self.disabled(named, message, row, candidate.warnings);
             }
         }
-        let matched = self
-            .config
-            .layers
-            .match_policies(&self.agent_rules(), model_name(&candidate));
+        let matched = self.config.layers.match_policies(
+            &self.agent_rules(),
+            model_name(&candidate, self.env),
+            &input.aliases.view(&self.env.cache.models),
+        );
         let default_harness_order = crate::harness::registry::default_harness_order_names();
         let harness_order = self
             .config
@@ -1325,8 +1329,7 @@ impl Routes<'_> {
         }
         let append_instructions = effective_config.layers.instructions(
             &self.agent_rules(),
-            model_name(&resolved_model),
-            &input.aliases.view(&cache.models),
+            &input.aliases.dependency,
             &matched_policy,
         );
         if !append_instructions.pieces.is_empty() {
@@ -1444,19 +1447,25 @@ pub(crate) fn agent_rules<'a>(
     }
 }
 
-/// The model an artifact is lowered for: the token the agent selected, what it resolves to,
-/// and the alias behind it, if any.
+/// The model an artifact is lowered for.
 pub(crate) struct ModelRef<'a> {
-    pub token: &'a str,
-    pub canonical_id: &'a str,
-    pub alias: Option<&'a ModelAlias>,
+    id: &'a str,
+    name: ModelName<'a>,
+    alias: Option<&'a ModelAlias>,
 }
 
-impl ModelRef<'_> {
-    fn name(&self) -> ModelName<'_> {
-        ModelName {
-            id: self.canonical_id,
-            alias: self.alias.map(|_| self.token),
+impl<'a> ModelRef<'a> {
+    /// The model `token` names.
+    pub fn new(token: &'a str, named: &'a NamedModel<'a>, rows: &'a [models::CachedModel]) -> Self {
+        Self {
+            id: &named.id,
+            name: ModelName::new(
+                &named.id,
+                named.provider_constraint.as_deref(),
+                named.alias.map(|_| token),
+                rows,
+            ),
+            alias: named.alias,
         }
     }
 }
@@ -1504,8 +1513,8 @@ pub(crate) fn profile_for_model(
     route: &EffortRoute<'_>,
 ) -> ModelProfile {
     use mars_schema::agent::{ApprovalMode, SandboxMode};
-    let name = model.as_ref().map(ModelRef::name).unwrap_or_default();
-    let matched = layers.match_policies(agent, name);
+    let name = model.as_ref().map(|model| model.name).unwrap_or_default();
+    let matched = layers.match_policies(agent, name, aliases);
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
@@ -1525,7 +1534,7 @@ pub(crate) fn profile_for_model(
             request,
             route.catalog,
             route.harness,
-            model.as_ref().map_or("", |model| model.canonical_id),
+            model.as_ref().map_or("", |model| model.id),
             "",
             reasoning::harness_set(route.harness),
         );
@@ -1571,7 +1580,9 @@ pub(crate) fn profile_for_model(
     resolved.network_deny = PermissionSet::Add(network.deny);
     ModelProfile {
         profile: resolved,
-        append_instructions: layers.instructions(agent, name, aliases, &matched).text(),
+        append_instructions: layers
+            .instructions(agent, aliases.dependency, &matched)
+            .text(),
         effort_moved,
     }
 }

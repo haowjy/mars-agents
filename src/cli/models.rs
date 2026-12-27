@@ -763,10 +763,12 @@ fn run_resolve_exact_alias(
         pieces: append_instructions,
         replaced: replaced_append_instructions,
     } = model_instructions_for(
-        ModelName {
-            id: canonical_id,
-            alias: Some(name),
-        },
+        ModelName::new(
+            canonical_id,
+            models::provider_constraint_for_alias(alias).as_deref(),
+            Some(name),
+            &runtime.cache.models,
+        ),
         aliases,
         project_config,
         runtime.cache,
@@ -1187,10 +1189,12 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         pieces: append_instructions,
         replaced: replaced_append_instructions,
     } = model_instructions_for(
-        ModelName {
-            id: &passthrough_model_id,
-            alias: None,
-        },
+        ModelName::new(
+            &passthrough_model_id,
+            provider_constraint.as_deref(),
+            None,
+            &cache.models,
+        ),
         aliases,
         project_config,
         cache,

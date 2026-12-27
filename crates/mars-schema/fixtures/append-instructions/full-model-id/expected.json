@@ -1,0 +1,35 @@
+{
+  "pieces": [
+    {
+      "source": "alias",
+      "name": "earth",
+      "file": "config.toml",
+      "text": "Alias earth."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "terra",
+      "file": "config.toml",
+      "text": "Rule for alias terra."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "openai/*",
+      "file": "config.toml",
+      "text": "Rule for the provider."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "earth",
+      "file": "config.toml",
+      "text": "Entry for alias earth."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "terra",
+      "file": "config.toml",
+      "text": "Entry for alias terra."
+    }
+  ],
+  "errors": []
+}

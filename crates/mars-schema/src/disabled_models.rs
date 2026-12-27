@@ -230,6 +230,11 @@ pub fn bare_model_id(id: &str) -> &str {
     id.rsplit_once('/').map_or(id, |(_, bare)| bare)
 }
 
+/// The model ID, then what is left after each `/`: `a/b/c`, `b/c`, `c`.
+pub(crate) fn tails(id: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(id), |tail| tail.split_once('/').map(|(_, rest)| rest))
+}
+
 /// The lab/namespace prefix immediately before the last `/`, if any.
 ///
 /// For `qwen/qwen3-coder` this is `Some("qwen")`; for `openrouter/qwen/qwen3-coder` it is

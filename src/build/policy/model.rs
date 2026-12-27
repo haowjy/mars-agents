@@ -3,7 +3,7 @@ use indexmap::IndexMap;
 use crate::build::policy::walk::Candidate;
 use crate::build::policy::{Matcher, PolicyLayer, PolicySource, Role};
 use crate::error::{ConfigError, MarsError};
-use crate::models::{self, ModelAlias, ModelsCache};
+use crate::models::{ModelAlias, ModelsCache};
 use mars_schema::alias::{NamedModel, name_literal_model, name_model};
 
 pub(super) struct ResolvedModel<'a> {
@@ -35,30 +35,6 @@ impl<'a> ResolvedModel<'a> {
             warnings,
             unresolved_alias: named.unresolved,
         }
-    }
-}
-
-/// A model token as a launch resolves it: the token and its canonical model ID.
-#[derive(Debug, Clone)]
-pub(crate) struct RoutedModel {
-    pub token: String,
-    pub model_id: String,
-}
-
-impl RoutedModel {
-    /// What `token` names in `cache`; `None` for an alias the catalog resolves to no model.
-    pub(crate) fn resolve(
-        token: &str,
-        aliases: &IndexMap<String, ModelAlias>,
-        cache: &ModelsCache,
-    ) -> Option<Self> {
-        resolve_candidate(Candidate::Asked(token), false, aliases, cache)
-            .ok()
-            .filter(|model| !model.unresolved_alias && !model.model.trim().is_empty())
-            .map(|model| Self {
-                token: model.model_token,
-                model_id: model.model,
-            })
     }
 }
 
@@ -104,10 +80,8 @@ pub(crate) fn model_id_of_token(
     aliases: &IndexMap<String, ModelAlias>,
     cache: &ModelsCache,
 ) -> Option<String> {
-    match aliases.get(token) {
-        Some(alias) => alias.resolve(&cache.models),
-        None => Some(models::split_provider_constrained_model_token(token).0),
-    }
+    let named = name_model(token, aliases, &cache.models).ok()?;
+    (!named.unresolved).then_some(named.id)
 }
 
 pub(super) fn resolve_model_token<'a>(

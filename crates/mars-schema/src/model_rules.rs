@@ -2,7 +2,12 @@
 //! count. Approval, sandbox, network, effort and `append_instructions` all read this one match.
 
 use crate::append_instructions::Layer;
+use crate::disabled_models::{bare_model_id, tails};
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
+use crate::models::{
+    CachedModel, catalog_provider_canonical, glob_match, infer_provider_from_model_id,
+    provider_family,
+};
 
 /// How an entry or a rule names the model it is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,24 +32,86 @@ impl From<ModelPolicyMatchType> for Matcher {
     }
 }
 
-impl Matcher {
-    /// Whether a rule with this matcher and `value` is about `model`.
-    fn matches(self, value: &str, model: ModelName<'_>) -> bool {
-        match self {
-            Self::Name => model.alias == Some(value) || model.id == value,
-            Self::Alias => model.alias == Some(value),
-            Self::Model => model.id == value,
-            Self::Glob => crate::models::glob_match(value, model.id),
+/// The model a launch runs, as rules are matched against it. An empty `id` is the harness's own
+/// default, which no rule is about.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ModelName<'a> {
+    pub(crate) id: &'a str,
+    /// The provider the launch names; none when it leaves that open.
+    provider: Option<&'a str>,
+    rows: &'a [CachedModel],
+    /// The alias it was chosen by; none when it was named by its ID.
+    pub(crate) alias: Option<&'a str>,
+}
+
+impl<'a> ModelName<'a> {
+    /// `provider` is the one the model's name or alias holds it to
+    /// ([`NamedModel::provider_constraint`](crate::alias::NamedModel)), never one Mars worked out.
+    pub fn new(
+        id: &'a str,
+        provider: Option<&'a str>,
+        alias: Option<&'a str>,
+        rows: &'a [CachedModel],
+    ) -> Self {
+        Self {
+            id,
+            provider,
+            rows,
+            alias,
         }
+    }
+
+    /// Whether `value`, an ID, is this model's. One without a provider is the model at any
+    /// provider; one with a provider is only the model there. A model a host serves from another
+    /// provider (`openrouter/openai/x`) is at both, and so is one on a provider's subscription
+    /// (`openai-codex/x`). Where the launch names no provider, it is at the one its ID is known
+    /// for, else at every one `rows` list it under.
+    pub(crate) fn is(self, value: &str) -> bool {
+        self.matches(value, |value, name| value == name)
+    }
+
+    /// Whether an alias of `id` at `provider` is one of this model's: as [`Self::is`], but a launch
+    /// that names no provider doesn't contradict the alias's, so it takes the alias at any.
+    pub(crate) fn is_named_by(self, id: &str, provider: Option<&str>) -> bool {
+        match self.provider {
+            Some(_) => self.is(&qualified(provider, id)),
+            None => self.is(bare_model_id(id)),
+        }
+    }
+
+    /// As [`Self::is`], with `value` a glob: one without a `/` reads the model's own name alone,
+    /// or `o*` would take every model of `openai`.
+    fn is_like(self, glob: &str) -> bool {
+        self.matches(glob, glob_match)
+    }
+
+    fn matches(self, value: &str, takes: impl Fn(&str, &str) -> bool) -> bool {
+        if !value.contains('/') {
+            return takes(value, bare_model_id(self.id));
+        }
+        let value = qualified(None, value);
+        let provider = (self.provider).or_else(|| infer_provider_from_model_id(self.id));
+        let listed = (self.rows.iter())
+            .filter(|row| provider.is_none() && row.id == self.id)
+            .map(|row| row.provider_key.as_str());
+        (provider.into_iter().chain(listed))
+            .flat_map(|provider| [provider.to_owned(), provider_family(provider)])
+            .map(|provider| qualified(Some(&provider), self.id))
+            .chain([qualified(None, self.id)])
+            .any(|name| tails(&name).any(|name| takes(&value, name)))
     }
 }
 
-/// The model a launch runs: its ID, and the alias it was chosen by, if any. An empty `id` is the
-/// harness's own default, which no rule is about.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModelName<'a> {
-    pub id: &'a str,
-    pub alias: Option<&'a str>,
+/// `provider/id`, each provider in it as Mars spells it. The model's own name keeps its case.
+pub(crate) fn qualified(provider: Option<&str>, id: &str) -> String {
+    let bare = bare_model_id(id);
+    let providers = id[..id.len() - bare.len()].split_terminator('/');
+    provider
+        .into_iter()
+        .chain(providers)
+        .map(|provider| catalog_provider_canonical(provider) + "/")
+        .chain([bare.to_owned()])
+        .collect()
 }
 
 /// Where a rule is written: a config file's `[agents.<name>]`, the agent's profile, or
@@ -84,6 +151,19 @@ pub(crate) struct Rule<'a> {
     value: &'a str,
     overrides: &'a ModelPolicyOverride,
     file: Option<&'a str>,
+}
+
+impl Rule<'_> {
+    /// Whether the rule is about `model`. `is_alias` says whether a name is an alias of it that
+    /// counts for this launch.
+    fn is_about(&self, model: ModelName<'_>, is_alias: impl Fn(&str) -> bool) -> bool {
+        match self.matcher {
+            Matcher::Name => is_alias(self.value) || model.is(self.value),
+            Matcher::Alias => is_alias(self.value),
+            Matcher::Model => model.is(self.value),
+            Matcher::Glob => model.is_like(self.value),
+        }
+    }
 }
 
 /// A file's rules for an agent: its `models` entries, then its `model-policies`.
@@ -142,11 +222,12 @@ impl MatchedModelPolicy {
         layer: PolicyLayer,
         rules: impl IntoIterator<Item = Rule<'a>>,
         model: ModelName<'_>,
+        is_alias: impl Fn(&str) -> bool,
     ) -> Option<Self> {
         let rules: Vec<MatchedRule> = rules
             .into_iter()
             .enumerate()
-            .filter(|(_, rule)| rule.matcher.matches(rule.value, model))
+            .filter(|(_, rule)| rule.is_about(model, &is_alias))
             .map(|(index, rule)| MatchedRule {
                 index,
                 name: rule.value.to_owned(),
@@ -188,6 +269,8 @@ impl MatchedModelPolicy {
 /// that leaves a setting unset leaves it to the next.
 #[derive(Debug, Clone, Default)]
 pub struct MatchedPolicies {
+    /// Every alias of the model, by name: whose own `append_instructions` apply.
+    pub(crate) aliases: Vec<String>,
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,
@@ -227,5 +310,82 @@ impl MatchedPolicies {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_with_a_provider_needs_it_and_one_without_takes_any() {
+        let rows = ["azure", "xai"].map(|provider| CachedModel {
+            id: "grok-4".into(),
+            provider_key: provider.into(),
+            ..Default::default()
+        });
+        // A launch as `name_literal_model` splits it, and which of the rules are about it.
+        let rules = [
+            (Matcher::Model, "foo"),
+            (Matcher::Model, "openai/foo"),
+            (Matcher::Model, "openrouter/OpenAI/foo"),
+            (Matcher::Glob, "f*"),
+            (Matcher::Glob, "openai/*"),
+            (Matcher::Glob, "openrouter/*"),
+            (Matcher::Glob, "o*"),
+            (Matcher::Model, "gpt-6"),
+            (Matcher::Model, "openai/gpt-6"),
+            (Matcher::Model, "azure/gpt-6"),
+            (Matcher::Model, "openai-codex/gpt-6"),
+            (Matcher::Model, "xai/grok-4"),
+        ];
+        for (provider, id, about) in [
+            (None, "foo", vec!["foo", "f*"]),
+            (
+                Some("openai"),
+                "foo",
+                vec!["foo", "openai/foo", "f*", "openai/*"],
+            ),
+            (Some("azure"), "foo", vec!["foo", "f*"]),
+            (
+                Some("openrouter"),
+                "openai/foo",
+                vec![
+                    "foo",
+                    "openai/foo",
+                    "openrouter/OpenAI/foo",
+                    "f*",
+                    "openai/*",
+                    "openrouter/*",
+                ],
+            ),
+            // The ID alone tells the provider, or the catalog lists some.
+            (None, "gpt-6", vec!["openai/*", "gpt-6", "openai/gpt-6"]),
+            (Some("azure"), "gpt-6", vec!["gpt-6", "azure/gpt-6"]),
+            (
+                Some("openai-codex"),
+                "gpt-6",
+                vec!["openai/*", "gpt-6", "openai/gpt-6", "openai-codex/gpt-6"],
+            ),
+            (None, "grok-4", vec!["xai/grok-4"]),
+            (Some("azure"), "grok-4", vec![]),
+        ] {
+            let model = ModelName::new(id, provider, None, &rows);
+            let overrides = ModelPolicyOverride::default();
+            let matched: Vec<&str> = rules
+                .iter()
+                .filter(|(matcher, value)| {
+                    let rule = Rule {
+                        matcher: *matcher,
+                        value,
+                        overrides: &overrides,
+                        file: None,
+                    };
+                    rule.is_about(model, |_| false)
+                })
+                .map(|(_, value)| *value)
+                .collect();
+            assert_eq!(matched, about, "{provider:?} {id}");
+        }
     }
 }

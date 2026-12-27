@@ -1341,7 +1341,8 @@ export interface AppendInstructionPiece {
 /**
  * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to
  * the model, the agent, then the agent on that model. Join them with a blank line. The code that
- * fills the launch bundle.
+ * fills the launch bundle. A `model` that is an ID takes the entries and rules of every alias that
+ * resolves to it.
  *
  * `rows` is every models.dev row, not narrowed: the layers' `catalog_providers` is applied here.
  * A model the layers' `disabled-models` covers gets `[]`; an entry reads an alias in

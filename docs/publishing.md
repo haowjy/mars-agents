@@ -296,7 +296,7 @@ Good bootstrap docs:
 - Note what the agent should verify before making changes (e.g. "check if X is already enabled")
 - Give the agent enough context to explain the change to the user
 
-```markdown
+````markdown
 # Image Generation Setup
 
 This skill requires `image_generation` to be enabled in your Codex configuration.
@@ -311,7 +311,7 @@ This skill requires `image_generation` to be enabled in your Codex configuration
    image_generation = true
    ```
 4. Confirm the change was saved.
-```
+````
 
 ## Build plugins for harness marketplaces
 

@@ -61,6 +61,21 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 
 ## The launch bundle
 
+A launcher written in Rust reads the bundle with the `mars-schema` crate, whose types (`mars_schema::launch_bundle`) are the ones Mars prints, so a field it does not handle is visible in the type instead of missing in silence:
+
+```rust
+// Check the exit status first: a launch that fails prints an error, not a bundle.
+let bundle = mars_schema::launch_bundle::read(&stdout)?;
+let model = &bundle.routing.harness_model;
+for rule in &bundle.tools.rules {
+    println!("{} {}: {:?}", rule.rule.action.as_str(), rule.rule.render(), rule.native);
+}
+```
+
+`read` checks `version` before it reads the rest and refuses any version but `LAUNCH_BUNDLE_VERSION` (4), naming the version found and the one supported. A reader in any language should do the same, and ignore fields it does not know.
+
+The version goes up when an older reader would get the launch wrong or could not read the bundle: a field a launcher must act on (a restriction, instructions, a setting) is added; any field is removed, renamed or changes type or meaning, `route_trace` included; or a field `mars_schema` types as an enum (`native_status`, `outcome`, `origin` and so on) gains a value, even an informative one. A new field that is only informative does not raise it.
+
 **Output JSON structure:**
 
 ```jsonc
@@ -141,7 +156,8 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
     "match_evidence": "...",
     "candidates_tried": "..."
   },
-  "warnings": ["..."]
+  "warnings": ["..."],
+  "diagnostics": [{ "level": "warning", "code": "home-project", "message": "..." }]
 }
 ```
 
@@ -150,6 +166,7 @@ A host that left items of its bundle out of the sync (`mars sync --exclude-provi
 - `execution_policy.native_config` is the agent's [`harness-overrides`](../config/schema-v1.md#harness-overrides-and-the-consumer-namespaces) block for the selected harness, keys as written, for the launcher to apply. It and `provenance.native_config_source` (`profile`) are omitted when the agent has no block for that harness.
 - `prompt_surface.system_instruction` is the composed system prompt, and `prompt_surface.supplemental_documents` lists the loaded skills as `{kind, name, content, skill_type}`. Each `scaffold_slots` value is the placeholder `###SLOT###`, for the launcher to fill.
 - `agent_body` is the raw post-frontmatter markdown body of the agent's file in agent/profile mode, and `agent_source_path` is that file, wherever the lookup found it.
+- `diagnostics` is omitted unless the run met something to report outside the root it used, such as a renamed environment variable; show each entry's `message` to the person launching.
 - `agent_body` is omitted in ad-hoc mode (no `--agent`).
 - `append_instructions` (top-level array of `{source, name, file, text}`, omitted when empty) holds the ordered pieces from `[settings] append_instructions` (`source: "settings"`, no `name`), every resolving model alias (`source: "alias"`, `name: "<alias>"`), the agent overlay (`source: "overlay"`, `name: "<agent>"`), and the matching `models` entry or `model-policies` rule (`source: "overlay-model-policy" | "profile-model-policy" | "settings-model-policy"`, `name: "<model-or-pattern>"`). `file` names the config file, `mars.lock`, or agent profile path that contributed the piece (omitted when unavailable). `prompt_surface.system_instruction` also includes the pieces joined by `\n\n`. `settings-model-policy` is a `[[settings.model-policies]]` rule, not `[settings] append_instructions`. `provenance.append_instructions_sources` lists each contributing piece's `source:name` (`settings` alone for `[settings]`) in order, comma-separated, and is omitted when empty. `mars agents show --json` exposes the same array on `selected.append_instructions` along with `selected.replaced_append_instructions` (`{source, name, file, replaced_by, text}`) for pieces replaced by a higher layer; `mars models resolve --json` exposes both for a launch on the model with no agent, and `mars models aliases --json` for each alias's own text, omitted for an alias of a disabled model.
 - `skills.*.skill_type` is the skill's `metadata.type`, or `reference` when it sets none.

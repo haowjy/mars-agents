@@ -128,6 +128,21 @@ Target links (`targets.rs`) stay in the binary: they need its harness registry.
 
 `check.rs` is what `mars check` and the WASM `check` report about a package's own files. A rule about an Agent, a skill or `mars.toml` goes there, never in `src/cli/check.rs`. It reports what is true of the package wherever it runs: what a harness target can't express, or an older Mars can't read (the `requires-mars` floor, hooks, lost-in-lowering fields), stays in the binary. Grade a finding by what the author loses: `Error` it won't load or install, `Warning` something written won't take effect, `Info` nothing written is lost. For each path the result is `prepare`'s findings plus the check's own, so dropping the check's codes must leave what `prepare` returns for the path; both runners hold that. A new code is a fixture under `fixtures/check/` and a row in the code lists of both runners.
 
+## Launch bundle
+
+`launch_bundle.rs` is the wire contract `mars build launch-bundle` prints and a launcher reads
+(its route report is also printed by the agents and models views). Every type derives
+`Serialize` and `Deserialize`; the binary builds those same types and keeps no second copy.
+`read` checks `version` before reading the rest and refuses any version but
+`LAUNCH_BUNDLE_VERSION`, naming the version found and the one supported. When to bump it is
+written on the constant: read that before adding, removing or changing a field or an enum value
+here or in a type it holds (`ToolRule`, `CoveredBy`, `AppendInstructionPiece`, `NetworkPolicy`,
+`Severity`). Reading takes a tool rule as Mars settled it and never parses it as an authored name
+(`ToolRule`'s `Deserialize`); `ToolRule::from_wire` parses, for callers that pass rules in.
+Every key the command prints has a field here, those the CLI's printer adds included (`root`,
+`diagnostics`). Conversions from binary types (routing trace, config scope, layout root) stay in
+the binary. Keep the module usable on `wasm32-unknown-unknown`; it has no JS export.
+
 ## Compatibility
 
 - Dependency `version` and `requires-mars` / `requires-meridian` use different

@@ -162,7 +162,7 @@ impl AppendInstructions {
 }
 
 /// One `append_instructions` text a launch appends, and where it was written.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppendInstructionPiece {
     /// `settings`, `alias`, `overlay` (`[agents.<name>]`), or, for a `models` entry or a
     /// `model-policies` rule, `overlay-model-policy`, `profile-model-policy` or

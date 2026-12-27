@@ -14,15 +14,14 @@ use super::policy::{
     EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
     assess_entries, model_id_of_token,
 };
-use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
 use crate::models::{Aliases, ModelsRefreshControl};
-use crate::routing::report::RouteDecisionReport;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
 use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece};
+use mars_schema::launch_bundle::{ExecutionPolicy, RouteDecisionReport};
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
 #[derive(Debug, Default, Serialize)]

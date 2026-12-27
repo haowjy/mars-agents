@@ -7,7 +7,6 @@ pub(crate) use mars_schema::model_rules::{Matcher, PolicyLayer};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::build::bundle::ExecutionPolicy;
 use crate::config::{ComposedOverlay, EffectiveProjectConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
@@ -16,6 +15,9 @@ use crate::models::{self, ModelAlias};
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
 use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece, joined};
+use mars_schema::launch_bundle::{
+    ExecutionPolicy, ModelAttemptReport, RouteDecisionReport, SelectionOutcome,
+};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
 
@@ -177,7 +179,7 @@ impl<'a> PolicyInput<'a> {
 }
 
 pub struct ResolvedPolicy {
-    pub routing: crate::build::bundle::Routing,
+    pub routing: mars_schema::launch_bundle::Routing,
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<reasoning::EffortWarning>,
     /// The warning for settings skipped because they are under several aliases of the model;
@@ -290,16 +292,16 @@ pub(super) struct ResolvedField<T> {
 /// What the evaluator keeps about an entry that cannot run: its row of the route report, and
 /// the warnings resolving its model gave.
 struct Unrouted {
-    row: routing::report::ModelAttemptReport,
+    row: ModelAttemptReport,
     warnings: Vec<String>,
 }
 
 type Walked<'l, 'm> = walk::Walk<'l, Attempt<'m>, Unrouted>;
 
 impl Evaluation<Attempt<'_>, Unrouted> {
-    fn row(&self) -> routing::report::ModelAttemptReport {
+    fn row(&self) -> ModelAttemptReport {
         match self {
-            Evaluation::Routable { value, .. } => routing::report::ModelAttemptReport::from_trace(
+            Evaluation::Routable { value, .. } => routing::report::model_attempt_from_trace(
                 &value.model.model_token,
                 &value.model.model,
                 value.model.model_source.label(),
@@ -329,7 +331,7 @@ fn unrouted<T>(
     Evaluation::Unroutable {
         reason,
         detail: Unrouted {
-            row: routing::report::ModelAttemptReport::unassessed(
+            row: ModelAttemptReport::unassessed(
                 candidate.token().unwrap_or_default(),
                 model,
                 model::candidate_source(candidate).label(),
@@ -563,7 +565,10 @@ impl<'a> Routes<'a> {
             self.input.excluded_harnesses,
             harness,
         )?;
-        Some(walk::Reason::new(code, routing::reason_text(code, harness)))
+        Some(walk::Reason::new(
+            code,
+            mars_schema::launch_bundle::reason_text(code, harness),
+        ))
     }
 
     /// Why no harness offered `model`: the denial of the harness its provider makes it for, when
@@ -583,7 +588,7 @@ impl<'a> Routes<'a> {
         &self,
         named: walk::Candidate<'_>,
         message: String,
-        row: routing::report::ModelAttemptReport,
+        row: ModelAttemptReport,
         warnings: Vec<String>,
     ) -> Result<Evaluation<T, Unrouted>, MarsError> {
         if matches!(named, walk::Candidate::Asked(_)) {
@@ -648,7 +653,7 @@ impl<'a> Routes<'a> {
                     .or(candidate.provider_for_order.as_deref()),
             );
             if !by.is_empty() {
-                let row = routing::report::ModelAttemptReport::unassessed(
+                let row = ModelAttemptReport::unassessed(
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -722,7 +727,7 @@ impl<'a> Routes<'a> {
                         "other_harness",
                         format!("the agent's `harness: {}` can't run it", preferred.harness),
                     );
-                    let row = routing::report::ModelAttemptReport::from_trace(
+                    let row = routing::report::model_attempt_from_trace(
                         &candidate.model_token,
                         &candidate.model,
                         candidate.model_source.label(),
@@ -766,10 +771,12 @@ impl<'a> Routes<'a> {
                             resolution.harness.value,
                             selected
                                 .and_then(|assessment| assessment.eligibility_reason())
-                                .map_or("not confirmed".to_string(), |code| routing::reason_text(
-                                    code,
-                                    &resolution.harness.value
-                                ))
+                                .map_or("not confirmed".to_string(), |code| {
+                                    mars_schema::launch_bundle::reason_text(
+                                        code,
+                                        &resolution.harness.value,
+                                    )
+                                })
                         ),
                     ))
                 });
@@ -801,7 +808,7 @@ impl<'a> Routes<'a> {
                 })
             }
             Ok(harness::HarnessAttempt::Exhausted(trace)) => {
-                let row = routing::report::ModelAttemptReport::from_trace(
+                let row = routing::report::model_attempt_from_trace(
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -875,7 +882,7 @@ impl<'a> Routes<'a> {
             Err(err) => Err(self.failure(
                 "invalid_config",
                 err.to_string(),
-                routing::report::ModelAttemptReport::unassessed(
+                ModelAttemptReport::unassessed(
                     &candidate.model_token,
                     &candidate.model,
                     candidate.model_source.label(),
@@ -1091,7 +1098,7 @@ impl Routes<'_> {
     /// The launch that ran out of candidates; `reasons` is why each could not run.
     fn exhausted(
         &self,
-        report: routing::report::RouteDecisionReport,
+        report: RouteDecisionReport,
         reasons: &str,
         inherited_model: Option<&str>,
     ) -> MarsError {
@@ -1116,7 +1123,7 @@ impl Routes<'_> {
     fn chosen(
         &self,
         attempt: Attempt<'_>,
-        mut report: routing::report::RouteDecisionReport,
+        mut report: RouteDecisionReport,
         position: usize,
         first_warnings: Vec<String>,
         first_was_cross_family_lab: bool,
@@ -1169,8 +1176,8 @@ impl Routes<'_> {
         self.finish(attempt, report, warnings, provenance)
     }
 
-    fn empty_report(&self) -> routing::report::RouteDecisionReport {
-        routing::report::RouteDecisionReport::new(
+    fn empty_report(&self) -> RouteDecisionReport {
+        routing::report::new_report(
             &self.env.harness_scope,
             &self.config.target_source,
             self.input.excluded_harnesses,
@@ -1178,7 +1185,7 @@ impl Routes<'_> {
     }
 
     /// The route report of a finished walk: a row for each entry it evaluated, in order.
-    fn report(&self, walked: &Walked<'_, '_>) -> routing::report::RouteDecisionReport {
+    fn report(&self, walked: &Walked<'_, '_>) -> RouteDecisionReport {
         let mut report = self.empty_report();
         report.model_attempts = walked
             .evaluations()
@@ -1188,15 +1195,10 @@ impl Routes<'_> {
     }
 
     /// A launch that fails at the candidate whose row is `row`.
-    fn failure(
-        &self,
-        code: &'static str,
-        message: String,
-        row: routing::report::ModelAttemptReport,
-    ) -> MarsError {
+    fn failure(&self, code: &'static str, message: String, row: ModelAttemptReport) -> MarsError {
         let mut report = self.empty_report();
         report.model_attempts.push(row);
-        report.outcome = routing::report::SelectionOutcome::ExplicitConstraintError;
+        report.outcome = SelectionOutcome::ExplicitConstraintError;
         MarsError::Selection {
             code,
             message,
@@ -1209,7 +1211,7 @@ impl Routes<'_> {
     fn finish(
         &self,
         attempt: Attempt<'_>,
-        report: routing::report::RouteDecisionReport,
+        report: RouteDecisionReport,
         mut warnings: Vec<String>,
         mut provenance: BTreeMap<String, String>,
     ) -> ResolvedPolicy {

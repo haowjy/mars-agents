@@ -1234,7 +1234,7 @@ pub(crate) fn model_aliases_for_native_agents(resolved: &crate::sync::ResolvedSt
 /// whose model is not `provider/model`.
 fn copy_model(
     harness: mars_schema::HarnessId,
-    routing: &crate::build::bundle::Routing,
+    routing: &mars_schema::launch_bundle::Routing,
 ) -> Option<crate::compiler::agents::lower::NativeModel> {
     use crate::compiler::agents::lower::NativeModel;
     if routing.model_token.is_empty() {

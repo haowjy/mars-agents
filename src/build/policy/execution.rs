@@ -1,4 +1,3 @@
-use crate::build::bundle::ExecutionNetworkPolicy;
 use crate::build::policy::PolicySource::{Alias, Cli, Config, Inherited, Overlay, Profile, Unset};
 use crate::build::policy::{
     InheritedRank, PolicyInput, PolicyLayer, PolicySource, ResolvedField,
@@ -7,6 +6,7 @@ use crate::build::policy::{
 use crate::config::{ComposedOverlay, Settings};
 use crate::models::ModelAlias;
 use mars_schema::agent::{AgentProfile, ApprovalMode, EffortRequest, SandboxMode};
+use mars_schema::launch_bundle::ExecutionNetworkPolicy;
 use mars_schema::model_rules::MatchedPolicies;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::{PermissionSet, merge_permission_set};

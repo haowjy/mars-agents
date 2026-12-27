@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "mars-agents"
-version = "0.55.3"
+version = "0.55.4"
 dependencies = [
  "assert_cmd",
  "assert_fs",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "mars-schema"
-version = "0.55.3"
+version = "0.55.4"
 dependencies = [
  "ignore",
  "indexmap",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "mars-schema-wasm"
-version = "0.55.3"
+version = "0.55.4"
 dependencies = [
  "indexmap",
  "js-sys",
@@ -2968,6 +2968,10 @@ dependencies = [
  "libc",
  "rustix",
 ]
+
+[[package]]
+name = "xtask"
+version = "0.0.0"
 
 [[package]]
 name = "yaml-rust2"

@@ -16,5 +16,9 @@ models = [
 ]
 
 [[agents.prober.model-policies]]
+match = { model = "openrouter/openai/gpt-6.1-terra" }
+override = { append_instructions = ["...", "Rule for the ID on another provider."] }
+
+[[agents.prober.model-policies]]
 match = { alias = "terra" }
 override = { append_instructions = ["Rule for the alias."] }

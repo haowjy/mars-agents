@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::append_instructions::Layer;
+use crate::disabled_models::bare_model_id;
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
 
 /// How an entry or a rule names the model it is about.
@@ -33,12 +34,21 @@ impl Matcher {
     /// Whether a rule with this matcher and `value` is about `model`.
     fn matches(self, value: &str, model: ModelName<'_>) -> bool {
         match self {
-            Self::Name => model.alias == Some(value) || model.id == value,
+            Self::Name => model.alias == Some(value) || same_model(value, model.id),
             Self::Alias => model.alias == Some(value),
-            Self::Model => model.id == value,
-            Self::Glob => crate::models::glob_match(value, model.id),
+            Self::Model => same_model(value, model.id),
+            Self::Glob => {
+                let takes = |id| crate::models::glob_match(value, id);
+                takes(model.id) || takes(bare_model_id(model.id))
+            }
         }
     }
+}
+
+/// Whether two IDs name one model. A provider in front of either says where the model runs, not
+/// which one it is.
+pub(crate) fn same_model(a: &str, b: &str) -> bool {
+    bare_model_id(a) == bare_model_id(b)
 }
 
 /// The model a launch runs: its ID, and the alias it was chosen by, if any. An empty `id` is the
@@ -91,7 +101,7 @@ pub(crate) struct Rule<'a> {
 impl<'a> Rule<'a> {
     /// Whether the rule names the model by its ID.
     fn names_id(&self, id: &str) -> bool {
-        matches!(self.matcher, Matcher::Name | Matcher::Model) && self.value == id
+        matches!(self.matcher, Matcher::Name | Matcher::Model) && same_model(self.value, id)
     }
 
     /// The name the rule gives the model `id` if that name is an alias.
@@ -202,9 +212,7 @@ pub struct MatchedPolicies {
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,
-    /// What the launch loses because its model was named by ID and rules name several of the
-    /// model's aliases.
-    pub ambiguous_aliases: Option<String>,
+    pub ambiguous_aliases: Option<AmbiguousAliases>,
 }
 
 impl MatchedPolicies {
@@ -218,13 +226,17 @@ impl MatchedPolicies {
         model: ModelName<'_>,
         resolves: impl Fn(&str) -> bool,
     ) -> Self {
-        let layers = [overlay, profile, settings];
+        let layers = [
+            (PolicyLayer::Overlay, overlay),
+            (PolicyLayer::Profile, profile),
+            (PolicyLayer::Settings, settings),
+        ];
         let mut named = BTreeSet::new();
         if model.alias.is_none() {
             named.extend(
                 layers
                     .into_iter()
-                    .flatten()
+                    .flat_map(|(_, rules)| rules)
                     .filter_map(|rule| rule.alias_for(model.id)),
             );
             named.retain(|name| resolves(name));
@@ -240,9 +252,7 @@ impl MatchedPolicies {
             overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model),
             profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model),
             settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model),
-            ambiguous_aliases: several
-                .then(|| ambiguous_aliases(layers, &named, model.id))
-                .flatten(),
+            ambiguous_aliases: several.then(|| AmbiguousAliases::of(layers, &named, model.id)),
         }
     }
 
@@ -282,38 +292,65 @@ impl MatchedPolicies {
     }
 }
 
-/// The warning for rules skipped because they name several `aliases` of the model `id`; `None`
-/// when they set nothing that a rule for the ID, in the same layer or above, doesn't settle.
-fn ambiguous_aliases(
-    layers: [&[Rule<'_>]; 3],
-    aliases: &BTreeSet<&str>,
-    id: &str,
-) -> Option<String> {
-    let mut settled = BTreeSet::new();
-    let mut lost = BTreeSet::new();
-    for rules in layers {
-        let keys = |about: &dyn Fn(&Rule<'_>) -> bool| {
-            rules
-                .iter()
-                .filter(|rule| about(rule))
-                .flat_map(|rule| rule.overrides.keys())
-                .collect::<BTreeSet<_>>()
-        };
-        settled.extend(keys(&|rule| rule.names_id(id)));
-        let skipped = keys(&|rule| {
-            rule.alias_for(id)
-                .is_some_and(|name| aliases.contains(name))
-        });
-        lost.extend(skipped.difference(&settled).copied());
+/// The settings a launch skips because its model was named by ID and rules name several of the
+/// model's aliases.
+#[derive(Debug, Clone)]
+pub struct AmbiguousAliases {
+    id: String,
+    aliases: Vec<String>,
+    /// Each skipped setting with the layer it is in, leaving out what a rule for the ID, in the
+    /// same layer or above, or a glob above settles.
+    skipped: Vec<(PolicyLayer, &'static str)>,
+}
+
+impl AmbiguousAliases {
+    fn of(layers: [(PolicyLayer, &[Rule<'_>]); 3], aliases: &BTreeSet<&str>, id: &str) -> Self {
+        let mut settled = BTreeSet::new();
+        let mut skipped = Vec::new();
+        for (layer, rules) in layers {
+            let keys = |about: &dyn Fn(&Rule<'_>) -> bool| {
+                rules
+                    .iter()
+                    .filter(|rule| about(rule))
+                    .flat_map(|rule| rule.overrides.keys())
+                    .collect::<BTreeSet<_>>()
+            };
+            settled.extend(keys(&|rule| rule.names_id(id)));
+            let named = keys(&|rule| {
+                rule.alias_for(id)
+                    .is_some_and(|name| aliases.contains(name))
+            });
+            skipped.extend(named.difference(&settled).map(|key| (layer, *key)));
+            // In its own layer a glob may come after a skipped rule.
+            settled.extend(keys(&|rule| {
+                rule.matcher
+                    .matches(rule.value, ModelName { id, alias: None })
+            }));
+        }
+        Self {
+            id: id.to_owned(),
+            aliases: aliases.iter().map(|name| format!("`{name}`")).collect(),
+            skipped,
+        }
     }
-    if lost.is_empty() {
-        return None;
+
+    /// The warning, naming each skipped setting that `counts`: one no source above the skipped
+    /// rule's layer sets. `None` when nothing is lost.
+    pub fn warning(&self, counts: impl Fn(PolicyLayer, &str) -> bool) -> Option<String> {
+        let lost: BTreeSet<&str> = (self.skipped.iter())
+            .filter(|(layer, key)| counts(*layer, key))
+            .map(|(_, key)| *key)
+            .collect();
+        if lost.is_empty() {
+            return None;
+        }
+        let Self { id, aliases, .. } = self;
+        Some(format!(
+            "model `{id}` was named by its ID, and entries or rules name more than one alias of \
+             it ({}), so what those set ({}) does not apply. Name the model by one of the \
+             aliases, or put its settings in a `match = {{ model = \"{id}\" }}` rule",
+            aliases.join(", "),
+            Vec::from_iter(lost).join(", "),
+        ))
     }
-    let lost = Vec::from_iter(lost).join(", ");
-    let aliases = Vec::from_iter(aliases.iter().map(|name| format!("`{name}`"))).join(", ");
-    Some(format!(
-        "model `{id}` was named by its ID and has settings under more than one alias ({aliases}), \
-         so none of them ({lost}) apply. Name the model by one of the aliases, or put its \
-         settings in a `match = {{ model = \"{id}\" }}` rule"
-    ))
 }

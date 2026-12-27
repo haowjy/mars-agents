@@ -263,7 +263,8 @@ mars build launch-bundle --agent prober --model terra --json
   override = { sandbox = "read-only", effort = "high" }
   ```
 
-  The warning stops once a rule for the ID, in the same place or a higher one, sets everything the skipped ones did. An alias that no entry or rule names doesn't matter.
+  The warning stops once a rule for the ID in the same place, or anything that ranks higher, sets everything the skipped ones did. An alias that no entry or rule names doesn't matter.
+- **Provider prefixes:** settings go by the model, not by where it runs. An entry or rule written for `openai/gpt-6.1-terra` also applies to `gpt-6.1-terra`, and one for `gpt-6.1-terra` also applies to `openrouter/openai/gpt-6.1-terra` and to an alias with `model = "openai/gpt-6.1-terra"`.
 - **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
 - **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`), which hold every text the same agent gets from `meridian spawn`, `[settings]` included. A native file in a repository therefore holds text from your own `~/.mars/config.toml`: keep private notes out of it if you commit those files. That text also changes the files' checksums in `mars.lock`, so two people with different `[settings]` text get different locks from the same sources. `mars build plugin` leaves out the `[settings]` text. `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
 

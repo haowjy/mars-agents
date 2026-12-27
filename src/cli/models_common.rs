@@ -65,7 +65,12 @@ pub(super) fn model_instructions_for(
     let aliases = aliases.view(&cache.models);
     let matched = layers.match_policies(&agent, model, &aliases);
     let instructions = layers.instructions(&agent, model, &aliases, &matched);
-    (instructions, matched.ambiguous_aliases)
+    (
+        instructions,
+        matched
+            .ambiguous_aliases
+            .and_then(|ambiguous| ambiguous.warning(|_, _| true)),
+    )
 }
 
 /// Print active and replaced `append_instructions` pieces under `header`, indented by `indent`.

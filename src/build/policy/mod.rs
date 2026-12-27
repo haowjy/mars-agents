@@ -1236,7 +1236,6 @@ impl Routes<'_> {
             provenance.insert("cross_family_file".to_string(), file.display().to_string());
         }
 
-        warnings.extend(matched_policy.ambiguous_aliases.clone());
         warnings.extend(harness_resolution.warnings);
         if let Some(harness) = mars_schema::harness::parse(&harness_resolution.harness.value) {
             let slug = harness_resolution
@@ -1292,6 +1291,17 @@ impl Routes<'_> {
             &effective_config.settings,
             native_config,
         );
+        let ambiguous_aliases = ambiguous_aliases_warning(
+            &matched_policy,
+            self.input.inherited.rank,
+            SettingSources {
+                effort: execution_resolution.effort.source,
+                approval: execution_resolution.approval.source,
+                sandbox: execution_resolution.sandbox.source,
+                network: execution_resolution.network.mode.source,
+            },
+        );
+        warnings.extend(ambiguous_aliases.clone());
         warnings.extend(execution_resolution.network.warnings.iter().cloned());
 
         provenance.insert(
@@ -1415,7 +1425,7 @@ impl Routes<'_> {
         ResolvedPolicy {
             routing: routing_resolution.routing,
             effort_moved: routing_resolution.effort_moved,
-            ambiguous_aliases: matched_policy.ambiguous_aliases,
+            ambiguous_aliases,
             execution_policy: ExecutionPolicy {
                 effort: routing_resolution
                     .effort
@@ -1517,7 +1527,7 @@ pub(crate) fn profile_for_model(
     let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
-    resolved.effort = execution::effort_layer(
+    let effort = execution::effort_layer(
         None,
         None,
         InheritedRank::BelowProfile,
@@ -1526,9 +1536,8 @@ pub(crate) fn profile_for_model(
         alias,
         overlay,
         &matched,
-    )
-    .value
-    .and_then(|request| {
+    );
+    resolved.effort = effort.value.and_then(|request| {
         let effort = reasoning::resolve_for_route(
             request,
             route.catalog,
@@ -1540,28 +1549,24 @@ pub(crate) fn profile_for_model(
         effort_moved = effort.warning;
         effort.resolution.level.map(EffortRequest::Level)
     });
-    resolved.approval = execution::resolve_approval(
+    let approval = execution::resolve_approval(
         None,
         None,
         InheritedRank::BelowProfile,
         profile,
         overlay,
         &matched,
-    )
-    .value
-    .as_deref()
-    .and_then(ApprovalMode::parse);
-    resolved.sandbox = execution::resolve_sandbox(
+    );
+    resolved.approval = approval.value.as_deref().and_then(ApprovalMode::parse);
+    let sandbox = execution::resolve_sandbox(
         None,
         None,
         InheritedRank::BelowProfile,
         profile,
         overlay,
         &matched,
-    )
-    .value
-    .as_deref()
-    .and_then(SandboxMode::parse);
+    );
+    resolved.sandbox = sandbox.value.as_deref().and_then(SandboxMode::parse);
     let network = execution::resolve_network(
         execution::CliNetwork {
             mode: None,
@@ -1572,8 +1577,18 @@ pub(crate) fn profile_for_model(
         overlay,
         &matched,
         None,
-    )
-    .policy;
+    );
+    let ambiguous_aliases = ambiguous_aliases_warning(
+        &matched,
+        InheritedRank::BelowProfile,
+        SettingSources {
+            effort: effort.source,
+            approval: approval.source,
+            sandbox: sandbox.source,
+            network: network.mode.source,
+        },
+    );
+    let network = network.policy;
     resolved.network = network.mode;
     resolved.network_allow = PermissionSet::Add(network.allow);
     resolved.network_deny = PermissionSet::Add(network.deny);
@@ -1581,8 +1596,36 @@ pub(crate) fn profile_for_model(
         profile: resolved,
         append_instructions: layers.instructions(agent, name, aliases, &matched).text(),
         effort_moved,
-        ambiguous_aliases: matched.ambiguous_aliases,
+        ambiguous_aliases,
     }
+}
+
+/// Where each setting a rule can set came from.
+struct SettingSources {
+    effort: PolicySource,
+    approval: PolicySource,
+    sandbox: PolicySource,
+    network: PolicySource,
+}
+
+/// The warning for settings skipped because they are under several aliases of the model, `None`
+/// when a higher source sets each one anyway.
+fn ambiguous_aliases_warning(
+    matched: &MatchedPolicies,
+    rank: InheritedRank,
+    sources: SettingSources,
+) -> Option<String> {
+    matched.ambiguous_aliases.as_ref()?.warning(|layer, key| {
+        let source = match key {
+            "effort" => sources.effort,
+            "approval" => sources.approval,
+            "sandbox" => sources.sandbox,
+            "network" => sources.network,
+            // Texts add up, so no other source stands in for a skipped one.
+            _ => return true,
+        };
+        PolicySource::from(layer).precedence(rank) <= source.precedence(rank)
+    })
 }
 
 /// The profile as the launch resolved it, for the copy of a launch: `meridian spawn` runs

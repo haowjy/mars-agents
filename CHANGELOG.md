@@ -7,6 +7,18 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.5] - 2026-12-27
+
+### Changed
+- An agent's settings for a model now apply when you launch by the model's full ID, not only by its alias: its `models` entries and `match = { alias = ... }` rules. An ID without a provider takes every alias of the model, including one pinned to a provider (`model = "opencode-go/..."`); an ID with a provider takes only the aliases that fit it. **This can change an agent's permissions, in either direction:** if an entry gives more access than the agent itself, a launch by full ID now gets that access too. With several aliases of one model, the usual order decides, so a looser entry for an alias can win over a stricter one for the ID that comes after it. See [which models a rule matches](https://github.com/haowjy/mars-agents/blob/main/docs/config/schema-v1.md#model-policies).
+- A rule that names a provider (`openai/gpt-6.1-terra`, `openai/*`) applies to the model at that provider, however you name the model. A rule without a provider applies at any provider. `openai` also covers `openai-codex`.
+- A `model-glob` without a `/` reads only the model's own name: write `openai/*`, not `openai*`.
+- On Pi, an alias with `model = "openai/..."` now runs through `openai-codex`, your ChatGPT subscription, when Pi lists the model under both, as `--model openai/...` already did. Those launches are billed to the subscription instead of your API key. To stay on the API, add `{ provider = "openai-codex" }` to `disabled-models`.
+
+### Fixed
+- An alias whose `model` has a provider prefix sends the harness the same model name as `--model` does: Codex and Claude no longer get `openai/...` or `anthropic/...`.
+- `--model openrouter/qwen/...` keeps `openrouter/` when Mars has no model list from OpenCode or Pi yet. It used to send `qwen/...`, which names another provider.
+
 ## [0.55.4] - 2026-12-27
 
 ### Added

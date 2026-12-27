@@ -235,7 +235,7 @@ fn prompt_target_for_agent(
 fn prompt_target_for_routing(
     agent_name: Option<String>,
     ref_kind: PromptRefKind,
-    routing: &crate::build::bundle::Routing,
+    routing: &mars_schema::launch_bundle::Routing,
     aliases: &IndexMap<String, ModelAlias>,
 ) -> PromptTarget {
     let token = routing.model_token.trim();
@@ -256,7 +256,7 @@ fn prompt_target_for_routing(
     }
 }
 
-fn runnable_model_name(routing: &crate::build::bundle::Routing) -> Option<String> {
+fn runnable_model_name(routing: &mars_schema::launch_bundle::Routing) -> Option<String> {
     let harness_model = routing.harness_model.trim();
     if !harness_model.is_empty() {
         return Some(harness_model.to_string());

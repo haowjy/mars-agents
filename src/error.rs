@@ -227,7 +227,7 @@ pub enum MarsError {
     Selection {
         code: &'static str,
         message: String,
-        report: Box<crate::routing::report::RouteDecisionReport>,
+        report: Box<mars_schema::launch_bundle::RouteDecisionReport>,
     },
 
     #[error("commit {commit} is not reachable in {url}")]

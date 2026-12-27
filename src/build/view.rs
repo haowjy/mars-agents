@@ -4,6 +4,7 @@
 //! and the rows from that one walk: `list` with cached data and no harness probe, `show` with the
 //! probes a launch runs. Neither builds a list or picks a route of its own.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -13,15 +14,14 @@ use super::policy::{
     EntryOutcome, ListEntry, ModelList, PolicyInput, PolicyLayer, ResolvedPolicy, RouteEnv,
     assess_entries, model_id_of_token,
 };
-use crate::build::bundle::ExecutionPolicy;
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
 use crate::models::{Aliases, ModelsRefreshControl};
-use crate::routing::report::RouteDecisionReport;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
 use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece};
+use mars_schema::launch_bundle::{ExecutionPolicy, RouteDecisionReport};
 
 /// The model an agent runs unless told otherwise, as the launch would route it.
 #[derive(Debug, Default, Serialize)]
@@ -116,6 +116,8 @@ pub(crate) struct AgentModels {
     /// The entries `[settings] disabled-models` keeps from running, apart from `models` so that
     /// nobody picks one from there.
     pub disabled: Vec<Row>,
+    /// Settings a listed model loses because they are under several of its aliases.
+    pub ambiguous_aliases: BTreeSet<String>,
 }
 
 pub(crate) struct AgentViews<'a> {
@@ -173,6 +175,11 @@ impl<'a> AgentViews<'a> {
                 .filter(Reason::is_disabled)
                 .map(|reason| reason.message);
         }
+        let ambiguous_aliases = assessed
+            .entries
+            .iter()
+            .filter_map(|(_, route)| route.as_ref().ok()?.ambiguous_aliases.clone())
+            .collect();
         let (disabled, models) = assessed
             .entries
             .into_iter()
@@ -182,6 +189,7 @@ impl<'a> AgentViews<'a> {
             selected,
             models,
             disabled,
+            ambiguous_aliases,
         })
     }
 

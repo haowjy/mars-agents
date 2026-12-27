@@ -1,13 +1,12 @@
-use crate::build::bundle::{CatalogRow, Routing};
 use crate::harness::registry::{self, SlugShape};
 use crate::models::catalog::Catalog;
 use crate::models::harness_model::resolve_harness_model;
 use crate::models::reasoning;
 use crate::models::slug_tiers::{self, Listed};
-use crate::routing::report::RouteDecisionReport;
 use crate::routing::{CandidateAssessment, MatchEvidence};
 use mars_schema::agent::{EffortLevel, EffortRequest};
 use mars_schema::effort::Levels;
+use mars_schema::launch_bundle::{CatalogRow, RouteDecisionReport, Routing};
 
 pub(super) struct RoutingInput<'a> {
     pub(super) model: String,

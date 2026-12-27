@@ -531,12 +531,12 @@ mod tests {
         }
         let agent = agent_rules(Some("a"), profile, Some("prober.md"));
         let model = ModelName { id, alias };
-        let matched = layers.match_policies(&agent, model);
         let aliases = AliasView {
             dependency: &none,
             merged: &none,
             rows: &[],
         };
+        let matched = layers.match_policies(&agent, model, &aliases);
         let instructions = layers.instructions(&agent, model, &aliases, &matched);
         (matched, instructions)
     }

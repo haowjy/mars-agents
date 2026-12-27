@@ -1,6 +1,7 @@
 //! Canonical authored tool-policy values and frontmatter parsing.
 
 use crate::frontmatter::Frontmatter;
+use crate::mcp::parse_mcp_ref;
 use crate::tool_names::{Capability, ParsedToolName, parse_mars_tool_name, render_scoped};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_yaml::Value;
@@ -160,6 +161,37 @@ impl Serialize for ToolRule {
         map.serialize_entry("action", self.action.as_str())?;
         map.serialize_entry("origin", self.origin.as_str())?;
         map.end()
+    }
+}
+
+/// The inverse of [`Serialize`]: the rule as Mars settled it, never parsed as an authored name
+/// again. Parsing would rename a tool (`FileRead` is written as `file_read`, itself a spelling of
+/// `read`) and tie what a bundle says to the reader's own vocabulary.
+impl<'de> serde::Deserialize<'de> for ToolRule {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            capability: String,
+            pattern: Option<String>,
+            action: ToolAction,
+            origin: RuleOrigin,
+        }
+        let wire = <Wire as serde::Deserialize>::deserialize(deserializer)?;
+        let (capability, pattern) = if wire.capability == "mcp" {
+            let server_tool = wire.pattern.unwrap_or_default();
+            let mcp_ref = parse_mcp_ref(&server_tool).map_err(|_| {
+                serde::de::Error::custom(format!("`{server_tool}` is not an MCP `server/tool`"))
+            })?;
+            (Capability::Mcp(mcp_ref), None)
+        } else {
+            (Capability::from_name(wire.capability), wire.pattern)
+        };
+        Ok(Self {
+            capability,
+            pattern,
+            action: wire.action,
+            origin: wire.origin,
+        })
     }
 }
 

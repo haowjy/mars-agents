@@ -679,7 +679,7 @@ fn with_root<T: Serialize>(value: &T) -> serde_json::Value {
         return value;
     };
     if let Some(root) = crate::layout::run_root() {
-        map.insert("root".into(), root.root_json());
+        map.insert("root".into(), serde_json::json!(root.root_json()));
     }
     if !matches!(
         map.get("diagnostics"),

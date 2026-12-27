@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::build::bundle::{AvailableSkill, LoadedSkill, SupplementalDoc};
 use crate::content::{ContentRoots, Lookup};
 use crate::diagnostic::Diagnostic;
 use mars_schema::frontmatter::{Frontmatter, SkillsSpec};
 use mars_schema::item::ItemKind;
+use mars_schema::launch_bundle::{AvailableSkill, LoadedSkill, SupplementalDoc};
 
 const REPORT_INSTRUCTION: &str = "# Report\n\n**IMPORTANT - Your final assistant message must be the run report.**\n\nProvide a plain markdown report in your final assistant message.\n\nInclude: what was done, key decisions made, files created/modified, verification results, and any issues or blockers.";
 

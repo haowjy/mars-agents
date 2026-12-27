@@ -16,7 +16,7 @@ use crate::append_instructions::{
 use crate::config::AgentOverlay;
 use crate::disabled_models::{DisabledModel, DisabledModelTarget, LabIndex};
 use crate::model_policy::{ModelEntry, ModelPolicyRule, ModelsItem};
-use crate::model_rules::{MatchedModelPolicy, MatchedPolicies, ModelName, PolicyLayer, rules};
+use crate::model_rules::{MatchedPolicies, ModelName, PolicyLayer, rules};
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
 
 /// The file name a package's alias text is reported under: the lock holds the aliases of the
@@ -114,30 +114,33 @@ impl ConfigLayers {
     /// The rules of each layer that are about `model`, ordered by precedence: higher file first,
     /// and within each file its entries before its `model-policies`. The highest file that sets
     /// `[settings] model-policies` replaces the ones below it.
-    pub fn match_policies(&self, agent: &AgentRules<'_>, model: ModelName<'_>) -> MatchedPolicies {
+    pub fn match_policies(
+        &self,
+        agent: &AgentRules<'_>,
+        model: ModelName<'_>,
+        aliases: &AliasView<'_>,
+    ) -> MatchedPolicies {
         if model.id.is_empty() {
             return MatchedPolicies::default();
         }
-        let overlay = self
+        let overlay: Vec<_> = self
             .agent_lines(agent.name)
             .rev()
-            .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file));
-        let settings = self
+            .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file))
+            .collect();
+        let profile: Vec<_> = rules(agent.entries, agent.policies, agent.file).collect();
+        let settings: Vec<_> = self
             .0
             .iter()
             .rev()
             .find_map(|layer| Some((layer.policies.as_deref()?, layer.file.as_deref())))
             .into_iter()
-            .flat_map(|(policies, file)| rules([], policies, file));
-        MatchedPolicies {
-            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model),
-            profile: MatchedModelPolicy::of(
-                PolicyLayer::Profile,
-                rules(agent.entries, agent.policies, agent.file),
-                model,
-            ),
-            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model),
-        }
+            .flat_map(|(policies, file)| rules([], policies, file))
+            .collect();
+        MatchedPolicies::of(&overlay, &profile, &settings, model, |name| {
+            (aliases.merged.get(name))
+                .is_some_and(|alias| alias.resolves_to(model.id, aliases.rows))
+        })
     }
 
     /// The `append_instructions` of a launch of `agent` on `model`, in the order they are
@@ -362,7 +365,7 @@ pub fn resolve_append_instructions(
             &agent,
             model,
             &aliases,
-            &layers.match_policies(&agent, model),
+            &layers.match_policies(&agent, model, &aliases),
         )
         .pieces)
 }

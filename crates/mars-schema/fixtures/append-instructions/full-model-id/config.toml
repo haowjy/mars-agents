@@ -1,0 +1,24 @@
+[models.terra]
+model = "gpt-6.1-terra"
+
+[models.earth]
+model = "gpt-6.1-terra"
+append_instructions = "Alias earth, which no entry or rule names."
+
+[models.opus]
+model = "claude-opus-5-5"
+
+[agents.prober]
+models = [
+  "...",
+  { model = "terra", append_instructions = ["...", "Entry for the alias."] },
+  { model = "opus", append_instructions = "Another model's entry." },
+]
+
+[[agents.prober.model-policies]]
+match = { model = "openrouter/openai/gpt-6.1-terra" }
+override = { append_instructions = ["...", "Rule for the ID on another provider."] }
+
+[[agents.prober.model-policies]]
+match = { alias = "terra" }
+override = { append_instructions = ["Rule for the alias."] }

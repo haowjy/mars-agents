@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
 use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
-use crate::model_rules::ModelName;
+use crate::model_rules::{ModelName, same_model};
 use crate::models::{
     CachedModel, auto_resolve_all, glob_match, id_selected, infer_provider_from_model_id,
 };
@@ -424,8 +424,17 @@ impl ModelAlias {
         ids
     }
 
+    /// Whether the alias resolves to the model `id`, whatever provider either names.
+    pub(crate) fn resolves_to(&self, id: &str, rows: &[CachedModel]) -> bool {
+        // Ranking the rows an alias selects is the slow part: skip it when none is `id`.
+        let selects =
+            || (rows.iter()).any(|row| same_model(&row.id, id) && self.may_select(&row.id));
+        (self.pinned_model_id().is_some() || selects())
+            && (self.resolve(rows)).is_some_and(|resolved| same_model(&resolved, id))
+    }
+
     /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
-    /// provider: the cheap half of [`Self::selected`], which reads every row.
+    /// provider.
     fn may_select(&self, id: &str) -> bool {
         match &self.spec {
             ModelSpec::Inherit | ModelSpec::Pinned { .. } => false,
@@ -537,14 +546,7 @@ pub fn resolving_alias_names<'a>(
     let mut names: Vec<&str> = aliases
         .iter()
         .filter(|(name, alias)| {
-            model.alias == Some(name.as_str())
-                || match alias.pinned_model_id() {
-                    Some(id) => split_provider_constrained_model_token(id).0 == model.id,
-                    None => {
-                        alias.may_select(model.id)
-                            && alias.resolve(rows).as_deref() == Some(model.id)
-                    }
-                }
+            model.alias == Some(name.as_str()) || alias.resolves_to(model.id, rows)
         })
         .map(|(name, _)| name.as_str())
         .collect();

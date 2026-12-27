@@ -36,11 +36,20 @@ pub struct ModelPolicyOverride {
 
 impl ModelPolicyOverride {
     pub fn is_empty(&self) -> bool {
-        self.effort.is_none()
-            && self.sandbox.is_none()
-            && self.approval.is_none()
-            && self.network.is_none()
-            && self.append_instructions.is_none()
+        self.keys().next().is_none()
+    }
+
+    /// The settings it sets.
+    pub fn keys(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("effort", self.effort.is_some()),
+            ("sandbox", self.sandbox.is_some()),
+            ("approval", self.approval.is_some()),
+            ("network", self.network.is_some()),
+            ("append_instructions", self.append_instructions.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {

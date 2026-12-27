@@ -427,7 +427,13 @@ fn run_show(
         selected,
         models,
         disabled,
+        ambiguous_aliases,
     } = views.assess(&entry.name, &profile, &list, &entry.source_path, true)?;
+    warnings.extend(
+        ambiguous_aliases
+            .into_iter()
+            .map(|message| Diagnostic::warning("agent.ambiguous-aliases", message)),
+    );
     // What a launch runs with: the profile with the config's `[agents.NAME]` applied. With no
     // route there is no launch to read, so each field falls back to the overlay, then the profile.
     let overlay = config.agents.get(&entry.name);

@@ -36,6 +36,7 @@ pub mod frontmatter;
 mod invocability;
 pub mod item;
 pub mod keys;
+pub mod launch_bundle;
 mod lift;
 pub mod links;
 pub mod markdown;

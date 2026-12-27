@@ -106,7 +106,7 @@ pub(crate) fn compile_config_entries(
             .targeted
             .target
             .selected_hooks_for_target(target_root)
-            .filter(|hook| emits_installed_copy(ctx, &hook.dir, target_outcomes, dry_run, diag))
+            .filter(|hook| emits_installed_copy(&hook.dir, target_outcomes, dry_run))
             .collect::<Vec<_>>();
         let selected_mcp = applied
             .planned
@@ -116,8 +116,7 @@ pub(crate) fn compile_config_entries(
             .filter(|(dir, item)| {
                 // A server whose `command`/`args` name no directory has nothing
                 // to wait for: its entry is all it installs.
-                !item.uses_dir_token()
-                    || emits_installed_copy(ctx, dir, target_outcomes, dry_run, diag)
+                !item.uses_dir_token() || emits_installed_copy(dir, target_outcomes, dry_run)
             })
             .collect::<Vec<_>>();
         let mcp_entries = selected_mcp
@@ -440,10 +439,9 @@ pub(crate) fn compile_config_entries(
                     crate::target_sync::removal::report_kept(&target_root, &dest_path, diag);
                     removed_outputs.push(pair);
                 }
-                Removal::Failed(error) => diag.warn(
-                    "config-entry-remove",
-                    format!("failed to remove `{}`: {error}", path.display()),
-                ),
+                Removal::Failed(error) => {
+                    crate::target_sync::removal::report_failed(&target_root, &error, diag);
+                }
             }
         }
     }
@@ -546,9 +544,7 @@ pub(crate) fn remove_hooks(
         ),
         None => RemovalReport::confirmed(),
     };
-    report.context(format!(
-        "failed to remove prior hook entries from `{target_root}`"
-    ))
+    report.context(format!("hooks in `{target_root}` were not removed"))
 }
 
 pub(crate) fn report_removed(
@@ -692,9 +688,9 @@ fn apply_replacement_writes(
             &hooks,
             diag,
         ) {
-            diag.warn(
+            diag.error(
                 "config-entry-write",
-                format!("failed to write config entries to `{target_root}`: {error}"),
+                format!("hooks in `{target_root}` were not written: {error}"),
             );
             written_records
                 .entry(target_root.clone())
@@ -764,42 +760,24 @@ fn apply_replacement_writes(
     }
 }
 
-/// Whether target sync installed `dir`'s copy, warning when it did not so the
-/// caller withholds the config entry that would name a missing path. An
-/// unmanaged path (preserved without an installed claim) and a user-edited copy
-/// (preserved as `target-divergent`) both leave no install record.
+/// Whether target sync installed `dir`'s copy; without one the caller withholds the config entry
+/// that would name a missing path. Target sync has said why there is none (an unmanaged path, an
+/// edited copy, a failed write), so this says nothing.
 fn emits_installed_copy(
-    ctx: &MarsContext,
     dir: &PackageDir,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
     dry_run: bool,
-    diag: &mut DiagnosticCollector,
 ) -> bool {
     // A dry run performs no target sync, so there is no install record to read.
     if dry_run {
         return true;
     }
-    let installed = target_outcomes.iter().any(|outcome| {
+    target_outcomes.iter().any(|outcome| {
         outcome.target == dir.target()
             && outcome.synced_outputs.iter().any(|output| {
                 crate::target::dest_paths_equivalent(&output.dest_path, &dir.native())
             })
-    });
-    if !installed
-        && !crate::surface_ownership::already_left_alone(dir.target(), &dir.native(), diag)
-    {
-        let (code, noun) = dir.not_installed_label();
-        diag.warn(
-            code,
-            format!(
-                "not emitting {noun} `{}` for `{}`: `{}` did not sync from `.mars`",
-                dir.name(),
-                dir.target(),
-                installed_path(ctx, dir).display()
-            ),
-        );
-    }
-    installed
+    })
 }
 
 /// The file `target_root`'s hook entries merge into, for a target Mars writes or one it

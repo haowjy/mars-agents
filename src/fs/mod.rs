@@ -24,7 +24,8 @@ pub const FLAT_SKILL_EXCLUDED_TOP_LEVEL: &[&str] = &[
 
 /// `path` made absolute against the working directory, with `.` and `..` removed by text.
 pub(crate) fn lexical_absolute(path: &Path) -> Result<PathBuf, MarsError> {
-    let absolute = std::path::absolute(path)?;
+    let absolute =
+        std::path::absolute(path).map_err(|error| MarsError::io("resolve", path, error))?;
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -128,20 +129,30 @@ fn write_through_temp(
     builder: tempfile::Builder<'_, '_>,
 ) -> Result<(), MarsError> {
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)
+            .map_err(|error| MarsError::io("create directory", parent, error))?;
     }
 
     let parent = dest.parent().unwrap_or(Path::new("."));
-    let mut tmp = builder.tempfile_in(parent)?;
-    tmp.write_all(content)?;
-    tmp.as_file().sync_all()?;
+    let mut tmp = builder
+        .tempfile_in(parent)
+        .map_err(|error| MarsError::io("write", dest, without_temp_name(error)))?;
+    // Through the file: `NamedTempFile` would add its random name to the error.
+    tmp.as_file_mut()
+        .write_all(content)
+        .map_err(|error| MarsError::io("write", dest, error))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|error| MarsError::io("write", dest, error))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         tmp.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o644))?;
+            .set_permissions(fs::Permissions::from_mode(0o644))
+            .map_err(|error| MarsError::io("set permissions on", dest, error))?;
     }
-    tmp.persist(dest).map_err(|e| e.error)?;
+    tmp.persist(dest)
+        .map_err(|error| MarsError::io("write", dest, error.error))?;
     Ok(())
 }
 
@@ -149,11 +160,15 @@ pub(crate) fn atomic_write_preserving_permissions(
     dest: &Path,
     content: &[u8],
 ) -> Result<(), MarsError> {
-    let permissions = fs::metadata(dest)?.permissions();
+    let permissions = fs::metadata(dest)
+        .map_err(|error| MarsError::io("inspect", dest, error))?
+        .permissions();
     #[cfg(windows)]
-    clear_readonly(dest)?;
+    clear_readonly(dest)
+        .map_err(|error| MarsError::io("clear the read-only bit of", dest, error))?;
     atomic_write(dest, content)?;
-    fs::set_permissions(dest, permissions)?;
+    fs::set_permissions(dest, permissions)
+        .map_err(|error| MarsError::io("set permissions on", dest, error))?;
     Ok(())
 }
 
@@ -188,17 +203,66 @@ pub(crate) fn atomic_install_dir(
     excluded_top_level: &[&str],
     rewritten: Option<(&str, &str)>,
 ) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
+    install_through_temp(dest, |staged| {
+        copy_dir_recursive(src, staged, src, &|relative| {
+            is_excluded_top_level(relative, excluded_top_level)
+        })?;
+        match rewritten {
+            Some((file, content)) => {
+                atomic_write_preserving_permissions(&staged.join(file), content.as_bytes())
+            }
+            None => Ok(()),
+        }
+    })
+}
 
-    let tmp_dir = tempfile::TempDir::new_in(parent)?;
-    copy_dir_recursive(src, tmp_dir.path(), src, &|relative| {
-        is_excluded_top_level(relative, excluded_top_level)
-    })?;
-    if let Some((file, content)) = rewritten {
-        atomic_write_preserving_permissions(&tmp_dir.path().join(file), content.as_bytes())?;
+/// Let `fill` write a fresh directory beside `dest`, then rename it into place. A failure names
+/// the path in `dest` it was for.
+fn install_through_temp(
+    dest: &Path,
+    fill: impl FnOnce(&Path) -> Result<(), MarsError>,
+) -> Result<(), MarsError> {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| MarsError::io("create directory", parent, error))?;
+    let staged = tempfile::TempDir::new_in(parent)
+        .map_err(|error| MarsError::io("write", dest, without_temp_name(error)))?;
+    fill(staged.path()).map_err(|error| error.relocated(staged.path(), dest))?;
+    install_prepared_temp_dir(staged, dest)
+}
+
+/// A temporary directory in the system's temp folder.
+pub(crate) fn temp_dir() -> Result<tempfile::TempDir, MarsError> {
+    temp_dir_in(&std::env::temp_dir())
+}
+
+pub(crate) fn temp_dir_in(parent: &Path) -> Result<tempfile::TempDir, MarsError> {
+    tempfile::TempDir::new_in(parent).map_err(|error| {
+        MarsError::io(
+            "create a temporary directory in",
+            parent,
+            without_temp_name(error),
+        )
+    })
+}
+
+/// `tempfile` ends the OS error with ` at path "<the random name it tried>"`, which tells the
+/// reader nothing, and gives no way to the error inside.
+pub(crate) fn without_temp_name(error: std::io::Error) -> std::io::Error {
+    let text = error.to_string();
+    match text.split_once(" at path ") {
+        Some((os_error, _)) => std::io::Error::new(error.kind(), os_error),
+        None => error,
     }
-    install_prepared_temp_dir(tmp_dir, dest)
+}
+
+/// [`fs::copy`] whose error names the side that failed, which the OS error does not say.
+pub(crate) fn copy_file(src: &Path, dest: &Path) -> Result<(), MarsError> {
+    fs::copy(src, dest)
+        .map(|_| ())
+        .map_err(|error| match fs::File::open(src) {
+            Ok(_) => MarsError::io("write", dest, error),
+            Err(unreadable) => MarsError::io("read", src, unreadable),
+        })
 }
 
 /// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
@@ -209,12 +273,9 @@ pub(crate) fn atomic_install_dir_projected(
     dest: &Path,
     compiled: Option<&ignore::CompiledItemIgnore<'_>>,
 ) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-
-    let tmp_dir = tempfile::TempDir::new_in(parent)?;
-    copy_dir_projected(src, tmp_dir.path(), src, compiled)?;
-    install_prepared_temp_dir(tmp_dir, dest)
+    install_through_temp(dest, |staged| {
+        copy_dir_projected(src, staged, src, compiled)
+    })
 }
 
 fn copy_dir_projected(
@@ -223,9 +284,11 @@ fn copy_dir_projected(
     root: &Path,
     compiled: Option<&ignore::CompiledItemIgnore<'_>>,
 ) -> Result<(), MarsError> {
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    for entry in fs::read_dir(src).map_err(|error| MarsError::io("read directory", src, error))? {
+        let entry = entry.map_err(|error| MarsError::io("read directory", src, error))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| MarsError::io("inspect", &entry.path(), error))?;
         let src_path = entry.path();
         let dest_path = dest.join(entry.file_name());
         let rel_posix = ignore::rel_posix(root, &src_path);
@@ -236,11 +299,14 @@ fn copy_dir_projected(
             continue;
         }
         if file_type.is_dir() {
-            fs::create_dir_all(&dest_path)?;
+            fs::create_dir_all(&dest_path)
+                .map_err(|error| MarsError::io("create directory", &dest_path, error))?;
             copy_dir_projected(&src_path, &dest_path, root, compiled)?;
         } else {
-            fs::copy(&src_path, &dest_path)?;
-            let mode = crate::platform::fs::installed_mode(&fs::metadata(&src_path)?);
+            copy_file(&src_path, &dest_path)?;
+            let metadata = fs::metadata(&src_path)
+                .map_err(|error| MarsError::io("inspect", &src_path, error))?;
+            let mode = crate::platform::fs::installed_mode(&metadata);
             crate::platform::fs::set_mode(&dest_path, mode)?;
         }
     }
@@ -249,26 +315,26 @@ fn copy_dir_projected(
 
 fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<(), MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
-    let tmp_path = tmp_dir.keep();
-
     if dest.exists() {
         let old_path = parent.join(format!(
             ".{}.old",
             dest.file_name().unwrap_or_default().to_string_lossy()
         ));
         if old_path.exists() {
-            fs::remove_dir_all(&old_path)?;
+            fs::remove_dir_all(&old_path)
+                .map_err(|error| MarsError::io("remove directory", &old_path, error))?;
         }
-        fs::rename(dest, &old_path)?;
-        if let Err(e) = fs::rename(&tmp_path, dest) {
+        fs::rename(dest, &old_path).map_err(|error| MarsError::io("replace", dest, error))?;
+        if let Err(error) = fs::rename(tmp_dir.path(), dest) {
             let _ = fs::rename(&old_path, dest);
-            let _ = fs::remove_dir_all(&tmp_path);
-            return Err(e.into());
+            return Err(MarsError::io("write", dest, error));
         }
         let _ = fs::remove_dir_all(&old_path);
     } else {
-        fs::rename(&tmp_path, dest)?;
+        fs::rename(tmp_dir.path(), dest).map_err(|error| MarsError::io("write", dest, error))?;
     }
+    // It is `dest` now; dropped before this, a failed install takes its temporary copy with it.
+    let _ = tmp_dir.keep();
 
     Ok(())
 }
@@ -279,9 +345,11 @@ fn copy_dir_recursive(
     root: &Path,
     excluded: &impl Fn(&Path) -> bool,
 ) -> Result<(), MarsError> {
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    for entry in fs::read_dir(src).map_err(|error| MarsError::io("read directory", src, error))? {
+        let entry = entry.map_err(|error| MarsError::io("read directory", src, error))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| MarsError::io("inspect", &entry.path(), error))?;
         let src_path = entry.path();
         let dest_path = dest.join(entry.file_name());
 
@@ -292,13 +360,16 @@ fn copy_dir_recursive(
             continue;
         }
         if file_type.is_dir() {
-            fs::create_dir_all(&dest_path)?;
+            fs::create_dir_all(&dest_path)
+                .map_err(|error| MarsError::io("create directory", &dest_path, error))?;
             copy_dir_recursive(&src_path, &dest_path, root, excluded)?;
         } else {
-            fs::copy(&src_path, &dest_path)?;
+            copy_file(&src_path, &dest_path)?;
             // `fs::copy` carries the source's full mode; installs use Mars's one rule instead, so
             // a provided tree's digest (bytes plus executable bit) describes what landed.
-            let mode = crate::platform::fs::installed_mode(&fs::metadata(&src_path)?);
+            let metadata = fs::metadata(&src_path)
+                .map_err(|error| MarsError::io("inspect", &src_path, error))?;
+            let mode = crate::platform::fs::installed_mode(&metadata);
             crate::platform::fs::set_mode(&dest_path, mode)?;
         }
     }
@@ -310,7 +381,7 @@ pub(crate) fn copy_dir_filtered(
     dest: &Path,
     excluded_paths: &[PathBuf],
 ) -> Result<(), MarsError> {
-    fs::create_dir_all(dest)?;
+    fs::create_dir_all(dest).map_err(|error| MarsError::io("create directory", dest, error))?;
     copy_dir_recursive(src, dest, src, &|relative| {
         excluded_paths
             .iter()
@@ -356,7 +427,7 @@ pub struct FileLock {
 impl FileLock {
     pub fn acquire(lock_path: &Path) -> Result<Self, MarsError> {
         let file = Self::open_lock_file(lock_path)?;
-        platform::lock_exclusive(&file)?;
+        platform::lock_exclusive(&file).map_err(|error| MarsError::io("lock", lock_path, error))?;
         Ok(FileLock { _fd: file })
     }
 
@@ -397,20 +468,22 @@ impl FileLock {
                 });
             }
         };
-        platform::lock_exclusive(&file)?;
+        platform::lock_exclusive(&file).map_err(|error| MarsError::io("lock", lock_path, error))?;
         Ok(Some(FileLock { _fd: file }))
     }
 
     fn open_lock_file(lock_path: &Path) -> Result<fs::File, MarsError> {
         if let Some(parent) = lock_path.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)
+                .map_err(|error| MarsError::io("create directory", parent, error))?;
         }
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock_path)?;
+            .open(lock_path)
+            .map_err(|error| MarsError::io("open lock file", lock_path, error))?;
         Ok(file)
     }
 }

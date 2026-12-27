@@ -113,7 +113,7 @@ impl ConflictSaves {
         let Err(error) = self.save(target, dest_rel, path, Loss::Replaced, diag) else {
             return true;
         };
-        diag.warn(
+        diag.error(
             "conflict-save-failed",
             format!(
                 "target `{target}` item `{dest_rel}` has local modifications, and saving them to \
@@ -205,17 +205,16 @@ fn folder_name(target: &str) -> String {
 /// Copy the item at `source` to `folder/rel` through a staging directory in `folder`, so a save
 /// killed part way leaves no half-copied item at `rel`.
 fn stash(source: &Path, folder: &Path, rel: &Path) -> Result<(), MarsError> {
-    let staging = tempfile::TempDir::new_in(folder)
-        .map_err(|error| MarsError::io("create staging directory in", folder, error))?;
+    let staging = crate::fs::temp_dir_in(folder)?;
     let staged = staging.path().join("item");
-    if !copy_entry(source, &staged)? {
+    let dest = folder.join(rel);
+    if !copy_entry(source, &staged).map_err(|error| error.relocated(&staged, &dest))? {
         let error = std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "not a file, directory or symlink",
         );
         return Err(MarsError::io("save", source, error));
     }
-    let dest = folder.join(rel);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|error| MarsError::io("create", parent, error))?;
     }
@@ -239,7 +238,7 @@ fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
         }
         Ok(true)
     } else if file_type.is_file() {
-        std::fs::copy(source, dest).map_err(|error| MarsError::io("copy", source, error))?;
+        crate::fs::copy_file(source, dest)?;
         Ok(true)
     } else if file_type.is_symlink() {
         copy_symlink(source, dest)

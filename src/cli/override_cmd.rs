@@ -48,7 +48,7 @@ pub fn run(
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    if !json && report.recovery_halt.is_none() {
+    if !json && report.exit_code() == 0 {
         output::print_success(&format!(
             "override `{}` → {}",
             args.source,
@@ -57,5 +57,5 @@ pub fn run(
     }
     output::print_sync_report(&report, json, false);
 
-    Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
+    Ok(report.exit_code())
 }

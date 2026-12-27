@@ -53,7 +53,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 
     let target_dir = ctx.layout.target(&target_name);
     let had_dir = target_dir.exists();
-    let (removed_outputs, diagnostics) = if target_was_managed {
+    let (removed_outputs, mut diagnostics) = if target_was_managed {
         let (kept, served) = lock.split_targets(|target| target != target_name);
         lock = kept;
         let removed = remove_served(&ctx.layout, &mut lock, served)?;
@@ -66,32 +66,45 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     }
     let removed_dir = target_was_managed && had_dir && !target_dir.exists();
 
+    let mut saved = Vec::new();
     if settings_updated {
         crate::config::save(&ctx.layout, &config)?;
+        saved.push(format!("removal of target `{target_name}` in mars.toml"));
     }
     if local_updated {
         crate::config::save_local(&ctx.layout, &local)?;
+        saved.push(format!(
+            "removal of target `{target_name}` in mars.local.toml"
+        ));
     }
     if target_was_managed {
-        for warning in crate::sync::recovery::publish(
+        let published = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
             &crate::config::targets::project_targets(&config),
             &[],
-        )? {
-            output::warn("recovery-publish", warning);
-        }
+        )
+        .map_err(|error| error.after_saving(saved))?;
+        diagnostics.extend(published);
     }
+    let exit_code = crate::diagnostic::exit_code(&diagnostics);
 
     if json {
         output::print_json(&serde_json::json!({
-            "ok": true,
+            "ok": exit_code == 0,
             "target": target_name,
             "settings_updated": settings_updated || local_updated,
             "removed_dir": removed_dir,
             "removed_outputs": removed_outputs,
             "diagnostics": diagnostics,
         }));
+    } else if exit_code != 0 {
+        output::print_diagnostics(&diagnostics, false);
+        output::print_error(&format!(
+            "`{target_name}` is no longer a target, but not everything was written or removed; \
+             fix the errors above, then run `{}`",
+            crate::layout::root_cmd("sync")
+        ));
     } else if target_was_managed {
         output::print_success(&format!(
             "unlinked `{target_name}` (removed {removed_outputs} managed output{})",
@@ -113,5 +126,5 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         ));
     }
 
-    Ok(0)
+    Ok(exit_code)
 }

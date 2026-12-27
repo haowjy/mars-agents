@@ -384,9 +384,9 @@ fn stale_hook_diagnostics_distinguish_planned_and_unconfirmed_removals() {
     let assertion = sync_verbose(&project);
     fs::set_permissions(target_dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
     assertion
-        .success()
+        .code(3)
         .stderr(predicate::str::contains(
-            "failed to remove prior hook entries",
+            "hooks in `.claude` were not removed",
         ))
         .stderr(predicate::str::contains("removed stale config entries").not());
 

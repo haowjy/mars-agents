@@ -403,6 +403,10 @@ fn reported(
     findings: FileFindings,
     diag: &mut DiagnosticCollector,
 ) -> Result<Prepared, MarsError> {
+    let variants = match findings {
+        FileFindings::Print => mars_schema::check::skill_variants(&source, &prepared),
+        FileFindings::Leave => Vec::new(),
+    };
     if let Some(error) = source.take_error() {
         return Err(error);
     }
@@ -417,7 +421,11 @@ fn reported(
     };
     match findings {
         FileFindings::Print => {
-            report_diagnostics(&prepared, &source_label(root), &subject, own_files, diag);
+            let label = source_label(root);
+            report_diagnostics(&prepared, &label, &subject, own_files, diag);
+            for (path, diagnostic) in &variants {
+                diag.schema(diagnostic, &label(path), Owner::Own { dir: root });
+            }
         }
         FileFindings::Leave => report_translation(&prepared, &subject, diag),
     }

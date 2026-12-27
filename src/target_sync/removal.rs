@@ -219,6 +219,26 @@ pub(crate) fn report_kept(target_root: &str, dest_path: &str, diag: &mut Diagnos
     );
 }
 
+/// Say, once per target, which outputs could not be removed. Their records stay as pending
+/// deletions. `error` names the path, and a removal two passes tried is listed once.
+pub(crate) fn report_failed(target_root: &str, error: &MarsError, diag: &mut DiagnosticCollector) {
+    diag.error_each(
+        ItemGroup {
+            code: "output-remove-failed",
+            subject: target_root,
+            describe: |target, count, names| {
+                let failed = if count == 1 {
+                    names.to_owned()
+                } else {
+                    format!("{count} outputs left in place: {names}")
+                };
+                format!("target `{target}`: {failed}; the next sync tries again")
+            },
+        },
+        error.to_string(),
+    );
+}
+
 fn describe_kept(target: &str, count: usize, names: &str) -> String {
     let (noun, tracks, theirs) = if count == 1 {
         ("output", "it, so it is yours", "it")
@@ -335,12 +355,7 @@ pub(crate) fn remove_served(
             }
             Removal::Kept => report_kept(&root, &dest_path, &mut diagnostics),
             Removal::Failed(error) => {
-                diagnostics.warn(
-                    "output-remove-failed",
-                    format!(
-                        "Mars keeps the record of an output it could not remove and retries on the next sync: {error}"
-                    ),
-                );
+                report_failed(&root, &error, &mut diagnostics);
                 failed.insert((root, dest_path));
             }
         }

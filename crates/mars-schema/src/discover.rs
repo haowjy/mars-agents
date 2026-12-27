@@ -533,7 +533,12 @@ pub(crate) fn payload_paths<'a>(
                     }
                     queue.push_back(child);
                 } else if !definition_paths.contains(child.as_str()) && child != "mars.toml" {
-                    if basename(&child) == "SKILL.md" {
+                    let relative = if root.is_empty() {
+                        child.as_str()
+                    } else {
+                        &child[root.len() + 1..]
+                    };
+                    if basename(&child) == "SKILL.md" && !relative.starts_with("variants/") {
                         diagnostics
                             .entry(child.clone())
                             .or_default()
@@ -547,11 +552,6 @@ pub(crate) fn payload_paths<'a>(
                                 ),
                             ));
                     }
-                    let relative = if root.is_empty() {
-                        child.as_str()
-                    } else {
-                        &child[root.len() + 1..]
-                    };
                     let output_root = definition.output_root();
                     payload.insert(child.clone(), join(output_root, relative));
                 }

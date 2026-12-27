@@ -1,0 +1,15 @@
+{
+  "diagnostics": {
+    "skills/s/variants/claude/SKILL.md": [
+      {
+        "code": "skill.variant-invalid",
+        "severity": "error",
+        "path": [],
+        "message": "this skill variant cannot be read: malformed YAML frontmatter: found unexpected end of stream at line 3 column 1, while scanning a quoted scalar at line 2 column 14"
+      }
+    ]
+  },
+  "dependency_diagnostics": {},
+  "missing_dependencies": [],
+  "unreadable_dependencies": []
+}

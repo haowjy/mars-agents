@@ -79,6 +79,9 @@ pub fn check(
         found.changes(prepared);
         found.requirement(prepared);
         found.definition_names(prepared);
+        for (path, diagnostic) in skill_variants(source, prepared) {
+            found.rule(&path, diagnostic);
+        }
         let graph = Graph::of(prepared, dependencies);
         found.selection_duplicates(prepared, &graph.selection);
         if graph.missing.is_empty() && graph.unreadable.is_empty() {
@@ -97,6 +100,46 @@ pub fn check(
         missing_dependencies,
         unreadable_dependencies,
     }
+}
+
+/// `skill.variant-invalid`: each harness variant of `prepared`'s skills that cannot be read, by
+/// source path. `prepare` reads definitions, not the files beside them, so a caller that installs
+/// the author's own package without running [`check`] asks for these too.
+pub fn skill_variants(
+    source: &impl TreeSource,
+    prepared: &Prepared,
+) -> Vec<(String, SchemaDiagnostic)> {
+    let variants: BTreeSet<String> = prepared
+        .definitions
+        .iter()
+        .filter(|definition| definition.kind == DefinitionKind::Skill)
+        .flat_map(|definition| {
+            let dir = definition
+                .source_path
+                .rsplit_once('/')
+                .map_or("", |(dir, _)| dir);
+            crate::harness::ALL
+                .iter()
+                .map(move |harness| join(dir, &format!("variants/{harness}/SKILL.md")))
+        })
+        .collect();
+    prepared
+        .payload
+        .iter()
+        .filter(|entry| variants.contains(&entry.source_path))
+        .filter_map(|entry| {
+            let error = crate::skill::read_variant(&source.read(&entry.source_path)?).err()?;
+            Some((
+                entry.source_path.clone(),
+                SchemaDiagnostic::new(
+                    "skill.variant-invalid",
+                    Severity::Error,
+                    Vec::new(),
+                    format!("this skill variant cannot be read: {error}"),
+                ),
+            ))
+        })
+        .collect()
 }
 
 /// The check's own findings by source path, in the order the rules run.

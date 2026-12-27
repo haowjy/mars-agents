@@ -134,7 +134,7 @@ pub fn run(
 
     if json {
         output::print_json(&AdoptJson {
-            ok: true,
+            ok: report.exit_code() == 0,
             kind: plan.kind,
             name: &plan.name,
             source_path: &plan.source_display,
@@ -142,14 +142,20 @@ pub fn run(
             sync: Some(output::sync_report_json(&report)),
         });
     } else {
-        output::print_success(&format!(
-            "adopted {} `{}`: {} -> {}",
+        let moved = format!(
+            "{} `{}`: {} -> {}",
             plan.kind, plan.name, plan.source_display, plan.dest_display
-        ));
+        );
+        if report.exit_code() == 0 {
+            output::print_success(&format!("adopted {moved}"));
+        } else {
+            // The project owns the content now, and the next sync installs it.
+            output::print_info(&format!("moved {moved}"));
+        }
         output::print_sync_report(&report, false, false);
     }
 
-    Ok(0)
+    Ok(report.exit_code())
 }
 
 fn source_target_membership(
@@ -157,7 +163,8 @@ fn source_target_membership(
     config: &Config,
     source_abs: &Path,
 ) -> Result<(String, PathBuf), MarsError> {
-    let source_canon = dunce::canonicalize(source_abs)?;
+    let source_canon = dunce::canonicalize(source_abs)
+        .map_err(|error| MarsError::io("resolve", source_abs, error))?;
     for target_name in crate::config::targets::managed_targets(&config.settings) {
         let target_root = ctx.layout.target(&target_name);
         let Ok(target_canon) = dunce::canonicalize(&target_root) else {
@@ -181,7 +188,9 @@ fn build_plan(
     source_abs: &Path,
     source_display: &str,
 ) -> Result<AdoptPlan, MarsError> {
-    let metadata = source_abs.symlink_metadata()?;
+    let metadata = source_abs
+        .symlink_metadata()
+        .map_err(|error| MarsError::io("inspect", source_abs, error))?;
     let preferred_root = ctx.layout.local_source();
 
     let (kind, name, dest_abs) = if metadata.is_dir() {
@@ -279,7 +288,8 @@ fn print_dry_run(plan: &AdoptPlan, json: bool) -> Result<i32, MarsError> {
 
 fn move_item(source: &Path, dest: &Path) -> Result<(), MarsError> {
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| MarsError::io("create directory", parent, error))?;
     }
 
     match std::fs::rename(source, dest) {
@@ -292,7 +302,7 @@ fn move_item(source: &Path, dest: &Path) -> Result<(), MarsError> {
                 ),
             })
         }
-        Err(err) => Err(err.into()),
+        Err(err) => Err(move_failed(source, dest, err)),
     }
 }
 
@@ -306,10 +316,15 @@ fn restore_item(source: &Path, dest: &Path) -> Result<(), MarsError> {
         });
     }
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| MarsError::io("create directory", parent, error))?;
     }
-    std::fs::rename(source, dest)?;
-    Ok(())
+    std::fs::rename(source, dest).map_err(|error| move_failed(source, dest, error))
+}
+
+/// A move needs both folders writable and the OS does not say which was not, so name both ends.
+fn move_failed(source: &Path, dest: &Path, error: std::io::Error) -> MarsError {
+    MarsError::io(&format!("move {} to", source.display()), dest, error)
 }
 
 fn relative_display(project_root: &Path, path: &Path) -> String {

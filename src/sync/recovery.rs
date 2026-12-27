@@ -20,6 +20,7 @@ use super::plan::{PlannedAction, SyncPlan};
 use mars_schema::item::ItemKind;
 
 use crate::{
+    diagnostic::{Diagnostic, DiagnosticLevel},
     error::{LockError, MarsError},
     hash,
     lock::{
@@ -115,10 +116,11 @@ fn invalid(message: impl std::fmt::Display) -> MarsError {
 }
 
 fn lock_checksum(layout: &Layout) -> Result<Option<ContentHash>, MarsError> {
-    match fs::read(layout.lock()) {
+    let path = layout.lock();
+    match fs::read(&path) {
         Ok(bytes) => Ok(Some(hash::hash_bytes(&bytes).into())),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(MarsError::io("read", &path, error)),
     }
 }
 
@@ -126,16 +128,21 @@ fn read(layout: &Layout) -> Result<Option<WriteIntent>, MarsError> {
     let path = intent_path(layout);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(MarsError::io("inspect", &path, error)),
         Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => {
             return Err(invalid("write intent is not a regular file"));
         }
         Ok(_) => {}
     }
-    if layout.store().symlink_metadata()?.file_type().is_symlink() {
+    let store = layout.store();
+    let store_metadata = store
+        .symlink_metadata()
+        .map_err(|error| MarsError::io("inspect", store, error))?;
+    if store_metadata.file_type().is_symlink() {
         return Err(invalid("canonical root is a symlink"));
     }
-    let intent: WriteIntent = serde_json::from_slice(&fs::read(path)?)
+    let bytes = fs::read(&path).map_err(|error| MarsError::io("read", &path, error))?;
+    let intent: WriteIntent = serde_json::from_slice(&bytes)
         .map_err(|error| invalid(format!("cannot read write intent: {error}")))?;
     validate(&intent)?;
     Ok(Some(intent))
@@ -212,7 +219,7 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
 
 /// Check every action before config or output mutations, including dry runs. No name puts an item at
 /// one of these paths, but a removal goes by the path an old or edited lock records.
-pub(super) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
+pub(crate) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
     for action in &plan.actions {
         let (dest, kind) = action.dest();
         validate_destination(dest, kind)?;
@@ -253,7 +260,7 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
             Ok(meta) if current != path && !meta.is_dir() => return Ok(false),
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(MarsError::io("inspect", &current, error)),
         }
     }
     Ok(true)
@@ -272,21 +279,29 @@ pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
 /// target-write record drops what the lock no longer backs and the target copies in `completed`
 /// (`(target, dest)`, the writes this run finished; `target_sync::pending_targets::prune`), then
 /// the work tree's exclude block is set to the machine-local paths the lock records
-/// (`sync::exclude`). Returns the warnings of the best-effort steps: the native-agent manifest,
-/// the target-write record (an entry left behind is inert) and the exclude block.
+/// (`sync::exclude`). A step after the lock does not stop the next one: each that failed is an
+/// `Error` in what this returns, and the next publish tries it again.
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
     completed: &[(String, String)],
-) -> Result<Vec<String>, MarsError> {
-    let mut warnings: Vec<String> =
-        crate::compiler::persist_lock_then_native_agent_manifest(layout, lock, project_targets)?
-            .into_iter()
-            .collect();
+) -> Result<Vec<Diagnostic>, MarsError> {
+    lock::write(layout, lock, project_targets)?;
+    let mut failed = Vec::new();
+    let mut fail = |message: String| {
+        failed.push(Diagnostic::new(
+            DiagnosticLevel::Error,
+            "recovery-publish",
+            message,
+        ));
+    };
+    if let Err(error) = crate::compiler::write_native_agent_manifest_from_lock(layout, lock) {
+        fail(error.to_string());
+    }
     complete(layout)?;
     if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
-        warnings.push(format!(
+        fail(format!(
             "could not clear the record of finished target writes: {error}"
         ));
     }
@@ -294,11 +309,11 @@ pub(crate) fn publish(
         layout,
         super::machine_local::settled(layout, lock, project_targets),
     ) {
-        warnings.push(format!(
+        fail(format!(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
         ));
     }
-    Ok(warnings)
+    Ok(failed)
 }
 
 /// Recover only outputs whose bytes match their pre-write intent. The intent's `lock_checksum`
@@ -322,7 +337,8 @@ pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize,
         if !output_exists(layout, &path)? {
             continue;
         }
-        let metadata = fs::symlink_metadata(&path)?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|error| MarsError::io("inspect", &path, error))?;
         let expects_file = item.kind == ItemKind::Agent;
         let checksum = lock::regular_output_checksum(&path);
         let matching = versions
@@ -449,9 +465,10 @@ pub(super) fn prepare(
 /// Discard after lock publication, or when no uncommitted outputs remain.
 /// A crash after publication is harmless: the installed lock claims take precedence.
 fn complete(layout: &Layout) -> Result<(), MarsError> {
-    match fs::remove_file(intent_path(layout)) {
+    let path = intent_path(layout);
+    match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(MarsError::io("remove", &path, error)),
     }
 }

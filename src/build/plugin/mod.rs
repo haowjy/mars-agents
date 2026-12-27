@@ -247,7 +247,7 @@ fn stage_plugin_inner(
     let root_source = SourceName::from(package.name.clone());
     let profiles = requested_tree_profiles(&metadata.harnesses);
 
-    let graph_staging = tempfile::TempDir::new()?;
+    let graph_staging = crate::fs::temp_dir()?;
     let effective = implicit_consumer_config(&lens, &root_source, &profiles)?;
     let resolve_options = ResolveOptions::default()
         .with_prepared_source(root_source.clone(), std::sync::Arc::clone(&authored));
@@ -293,6 +293,11 @@ fn stage_plugin_inner(
     // The plugin ships the installed tree, so its skills' links, the root's among them, are
     // judged the way a sync judges them.
     crate::sync::validate::report_skill_links(&prepared_target.target, &graph, &[], diag);
+    let copies: Vec<_> = profiles
+        .iter()
+        .map(|profile| (profile.harness.as_str(), None))
+        .collect();
+    crate::sync::validate::report_skill_variants(&prepared_target.target, &graph, &copies, diag)?;
     materialize_rewritten_skills(&mut prepared_target.target)?;
 
     let aliases = crate::models::merged_model_aliases(&graph, &effective, diag);

@@ -42,7 +42,7 @@ pub(crate) fn warn_unknown_visibility(
     );
 }
 
-pub use native_agent_manifest::persist_lock_then_native_agent_manifest;
+pub use native_agent_manifest::write_native_agent_manifest_from_lock;
 pub use native_agents::native_agent_orphan_preserve_paths;
 pub(crate) use native_agents::{NativeRemovals, effective_native_profile, installed_agent_tools};
 
@@ -115,6 +115,44 @@ fn compile_inner(
         check_frozen_gate(&planned)?;
     }
 
+    // The config is saved once nothing but a disk failure can stop the sync, and before any of it
+    // is installed.
+    crate::sync::recovery::validate_plan(&planned.plan)?;
+    let saved = crate::sync::persist_pending_config_mutation(
+        ctx,
+        &planned.targeted.resolved.loaded,
+        request,
+    )?;
+    match install(
+        ctx,
+        planned,
+        request,
+        refresh,
+        native_agents_policy,
+        &rendered_hooks,
+        &adopted_target_paths,
+        diag,
+    ) {
+        Ok(report) => Ok(SyncReport {
+            config_saved: saved,
+            ..report
+        }),
+        Err(error) => Err(error.after_saving(saved)),
+    }
+}
+
+/// Write everything `planned` installs: `.mars/`, the targets, then the lock.
+#[allow(clippy::too_many_arguments)]
+fn install(
+    ctx: &MarsContext,
+    planned: crate::sync::PlannedState,
+    request: &SyncRequest,
+    refresh: crate::models::ModelsRefreshControl,
+    native_agents_policy: NativeAgentsPolicy,
+    rendered_hooks: &config_entries::render::RenderedHooks,
+    adopted_target_paths: &std::collections::HashSet<(String, String)>,
+    diag: &mut DiagnosticCollector,
+) -> Result<SyncReport, MarsError> {
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
     let applied = apply_plan(ctx, planned, request, &saves, diag)?;
 
@@ -162,7 +200,23 @@ fn compile_inner(
         &models_cache,
         effective_project.clone(),
     );
-    let mars_agent_scan = native_agents::scan_mars_agents(mars_dir, diag);
+    let loaded = &applied.planned.targeted.resolved.loaded;
+    let mut ownership_lock = loaded.old_lock.clone();
+    crate::lock::apply_apply_outcomes_to_lock(
+        &mut ownership_lock,
+        &loaded.old_lock,
+        &applied.applied.outcomes,
+    );
+    let installed_lock = if request.options.dry_run {
+        &loaded.old_lock
+    } else {
+        &ownership_lock
+    };
+    let mars_agent_scan = native_agents::scan_mars_agents(
+        mars_dir,
+        |path| installed_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
+        diag,
+    );
     // A harness whose one provider is disabled runs a disabled model whatever the file says.
     let mut configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -201,20 +255,8 @@ fn compile_inner(
 
     // Plan native agent emissions once before target sync: both `KeptLoadable` and the
     // post-sync lifecycle read this plan, so each Agent is routed once per sync.
-    let loaded = &applied.planned.targeted.resolved.loaded;
-    let mut ownership_lock = loaded.old_lock.clone();
-    crate::lock::apply_apply_outcomes_to_lock(
-        &mut ownership_lock,
-        &loaded.old_lock,
-        &applied.applied.outcomes,
-    );
     let planned_agents = native_agents::plan_agent_emissions(
         &mars_agent_scan,
-        if request.options.dry_run {
-            &loaded.old_lock
-        } else {
-            &ownership_lock
-        },
         &native_agents_policy,
         &configured_emit_harnesses,
         effective_project,
@@ -225,7 +267,7 @@ fn compile_inner(
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
-        &adopted_target_paths,
+        adopted_target_paths,
         &configured_emit_harnesses,
         |item, content, profile| {
             native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
@@ -276,7 +318,7 @@ fn compile_inner(
         &synced.applied,
         &mut ownership_lock,
         &synced.target_outcomes,
-        &rendered_hooks,
+        rendered_hooks,
         request.options.dry_run,
         request.options.force,
         request.options.preview_warnings,
@@ -310,7 +352,7 @@ fn compile_inner(
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
         changed_canonical: &changed_canonical,
-        adopted_paths: &adopted_target_paths,
+        adopted_paths: adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {

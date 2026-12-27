@@ -254,7 +254,9 @@ fn failed_file_native_hook_removal_retains_ownership_for_retry() {
         fs::set_permissions(&placed_dir, fs::Permissions::from_mode(0o555)).unwrap();
         let attempt = sync(&project);
         fs::set_permissions(&placed_dir, fs::Permissions::from_mode(0o755)).unwrap();
-        attempt.stderr(predicate::str::contains("failed to remove"));
+        attempt
+            .code(3)
+            .stderr(predicate::str::contains("could not remove"));
         placed.assert(predicate::path::is_file());
         let lock: mars_agents::lock::LockFile =
             toml::from_str(&fs::read_to_string(project.child("mars.lock").path()).unwrap())

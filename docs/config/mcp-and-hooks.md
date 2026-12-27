@@ -1003,8 +1003,17 @@ reorder its file-mode artifact.
 `mars sync` and `mars upgrade` print `info` lines only with `--verbose`; warnings
 and errors always print. Other commands that run a sync (`add`, `remove`, `rename`,
 `repair`, `override`, `adopt`) print no `info` lines. With `--json`, every diagnostic
-appears in `diagnostics[]`. A hook whose directory was not
-installed gets no entries (`hook-not-installed`).
+appears in `diagnostics[]`.
+
+A hook whose directory was not installed into a target gets no config entry there, and no line of
+its own. The line that says why names the directory, `hooks/<name>` in that target, or the folder
+around it that is in the way. It is among the warnings and errors `mars sync` prints before its
+summary; `--json` puts it in `diagnostics[]` with its code:
+
+- `target-unmanaged-collision` (warning): a file Mars did not install is at that path.
+- `target-divergent` (warning): you edited the installed copy, so Mars kept yours.
+- `target-sync-error` (error, exit 3): Mars could not write the directory.
+- `target-sync-failed` (error, exit 3): Mars could not write to the target at all.
 
 ### Plugin builds
 

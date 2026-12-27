@@ -62,21 +62,35 @@ impl Diagnostic {
 
     /// Whether a command prints this. `detail` is true for `validate`, `check` and `--verbose`:
     /// the commands that were asked what Mars noticed. A command fails on any `Error`
-    /// (`fail_on_errors`); that and this are the whole policy.
+    /// (`fail_on_errors` before it writes, [`exit_code`] after); that and this are the whole
+    /// policy.
     pub fn shown(&self, detail: bool) -> bool {
         self.level != DiagnosticLevel::Info || detail
     }
 
     /// Whether this diagnostic means the sync may have fallen short of the state it wanted
     /// (a failed write, an edit left in place), so `already up to date` is not printed.
-    /// Every warning counts unless it is advisory or lossiness.
+    /// Every error counts, and every warning unless it is advisory or lossiness.
     pub fn blocks_up_to_date(&self) -> bool {
-        self.level == DiagnosticLevel::Warning
-            && !matches!(
+        match self.level {
+            DiagnosticLevel::Error => true,
+            DiagnosticLevel::Warning => !matches!(
                 self.category,
                 Some(DiagnosticCategory::Advisory | DiagnosticCategory::Lossiness)
-            )
+            ),
+            DiagnosticLevel::Info => false,
+        }
     }
+}
+
+/// The exit code of a command that has written: 3 when a write or removal failed, else 0. Input
+/// Mars cannot use stopped the command before its first write (`fail_on_errors`), so an `Error`
+/// in `diagnostics` is always a failed operation.
+pub fn exit_code(diagnostics: &[Diagnostic]) -> i32 {
+    let failed = diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.level == DiagnosticLevel::Error);
+    if failed { 3 } else { 0 }
 }
 
 /// A notice about state outside the root a run acts on (a renamed variable, a file at a path
@@ -197,10 +211,12 @@ pub(crate) fn newer_release(source: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiagnosticLevel {
-    /// Mars cannot use this input, and the command fails.
+    /// Mars cannot use this input, or a write or removal it was asked to make failed. The
+    /// command fails. Never held ([`DiagnosticCollector::hold`]): a failed write is reported by
+    /// every sync that hits it.
     Error,
-    /// The user loses something: a restriction not applied, a file not written, an item not
-    /// installed.
+    /// The user loses something: a restriction not applied, a file Mars chose to leave alone, an
+    /// item not installed.
     Warning,
     /// Nothing is lost, and it may be intended (a key Mars does not read). Shown only when
     /// asked: [`Diagnostic::shown`].
@@ -500,6 +516,11 @@ impl DiagnosticCollector {
         self.report_each(DiagnosticLevel::Warning, group, item.into());
     }
 
+    /// [`Self::warn_each`] for a write or removal of `item` that failed.
+    pub(crate) fn error_each(&mut self, group: ItemGroup<'_>, item: impl Into<String>) {
+        self.report_each(DiagnosticLevel::Error, group, item.into());
+    }
+
     fn report_each(&mut self, level: DiagnosticLevel, group: ItemGroup<'_>, item: String) {
         let existing = self.grouped.iter_mut().find(|found| {
             found.level == level && found.code == group.code && found.subject == group.subject
@@ -540,12 +561,6 @@ impl DiagnosticCollector {
                 },
             ));
         }
-    }
-
-    pub(crate) fn has_item(&self, code: &str, subject: &str, item: &str) -> bool {
-        self.grouped.iter().any(|group| {
-            group.code == code && group.subject == subject && group.items.iter().any(|i| i == item)
-        })
     }
 
     /// Keep a loss until `settle`: it is news only when the sync changed the lock record it

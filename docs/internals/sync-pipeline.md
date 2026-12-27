@@ -86,13 +86,12 @@ Under the sync lock, applies the command's mutation atomically:
 
 | Mutation | Source |
 |---|---|
-| `UpsertDependency` | `mars add` |
-| `BatchUpsert` | `mars add source1 source2` |
+| `UpsertDependencies` | `mars add`, with one source or several |
 | `RemoveDependency` | `mars remove` |
 | `SetOverride` | `mars override` |
 | `SetRename` | `mars rename` |
 
-For `UpsertDependency`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
+For `UpsertDependencies`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 
 `SetRename` carries the lock's record of the item at the given path: its source, kind and source checksum. `set_rename` finds the item that source installs there in the resolved graph and writes its full path in the package. `check_rename` then requires the built target to install that same item, by checksum, at the new path, with no other item offered under that name and none that now comes before it at the old one. Otherwise the command fails before `mars.toml` is written.
 
@@ -172,7 +171,7 @@ The order inside one `mars sync`:
 2. **Gate.** Every error-level diagnostic collected so far (`field.removed`, `field.value`, `field.type`, `field.required`, `tools.list-form`, `yaml.*`, `frontmatter.*`, config errors) fails the sync with exit 2. The only writes before this point are `.mars/sync.lock`, best-effort removal of any legacy `.mars/staging*` directories, and the removal of a skill directory a killed install left staged under `.mars/skills` (a dry run makes none of them). A `mars add` rejected here has not written the dependency, because the config mutation is saved only when the plan applies.
 3. **Project.** The prepared bytes, the payload files the crate listed, and the binary-owned hook, MCP, bootstrap and plugin-manifest surfaces are written into an ephemeral temporary directory (`TempDir`) outside the project. `[skills.<name>]` overlays and dependency renames apply here, after preparation. Nothing outside the temporary directory changes.
 4. **Binary and compiler checks.** Building the target, planning, and the hook and MCP preflight report their own errors, and the gate runs after the target is built and again after the preflight, so those errors also fail before apply.
-5. **Apply.** `apply_plan` saves the config mutation and applies the plan to the `.mars/` canonical store. The target, config-entry and native-agent stages read from the ephemeral staging directory, which is removed automatically when `sync::execute` returns.
+5. **Apply.** `compile` saves the config mutation, then `apply_plan` applies the plan to the `.mars/` canonical store. The target, config-entry and native-agent stages read from the ephemeral staging directory, which is removed automatically when `sync::execute` returns.
 
 Warnings never stop a sync: the lossiness a target cannot express, and a `field.retired` key are printed and the run continues. Unknown keys (`field.unknown`) are `Info`: `mars sync --verbose`, `mars validate` and `mars check` print them. `--diff` runs the same steps and writes nothing.
 
@@ -263,11 +262,9 @@ registrations and lifecycle hooks from all packages in the resolved graph and
 writes them to per-target config files. Target construction picks one server per name and
 target and makes a token-using winner's directory a target-scoped item, the same way a hook
 directory is installed and pruned; this phase consumes that selection. A hook's or token-using
-server's entry is withheld with a `hook-not-installed` / `mcp-not-installed` warning naming the
-path when target sync did not install that directory and did not already say why: an unmanaged
-path (preserved without a claim, reported as `target-unmanaged-collision`) and a user-edited copy
-(preserved, reported as `target-divergent`) both leave the entry out, and their own line is the
-only one. A server
+server's entry is withheld when target sync did not install that directory, and target sync's own
+line says why: an unmanaged path (`target-unmanaged-collision`), a user-edited copy
+(`target-divergent`) or a failed copy (`target-sync-error`). A server
 that never names the token has no directory and needs none.
 
 **Steps:**
@@ -300,7 +297,7 @@ that never names the token has no directory and needs none.
     ones written, one save), hooks through the adapter (`settings.local.json`,
     `hooks.json`) and, for OpenCode and Pi, as generated files
     (`.opencode/plugins/mars-<name>.hooks.ts`, `.pi/extensions/mars-<name>.hooks.ts`). A same-named MCP entry the lock does not own is kept.
-    Non-fatal per-target.
+    A failure is an `Error`, and the other targets still finish.
 
 In `--diff` (dry run) mode, stale entries are reported as warnings but not
 removed; writes are skipped.
@@ -315,7 +312,7 @@ Copies content from `.mars/` canonical store to each configured target directory
 - All targets get file copies
 - Uses `platform::fs` for atomic operations (tmp+rename)
 - Orphan cleanup: scoped per target via `output_dest_paths_for_target(target_root)` — only removes paths Mars previously managed **in that target** (`target_root` + `dest_path` on lock `OutputRecord`). A `.mars`-only record does not authorize deletes under `.claude` or other targets. Untracked collisions are preserved unless `mars sync --force` adopts them (see `src/target_sync/.context/CONTEXT.md`)
-- Non-fatal per-target: errors on one target are recorded in `TargetSyncOutcome` but don't stop other targets from syncing
+- An error on one target does not stop the others. It is recorded in `TargetSyncOutcome` and reported as an `Error`, so the sync exits 3 after `finalize` has written the lock
 
 ### 7. Finalize (`finalize`)
 

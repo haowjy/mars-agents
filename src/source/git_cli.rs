@@ -156,7 +156,7 @@ fn fetch_commit(cache_path: &Path, sha: &str) -> Result<(), MarsError> {
 fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), MarsError> {
     super::archive::publish_archive_entry(content_path, |scratch| {
         // A private index directory so any `index.lock` git leaves is dropped with it.
-        let index_dir = tempfile::TempDir::new()?;
+        let index_dir = crate::fs::temp_dir()?;
         // A private index and the scratch directory as the work tree: git then takes `.gitattributes`
         // and filters from `commit` alone. `checkout-index` in the clone would also read the clone's
         // working tree, which a clone made by an older mars still has, at some other commit.

@@ -712,7 +712,7 @@ fn write_skill(
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     let destination = root.join("skills").join(item.id.name.as_str());
-    crate::compiler::variants::project_skill_for_target_with_checked_schema(
+    crate::compiler::variants::project_skill_for_target(
         &item.source_path,
         &destination,
         Some(profile.harness.as_str()),

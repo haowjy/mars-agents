@@ -56,7 +56,7 @@ pub(super) enum Doc {
 }
 
 fn load_json_object(path: &Path) -> Result<IndexMap<String, OrderedValue>, MarsError> {
-    let raw = std::fs::read_to_string(path)?;
+    let raw = std::fs::read_to_string(path).map_err(|error| MarsError::io("read", path, error))?;
     let root = serde_json::from_str::<OrderedValue>(&raw)
         .map_err(|error| invalid(format!("{} is not valid JSON: {error}", path.display())))?;
     match root {
@@ -105,7 +105,8 @@ impl JsonDoc {
         if !path.is_file() {
             return Ok(None);
         }
-        let raw = std::fs::read_to_string(path)?;
+        let raw =
+            std::fs::read_to_string(path).map_err(|error| MarsError::io("read", path, error))?;
         let root = serde_json::from_str::<OrderedValue>(&raw)
             .map_err(|error| invalid(format!("{} is not valid JSON: {error}", path.display())))?;
         let OrderedValue::Object(root) = root else {
@@ -230,7 +231,8 @@ impl Doc {
                 if !path.is_file() {
                     return Ok(None);
                 }
-                let raw = std::fs::read_to_string(path)?;
+                let raw = std::fs::read_to_string(path)
+                    .map_err(|error| MarsError::io("read", path, error))?;
                 let doc = raw.parse::<DocumentMut>().map_err(|error| {
                     invalid(format!("{} is not valid TOML: {error}", path.display()))
                 })?;
@@ -392,7 +394,8 @@ fn resolve_symlinks(path: &Path) -> Result<std::path::PathBuf, MarsError> {
         if !current.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
             return Ok(current);
         }
-        let target = std::fs::read_link(&current)?;
+        let target = std::fs::read_link(&current)
+            .map_err(|error| MarsError::io("read link", &current, error))?;
         current = current
             .parent()
             .map_or(target.clone(), |dir| dir.join(&target));

@@ -124,6 +124,15 @@ pub enum MarsError {
         source: Box<MarsError>,
     },
 
+    /// The command failed after it saved its change to the config, so running it again is not the
+    /// fix.
+    #[error("{source}. Mars saved {}; once this is fixed, run `{}`", saved.join(", "), crate::layout::root_cmd("sync"))]
+    AfterConfigSaved {
+        saved: Vec<String>,
+        #[source]
+        source: Box<MarsError>,
+    },
+
     #[error("{message}")]
     Layer {
         message: String,
@@ -256,7 +265,8 @@ pub enum MarsError {
     #[error("{message}")]
     NotFound { code: &'static str, message: String },
 
-    #[error("{operation} failed for {}: {source}", path.display())]
+    /// `operation` completes "could not … <path>".
+    #[error("could not {operation} {}: {source}", path.display())]
     Io {
         operation: String,
         path: PathBuf,
@@ -309,9 +319,9 @@ impl MarsError {
     /// - 3: source, I/O, HTTP, or git CLI error
     pub fn exit_code(&self) -> i32 {
         match self {
-            MarsError::WithDiagnostics { source, .. } | MarsError::Layer { source, .. } => {
-                source.exit_code()
-            }
+            MarsError::WithDiagnostics { source, .. }
+            | MarsError::AfterConfigSaved { source, .. }
+            | MarsError::Layer { source, .. } => source.exit_code(),
             MarsError::Link { .. }
             | MarsError::Config(_)
             | MarsError::Lock(_)
@@ -372,7 +382,7 @@ impl MarsError {
 impl From<std::io::Error> for MarsError {
     fn from(source: std::io::Error) -> Self {
         MarsError::Io {
-            operation: "I/O operation".to_string(),
+            operation: "access".to_string(),
             path: PathBuf::from("<unknown>"),
             source,
         }
@@ -386,6 +396,29 @@ impl MarsError {
             operation: operation.to_string(),
             path: path.to_path_buf(),
             source,
+        }
+    }
+
+    /// The same error about the file's place under `to`, when it is about one under `from`: a
+    /// temporary copy is gone by the time anyone reads its path.
+    pub(crate) fn relocated(mut self, from: &Path, to: &Path) -> Self {
+        if let MarsError::Io { path, .. } = &mut self
+            && let Ok(rest) = path.strip_prefix(from)
+        {
+            *path = to.join(rest).components().collect();
+        }
+        self
+    }
+
+    /// `saved` is what the command wrote to the config before it failed; nothing leaves the error
+    /// as it was.
+    pub(crate) fn after_saving(self, saved: Vec<String>) -> Self {
+        if saved.is_empty() {
+            return self;
+        }
+        MarsError::AfterConfigSaved {
+            saved,
+            source: Box::new(self),
         }
     }
 }

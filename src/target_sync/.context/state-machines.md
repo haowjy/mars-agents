@@ -28,7 +28,7 @@ stateDiagram-v2
  Current --> Edited: differs from what the lock records
  Edited --> Edited: KeepEdit (package unchanged), warn target-divergent
  Edited --> Current: ReplaceEdit (package changed, or --force); saved, warn conflict-overwrite
- Edited --> Edited: ReplaceEdit whose save failed, warn conflict-save-failed
+ Edited --> Edited: ReplaceEdit whose save failed, error conflict-save-failed
  Current --> Removed: the record allows deletion
  Edited --> Kept: removal, warn output-kept
 ```
@@ -47,18 +47,20 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   record and is reported (`output-kept`). Empty directories the removal leaves are pruned
   best-effort (`remove_empty_ancestors`). A failed delete keeps the claim as a pending deletion.
 - **Crash window for whole outputs.** Agents and hook or MCP directories are written atomically
-  (`atomic_copy_file`, `atomic_copy_dir`) and the lock is written afterwards. Killed between, the
+  (`atomic_write`, `atomic_install_dir_projected`) and the lock is written afterwards. Killed between, the
   target holds the new copy with no record: `Unclaimed { matches: true }`, adopted silently.
   `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
-  failure leaves the others' writes in place with a single lock write at the end.
+  failure leaves the others' writes in place with a single lock write at the end. Each is an `Error`,
+  so the sync then exits 3.
 
 ## Target skill
 
 A skill in a target is the files its package ships (`skill.rs`); anything else in its directory is
 the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a
 target with skill variants (`.claude`, `.codex` and others) a projection: the tree without
-`variants/`, with `SKILL.md` rendered for the harness and any generated file (`agents/openai.yaml`
+`variants/`, with `SKILL.md` rendered for the harness (from the variant or the base body, chosen by
+`compiler::variants::select_skill`) and any generated file (`agents/openai.yaml`
 on Codex for `model-invocable: false`). Whether a hidden skill is written loadable depends on the
 Agents installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
 unchanged. The record covers the shipped files only

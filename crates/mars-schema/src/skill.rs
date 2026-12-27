@@ -252,6 +252,13 @@ pub(crate) fn read_fields(
     profile
 }
 
+/// Read a `variants/<harness>/SKILL.md`. A harness gets its body under the base skill's lowered
+/// frontmatter; a variant this refuses is not used, and the harness gets the base body.
+pub fn read_variant(bytes: &[u8]) -> Result<crate::frontmatter::Frontmatter, String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    crate::frontmatter::parse(text).map_err(|error| error.to_string())
+}
+
 /// Read a skill definition through the versioned schema contract.
 pub fn read(content: &str) -> crate::read::DefinitionRead<SkillProfile> {
     crate::read::read_with(content, read_fields)

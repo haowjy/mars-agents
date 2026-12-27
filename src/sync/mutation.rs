@@ -20,10 +20,8 @@ use mars_schema::selection::Rename;
 
 #[derive(Debug, Clone)]
 pub enum ConfigMutation {
-    /// Add or update a dependency in mars.toml.
-    UpsertDependency { name: SourceName, entry: Box<Entry> },
-    /// Add or update multiple dependencies in mars.toml atomically under one sync lock.
-    BatchUpsert(Vec<(SourceName, Entry)>),
+    /// Add or update dependencies in mars.toml.
+    UpsertDependencies(Vec<(SourceName, Entry)>),
     /// Remove a dependency from mars.toml.
     RemoveDependency { name: SourceName },
     /// Add or update an override in mars.local.toml.
@@ -87,10 +85,7 @@ pub(crate) fn apply_mutation(
     mutation: &ConfigMutation,
 ) -> Result<Vec<DependencyUpsertChange>, MarsError> {
     match mutation {
-        ConfigMutation::UpsertDependency { name, entry } => {
-            Ok(vec![apply_dependency_upsert(config, name, entry)])
-        }
-        ConfigMutation::BatchUpsert(entries) => {
+        ConfigMutation::UpsertDependencies(entries) => {
             let mut changes = Vec::with_capacity(entries.len());
             for (name, entry) in entries {
                 changes.push(apply_dependency_upsert(config, name, entry));
@@ -411,8 +406,7 @@ pub(crate) fn apply_local_mutation(
                     .push(target.clone());
             }
         }
-        ConfigMutation::UpsertDependency { .. }
-        | ConfigMutation::BatchUpsert(..)
+        ConfigMutation::UpsertDependencies(..)
         | ConfigMutation::RemoveDependency { .. }
         | ConfigMutation::SetRename { .. } => {}
     }

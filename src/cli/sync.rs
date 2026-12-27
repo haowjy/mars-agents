@@ -131,7 +131,7 @@ pub fn run(args: &SyncArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
 
     output::print_sync_report(&report, json, args.verbose);
 
-    Ok(0)
+    Ok(report.exit_code())
 }
 
 #[cfg(test)]

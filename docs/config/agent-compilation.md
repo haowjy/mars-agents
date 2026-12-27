@@ -743,7 +743,7 @@ Compact per-field, per-target classification:
 
 When an agent is removed from a source package and mars removes it from `.mars/agents/`, mars also removes the corresponding native artifacts from all harness directories (`.claude/agents/`, `.codex/agents/`, etc.) for both `.md` and `.toml` filename shapes.
 
-Cleanup is non-fatal: errors on individual native files are emitted as diagnostics and don't block the sync.
+A native file that cannot be deleted is an `output-remove-failed` error: the sync finishes the rest, exits 3, and the next one retries it.
 
 ## Dry Run
 

@@ -218,7 +218,7 @@ fn failed_native_agent_removal_tombstone_does_not_reclaim_canonical_path() {
     mars()
         .args(["sync", "--root", project.path().to_str().unwrap()])
         .assert()
-        .success()
+        .code(3)
         .stderr(predicates::str::contains("could not remove"));
 
     let lock =
@@ -250,7 +250,7 @@ fn failed_native_agent_removal_tombstone_does_not_reclaim_canonical_path() {
     mars()
         .args(["sync", "--root", project.path().to_str().unwrap()])
         .assert()
-        .success()
+        .code(3)
         .stderr(predicates::str::contains("could not remove"));
     canonical
         .child("user.txt")

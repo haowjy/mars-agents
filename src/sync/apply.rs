@@ -85,8 +85,9 @@ fn remove_around(path: &Path, staying: &[(PathBuf, bool)]) -> Result<(), MarsErr
         if path.is_symlink() {
             return Ok(());
         }
-        for entry in std::fs::read_dir(path)? {
-            remove_around(&entry?.path(), staying)?;
+        let failed = |error| MarsError::io("read directory", path, error);
+        for entry in std::fs::read_dir(path).map_err(failed)? {
+            remove_around(&entry.map_err(failed)?.path(), staying)?;
         }
         return Ok(());
     }
@@ -246,7 +247,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
 /// Install `target` (a skill) into a fresh temporary directory, at `skill` inside it, as apply would
 /// install it in `.mars`: what a dry run reads to preview the copy a sync would give each target.
 pub(crate) fn stage(target: &TargetItem) -> Result<tempfile::TempDir, MarsError> {
-    let dir = tempfile::TempDir::new()?;
+    let dir = crate::fs::temp_dir()?;
     install_item(target, &dir.path().join("skill"))?;
     Ok(dir)
 }
@@ -287,14 +288,14 @@ fn install_item(target: &TargetItem, dest: &Path) -> Result<ContentHash, MarsErr
 fn write_file_and_verify(dest: &Path, content: &[u8]) -> Result<ContentHash, MarsError> {
     atomic_write(dest, content)?;
     let expected = ContentHash::from(crate::hash::hash_bytes(content));
-    let persisted = std::fs::read(dest)?;
+    let persisted = std::fs::read(dest).map_err(|error| MarsError::io("read", dest, error))?;
     let actual = ContentHash::from(crate::hash::hash_bytes(&persisted));
     if expected != actual {
-        return Err(std::io::Error::other(format!(
-            "post-write verification failed for {}: expected {expected}, got {actual}",
-            dest.display()
-        ))
-        .into());
+        return Err(MarsError::io(
+            "verify what was written",
+            dest,
+            std::io::Error::other(format!("expected {expected}, got {actual}")),
+        ));
     }
     Ok(actual)
 }
@@ -302,10 +303,13 @@ fn write_file_and_verify(dest: &Path, content: &[u8]) -> Result<ContentHash, Mar
 fn content_to_install(target: &TargetItem) -> Result<Vec<u8>, MarsError> {
     if let Some(content) = &target.rewritten_content {
         Ok(content.as_bytes().to_vec())
-    } else if target.id.kind == ItemKind::BootstrapDoc {
-        Ok(std::fs::read(target.source_path.join("BOOTSTRAP.md"))?)
     } else {
-        Ok(std::fs::read(&target.source_path)?)
+        let path = if target.id.kind == ItemKind::BootstrapDoc {
+            target.source_path.join("BOOTSTRAP.md")
+        } else {
+            target.source_path.clone()
+        };
+        std::fs::read(&path).map_err(|error| MarsError::io("read", &path, error))
     }
 }
 

@@ -33,8 +33,9 @@ use crate::sync::target::TargetState;
 use crate::types::{MarsContext, SourceName};
 
 pub(crate) use crate::sync::finalize::finalize;
+use crate::sync::halt::build_recovery_halt;
+pub(crate) use crate::sync::halt::persist_pending_config_mutation;
 pub use crate::sync::halt::{RecoveryBlocker, RecoveryHalt};
-use crate::sync::halt::{build_recovery_halt, persist_pending_config_mutation};
 pub use crate::sync::mutation::{ConfigMutation, DependencyUpsertChange};
 
 #[derive(Debug)]
@@ -75,12 +76,26 @@ pub struct SyncReport {
     /// Present when a recovery command persisted intent but stopped before
     /// materialization because at least one hook surface was unreadable.
     pub recovery_halt: Option<RecoveryHalt>,
+    /// What this run wrote to `mars.toml` or `mars.local.toml` before it installed anything. A
+    /// failed write leaves it there. A recovery halt lists its own (`RecoveryHalt::persisted`).
+    pub config_saved: Vec<String>,
     pub engine_fallbacks: Vec<crate::resolve::EngineFallback>,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,
 }
 
 impl SyncReport {
+    /// Whether the sync failed, as the command's exit code: 2 for a recovery halt, 3 for a write
+    /// or removal that failed. JSON `ok` is this being 0, and a command prints what it did only
+    /// then.
+    pub fn exit_code(&self) -> i32 {
+        if self.recovery_halt.is_some() {
+            2
+        } else {
+            crate::diagnostic::exit_code(&self.diagnostics)
+        }
+    }
+
     /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
     /// not a change.
     pub fn has_changes(&self) -> bool {
@@ -249,6 +264,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             native_removed: Vec::new(),
             hook_files_rewritten: Vec::new(),
             config_files_changed: Vec::new(),
+            config_saved: Vec::new(),
             recovery_halt: Some(recovery_halt),
             engine_fallbacks: diag.take_engine_fallbacks(),
             user_level: ctx.layout.kind() == crate::layout::RootKind::User,
@@ -303,7 +319,8 @@ pub(crate) fn load_config(
     // The user level's folder is missing until its first write, and a relative
     // `../pkg` in the manifest this mutation writes resolves only through an existing folder.
     if request.mutation.is_some() && !request.options.dry_run {
-        std::fs::create_dir_all(layout.root())?;
+        std::fs::create_dir_all(layout.root())
+            .map_err(|error| MarsError::io("create directory", layout.root(), error))?;
     }
     let mut config = match crate::config::load(layout) {
         Ok(config) => config,
@@ -423,7 +440,7 @@ pub(crate) fn resolve_graph(
     let cache = GlobalCache::new()?;
     let source_provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
-    let preparation = tempfile::tempdir()?;
+    let preparation = crate::fs::temp_dir()?;
     let resolve_options = to_resolve_options(&request.resolution, &request.options)
         .with_source_overrides(source_overrides);
     let mut resolver =
@@ -472,7 +489,7 @@ pub(crate) fn resolve_graph(
     if !bump_entries.is_empty() {
         let bump_changes = mutation::apply_mutation(
             &mut loaded.config,
-            &ConfigMutation::BatchUpsert(bump_entries),
+            &ConfigMutation::UpsertDependencies(bump_entries),
         )?;
         loaded.dependency_changes.extend(bump_changes);
     }
@@ -704,6 +721,19 @@ pub(crate) fn build_target(
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
 
+    let managed =
+        crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);
+    let copies: Vec<(&str, Option<&str>)> = managed
+        .iter()
+        .filter_map(|target| {
+            Some((
+                crate::target_sync::skill::skill_variant_key(target)?,
+                Some(target.as_str()),
+            ))
+        })
+        .collect();
+    validate::report_skill_variants(&target_state, &resolved.graph, &copies, diag)?;
+
     validate::warn_misapplied_config_names(&renames, &target_state, &resolved.loaded, diag);
 
     Ok(TargetedState {
@@ -934,11 +964,6 @@ pub(crate) fn apply_plan(
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> Result<AppliedState, MarsError> {
-    recovery::validate_plan(&planned.plan)?;
-
-    // Persist config/local only after validation gate and before apply.
-    persist_pending_config_mutation(ctx, &planned.targeted.resolved.loaded, request)?;
-
     // Every edit this plan replaces or removes is saved before anything is written: a save that
     // fails stops the sync with the edit in place. A dry run only says so, when it previews.
     let saves_edits = !request.options.dry_run || request.options.preview_warnings;

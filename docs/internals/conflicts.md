@@ -213,7 +213,7 @@ The save copies what is there without following links: a symlink is saved as a s
 Windows it is skipped), so a link to a folder outside the item saves the link, not that folder.
 A FIFO, socket or device file inside a skill is skipped. An edited item that is itself none of a
 file, a directory or a symlink (a FIFO where `agents/coder.md` belongs, say) can't be saved, so
-Mars keeps it with `conflict-save-failed`.
+Mars keeps it with a `conflict-save-failed` error, and the sync exits 3.
 
 Mars saves your copy when:
 

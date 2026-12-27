@@ -109,7 +109,7 @@ pub(crate) fn try_materialize(
     authored_root: &Path,
     prepared: &mars_schema::prepare::Prepared,
 ) -> Result<(), MarsError> {
-    let staging = tempfile::TempDir::new()?;
+    let staging = crate::fs::temp_dir()?;
     materialize_prepared_tree(
         &SourceName::from("this package"),
         authored_root,

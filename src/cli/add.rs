@@ -127,40 +127,9 @@ pub fn run(
 
     let progress = TerminalProgress::new(json);
 
-    if mutations.len() == 1 {
-        let (name, entry) = mutations.into_iter().next().unwrap();
-
-        let request = SyncRequest {
-            resolution: ResolutionMode::Normal,
-            mutation: Some(ConfigMutation::UpsertDependency {
-                name: name.clone(),
-                entry: Box::new(entry),
-            }),
-            options: SyncOptions {
-                ignore_requires_mars: args.ignore_requires_mars,
-                ignore_requires_meridian: args.ignore_requires_meridian,
-                host: args.host.host()?,
-                progress: Some(progress.shared()),
-                ..SyncOptions::default()
-            },
-            recovery: Default::default(),
-            lossiness_mode: crate::diagnostic::LossinessMode::Written,
-        };
-
-        let report = crate::sync::execute(ctx, &request)?;
-        progress.clear();
-
-        if !json {
-            print_dependency_messages(&report.dependency_changes);
-        }
-
-        output::print_sync_report(&report, json, false);
-        return Ok(0);
-    }
-
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
-        mutation: Some(ConfigMutation::BatchUpsert(mutations)),
+        mutation: Some(ConfigMutation::UpsertDependencies(mutations)),
         options: SyncOptions {
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
@@ -175,12 +144,12 @@ pub fn run(
     let report = crate::sync::execute(ctx, &request)?;
     progress.clear();
 
-    if !json {
+    if !json && report.exit_code() == 0 {
         print_dependency_messages(&report.dependency_changes);
     }
 
     output::print_sync_report(&report, json, false);
-    Ok(0)
+    Ok(report.exit_code())
 }
 
 fn build_filter_config(args: &AddArgs) -> FilterConfig {

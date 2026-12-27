@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::compiler::variants::harness_skill_variant_path;
 use crate::content::{ContentRoots, Lookup};
 use crate::diagnostic::Diagnostic;
 use mars_schema::frontmatter::{Frontmatter, SkillsSpec};
@@ -208,16 +207,26 @@ fn load_skill_document(
 
     // model-invocable gates global discovery, not explicit profile references.
     // If the agent profile lists a skill, it loads regardless.
-    let base = parse_skill_file(skill_name, &base_skill_path, warnings)?;
-    let base_profile = base.fields;
+    let base_content = read_skill_file(skill_name, &base_skill_path)?;
+    let base_profile = parse_skill(skill_name, &base_skill_path, &base_content, warnings)?.fields;
 
-    let selected_skill_path = harness_skill_variant_path(skill_dir, harness_id)
-        .unwrap_or_else(|| base_skill_path.clone());
-    let selected_body = if selected_skill_path == base_skill_path {
-        base.body.trim().to_string()
-    } else {
-        read_skill_body(skill_name, &selected_skill_path)?
-    };
+    let selected = crate::compiler::variants::select_skill(skill_dir, &base_content, harness_id)
+        .map_err(|error| format!("failed to read skill `{skill_name}`: {error}"))?;
+    if let Some(variant) = selected.unreadable {
+        warnings.push(Diagnostic::warning(
+            "skill.variant-invalid",
+            format!(
+                "skill `{skill_name}` loads its base text, because {} cannot be read: {}",
+                variant.path.display(),
+                variant.error
+            ),
+        ));
+    }
+    let selected_body = Frontmatter::parse(&selected.content)
+        .map_err(|error| format!("failed to parse skill `{skill_name}`: {error}"))?
+        .body()
+        .trim()
+        .to_string();
 
     let skill_type = base_profile
         .skill_type
@@ -247,7 +256,8 @@ fn resolve_available_skill(
     };
 
     // model-invocable gates global discovery, not explicit profile references.
-    let base_profile = parse_skill_file(skill_name, &base_skill_path, warnings)?.fields;
+    let content = read_skill_file(skill_name, &base_skill_path)?;
+    let base_profile = parse_skill(skill_name, &base_skill_path, &content, warnings)?.fields;
 
     let skill_type = base_profile
         .skill_type
@@ -282,35 +292,22 @@ fn found_skill(
     })
 }
 
-fn read_skill_body(skill_name: &str, skill_path: &Path) -> Result<String, String> {
-    let raw = std::fs::read_to_string(skill_path).map_err(|err| {
+fn read_skill_file(skill_name: &str, skill_path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(skill_path).map_err(|err| {
         format!(
             "failed to read skill `{skill_name}` from {}: {err}",
             skill_path.display()
         )
-    })?;
-    let frontmatter = Frontmatter::parse(&raw).map_err(|err| {
-        format!(
-            "failed to parse skill `{skill_name}` from {}: {err}",
-            skill_path.display()
-        )
-    })?;
-    Ok(frontmatter.body().trim().to_string())
+    })
 }
 
-fn parse_skill_file(
+fn parse_skill(
     skill_name: &str,
     skill_path: &Path,
+    content: &str,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<mars_schema::read::Valid<mars_schema::skill::SkillProfile>, String> {
-    let raw = std::fs::read_to_string(skill_path).map_err(|err| {
-        format!(
-            "failed to read skill `{skill_name}` from {}: {err}",
-            skill_path.display()
-        )
-    })?;
-
-    let valid = mars_schema::skill::read(&raw)
+    let valid = mars_schema::skill::read(content)
         .into_valid()
         .map_err(|error| {
             format!(

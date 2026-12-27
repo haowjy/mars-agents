@@ -6,7 +6,7 @@ use crate::disabled_models::{bare_model_id, tails};
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
 use crate::models::{
     CachedModel, catalog_provider_canonical, glob_match, infer_provider_from_model_id,
-    provider_is_resolved,
+    provider_family, provider_is_resolved,
 };
 
 /// How an entry or a rule names the model it is about.
@@ -34,38 +34,39 @@ impl From<ModelPolicyMatchType> for Matcher {
 
 /// The model a launch runs, as rules are matched against it. An empty `id` is the harness's own
 /// default, which no rule is about.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ModelName<'a> {
     pub(crate) id: &'a str,
     provider: Option<&'a str>,
+    rows: &'a [CachedModel],
     /// The alias it was chosen by; none when it was named by its ID.
     pub(crate) alias: Option<&'a str>,
 }
 
 impl<'a> ModelName<'a> {
     /// `provider` is what the model's name or alias says; where they say none, it is the one its
-    /// ID is known for, else the one `rows` list it under.
+    /// ID is known for, else every one `rows` list it under.
     pub fn new(
         id: &'a str,
         provider: Option<&'a str>,
         alias: Option<&'a str>,
         rows: &'a [CachedModel],
     ) -> Self {
-        let listed = || Some(rows.iter().find(|row| row.id == id)?.provider_key.as_str());
         let provider = provider
             .filter(|provider| provider_is_resolved(provider))
-            .or_else(|| infer_provider_from_model_id(id))
-            .or_else(listed);
+            .or_else(|| infer_provider_from_model_id(id));
         Self {
             id,
             provider,
+            rows,
             alias,
         }
     }
 
     /// Whether `value`, an ID, is this model's. One without a provider is the model at any
     /// provider; one with a provider is only the model there. A model a host serves from another
-    /// provider (`openrouter/openai/x`) is at both.
+    /// provider (`openrouter/openai/x`) is at both, and so is one on a provider's subscription
+    /// (`openai-codex/x`).
     pub(crate) fn is(self, value: &str) -> bool {
         self.matches(value, |value, name| value == name)
     }
@@ -81,7 +82,14 @@ impl<'a> ModelName<'a> {
             return takes(value, bare_model_id(self.id));
         }
         let value = qualified(None, value);
-        tails(&qualified(self.provider, self.id)).any(|name| takes(&value, name))
+        let listed = (self.rows.iter())
+            .filter(|row| self.provider.is_none() && row.id == self.id)
+            .map(|row| row.provider_key.as_str());
+        (self.provider.into_iter().chain(listed))
+            .flat_map(|provider| [provider.to_owned(), provider_family(provider)])
+            .map(|provider| qualified(Some(&provider), self.id))
+            .chain([qualified(None, self.id)])
+            .any(|name| tails(&name).any(|name| takes(&value, name)))
     }
 }
 
@@ -300,11 +308,11 @@ mod tests {
 
     #[test]
     fn a_rule_with_a_provider_needs_it_and_one_without_takes_any() {
-        let rows = [CachedModel {
+        let rows = ["azure", "xai"].map(|provider| CachedModel {
             id: "grok-4".into(),
-            provider_key: "xai".into(),
+            provider_key: provider.into(),
             ..Default::default()
-        }];
+        });
         // A launch as `name_literal_model` splits it, and which of the rules are about it.
         let rules = [
             (Matcher::Model, "foo"),
@@ -317,6 +325,7 @@ mod tests {
             (Matcher::Model, "gpt-6"),
             (Matcher::Model, "openai/gpt-6"),
             (Matcher::Model, "azure/gpt-6"),
+            (Matcher::Model, "openai-codex/gpt-6"),
             (Matcher::Model, "xai/grok-4"),
         ];
         for (provider, id, about) in [
@@ -339,10 +348,16 @@ mod tests {
                     "openrouter/*",
                 ],
             ),
-            // The ID alone tells the provider, or the catalog does.
+            // The ID alone tells the provider, or the catalog lists some.
             (None, "gpt-6", vec!["openai/*", "gpt-6", "openai/gpt-6"]),
             (Some("azure"), "gpt-6", vec!["gpt-6", "azure/gpt-6"]),
+            (
+                Some("openai-codex"),
+                "gpt-6",
+                vec!["openai/*", "gpt-6", "openai/gpt-6", "openai-codex/gpt-6"],
+            ),
             (None, "grok-4", vec!["xai/grok-4"]),
+            (Some("azure"), "grok-4", vec![]),
         ] {
             let model = ModelName::new(id, provider, None, &rows);
             let overrides = ModelPolicyOverride::default();

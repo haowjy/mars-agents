@@ -187,7 +187,7 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 | `openai/gpt-6.1-terra`, `openai/*` | yes | yes | no | yes |
 | `openrouter/openai/gpt-6.1-terra`, `openrouter/*` | no | no | no | yes |
 
-A model launched without a provider has its alias's `provider`, else the one its name is known for (`gpt-` is `openai`), else the one the catalog lists it under. A glob without a `/` is compared with the name after the last `/` only.
+A model launched without a provider has its alias's `provider`, else the one its name is known for (`gpt-` is `openai`), else every one the catalog lists it under. `openai` also covers Pi's `openai-codex`, as in [`disabled-models`](choosing-models.md#disable-models-labs-or-providers), and `openai-codex` only itself. This is the provider the launch names, not the one a harness then picks: a bare `gpt-6.1-terra` that OpenCode runs through Azure still takes the `openai/*` rule and not `azure/*`. To restrict a model wherever it runs, leave the provider out of the rule. A glob without a `/` is compared with the name after the last `/` only, so write `openai/*`, not `openai*`.
 
 **Each setting comes from the highest source that sets it.** The sources that match the chosen model, in order: the consumer's `[agents.<name>]` entry for the model, then its matching rules in order; then the Agent's own entry and rules the same way; then `[[settings.model-policies]]`. An entry or rule that does not set a setting contributes nothing to it, so a bare `models` entry never hides a rule.
 

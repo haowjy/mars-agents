@@ -36,8 +36,10 @@ error: config error: failed to parse mars.toml: TOML parse error at line 10, col
 
 The overlay is applied when Mars builds a launch bundle and when it writes native agent files into
 your targets (`.claude/agents/reviewer.md` gets `effort: high`). `.mars/agents/reviewer.md` keeps
-the package's text. Every overlay key (`description`, `harness`, `network`, `network-allow`, the
-`model-invocable` flags) is in [`[agents.<name>]`](config/mars-toml.md#agentsname-overlay).
+the package's text. Every overlay key (`description`, `harness`, `skills`, `append-instructions`,
+`network`, `network-allow`, the `model-invocable` flags) is in
+[`[agents.<name>]`](config/mars-toml.md#agentsname-overlay); a package extending a dependency's
+agent uses [`[package.agents.<name>]`](config/mars-toml.md#extend-a-dependencys-agent-packageagentsname).
 
 ## Layers: your machine, your project, one developer
 

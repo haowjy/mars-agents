@@ -60,6 +60,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # check-context and check-specs compare the branch with origin/main.
+          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@master
         with:

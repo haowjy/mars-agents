@@ -91,7 +91,7 @@ hooks and MCP servers, a different concept.
 
 **How.** `src/compiler/lossiness.rs` holds the contract: a dropped restriction prints one
 line per project by default; a quiet loss needs a reason and prints only under
-`--verbose`. Each target declares what it drops (`src/compiler/agents/lower_policy.rs`),
+`--verbose`. Each target declares what it drops (`src/compiler/agents/lower.rs`),
 and one classifier sorts tool losses for every target (`tool_loss.rs`). Rendering:
 `src/diagnostic.rs`. User docs: `docs/config/agent-compilation.md`.
 

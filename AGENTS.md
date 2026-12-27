@@ -111,7 +111,19 @@ How the code keeps the first four today, what checks them and where it falls sho
 
 Run `scripts/setup-hooks.sh` once after cloning. `scripts/preflight.sh fast` checks
 formatting; `scripts/preflight.sh full` adds clippy (`-D warnings`), the tests, the
-`mars-schema` tests and a release build.
+`mars-schema` tests, a release build and the checks below. They are plain Node with nothing to
+install, and take seconds:
+
+- `node tools/ci/check-layers.mjs`: which crate or `src/` module may use which, and that
+  `mars-schema` stays free of host I/O. The rules are in `tools/ci/layers.mjs`: a new top-level
+  module needs a layer there, and its two lists of old exceptions only shrink. Break a new upward
+  import instead of adding it.
+- `node tools/ci/check-context.mjs`: links and headings in tracked Markdown, and paths or Rust
+  names in `AGENTS.md` and `.context/` that the branch removed. `--base <ref>` compares with
+  another commit than `origin/main`.
+- `node tools/ci/check-specs.mjs`: each `*.spec.json` names a Quint spec and the Rust items it
+  models. It fails when either changed since the approval. Read the spec against the change, then
+  run `node tools/ci/spec-approve.mjs <name>`.
 
 Inside a Meridian session, pass the checkout explicitly: `meridian -C
 "$MERIDIAN_TASK_DIR" mars sync`. This repo has no work or KB context of its own: run

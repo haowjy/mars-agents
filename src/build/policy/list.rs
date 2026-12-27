@@ -530,7 +530,7 @@ mod tests {
             );
         }
         let agent = agent_rules(Some("a"), profile, Some("prober.md"));
-        let model = ModelName { id, alias };
+        let model = ModelName::new(id, None, alias, &[]);
         let aliases = AliasView {
             dependency: &none,
             merged: &none,
@@ -1136,17 +1136,14 @@ mod tests {
             merged: &dep_aliases,
             rows: &cache.models,
         };
+        let terra = mars_schema::alias::name_model("terra", &dep_aliases, &[]).unwrap();
         let resolved_native = crate::build::policy::profile_for_model(
             &p,
             None,
             &ConfigLayers::default(),
             &agent_rules(Some("a"), &p, None),
             &aliases,
-            Some(crate::build::policy::ModelRef {
-                token: "terra",
-                canonical_id: "gpt-6.1-terra",
-                alias: dep_aliases.get("terra"),
-            }),
+            Some(crate::build::policy::ModelRef::new("terra", &terra, &[])),
             &crate::build::policy::EffortRoute {
                 harness: HarnessId::Codex,
                 catalog: &cache.catalog,

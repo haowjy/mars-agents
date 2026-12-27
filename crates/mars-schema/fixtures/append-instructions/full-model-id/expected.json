@@ -4,25 +4,31 @@
       "source": "alias",
       "name": "earth",
       "file": "config.toml",
-      "text": "Alias earth, which no entry or rule names."
+      "text": "Alias earth."
     },
     {
       "source": "overlay-model-policy",
       "name": "terra",
       "file": "config.toml",
-      "text": "Rule for the alias."
+      "text": "Rule for alias terra."
     },
     {
       "source": "overlay-model-policy",
-      "name": "openrouter/openai/gpt-6.1-terra",
+      "name": "openai/*",
       "file": "config.toml",
-      "text": "Rule for the ID on another provider."
+      "text": "Rule for the provider."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "earth",
+      "file": "config.toml",
+      "text": "Entry for alias earth."
     },
     {
       "source": "overlay-model-policy",
       "name": "terra",
       "file": "config.toml",
-      "text": "Entry for the alias."
+      "text": "Entry for alias terra."
     }
   ],
   "errors": []

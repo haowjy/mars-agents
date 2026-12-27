@@ -189,7 +189,6 @@ fn collect_agent_emissions_lossiness(
         model,
         profile,
         effort_moved,
-        ambiguous_aliases,
         ..
     } in emissions
     {
@@ -198,12 +197,6 @@ fn collect_agent_emissions_lossiness(
         diag.record_lossy_fields("agent", agent_name, &lowered.lossy_fields, &[]);
         if let Some(moved) = effort_moved {
             diag.record_effort_move(agent_name, harness.as_str(), moved, &[]);
-        }
-        if let Some(message) = ambiguous_aliases {
-            diag.warn_once(
-                "agent.ambiguous-aliases",
-                format!("agent `{agent_name}`: {message}"),
-            );
         }
     }
     codex_emitted

@@ -43,7 +43,7 @@ fn scenario_f_add_sync_force_and_resolve_dependency_alias() {
         serde_json::from_slice(&resolve_output.stdout).expect("resolve --json should return JSON");
     assert_eq!(
         resolve_json["resolved_model"].as_str(),
-        Some("openai/gpt-5"),
+        Some("gpt-5"),
         "expected dependency alias to resolve to pinned model"
     );
 
@@ -155,7 +155,7 @@ fn resolve_dependency_alias_uses_lock_authority_when_mars_cache_is_stale_or_miss
     let stale_output = stale_cmd.assert().success().get_output().clone();
     let stale_json: Value =
         serde_json::from_slice(&stale_output.stdout).expect("resolve --json should return JSON");
-    assert_eq!(stale_json["resolved_model"].as_str(), Some("openai/gpt-5"));
+    assert_eq!(stale_json["resolved_model"].as_str(), Some("gpt-5"));
     assert_eq!(stale_json["source"].as_str(), Some("dependency"));
 
     fs::remove_dir_all(project_root.join(".mars")).expect("failed to remove .mars cache");
@@ -172,7 +172,7 @@ fn resolve_dependency_alias_uses_lock_authority_when_mars_cache_is_stale_or_miss
     let fresh_output = fresh_clone_cmd.assert().success().get_output().clone();
     let fresh_json: Value =
         serde_json::from_slice(&fresh_output.stdout).expect("resolve --json should return JSON");
-    assert_eq!(fresh_json["resolved_model"].as_str(), Some("openai/gpt-5"));
+    assert_eq!(fresh_json["resolved_model"].as_str(), Some("gpt-5"));
     assert_eq!(fresh_json["source"].as_str(), Some("dependency"));
 
     assert_eq!(

@@ -5,6 +5,7 @@ use crate::build::policy::walk::{Evaluation, Reason, walk};
 use crate::compiler::agents::lower::NativeModel;
 use crate::models::{ModelAlias, ModelSpec};
 use mars_schema::HarnessId;
+use mars_schema::alias::resolve_model_and_provider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ModelFallbackReason {
@@ -92,13 +93,22 @@ fn resolve_token(
     };
 
     let target = alias_target(alias);
-    if let Some(model) = alias.pinned_model_id()
+    // A file-less OpenCode agent names its model as provider and id, so a bare id cannot be set.
+    // The other harnesses take the id alone.
+    let pinned = match harness {
+        HarnessId::OpenCode => alias
+            .pinned_model_id()
+            .filter(|model| model.contains('/'))
+            .map(str::to_owned),
+        _ => alias
+            .pinned_model_id()
+            .and_then(|_| Some(resolve_model_and_provider(alias, &[])?.0)),
+    };
+    if let Some(model) = pinned
         && target == Some(harness)
-        // A file-less OpenCode agent names its model as provider and id, so a bare id cannot be set.
-        && (harness != HarnessId::OpenCode || model.contains('/'))
     {
         return ResolvedModel {
-            native: NativeModel::Set(model.to_string()),
+            native: NativeModel::Set(model),
             fallback: None,
             token: Some(token.to_string()),
             from_policy: false,

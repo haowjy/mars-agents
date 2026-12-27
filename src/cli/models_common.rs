@@ -51,25 +51,22 @@ pub(super) fn alias_instructions_for(
     layers(project_config, &none).alias_instructions(name, dependency_aliases)
 }
 
-/// The `append_instructions` of a launch on `model` with no agent, and the warning for rules
-/// skipped because they name several aliases of it.
+/// The `append_instructions` of a launch on `model` with no agent.
 pub(super) fn model_instructions_for(
     model: ModelName<'_>,
     aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     cache: &models::ModelsCache,
-) -> (ResolvedInstructions, Option<String>) {
+) -> ResolvedInstructions {
     let none = ConfigLayers::default();
     let layers = layers(project_config, &none);
     let agent = AgentRules::default();
     let aliases = aliases.view(&cache.models);
-    let matched = layers.match_policies(&agent, model, &aliases);
-    let instructions = layers.instructions(&agent, model, &aliases, &matched);
-    (
-        instructions,
-        matched
-            .ambiguous_aliases
-            .and_then(|ambiguous| ambiguous.warning(|_, _| true)),
+    layers.instructions(
+        &agent,
+        model,
+        &aliases,
+        &layers.match_policies(&agent, model, &aliases),
     )
 }
 

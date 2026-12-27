@@ -452,7 +452,7 @@ autocompact_pct = 70"#;
         bundle["routing"]["model_token"].as_str(),
         Some("bundlealias")
     );
-    assert_eq!(bundle["routing"]["model"].as_str(), Some("openai/gpt-5"));
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("gpt-5"));
     assert_eq!(bundle["routing"]["harness"].as_str(), Some("codex"));
     assert_eq!(bundle["execution_policy"]["effort"].as_str(), Some("high"));
     assert_eq!(

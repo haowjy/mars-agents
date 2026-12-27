@@ -170,14 +170,24 @@ model-policies:
     no-fallback: true               # optional, default false
 ```
 
-- **`match`** holds exactly one of `alias` (matches when the chosen model was named by that alias, or by its ID while the alias resolves to it), `model` (the concrete model ID) or `model-glob` (a glob over the concrete model ID, or over its name after the last `/`). A provider in front of an ID says where the model runs, not which model it is: `openai/gpt-6.1-terra` and `gpt-6.1-terra` match each other, in a rule, in an entry of `models`, and in an alias's `model`. A glob is tried on the whole ID and on the part after the last `/`, so `gpt-*` takes both and `openai/*` only an ID that has the prefix.
+- **`match`** holds exactly one of `alias` (matches when the chosen model was named by that alias, or by its ID while the alias resolves to it), `model` (a model ID) or `model-glob` (a `*` glob over model IDs).
 - **`override`** may set `effort`, `sandbox`, `approval`, `network`, and `append-instructions` (`append_instructions`, requiring Mars `>=0.52.0`). Any other key, such as `harness`, is an error, and so are the host sets `network-allow` and `network-deny`: a rule picks the mode, and the hosts come from the Agent, the consumer and the command line.
 - **`when`** is one non-empty line saying when this model is a good choice for this Agent. It is guidance for the caller, not a condition Mars evaluates. `mars models prompting NAME` prints each entry's `when`. `mars check` warns when a rule's `alias` is not defined, and when a glob rule has a `when`.
 - **`no-fallback`** keeps a rule from being a backup, at launch and in a plugin build. See [Agent profiles](agent-profiles.md#model-policies).
 
 An entry of `models` is a rule for its model: it is written with its settings flat (`{model: sol, effort: high}`), matches by name (an alias of that name, else the model ID), and sits in the same layer as the `model-policies` rules beside it, ahead of them.
 
-**A model named by its ID** (`-m gpt-6.1-terra`, `openai/gpt-6.1-terra`, `--literal-model`, an ID in a list, `default_model`, an inherited ID) takes the entries and rules written for its alias too. When the agent's and the settings' entries and rules name two or more aliases that resolve to the model, none of those apply and the launch warns, unless a higher source (the order is below) sets everything they do. Entries and rules that name the ID itself, and globs, still apply. A model named by an alias takes only that alias's, the ID's and the globs'. See [an example](choosing-models.md#check-it-worked).
+**A model named by its ID** (`-m gpt-6.1-terra`, `--literal-model`, an ID in a list, `default_model`, an inherited ID) takes the entries and rules of every alias that resolves to it, beside those that name the ID and the globs. A model named by an alias takes only that alias's, the ID's and the globs'. See [an example](choosing-models.md#check-it-worked).
+
+**A provider in a rule has to match; a rule without one takes any.** This holds for an ID in an entry, in `model`, in `model-glob` and in an alias's own `model`:
+
+| Rule | `gpt-6.1-terra` | `openai/gpt-6.1-terra` | `azure/gpt-6.1-terra` | `openrouter/openai/gpt-6.1-terra` |
+|---|---|---|---|---|
+| `gpt-6.1-terra`, `gpt-*` | yes | yes | yes | yes |
+| `openai/gpt-6.1-terra`, `openai/*` | yes | yes | no | yes |
+| `openrouter/openai/gpt-6.1-terra`, `openrouter/*` | no | no | no | yes |
+
+A model launched without a provider has its alias's `provider`, else the one its name is known for (`gpt-` is `openai`), else the one the catalog lists it under. A glob without a `/` is compared with the name after the last `/` only.
 
 **Each setting comes from the highest source that sets it.** The sources that match the chosen model, in order: the consumer's `[agents.<name>]` entry for the model, then its matching rules in order; then the Agent's own entry and rules the same way; then `[[settings.model-policies]]`. An entry or rule that does not set a setting contributes nothing to it, so a bare `models` entry never hides a rule.
 

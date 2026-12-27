@@ -8,7 +8,7 @@ use super::NativeAgentsPolicy;
 use super::agents::opencode_permission;
 use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
-use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv, RoutedModel};
+use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv};
 use crate::compiler::agents::lower::NativeModel;
 use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
@@ -21,6 +21,7 @@ use crate::routing::acceptance::MatchPolicy;
 use crate::target_sync::removal::Removal;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
+use mars_schema::alias::name_model;
 
 /// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
 /// written (`every_agent = true` writes one for every agent). `mars agents` reads this too.
@@ -384,21 +385,20 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         token: Option<&str>,
         harness: mars_schema::HarnessId,
     ) -> crate::build::policy::ModelProfile {
-        let resolved = token
-            .and_then(|token| RoutedModel::resolve(token, &self.aliases.merged, self.env.cache()));
+        let rows = &self.env.cache().models;
+        let named = token.and_then(|token| {
+            let named = name_model(token, &self.aliases.merged, rows).ok()?;
+            (!named.unresolved && !named.id.trim().is_empty()).then_some((token, named))
+        });
         crate::build::policy::profile_for_model(
             agent.profile,
             agent.overlay,
             &self.config.layers,
             &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
-            &self.aliases.view(&self.env.cache().models),
-            resolved
+            &self.aliases.view(rows),
+            named
                 .as_ref()
-                .map(|resolved| crate::build::policy::ModelRef {
-                    token: &resolved.token,
-                    canonical_id: &resolved.model_id,
-                    alias: self.aliases.merged.get(&resolved.token),
-                }),
+                .map(|(token, named)| crate::build::policy::ModelRef::new(token, named, rows)),
             &crate::build::policy::EffortRoute {
                 harness,
                 catalog: &self.env.cache().catalog,
@@ -631,7 +631,6 @@ pub(crate) fn compile_native_agents(
 
     for AgentEmissions { agent, planned } in emitting {
         let mut unchecked = UncheckedModel::default();
-        let mut ambiguous: BTreeMap<&str, LossRecords> = BTreeMap::new();
         for emission in &planned.emissions {
             let concerns = emit_lowered_native_agent(
                 &NativeAgentEmit {
@@ -656,9 +655,6 @@ pub(crate) fn compile_native_agents(
                 codex_emitted = true;
                 codex_concerns.extend(concerns.iter().cloned());
             }
-            if let (Some(message), Some(concerns)) = (&emission.ambiguous_aliases, &concerns) {
-                ambiguous.entry(message).or_default().add(concerns.clone());
-            }
             if let (NativeModel::Unchecked(token), Some(concerns)) = (&emission.model, concerns)
                 && crate::compiler::lowering::lowering(emission.harness)
                     .agent
@@ -668,13 +664,6 @@ pub(crate) fn compile_native_agents(
             }
         }
         unchecked.record(&agent.agent_name, diag);
-        for (message, records) in ambiguous {
-            let message = format!("agent `{}`: {message}", agent.agent_name);
-            records.hold(
-                Diagnostic::warning("agent.ambiguous-aliases", message),
-                diag,
-            );
-        }
     }
     for AgentEmissions { planned, .. } in emitting {
         for warning in &planned.route_warnings {
@@ -712,7 +701,9 @@ pub(crate) fn compile_native_agents(
 struct UncheckedModel {
     token: String,
     targets: Vec<String>,
-    records: LossRecords,
+    concerns: Vec<RecordRef>,
+    /// A dry run would change one of the files, so there is no lock to compare.
+    news_now: bool,
 }
 
 impl UncheckedModel {
@@ -720,7 +711,8 @@ impl UncheckedModel {
         // Every emission of an agent falls back to the same first unknown candidate.
         self.token = token.to_string();
         self.targets.push(target_dir);
-        self.records.add(concerns);
+        self.news_now |= concerns.is_empty();
+        self.concerns.extend(concerns);
     }
 
     fn record(self, agent_name: &str, diag: &mut DiagnosticCollector) {
@@ -730,7 +722,8 @@ impl UncheckedModel {
         let Self {
             token,
             targets,
-            records,
+            concerns,
+            news_now,
         } = self;
         let message = format!(
             "{agent_name} asks for model \"{token}\", which Mars doesn't know; it is written as is \
@@ -738,31 +731,11 @@ impl UncheckedModel {
              <model-id>` to translate it.",
             targets.join(", ")
         );
-        records.hold(Diagnostic::warning("agent.model-unchecked", message), diag);
-    }
-}
-
-/// The lock records of the files one loss is about.
-#[derive(Default)]
-struct LossRecords {
-    concerns: Vec<RecordRef>,
-    /// A dry run would change one of the files, so there is no lock to compare.
-    news_now: bool,
-}
-
-impl LossRecords {
-    fn add(&mut self, concerns: Vec<RecordRef>) {
-        self.news_now |= concerns.is_empty();
-        self.concerns.extend(concerns);
-    }
-
-    fn hold(self, loss: Diagnostic, diag: &mut DiagnosticCollector) {
-        let concerns = if self.news_now {
-            Vec::new()
-        } else {
-            self.concerns
-        };
-        diag.hold_any(concerns, loss);
+        let concerns = if news_now { Vec::new() } else { concerns };
+        diag.hold_any(
+            concerns,
+            Diagnostic::warning("agent.model-unchecked", message),
+        );
     }
 }
 
@@ -827,8 +800,6 @@ pub(crate) struct NativeEmission {
     pub append_instructions: Option<String>,
     /// The warning for an effort that moved to a level the model takes.
     pub effort_moved: Option<crate::models::reasoning::EffortWarning>,
-    /// The warning for settings skipped because they are under several aliases of the model.
-    pub ambiguous_aliases: Option<String>,
 }
 
 impl NativeEmission {
@@ -843,7 +814,6 @@ impl NativeEmission {
             profile: resolved.profile,
             append_instructions: resolved.append_instructions,
             effort_moved: resolved.effort_moved,
-            ambiguous_aliases: resolved.ambiguous_aliases,
         }
     }
 }

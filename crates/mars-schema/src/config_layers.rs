@@ -16,7 +16,7 @@ use crate::append_instructions::{
 use crate::config::AgentOverlay;
 use crate::disabled_models::{DisabledModel, DisabledModelTarget, LabIndex};
 use crate::model_policy::{ModelEntry, ModelPolicyRule, ModelsItem};
-use crate::model_rules::{MatchedPolicies, ModelName, PolicyLayer, rules};
+use crate::model_rules::{MatchedModelPolicy, MatchedPolicies, ModelName, PolicyLayer, rules};
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
 
 /// The file name a package's alias text is reported under: the lock holds the aliases of the
@@ -113,7 +113,9 @@ impl ConfigLayers {
 
     /// The rules of each layer that are about `model`, ordered by precedence: higher file first,
     /// and within each file its entries before its `model-policies`. The highest file that sets
-    /// `[settings] model-policies` replaces the ones below it.
+    /// `[settings] model-policies` replaces the ones below it. A model chosen by an alias takes the
+    /// rules for that alias, never another's of the same model; one named by its ID takes those of
+    /// every alias that resolves to it.
     pub fn match_policies(
         &self,
         agent: &AgentRules<'_>,
@@ -123,24 +125,28 @@ impl ConfigLayers {
         if model.id.is_empty() {
             return MatchedPolicies::default();
         }
-        let overlay: Vec<_> = self
+        let overlay = self
             .agent_lines(agent.name)
             .rev()
-            .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file))
-            .collect();
-        let profile: Vec<_> = rules(agent.entries, agent.policies, agent.file).collect();
-        let settings: Vec<_> = self
+            .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file));
+        let profile = rules(agent.entries, agent.policies, agent.file);
+        let settings = self
             .0
             .iter()
             .rev()
             .find_map(|layer| Some((layer.policies.as_deref()?, layer.file.as_deref())))
             .into_iter()
-            .flat_map(|(policies, file)| rules([], policies, file))
-            .collect();
-        MatchedPolicies::of(&overlay, &profile, &settings, model, |name| {
-            (aliases.merged.get(name))
-                .is_some_and(|alias| alias.resolves_to(model.id, aliases.rows))
-        })
+            .flat_map(|(policies, file)| rules([], policies, file));
+        let is_alias = |name: &str| match model.alias {
+            Some(alias) => alias == name,
+            None => (aliases.merged.get(name))
+                .is_some_and(|alias| alias.resolves_to(model, aliases.rows)),
+        };
+        MatchedPolicies {
+            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model, is_alias),
+            profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model, is_alias),
+            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model, is_alias),
+        }
     }
 
     /// The `append_instructions` of a launch of `agent` on `model`, in the order they are
@@ -337,10 +343,12 @@ pub fn resolve_append_instructions(
             return Ok(Vec::new());
         }
     }
-    let model = ModelName {
-        id: &named.id,
-        alias: named.alias.map(|_| token),
-    };
+    let model = ModelName::new(
+        &named.id,
+        named.provider.as_deref(),
+        named.alias.map(|_| token),
+        &rows,
+    );
     let agent = launch.agent.as_ref();
     let profile = agent.and_then(|agent| agent.fields.as_ref());
     let entries: Vec<ModelEntry> = profile

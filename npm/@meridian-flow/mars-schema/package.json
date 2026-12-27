@@ -1,6 +1,6 @@
 {
   "name": "@meridian-flow/mars-schema",
-  "version": "0.55.9",
+  "version": "0.55.10",
   "description": "Mars agent schema reader and lossless editor",
   "license": "MIT",
   "repository": {

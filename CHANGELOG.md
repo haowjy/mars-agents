@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.10] - 2026-12-27
+
+### Added
+- `@meridian-flow/mars-schema` exports `composeAgent(base, overlays)`: an Agent with its packages' `[package.agents.<name>]` and config files' `[agents.<name>]` applied — ordered models (each an object, with `has-default` and `lost-default`), effort, skills, `append-instructions`, description, invocability, and tool rules — computed by the same code `mars sync` and launches use. See [the package README](https://github.com/haowjy/mars-agents/blob/main/npm/@meridian-flow/mars-schema/README.md).
+
 ## [0.55.9] - 2026-12-27
 
 ### Added

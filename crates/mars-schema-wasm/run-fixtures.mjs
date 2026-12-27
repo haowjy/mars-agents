@@ -115,7 +115,7 @@ const severity = { error: 0, warning: 1, info: 2 };
 const checkCodes = new Set([
   "package.requirement", "agent.description-missing", "agent.name-missing", "definition.name-mismatch",
   "definition.duplicate-name", "selection.duplicate-slug", "skill-ref.missing",
-  "skill-ref.provider", "skill.no-definition", "skill.variant-invalid", "field.restriction-lost",
+  "skill-ref.provider", "package-agent.missing", "skill.no-definition", "skill.variant-invalid", "field.restriction-lost",
   "field.execution-ignored", "frontmatter.repaired",
 ]);
 // What `prepare` reports per path: package-level findings, then the manifest's, then each definition's.
@@ -380,6 +380,17 @@ for (const name of cases("alias-candidates")) {
 for (const name of cases("alias-resolve-all")) {
   const { rows, manifest } = json("alias-resolve-all", name, "request.json");
   check(wasm.resolveAliases(manifest, rows), json("alias-resolve-all", name, "expected.json"), `alias-resolve-all/${name}`);
+}
+for (const name of cases("skills")) {
+  const { base, layers } = json("skills", name, "request.json");
+  check(wasm.composeSkills(base, layers), json("skills", name, "expected.json"), `skills/${name}`);
+}
+for (const layer of [
+  { load: ["...", "a", "..."] }, { load: ["a", "a"] }, { load: ["a", { skill: "a", drop: true }] },
+  { load: [{ skill: "a", drop: true }] }, { load: [" "] }, { load: ["...", { skill: "a", drop: false }] },
+  { load: ["...", { skill: "a", drop: true, why: "x" }] }, { laod: ["a"] }, ["a"],
+]) {
+  assert.equal(attempt(() => wasm.composeSkills(null, [layer])).error?.code, "input.invalid", `composeSkills ${JSON.stringify(layer)}`);
 }
 for (const name of cases("append-instructions")) {
   const { rows, ...launch } = json("append-instructions", name, "request.json");

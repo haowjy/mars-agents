@@ -1,0 +1,129 @@
+{
+  "items": [
+    {
+      "package": "writing",
+      "kind": "skill",
+      "slug": "memory",
+      "path": "skills/memory",
+      "required_by": [
+        {
+          "by": "consumer"
+        },
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "kb-lead",
+      "name": "librarian",
+      "path": "agents/kb-lead.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "memory",
+      "path": "skills/memory",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "notes",
+      "name": "base-notes",
+      "path": "skills/notes",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "tech-docs",
+      "path": "skills/tech-docs",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        },
+        {
+          "by": "item",
+          "package": "base",
+          "kind": "agent",
+          "slug": "kb-lead"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "extended_agents": [
+    {
+      "package": "base",
+      "slug": "kb-lead",
+      "skills": [
+        {
+          "by": "writing",
+          "overlay": {
+            "load": [
+              "...",
+              "base-notes"
+            ],
+            "available": [
+              "...",
+              "memory",
+              {
+                "skill": "tech-docs",
+                "drop": true
+              }
+            ]
+          }
+        }
+      ],
+      "append_instructions": [
+        "...",
+        "Never edit prose."
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "selection.duplicate-slug",
+      "severity": "warning",
+      "path": [],
+      "message": "skill `memory` is installed from writing, base"
+    }
+  ],
+  "renames": [
+    {
+      "by": "writing",
+      "package": "base",
+      "kind": "agent",
+      "slug": "kb-lead",
+      "name": "librarian"
+    },
+    {
+      "by": "writing",
+      "package": "base",
+      "kind": "skill",
+      "slug": "notes",
+      "name": "base-notes"
+    }
+  ]
+}

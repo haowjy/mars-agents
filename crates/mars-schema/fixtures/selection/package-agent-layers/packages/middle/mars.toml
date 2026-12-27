@@ -1,0 +1,13 @@
+[package]
+name = "middle"
+version = "1.0.0"
+schema = 1
+
+[package.agents.lead]
+append-instructions = ["...", "middle."]
+
+[package.agents.lead.skills]
+load = ["...", "middle-skill"]
+
+[dependencies.base]
+url = "https://github.com/acme/base"

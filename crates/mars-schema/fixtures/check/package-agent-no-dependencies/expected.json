@@ -1,0 +1,30 @@
+{
+  "diagnostics": {
+    "mars.toml": [
+      {
+        "code": "skill-ref.missing",
+        "severity": "error",
+        "path": [
+          "package",
+          "agents",
+          "writer",
+          "skills"
+        ],
+        "message": "`[package.agents.writer]` references skill `nowhere` not found in local package or dependencies\n  searched: (this package)\n  hint: add the skill's source package as a dependency, or remove the skill reference"
+      },
+      {
+        "code": "package-agent.missing",
+        "severity": "warning",
+        "path": [
+          "package",
+          "agents",
+          "lead"
+        ],
+        "message": "`[package.agents.lead]` changes nothing: no agent `lead` is in this package or its dependencies; check the name, or add the agent's package as a dependency"
+      }
+    ]
+  },
+  "dependency_diagnostics": {},
+  "missing_dependencies": [],
+  "unreadable_dependencies": []
+}

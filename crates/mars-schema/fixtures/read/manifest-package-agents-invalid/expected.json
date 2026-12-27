@@ -1,0 +1,188 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "writing"
+    ],
+    [
+      "version",
+      "1.0.0"
+    ],
+    [
+      "schema",
+      1
+    ]
+  ],
+  "fields": {
+    "name": "writing",
+    "version": "1.0.0",
+    "schema": 1,
+    "agents": {
+      "fine": {
+        "append-instructions": "Kept."
+      }
+    }
+  },
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "drop-extra-key"
+      ],
+      "message": "invalid `[package.agents.drop-extra-key]`: a drop takes only `skill` and `drop`, found `why`\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "drop-false"
+      ],
+      "message": "invalid `[package.agents.drop-false]`: a table in a `skills` list drops a skill, so it needs `drop = true`: write `\"a\"` to keep the skill\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "dropped-twice"
+      ],
+      "message": "invalid `[package.agents.dropped-twice]`: the list drops skill `a` twice\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "empty-drop"
+      ],
+      "message": "invalid `[package.agents.empty-drop]`: a drop needs `skill`, a non-empty string\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "empty-name"
+      ],
+      "message": "invalid `[package.agents.empty-name]`: a skill name must be a non-empty string\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "item-type"
+      ],
+      "message": "invalid `[package.agents.item-type]`: invalid type: integer `1`, expected a skill name, `...`, or `{ skill = \"name\", drop = true }`\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "list-type"
+      ],
+      "message": "invalid `[package.agents.list-type]`: invalid type: string \"a\", expected a list, each item a skill name, `...`, or `{ skill = \"name\", drop = true }`\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "named-and-dropped"
+      ],
+      "message": "invalid `[package.agents.named-and-dropped]`: the list both names and drops skill `a`\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "named-twice"
+      ],
+      "message": "invalid `[package.agents.named-twice]`: the list names skill `a` twice\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "no-drop"
+      ],
+      "message": "invalid `[package.agents.no-drop]`: a table in a `skills` list drops a skill, so it needs `drop = true`: write `\"a\"` to keep the skill\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "not-a-table"
+      ],
+      "message": "invalid `[package.agents.not-a-table]`: invalid type: string \"a\", expected struct PackageAgentExtension"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "only-drops"
+      ],
+      "message": "invalid `[package.agents.only-drops]`: the list only drops skills and has no `...`, so it drops from nothing and leaves the list empty: add `...`, or write `[]` to clear it\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "skills-list"
+      ],
+      "message": "invalid `[package.agents.skills-list]`: invalid type: sequence, expected a `skills` table with `load`, `available` or both\nin `skills`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "splice-twice"
+      ],
+      "message": "invalid `[package.agents.splice-twice]`: `...` may appear once in a `skills` list\nin `skills.load`"
+    },
+    {
+      "code": "manifest.invalid-field",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents",
+        "text-type"
+      ],
+      "message": "invalid `[package.agents.text-type]`: invalid type: integer `1`, expected a string or a list of strings\nin `append-instructions`"
+    },
+    {
+      "code": "toml.non-json-value",
+      "severity": "error",
+      "path": [
+        "package",
+        "agents"
+      ],
+      "message": "key `__proto__` cannot be held as a plain property by JavaScript"
+    }
+  ]
+}

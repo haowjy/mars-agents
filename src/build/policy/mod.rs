@@ -1438,6 +1438,7 @@ pub(crate) fn agent_rules<'a>(
     AgentRules {
         name,
         file,
+        package_instructions: None,
         entries: profile.models.as_deref().unwrap_or_default(),
         policies: &profile.model_policies,
     }

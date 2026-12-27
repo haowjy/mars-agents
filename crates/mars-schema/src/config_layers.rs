@@ -21,8 +21,8 @@ use crate::model_rules::{
 };
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
 
-/// The file name a package's alias text is reported under: the lock holds the aliases of the
-/// installed packages.
+/// The file name a package's text is reported under: the lock holds what the installed packages
+/// say about aliases and agents.
 const LOCK_FILE: &str = "mars.lock";
 
 #[derive(Debug, Clone, Default)]
@@ -52,6 +52,8 @@ pub struct AgentRules<'a> {
     pub name: Option<&'a str>,
     /// The profile's file, to say where a text came from.
     pub file: Option<&'a str>,
+    /// What the packages' `[package.agents.<name>]` append for it, below every config file's.
+    pub package_instructions: Option<&'a AppendInstructions>,
     pub entries: &'a [ModelEntry],
     pub policies: &'a [ModelPolicyRule],
 }
@@ -184,15 +186,22 @@ impl ConfigLayers {
             alias.pieces.retain(|piece| seen.insert(piece.text.clone()));
             resolved.extend(alias);
         }
+        let package = agent.package_instructions.map(|value| Layer {
+            source: "package",
+            name: agent.name,
+            file: Some(LOCK_FILE),
+            value,
+        });
+        let overlays = self.agent_lines(agent.name).filter_map(|(file, lines)| {
+            Some(Layer {
+                source: PolicyLayer::Overlay.label(),
+                name: agent.name,
+                file,
+                value: lines.append_instructions.as_ref()?,
+            })
+        });
         resolved.extend(ResolvedInstructions::fold(
-            self.agent_lines(agent.name).filter_map(|(file, lines)| {
-                Some(Layer {
-                    source: PolicyLayer::Overlay.label(),
-                    name: agent.name,
-                    file,
-                    value: lines.append_instructions.as_ref()?,
-                })
-            }),
+            package.into_iter().chain(overlays),
         ));
         resolved.extend(ResolvedInstructions::fold(matched.instruction_layers()));
         resolved
@@ -237,6 +246,10 @@ pub struct Launch {
     /// The aliases of the installed packages.
     #[serde(default)]
     pub dependency_aliases: IndexMap<String, ModelAlias>,
+    /// The `append-instructions` of the installed packages' `[package.agents]`, by the name the
+    /// agent is installed under ([`crate::selection::ExtendedAgent::append_instructions`]).
+    #[serde(default)]
+    pub dependency_agent_instructions: IndexMap<String, AppendInstructions>,
 }
 
 /// A config file as `read` returns it, and what to call it; its other keys are not read.
@@ -371,6 +384,8 @@ pub fn resolve_append_instructions(
     let agent = AgentRules {
         name: agent.map(|agent| agent.name.as_str()),
         file: agent.and_then(|agent| agent.file.as_deref()),
+        package_instructions: agent
+            .and_then(|agent| launch.dependency_agent_instructions.get(&agent.name)),
         entries: &entries,
         policies: profile.map_or(&[], |profile| &profile.model_policies),
     };

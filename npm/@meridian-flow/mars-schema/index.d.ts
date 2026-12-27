@@ -141,6 +141,25 @@ export interface ModelDrop {
   drop: true;
 }
 
+/** An item of a `skills` list above an Agent's file: a skill to have, `"..."` (once) for the list
+ * of the layer below, or a skill dropped from what `"..."` brings in (nothing, when the list below
+ * lacks it). */
+export type SkillItem = string | "..." | { skill: string; drop: true };
+
+/** The `skills` table of `[agents.<name>]` or `[package.agents.<name>]`. A list left out stays as
+ * the layer below has it; one without `"..."` replaces it, and `[]` clears it. No list names a
+ * skill twice. `composeSkills` applies it. */
+export interface AgentSkillsOverlay {
+  load?: SkillItem[];
+  available?: SkillItem[];
+}
+
+/** `[package.agents.<name>]`: what a package adds to an Agent of its own or of another package. */
+export interface PackageAgentExtension {
+  skills?: AgentSkillsOverlay;
+  "append-instructions"?: AppendInstructions;
+}
+
 export interface AgentFields {
   name: string | null;
   description: string | null;
@@ -226,6 +245,9 @@ export interface ManifestFields {
   "requires-meridian"?: string;
   /** Rules added to every agent the package ships; omitted when empty. */
   tools?: Record<string, "allow" | "deny" | "ask">;
+  /** By the name the package's own Agents would call each Agent; omitted when empty. `selectItems`
+   * finds the Agents (`extended_agents`). */
+  agents?: { [name: string]: PackageAgentExtension };
 }
 
 /**
@@ -284,6 +306,7 @@ export interface AgentOverlay {
   description?: string;
   /** For the agent on every model. */
   "append-instructions"?: AppendInstructions;
+  skills?: AgentSkillsOverlay;
   /** Replaces the default (the first entry) of the list below and keeps the rest; beside
    * `models` it applies first, then `models` edits the list. */
   model?: string;
@@ -680,8 +703,9 @@ export interface Check {
    */
   diagnostics: { [sourcePath: string]: Diagnostic[] };
   /**
-   * `skill-ref.dependency` only: a dependency's own Agent names a skill no package ships. By the
-   * dependency's name, then the Agent's output path in it. Not the root's to fix.
+   * `skill-ref.dependency` only: a dependency's own Agent, or its `[package.agents]`, names a skill
+   * no package ships. By the dependency's name, then the Agent's output path in it or `mars.toml`.
+   * Not the root's to fix.
    */
   dependency_diagnostics: { [dependency: string]: { [outputPath: string]: Diagnostic[] } };
   /**
@@ -903,6 +927,8 @@ export interface SelectionFacts {
   /** The manifest's `[dependencies]` entries in declaration order, never `[local-dependencies]`. */
   edges: { name: string; filter: SelectionFilter; rename?: { [from: string]: string } }[];
   uses_providers: string[];
+  /** The manifest's `[package.agents]`; absent when empty. */
+  agents?: { [name: string]: PackageAgentExtension };
   /**
    * The package could not be read (`prepared.classification` is `invalid` or `schema-newer`), so
    * `definitions` is empty because nothing was read. `check` judges no skill ref against it.
@@ -927,7 +953,7 @@ export interface SelectionPackage {
 export type Requester =
   /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
   | { by: "consumer" }
-  /** An entry of this dependency's manifest; except for an MCP server, the dependency is reached only through entries with no filter or with `exclude`. */
+  /** An entry of this dependency's manifest: its `[package.agents]`, however the dependency is reached, or a `[dependencies]` entry, for which (except for an MCP server) the dependency is reached only through entries with no filter or with `exclude`. */
   | { by: "package"; package: string }
   /** A skill ref of this Agent. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };
@@ -952,6 +978,8 @@ export interface MissingSkill {
   agent: string;
   /** Its package; `null` for the root. */
   package: string | null;
+  /** `[package.agents.<agent>]` of `package` names the skill, not an Agent of its own. Absent when false. */
+  extension?: boolean;
   /** The packages looked in, sorted; the root is not among them. */
   searched: string[];
   /** For a name shaped like a provider's, when no package declares that provider. */
@@ -970,10 +998,33 @@ export interface ItemRename {
   name: string;
 }
 
+/** What the packages' `[package.agents]` say about one selected Agent. */
+export interface ExtendedAgent {
+  /** The Agent's package; `null` for the root's own. */
+  package: string | null;
+  slug: string;
+  /**
+   * The layers that edit its skills, lowest first: a package's stands above its dependencies', the
+   * root's above all, and of two that don't depend on each other the first in registry order is
+   * higher. Absent when empty. The skills in `overlay` go by the names the Agents of `by` use, so
+   * rewrite them for the renames as you do the `skills` of an Agent of `by`, then pass the layers
+   * to `composeSkills` on top of the installed Agent's own `skills`.
+   */
+  skills?: { by: string | null; overlay: AgentSkillsOverlay }[];
+  /** Every package's text as one layer. Give it to `resolveAppendInstructions` in
+   * `dependencyAgentInstructions`, under the name the Agent is installed by. */
+  append_instructions?: AppendInstructions;
+}
+
 export interface SelectionResult {
   /** In registry order (below), the root first, then each package's own item order. */
   items: SelectedItem[];
   missing_skills: MissingSkill[];
+  /** Each `[package.agents.<agent>]` whose Agent no package ships; `package` wrote it (`null`: the
+   * root). Absent when empty. */
+  missing_agents?: { agent: string; package: string | null }[];
+  /** In the order of `items`; only Agents a package says something about. Absent when empty. */
+  extended_agents?: ExtendedAgent[];
   /**
    * `selection.duplicate-slug`: two packages (the root counts) install an Agent or skill under the same name.
    * `selection.item-missing` (a warning): a name in one of the consumer's own entries (`root`'s
@@ -1319,15 +1370,21 @@ export interface AppendInstructionsLaunch {
   /** The `[models]` of the installed packages, the first package to define an alias winning.
    * Their texts are reported as from `mars.lock`. */
   dependencyAliases?: { [alias: string]: ModelAlias };
+  /** What the installed packages' `[package.agents]` append, by installed agent name
+   * (`ExtendedAgent.append_instructions`). It stands below every layer's `[agents.<name>]`, which can
+   * splice, replace or clear it, and is reported as from `mars.lock`. */
+  dependencyAgentInstructions?: { [agent: string]: AppendInstructions };
 }
 
 /** One text a launch appends, as the launch bundle's `append_instructions` holds it. */
 export interface AppendInstructionPiece {
   /** `settings` is `[settings] append_instructions`; `settings-model-policy` is a rule in
-   * `[[settings.model-policies]]`. `overlay` is `[agents.<name>]`. */
+   * `[[settings.model-policies]]`. `package` is a package's `[package.agents.<name>]`; `overlay` is
+   * `[agents.<name>]`. */
   source:
     | "settings"
     | "alias"
+    | "package"
     | "overlay"
     | "settings-model-policy"
     | "profile-model-policy"
@@ -1337,6 +1394,17 @@ export interface AppendInstructionPiece {
   file?: string;
   text: string;
 }
+
+/**
+ * An Agent's skills with the `skills` tables above it applied, lowest first: the packages'
+ * (`ExtendedAgent.skills`, renamed), then each config file's `agents.<name>.skills`. `base` is the
+ * profile's `skills` (`null` for none); `load` and `available` compose apart. A list that breaks a
+ * rule of `AgentSkillsOverlay`, or an unknown key, throws `input.invalid`.
+ */
+export function composeSkills(
+  base: AgentFields["skills"] | null,
+  layers: AgentSkillsOverlay[],
+): AgentFields["skills"];
 
 /**
  * The texts a launch appends to the prompt, in order: `[settings]`, the aliases that resolve to

@@ -31,6 +31,20 @@
       {
         "bash(git push *)": "ask"
       }
+    ],
+    [
+      "agents",
+      {
+        "scribe": {
+          "append-instructions": "Keep notes.",
+          "skills": {
+            "available": [
+              "...",
+              "notes"
+            ]
+          }
+        }
+      }
     ]
   ],
   "fields": {
@@ -44,6 +58,17 @@
     "requires-mars": ">=0.34.0",
     "tools": {
       "bash(git push *)": "ask"
+    },
+    "agents": {
+      "scribe": {
+        "skills": {
+          "available": [
+            "...",
+            "notes"
+          ]
+        },
+        "append-instructions": "Keep notes."
+      }
     }
   },
   "body": null,
@@ -182,6 +207,15 @@
   "agents": {
     "coder": {
       "description": "Writes code.",
+      "skills": {
+        "load": [
+          "...",
+          {
+            "skill": "notes",
+            "drop": true
+          }
+        ]
+      },
       "model": "sonnet",
       "models": [
         "...",

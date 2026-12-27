@@ -849,9 +849,29 @@ pub fn resolve_aliases(manifest: JsValue, rows: JsValue) -> Result<JsValue, JsVa
     )
 }
 
+/// An Agent's skills under the `skills` tables above it, lowest first: `composeSkills({load,
+/// available} | null, {load?, available?}[])` to `{load, available}`. The layers are what `read`
+/// and `selectItems` return; a list that breaks the rules of one throws `input.invalid`.
+#[wasm_bindgen(js_name = composeSkills)]
+pub fn compose_skills(base: JsValue, layers: JsValue) -> Result<JsValue, JsValue> {
+    use mars_schema::frontmatter::SkillsSpec;
+    use mars_schema::skill_overlay::AgentSkillsOverlay;
+    let base: Option<SkillsSpec> = parse_input(base)?;
+    if js_sys::Array::is_array(&layers) {
+        js_sys::Array::from(&layers)
+            .iter()
+            .try_for_each(|layer| check_keys::<AgentSkillsOverlay>(&layer))?;
+    }
+    let layers: Vec<AgentSkillsOverlay> = parse_input(layers)?;
+    let skills = layers
+        .iter()
+        .fold(base.unwrap_or_default(), |below, layer| layer.apply(&below));
+    to_js(&skills)
+}
+
 /// The `append_instructions` a launch appends, in order: `{source, name?, file?, text}[]`, from
-/// `{layers, model?, literalModel?, agent?, dependencyAliases?}` and every models.dev row. The code
-/// that fills the launch bundle's `append_instructions`.
+/// `{layers, model?, literalModel?, agent?, dependencyAliases?, dependencyAgentInstructions?}` and
+/// every models.dev row. The code that fills the launch bundle's `append_instructions`.
 #[wasm_bindgen(js_name = resolveAppendInstructions)]
 pub fn resolve_append_instructions(rows: JsValue, launch: JsValue) -> Result<JsValue, JsValue> {
     let launch: mars_schema::config_layers::Launch = parse_fields(launch)?;

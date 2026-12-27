@@ -1,0 +1,23 @@
+[package]
+name = "writing"
+version = "1.0.0"
+schema = 1
+
+[package.agents]
+fine = { append-instructions = "Kept." }
+named-twice.skills.load = ["a", "a"]
+dropped-twice.skills.load = ["...", { skill = "a", drop = true }, { skill = "a", drop = true }]
+named-and-dropped.skills.load = ["...", "a", { skill = "a", drop = true }]
+splice-twice.skills.load = ["...", "a", "..."]
+only-drops.skills.load = [{ skill = "a", drop = true }]
+empty-name.skills.load = ["  "]
+empty-drop.skills.load = ["...", { skill = "", drop = true }]
+drop-false.skills.load = ["...", { skill = "a", drop = false }]
+no-drop.skills.load = [{ skill = "a" }]
+drop-extra-key.skills.load = ["...", { skill = "a", drop = true, why = "x" }]
+item-type.skills.load = [1]
+list-type.skills.load = "a"
+skills-list.skills = []
+text-type.append-instructions = 1
+not-a-table = "a"
+"__proto__" = { append-instructions = "Unholdable." }

@@ -1,0 +1,13 @@
+[package]
+name = "writing"
+version = "1.0.0"
+schema = 1
+
+[package.agents.lead.skills]
+available = ["...", "memory", "nowhere", "chat__other"]
+
+[package.agents.laed.skills]
+available = ["...", "memory"]
+
+[dependencies.base]
+url = "https://github.com/acme/base"

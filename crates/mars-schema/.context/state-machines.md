@@ -200,8 +200,10 @@ stateDiagram-v2
 
 ## Skill ref resolution
 
-One `skills:` ref of one Agent, inside the selection closure. `resolve_skill` returns a
-`Resolved`; the caller's match records a `MissingSkill` when there is none.
+One `skills:` ref of one Agent, or one skill a `[package.agents.<name>]` adds, inside the selection
+closure. `resolve` finds the item from the package that wrote the name, and `missing_skill` settles a
+name it doesn't find. `resolve` also finds the Agent a `[package.agents.<name>]` means, by the same
+steps; there is no `Deferred` for one, and a `Missing` one is a `MissingAgent`.
 
 ```mermaid
 stateDiagram-v2
@@ -230,9 +232,8 @@ stateDiagram-v2
 - **`Deferred` is not `Missing`.** A `<skill>__<provider>` ref to a provider the requester
   declares is left for the caller to fill in. Reporting it as missing makes every
   provider-using package fail to check.
-- `resolve_skill` reads `entries` built from the prepared graph, and the caller then `expect`s that
-  a package which has the skill lists it. That holds only because both read the same map; a
-  resolver that searched definitions instead of entries would panic.
+- **An extension's skills resolve from the package that wrote it**, not from the Agent's: the Agent's
+  package usually doesn't depend on the one that extends it.
 
 ## Version choice
 

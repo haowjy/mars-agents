@@ -1,0 +1,23 @@
+{
+  "pieces": [
+    {
+      "source": "overlay",
+      "name": "kb-lead",
+      "file": "config.toml",
+      "text": "User first."
+    },
+    {
+      "source": "package",
+      "name": "kb-lead",
+      "file": "mars.lock",
+      "text": "Never edit prose chapters."
+    },
+    {
+      "source": "overlay",
+      "name": "kb-lead",
+      "file": "mars.toml",
+      "text": "Project last."
+    }
+  ],
+  "errors": []
+}

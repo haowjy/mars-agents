@@ -164,14 +164,15 @@ impl AppendInstructions {
 /// One `append_instructions` text a launch appends, and where it was written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppendInstructionPiece {
-    /// `settings`, `alias`, `overlay` (`[agents.<name>]`), or, for a `models` entry or a
+    /// `settings`, `alias`, `package` (a package's `[package.agents.<name>]`), `overlay`
+    /// (`[agents.<name>]`), or, for a `models` entry or a
     /// `model-policies` rule, `overlay-model-policy`, `profile-model-policy` or
     /// `settings-model-policy`.
     pub source: String,
     /// The alias, the agent, or the model or pattern the rule names; `[settings]` has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The config file or profile, or `mars.lock` for a package's alias.
+    /// The config file or profile, or `mars.lock` for what a package says of an alias or an agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     pub text: String,

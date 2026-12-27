@@ -28,6 +28,10 @@
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
 //!    declares the provider. Any other is a [`MissingSkill`], unless a skill selected for another
 //!    reason has that name: one package's `rename` pulls nothing in for another's Agents.
+//!    A `[package.agents.<name>]` of any package in the graph, the root's included, names its Agent
+//!    by the same steps, and the skills it adds to a selected Agent resolve from the package that
+//!    wrote it, as its own Agents' would. A drop takes nothing out of the selection: a skill the
+//!    Agent's file names is installed even where a package drops it.
 //! 4. **MCP servers.** A package's servers come with it however it is reached: every request for
 //!    it, and every manifest entry that names it, takes them all, whatever items it picks and
 //!    whether or not its own package was opened. Only an `exclude` that names a server by its path
@@ -50,10 +54,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::append_instructions::AppendInstructions;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity};
 use crate::filter::FilterMode;
 use crate::item::{DefinitionKind, ItemKind};
 use crate::names::{ItemName, RenameMap, package_renamed_to, renamed_to};
+use crate::skill_overlay::{AgentSkillsOverlay, PackageAgentExtension};
 
 /// A dependency entry as selection sees it: the package it names and the items it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +100,9 @@ pub struct SelectionFacts {
     /// `[local-dependencies]`.
     pub edges: Vec<Request>,
     pub uses_providers: Vec<String>,
+    /// The manifest's `[package.agents]`.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub agents: IndexMap<String, PackageAgentExtension>,
     /// The package could not be read (`Invalid` or `SchemaNewer`), so `definitions` is empty
     /// because nothing was read, not because it ships nothing. A check does not judge skill
     /// refs against it.
@@ -155,8 +164,9 @@ pub enum Requester {
     /// An entry of the consumer, or of the root package: the root's manifest entries, its items
     /// and its Agents' skill refs are the consumer's own.
     Consumer,
-    /// An entry of this dependency's manifest. For anything but an MCP server, the dependency is
-    /// reached only through entries that take a package (`FilterMode::takes_package`).
+    /// An entry of this dependency's manifest, its `[package.agents]` included. For what a
+    /// `[dependencies]` entry brings, except an MCP server, the dependency is reached only through
+    /// entries that take a package (`FilterMode::takes_package`).
     Package { package: String },
     /// A skill ref of this Agent.
     Item {
@@ -280,10 +290,46 @@ pub struct MissingSkill {
     pub agent: String,
     /// The package of that Agent; `None` for the root.
     pub package: Option<String>,
+    /// `[package.agents.<agent>]` of `package` names the skill, not an Agent of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub extension: bool,
     /// The packages looked in, sorted; the root is not among them.
     pub searched: Vec<String>,
     /// For a name shaped like a provider's, when no package declares that provider.
     pub hint: Option<String>,
+}
+
+/// A `[package.agents.<agent>]` whose Agent no package of the graph ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MissingAgent {
+    pub agent: String,
+    /// The package that wrote it; `None` for the root.
+    pub package: Option<String>,
+}
+
+/// What the packages' `[package.agents]` say about one selected Agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExtendedAgent {
+    /// The Agent's package; `None` for the root's own.
+    pub package: Option<String>,
+    pub slug: String,
+    /// The layers that edit its skills, lowest first: a package's stands above its dependencies',
+    /// the root's above all, and of two that don't depend on each other the first in registry
+    /// order is higher.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillsExtension>,
+    /// The packages' texts as one layer, in the same order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<AppendInstructions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkillsExtension {
+    /// The package that wrote it; `None` for the root.
+    pub by: Option<String>,
+    /// Its skills go by the names `by`'s own Agents use, so they follow the renames as the refs of
+    /// an Agent of `by` do ([`AgentSkillsOverlay::renamed`]) before the layer applies.
+    pub overlay: AgentSkillsOverlay,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -291,6 +337,11 @@ pub struct SelectionResult {
     /// In package order of the graph, then the package's own item order.
     pub items: Vec<SelectedItem>,
     pub missing_skills: Vec<MissingSkill>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing_agents: Vec<MissingAgent>,
+    /// In the order of `items`; only Agents a package says something about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extended_agents: Vec<ExtendedAgent>,
     /// `selection.duplicate-slug`: an Agent or skill name that two packages both install (after
     /// renames), of which the caller installs one. [`ITEM_MISSING`]: a
     /// name in the consumer's own request that no item of the package has; its path is
@@ -347,6 +398,11 @@ fn key<'a>(package: &'a str, item: &'a Item) -> Key<'a> {
 /// The root's key among the packages. No dependency has an empty name.
 const ROOT: &str = "";
 
+/// The package of this key as a result gives it: `None` for the root.
+fn named_package(package: &str) -> Option<String> {
+    (package != ROOT).then(|| package.to_owned())
+}
+
 /// The packages in registry order, the root among them.
 struct Graph<'v> {
     packages: HashMap<&'v str, &'v PackageView>,
@@ -393,6 +449,33 @@ impl<'v> Graph<'v> {
         }
         Self { packages, order }
     }
+
+    /// The packages as layers, lowest first: each above its dependencies, and of two that don't
+    /// depend on each other the first in registry order is higher.
+    fn layers(&self) -> Vec<&'v str> {
+        // Post-order, last entry first. A package is pushed again below its entries and placed
+        // when that second visit comes.
+        let mut layers = Vec::with_capacity(self.order.len());
+        let mut entered: HashSet<&str> = HashSet::new();
+        let mut placed: HashSet<&str> = HashSet::new();
+        // `order` lists every start before what only it reaches, so its end is the lowest.
+        let mut stack: Vec<&str> = self.order.clone();
+        while let Some(name) = stack.pop() {
+            if !entered.insert(name) {
+                if placed.insert(name) {
+                    layers.push(name);
+                }
+                continue;
+            }
+            stack.push(name);
+            let edges = &self.packages[name].facts.edges;
+            stack.extend(edges.iter().filter_map(|edge| {
+                let (&name, _) = self.packages.get_key_value(edge.name.as_str())?;
+                (!entered.contains(name)).then_some(name)
+            }));
+        }
+        layers
+    }
 }
 
 pub fn select(view: &GraphView) -> SelectionResult {
@@ -438,6 +521,31 @@ pub fn select(view: &GraphView) -> SelectionResult {
     }
 
     let mut missing_skills = Vec::new();
+    let mut missing_agents = Vec::new();
+    // By the Agent they name, lowest layer first.
+    let mut extensions: HashMap<Key, Vec<(&str, &str, &PackageAgentExtension)>> = HashMap::new();
+    for by in graph.layers() {
+        for (agent, extension) in &graph.packages[by].facts.agents {
+            match resolve(
+                &graph,
+                &entries,
+                &renames,
+                &excluded,
+                by,
+                ItemKind::Agent,
+                agent,
+            ) {
+                Some((package, item)) => extensions
+                    .entry(key(package, item))
+                    .or_default()
+                    .push((by, agent, extension)),
+                None => missing_agents.push(MissingAgent {
+                    agent: agent.clone(),
+                    package: named_package(by),
+                }),
+            }
+        }
+    }
     // A package a skill ref lands in installs its bootstrap documents, as any requested part of
     // a package does.
     let mut pulled: IndexMap<&str, Requester> = IndexMap::new();
@@ -453,41 +561,65 @@ pub fn select(view: &GraphView) -> SelectionResult {
         else {
             continue;
         };
-        let requester = if package == ROOT {
-            Requester::Consumer
-        } else {
-            Requester::Item {
-                package: package.to_string(),
+        let requester =
+            named_package(package).map_or(Requester::Consumer, |package| Requester::Item {
+                package,
                 kind,
                 slug: slug.to_string(),
-            }
-        };
-        for skill in entry
+            });
+        let own = entry
             .definition
-            .map_or(&[][..], |definition| definition.skills.as_slice())
-        {
-            match resolve_skill(&graph, &entries, &renames, &excluded, package, skill) {
-                Resolved::Deferred => {}
-                Resolved::Missing => {
-                    missing_skills.push(missing_skill(&graph, package, slug, skill))
-                }
-                Resolved::In(target, slug) => {
-                    let target_entry = entries[target]
-                        .iter()
-                        .find(|entry| entry.item.kind == ItemKind::Skill && entry.item.slug == slug)
-                        .expect("a package that has the skill lists it");
-                    if is_excluded(&excluded, target, &target_entry.item) {
-                        continue;
-                    }
-                    pulled.entry(target).or_insert_with(|| requester.clone());
-                    let key = (target, ItemKind::Skill, target_entry.item.slug.as_str());
-                    let requesters = selected.entry(key).or_default();
-                    if !requesters.contains(&requester) {
-                        requesters.push(requester.clone());
-                    }
-                    queue.push_back(key);
-                }
+            .into_iter()
+            .flat_map(|definition| &definition.skills)
+            .map(|skill| SkillRef {
+                skill,
+                scope: package,
+                agent: slug,
+                extension: false,
+                requester: requester.clone(),
+            });
+        let added =
+            extensions
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .flat_map(|&(by, agent, extension)| {
+                    let skills = extension.skills.iter().flat_map(AgentSkillsOverlay::added);
+                    skills.map(move |skill| SkillRef {
+                        skill,
+                        scope: by,
+                        agent,
+                        extension: true,
+                        requester: named_package(by).map_or(Requester::Consumer, |package| {
+                            Requester::Package { package }
+                        }),
+                    })
+                });
+        for named in own.chain(added) {
+            let Some((target, item)) = resolve(
+                &graph,
+                &entries,
+                &renames,
+                &excluded,
+                named.scope,
+                ItemKind::Skill,
+                named.skill,
+            ) else {
+                missing_skills.extend(missing_skill(&graph, &named));
+                continue;
+            };
+            if is_excluded(&excluded, target, item) {
+                continue;
             }
+            pulled
+                .entry(target)
+                .or_insert_with(|| named.requester.clone());
+            let skill = (target, item.kind, item.slug.as_str());
+            let requesters = selected.entry(skill).or_default();
+            if !requesters.contains(&named.requester) {
+                requesters.push(named.requester);
+            }
+            queue.push_back(skill);
         }
     }
     for (package, requester) in &pulled {
@@ -519,12 +651,33 @@ pub fn select(view: &GraphView) -> SelectionResult {
     }
 
     let mut items = Vec::with_capacity(selected.len());
+    let mut extended_agents = Vec::new();
     for &package in &graph.order {
         for entry in &entries[package] {
             let key = key(package, &entry.item);
             if let Some(required_by) = selected.get(&key) {
+                if let Some(layers) = extensions.get(&key) {
+                    extended_agents.push(ExtendedAgent {
+                        package: named_package(package),
+                        slug: entry.item.slug.clone(),
+                        skills: (layers.iter())
+                            .filter_map(|(by, _, extension)| {
+                                Some(SkillsExtension {
+                                    by: named_package(by),
+                                    overlay: extension.skills.clone()?,
+                                })
+                            })
+                            .collect(),
+                        append_instructions: layers.iter().fold(None, |lower, (_, _, higher)| {
+                            AppendInstructions::merge_layers(
+                                lower.as_ref(),
+                                higher.append_instructions.as_ref(),
+                            )
+                        }),
+                    });
+                }
                 items.push(SelectedItem {
-                    package: (package != ROOT).then(|| package.to_string()),
+                    package: named_package(package),
                     kind: entry.item.kind,
                     slug: entry.item.slug.clone(),
                     renamed: naming(&renames, package, entry.item.kind, &entry.item.slug),
@@ -547,6 +700,8 @@ pub fn select(view: &GraphView) -> SelectionResult {
     SelectionResult {
         items,
         missing_skills,
+        missing_agents,
+        extended_agents,
         diagnostics,
         renames,
     }
@@ -1053,55 +1208,60 @@ fn is_excluded(excluded: &HashMap<&str, Vec<&FilterMode>>, package: &str, item: 
     })
 }
 
-enum Resolved<'a> {
-    /// The package and the skill's slug there.
-    In(&'a str, String),
-    /// A ref `<skill>__<provider>` to a provider the requester declares, which no package ships.
-    Deferred,
-    Missing,
+/// A skill an Agent has by name, and who names it.
+struct SkillRef<'a> {
+    skill: &'a str,
+    /// The package the name is resolved from.
+    scope: &'a str,
+    /// The Agent, as `scope` calls it.
+    agent: &'a str,
+    /// `scope`'s `[package.agents]` names the skill, not an Agent of its own.
+    extension: bool,
+    requester: Requester,
 }
 
-/// The skill a ref means: the requester's own, then the one the requester's own entry renames to
-/// it, then its dependencies' breadth first, then any other package's in registry order, then the
-/// one any package renames to it.
-fn resolve_skill<'a>(
+/// The Agent or skill that `name` means in package `from`: its own, then the one its own entry
+/// renames to that, then its dependencies' breadth first, then any other package's in registry
+/// order.
+fn resolve<'a, 'e>(
     graph: &Graph<'a>,
-    entries: &HashMap<&str, Vec<Entry>>,
+    entries: &'e HashMap<&'a str, Vec<Entry<'a>>>,
     renames: &[Rename],
     excluded: &HashMap<&str, Vec<&FilterMode>>,
-    requester: &'a str,
-    skill: &str,
-) -> Resolved<'a> {
-    let has_skill = |package: &str| {
+    from: &'a str,
+    kind: ItemKind,
+    name: &str,
+) -> Option<(&'a str, &'e Item)> {
+    let item = |package: &'a str, slug: &str| {
         entries[package]
             .iter()
-            .any(|entry| entry.item.kind == ItemKind::Skill && entry.item.slug == skill)
+            .map(|entry| &entry.item)
+            .find(|item| item.kind == kind && item.slug == slug)
+            .map(|item| (package, item))
     };
-    if has_skill(requester) {
-        return Resolved::In(requester, skill.to_string());
+    if let Some(own) = item(from, name) {
+        return Some(own);
     }
     for rename in renames.iter().filter(|rename| {
-        rename.kind == ItemKind::Skill
-            && rename.name() == Some(skill)
-            && rename.by.as_deref().unwrap_or(ROOT) == requester
+        rename.kind == kind
+            && rename.name() == Some(name)
+            && rename.by.as_deref().unwrap_or(ROOT) == from
     }) {
         // One the consumer excluded is not there under this name either.
         if let Some((&package, _)) = graph.packages.get_key_value(rename.package.as_str())
-            && let Some(entry) = entries[package]
-                .iter()
-                .find(|entry| entry.item.kind == rename.kind && entry.item.slug == rename.slug)
-            && !is_excluded(excluded, package, &entry.item)
+            && let Some((package, item)) = item(package, &rename.slug)
+            && !is_excluded(excluded, package, item)
         {
-            return Resolved::In(package, rename.slug.clone());
+            return Some((package, item));
         }
     }
 
     // Breadth first keeps direct dependencies ahead of transitive ones.
     let mut closure: Vec<&str> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::from([requester]);
-    let mut queue: VecDeque<&str> = VecDeque::from([requester]);
+    let mut seen: HashSet<&str> = HashSet::from([from]);
+    let mut queue: VecDeque<&str> = VecDeque::from([from]);
     while let Some(package) = queue.pop_front() {
-        if package != requester {
+        if package != from {
             closure.push(package);
         }
         for edge in &graph.packages[package].facts.edges {
@@ -1112,39 +1272,33 @@ fn resolve_skill<'a>(
             }
         }
     }
-    if let Some(package) = closure.into_iter().find(|package| has_skill(package)) {
-        return Resolved::In(package, skill.to_string());
-    }
-    for &name in &graph.order {
-        if !seen.contains(name) && has_skill(name) {
-            return Resolved::In(name, skill.to_string());
-        }
-    }
-
-    if crate::provider::deferred_provider(
-        skill,
-        Some(&graph.packages[requester].facts.uses_providers),
-    )
-    .is_some()
-    {
-        return Resolved::Deferred;
-    }
-    Resolved::Missing
+    let others = graph.order.iter().filter(|&&other| !seen.contains(other));
+    closure
+        .iter()
+        .chain(others)
+        .find_map(|package| item(package, name))
 }
 
-fn missing_skill(graph: &Graph, package: &str, agent: &str, skill: &str) -> MissingSkill {
+/// The finding for a ref no package ships. `None` for `<skill>__<provider>` where the package that
+/// names it declares the provider.
+fn missing_skill(graph: &Graph, named: &SkillRef) -> Option<MissingSkill> {
+    let providers = &graph.packages[named.scope].facts.uses_providers;
+    if crate::provider::deferred_provider(named.skill, Some(providers)).is_some() {
+        return None;
+    }
     let mut searched: Vec<String> = graph
         .order
         .iter()
-        .filter(|&&name| name != ROOT)
-        .map(|name| name.to_string())
+        .filter_map(|&name| named_package(name))
         .collect();
     searched.sort();
-    MissingSkill {
-        skill: skill.to_string(),
-        agent: agent.to_string(),
-        package: (package != ROOT).then(|| package.to_string()),
+    Some(MissingSkill {
+        skill: named.skill.to_string(),
+        agent: named.agent.to_string(),
+        package: named_package(named.scope),
+        extension: named.extension,
         searched,
-        hint: crate::provider::provider_of(skill).map(crate::provider::undeclared_provider_hint),
-    }
+        hint: crate::provider::provider_of(named.skill)
+            .map(crate::provider::undeclared_provider_hint),
+    })
 }

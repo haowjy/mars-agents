@@ -1,0 +1,10 @@
+[package]
+name = "writing"
+version = "1.0.0"
+schema = 1
+
+[package.agents.lead.skills]
+load = ["memory"]
+
+[package.agents.writer.skills]
+load = ["memory", "nowhere"]

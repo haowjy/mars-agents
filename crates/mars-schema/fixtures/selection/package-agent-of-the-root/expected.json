@@ -1,0 +1,72 @@
+{
+  "items": [
+    {
+      "package": null,
+      "kind": "agent",
+      "slug": "lead-writer",
+      "path": "agents/lead-writer.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": null,
+      "kind": "skill",
+      "slug": "memory",
+      "path": "skills/memory",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "lead",
+      "path": "agents/lead.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "notes",
+      "path": "skills/notes",
+      "required_by": [
+        {
+          "by": "consumer"
+        },
+        {
+          "by": "item",
+          "package": "base",
+          "kind": "agent",
+          "slug": "lead"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "extended_agents": [
+    {
+      "package": "base",
+      "slug": "lead",
+      "skills": [
+        {
+          "by": null,
+          "overlay": {
+            "load": [
+              "memory"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

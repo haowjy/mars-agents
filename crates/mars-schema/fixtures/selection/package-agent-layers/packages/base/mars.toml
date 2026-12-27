@@ -1,0 +1,10 @@
+[package]
+name = "base"
+version = "1.0.0"
+schema = 1
+
+[package.agents.lead]
+append-instructions = ["...", "base."]
+
+[package.agents.lead.skills]
+load = ["...", "base-skill"]

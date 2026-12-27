@@ -7,6 +7,20 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.6] - 2026-12-27
+
+### Changed
+- A sync that could not write or remove a file now fails: it exits 3 and `--json` says `"ok": false`. It used to warn and report success. Other targets are still written, and the next sync tries again. The same goes for `add`, `remove`, `rename`, `upgrade`, `repair`, `link`, `unlink`, `override` and `adopt`. If a script runs one of these, check that it handles exit 3.
+- These failures are errors that name the path. Codes that changed: `tombstone-remove`, `native-agent-remove` and `config-entry-remove` (for hook files) are now `output-remove-failed`; `dual-surface-mkdir` and `dual-surface-write` are now `native-agent-write`; `skill-schema-error` is now `skill.variant-invalid`; `hook-not-installed` and `mcp-not-installed` are gone, because the line about the file that blocked them (`target-unmanaged-collision`, `target-divergent`, `target-sync-error` or `target-sync-failed`) already says why.
+- A `variants/<harness>/SKILL.md` must follow the same frontmatter rules as a base `SKILL.md`. If one in your own project doesn't, for example because of an unquoted colon (`description: Use when: planning`), `sync` stops with exit 2, and `check` and `validate` fail. In a dependency it is a warning, and the base skill's text is used.
+- File errors read `could not write <path>: <cause>`, and name the destination instead of a temporary file.
+- `add`, `remove`, `rename`, `link`, `override`, `unlink` and `upgrade --bump` say what they changed in `mars.toml` or `mars.local.toml` when they fail partway, since that change stays.
+
+### Fixed
+- A skill variant with broken frontmatter is no longer installed as it is, which dropped the skill's `model-invocable: false`. The harness gets the skill's base text and settings.
+- `mars adopt` names both paths when it can't move an item, instead of `<unknown>`.
+- A valid skill variant no longer warns `skill.nested-skill-md` on every sync.
+
 ## [0.55.5] - 2026-12-27
 
 ### Changed

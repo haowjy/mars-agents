@@ -393,10 +393,7 @@ for (const name of cases("append-instructions")) {
   launch.layers = ["config.toml", "mars.toml", "mars.local.toml"].map(file => read(file)).filter(Boolean);
   const profile = read("agent.md", "agents/agent.md");
   if (profile) launch.agent = { ...launch.agent, file: profile.file, fields: profile.fields };
-  // a list of models asks for each in turn, and `pieces` holds each one's
-  const pieces = Array.isArray(launch.model)
-    ? Object.fromEntries(launch.model.map(model => [model, wasm.resolveAppendInstructions(rows, { ...launch, model })]))
-    : wasm.resolveAppendInstructions(rows, launch);
+  const pieces = wasm.resolveAppendInstructions(rows, launch);
   check(pieces, json("append-instructions", name, "expected.json").pieces, `append-instructions/${name}`);
   check(errors, json("append-instructions", name, "expected.json").errors, `append-instructions/${name} errors`);
 }

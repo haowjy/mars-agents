@@ -19,10 +19,7 @@
       "canonical_model_id": "anthropic/claude-opus-9"
     }
   ],
-  "model": [
-    "openai/gpt-6.1-terra",
-    "gpt-6.1-terra"
-  ],
+  "model": "openai/gpt-6.1-terra",
   "agent": {
     "name": "prober"
   }

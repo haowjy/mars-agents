@@ -42,6 +42,18 @@ impl Capability {
         }
     }
 
+    /// The capability [`Self::name`] wrote, for every name but `mcp`, whose reference the name
+    /// does not carry. Takes no aliases: those belong to authored names.
+    pub(crate) fn from_name(name: String) -> Self {
+        if name == "*" {
+            return Self::Any;
+        }
+        match canonical_tool_name(&name) {
+            Some(canonical) => Self::Builtin(canonical),
+            None => Self::Unknown(name),
+        }
+    }
+
     /// Whether the rule names an MCP tool in any spelling: `mcp(...)` or a wire token such as
     /// `mcp__server__tool`, which parses as `Unknown`.
     pub fn names_mcp(&self) -> bool {

@@ -6,4 +6,4 @@ Selection kind says how a route was chosen; match evidence says what supports it
 
 Support and authentication are independent: a successful credential-gated listing (Pi, OpenCode or Antigravity) implies configured authentication, but a failed latest listing does not, even when last-good model evidence remains. Views and native compilation that start no harness command use `NativeAuthCache::assumed()` (`AuthState::Assumed`) so they materialize supported agents without probing accounts.
 
-Serialize `RouteDecisionReport`, not the internal trace: the report is the stable output boundary. Its selected pointer identifies an accepted route, including an earlier deferred attempt; it does not establish that a process ran.
+Serialize `RouteDecisionReport`, not the internal trace: the report is the stable output boundary. Its selected pointer identifies an accepted route, including an earlier deferred attempt; it does not establish that a process ran. Its wire types live in `mars_schema::launch_bundle`; `src/routing/report.rs` converts the internal `RoutingTrace` and config scope into them and holds no copy.

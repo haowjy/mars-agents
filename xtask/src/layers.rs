@@ -164,7 +164,6 @@ const ALLOWED_UPWARD_IMPORTS: &[(&str, &[&str])] = &[
     ("diagnostic -> provided", &["src/diagnostic.rs"]),
     ("diagnostic -> resolve", &["src/diagnostic.rs"]),
     ("discover -> compiler", &["src/discover/mod.rs"]),
-    ("error -> routing", &["src/error.rs"]),
     ("fs -> sync", &["src/fs/ignore.rs"]),
     ("hash -> lock", &["src/hash/mod.rs"]),
     ("layer -> resolve", &["src/layer.rs"]),

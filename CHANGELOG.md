@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.4] - 2026-12-27
+
+### Added
+- `mars-schema`: `launch_bundle` holds the types of the JSON that `mars build launch-bundle` prints, and `launch_bundle::read` reads one. It refuses a bundle whose `version` it does not support, naming the version found and the one supported. The printed JSON is unchanged.
+
 ## [0.55.3] - 2026-12-26
 
 ### Upgrade notes

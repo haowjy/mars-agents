@@ -121,19 +121,21 @@ How the code keeps the first four today, what checks them and where it falls sho
 
 Run `scripts/setup-hooks.sh` once after cloning. `scripts/preflight.sh fast` checks
 formatting; `scripts/preflight.sh full` adds clippy (`-D warnings`), the tests, the
-`mars-schema` tests, a release build and the checks below. They are plain Node with nothing to
-install, and take seconds:
+`mars-schema` tests, a release build and the checks below. `cargo xtask check` runs all three in
+seconds. They live in `xtask/`, which uses only the standard library so that it builds in about a
+second: add no dependency to it.
 
-- `node tools/ci/check-layers.mjs`: which crate or `src/` module may use which, and that
-  `mars-schema` stays free of host I/O. The rules are in `tools/ci/layers.mjs`: a new top-level
-  module needs a layer there, and its two lists of old exceptions only shrink. Break a new upward
-  import instead of adding it.
-- `node tools/ci/check-context.mjs`: links and headings in tracked Markdown, and paths or Rust
-  names in `AGENTS.md` and `.context/` that the branch removed. `--base <ref>` compares with
-  another commit than `origin/main`.
-- `node tools/ci/check-specs.mjs`: each `*.spec.json` names a Quint spec and the Rust items it
-  models. It fails when either changed since the approval. Read the spec against the change, then
-  run `node tools/ci/spec-approve.mjs <name>`.
+- `cargo xtask check-layers`: which crate or `src/` module may use which, and that `mars-schema`
+  stays free of host I/O. The rules are in `xtask/src/layers.rs`: a new top-level module needs a
+  layer there, and its two lists of old exceptions only shrink. Break a new upward import instead
+  of adding it. `--edges` lists each import between modules and where it is made.
+- `cargo xtask check-context`: links and headings in tracked Markdown, and paths or Rust names in
+  `AGENTS.md` and `.context/` that the branch removed. `--base <ref>` compares with another commit
+  than `origin/main`.
+- `cargo xtask check-specs`: each `*.spec.json` names a Quint spec and the Rust items it models. It
+  fails when either changed since the approval. Read the spec against the change, then run
+  `cargo xtask spec-approve <name>`. Only a checkout with specs needs Quint: `$QUINT_BIN`, else
+  `quint` on `PATH`, else the pinned version through `npx`.
 
 Inside a Meridian session, pass the checkout explicitly: `meridian -C
 "$MERIDIAN_TASK_DIR" mars sync`. This repo has no work or KB context of its own: run

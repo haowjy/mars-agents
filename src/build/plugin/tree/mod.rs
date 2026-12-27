@@ -10,6 +10,7 @@ use crate::sync::rewrite::RenameIndex;
 use crate::sync::target::{SelectedHook, TargetItem, TargetState};
 use crate::target::McpServerEntry;
 use crate::types::SourceName;
+use mars_schema::alias::name_model;
 use mars_schema::item::ItemKind;
 use mars_schema::mcp_server::McpTransport;
 
@@ -602,15 +603,14 @@ fn lower_agent(
             tree_profile.native_model_aliases,
             input.aliases,
         );
-        let token = model.token.as_deref();
-        let alias = token.and_then(|token| input.aliases.get(token));
-        let model_ref = token.map(|token| crate::build::policy::ModelRef {
-            token,
-            canonical_id: alias
-                .and_then(|alias| alias.pinned_model_id())
-                .unwrap_or(token),
-            alias,
-        });
+        // `resolve_model` sets only a token that is an alias with a model.
+        let named = model
+            .token
+            .as_deref()
+            .and_then(|token| Some((token, name_model(token, input.aliases, &[]).ok()?)));
+        let model_ref = named
+            .as_ref()
+            .map(|(token, named)| crate::build::policy::ModelRef::new(token, named, &[]));
         // A package build has no catalog: only the harness's own levels apply, which is also right
         // for a plugin other people install.
         let empty_cache = crate::models::ModelsCache::default();

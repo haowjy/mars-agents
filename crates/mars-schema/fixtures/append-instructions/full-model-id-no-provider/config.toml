@@ -1,0 +1,14 @@
+[models.flash]
+model = "opencode-go/deepseek-v4.1-flash"
+append_instructions = "Alias flash."
+
+[agents.prober]
+models = ["...", { model = "flash", append_instructions = ["...", "Entry for alias flash."] }]
+
+[[agents.prober.model-policies]]
+match = { alias = "flash" }
+override = { append_instructions = "Rule for alias flash." }
+
+[[agents.prober.model-policies]]
+match = { model-glob = "opencode-go/*" }
+override = { append_instructions = "Rule for a provider the launch doesn't name." }

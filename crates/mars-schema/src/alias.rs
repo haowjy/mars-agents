@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
-use crate::disabled_models::{bare_model_id, comparable, name_matches, without_variant};
-use crate::model_rules::{ModelName, same_model};
+use crate::disabled_models::{bare_model_id, comparable, name_matches, tails, without_variant};
+use crate::model_rules::ModelName;
 use crate::models::{
     CachedModel, auto_resolve_all, glob_match, id_selected, infer_provider_from_model_id,
 };
@@ -95,11 +95,9 @@ impl ModelAlias {
             .filter(|_| match_patterns.iter().any(|pattern| pattern.contains('/')))
             .map(|provider| format!("{provider}/{id}"));
         // Every `/` tail of the ID, and the name without the host's `:variant`.
-        std::iter::successors(Some(named.as_deref().unwrap_or(id)), |tail| {
-            tail.split_once('/').map(|(_, rest)| rest)
-        })
-        .chain([without_variant(bare)])
-        .any(takes)
+        tails(named.as_deref().unwrap_or(id))
+            .chain([without_variant(bare)])
+            .any(takes)
     }
 
     /// The text fields as shown: an empty one is a layer clearing the text below it, and reads
@@ -424,17 +422,20 @@ impl ModelAlias {
         ids
     }
 
-    /// Whether the alias resolves to the model `id`, whatever provider either names.
-    pub(crate) fn resolves_to(&self, id: &str, rows: &[CachedModel]) -> bool {
-        // Ranking the rows an alias selects is the slow part: skip it when none is `id`.
-        let selects =
-            || (rows.iter()).any(|row| same_model(&row.id, id) && self.may_select(&row.id));
-        (self.pinned_model_id().is_some() || selects())
-            && (self.resolve(rows)).is_some_and(|resolved| same_model(&resolved, id))
+    /// What [`Self::resolve`] finds, without the provider a pinned `model` is written with when
+    /// that is the one [`provider_constraint_for_alias`] gives.
+    fn resolve_model(&self, rows: &[CachedModel]) -> Option<String> {
+        if let Some(model) = self.pinned_model_id()
+            && let (id, Some(provider)) = split_provider_constrained_model_token(model)
+            && provider_constraint_for_alias(self) == Some(provider)
+        {
+            return Some(id);
+        }
+        self.resolve(rows)
     }
 
     /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
-    /// provider.
+    /// provider: the cheap half of [`Self::selected`], which reads every row.
     fn may_select(&self, id: &str) -> bool {
         match &self.spec {
             ModelSpec::Inherit | ModelSpec::Pinned { .. } => false,
@@ -478,7 +479,7 @@ impl ModelAlias {
     }
 }
 
-/// What a model token names.
+/// What a model token names, its provider apart from its ID.
 #[derive(Debug, Clone)]
 pub struct NamedModel<'a> {
     pub id: String,
@@ -505,7 +506,7 @@ pub fn name_model<'a>(
     if matches!(alias.spec, ModelSpec::Inherit) {
         return Err(alias_has_no_model(token));
     }
-    let resolved = alias.resolve(rows);
+    let resolved = alias.resolve_model(rows);
     let unresolved = resolved.is_none();
     let (raw, token_provider) = split_provider_constrained_model_token(token);
     let id = resolved.unwrap_or(raw);
@@ -535,20 +536,29 @@ pub fn name_literal_model(token: &str) -> NamedModel<'static> {
 
 /// Every alias that resolves to `model`, by name, with the alias it was chosen by even when
 /// `rows` can't resolve that one.
-pub fn resolving_alias_names<'a>(
-    aliases: &'a IndexMap<String, ModelAlias>,
-    model: ModelName<'a>,
+pub(crate) fn resolving_alias_names(
+    aliases: &IndexMap<String, ModelAlias>,
+    model: ModelName<'_>,
     rows: &[CachedModel],
-) -> Vec<&'a str> {
+) -> Vec<String> {
     if model.id.is_empty() {
-        return model.alias.into_iter().collect();
+        return model.alias.map(str::to_owned).into_iter().collect();
     }
-    let mut names: Vec<&str> = aliases
+    // Ranking the rows an alias selects is the slow part: skip it when none is `model`.
+    let listed: Vec<&str> = (rows.iter())
+        .map(|row| row.id.as_str())
+        .filter(|id| bare_model_id(id) == bare_model_id(model.id))
+        .collect();
+    let resolves = |alias: &ModelAlias| {
+        (alias.pinned_model_id().is_some() || listed.iter().any(|id| alias.may_select(id)))
+            && alias.resolve_model(rows).is_some_and(|id| {
+                model.is_named_by(&id, provider_constraint_for_alias(alias).as_deref())
+            })
+    };
+    let mut names: Vec<String> = aliases
         .iter()
-        .filter(|(name, alias)| {
-            model.alias == Some(name.as_str()) || alias.resolves_to(model.id, rows)
-        })
-        .map(|(name, _)| name.as_str())
+        .filter(|(name, alias)| model.alias == Some(name.as_str()) || resolves(alias))
+        .map(|(name, _)| name.clone())
         .collect();
     names.sort_unstable();
     names
@@ -587,7 +597,7 @@ pub fn resolve_model_and_provider(
     alias: &ModelAlias,
     rows: &[CachedModel],
 ) -> Option<(String, String)> {
-    let model_id = alias.resolve(rows)?;
+    let model_id = alias.resolve_model(rows)?;
     let spec_provider = provider_from_alias_spec(alias);
     // An auto alias with no `provider` takes the resolved row's.
     let provider = if alias.pinned_model_id().is_some() {

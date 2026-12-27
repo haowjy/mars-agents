@@ -41,7 +41,7 @@ harness = "codex""#;
         bundle["routing"]["model_token"].as_str(),
         Some("bundlealias")
     );
-    assert_eq!(bundle["routing"]["model"].as_str(), Some("openai/gpt-5"));
+    assert_eq!(bundle["routing"]["model"].as_str(), Some("gpt-5"));
     assert_eq!(bundle["routing"]["harness"].as_str(), Some("codex"));
     assert_eq!(
         bundle["provenance"]["harness_source"].as_str(),

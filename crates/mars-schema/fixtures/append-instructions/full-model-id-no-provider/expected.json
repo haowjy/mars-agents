@@ -1,0 +1,23 @@
+{
+  "pieces": [
+    {
+      "source": "alias",
+      "name": "flash",
+      "file": "config.toml",
+      "text": "Alias flash."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "flash",
+      "file": "config.toml",
+      "text": "Rule for alias flash."
+    },
+    {
+      "source": "overlay-model-policy",
+      "name": "flash",
+      "file": "config.toml",
+      "text": "Entry for alias flash."
+    }
+  ],
+  "errors": []
+}

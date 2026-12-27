@@ -1,11 +1,13 @@
 //! Which `models` entries and `model-policies` rules are about a model, and in what order they
 //! count. Approval, sandbox, network, effort and `append_instructions` all read this one match.
 
-use std::collections::BTreeSet;
-
 use crate::append_instructions::Layer;
-use crate::disabled_models::bare_model_id;
+use crate::disabled_models::{bare_model_id, tails};
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
+use crate::models::{
+    CachedModel, catalog_provider_canonical, glob_match, infer_provider_from_model_id,
+    provider_family,
+};
 
 /// How an entry or a rule names the model it is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,33 +32,86 @@ impl From<ModelPolicyMatchType> for Matcher {
     }
 }
 
-impl Matcher {
-    /// Whether a rule with this matcher and `value` is about `model`.
-    fn matches(self, value: &str, model: ModelName<'_>) -> bool {
-        match self {
-            Self::Name => model.alias == Some(value) || same_model(value, model.id),
-            Self::Alias => model.alias == Some(value),
-            Self::Model => same_model(value, model.id),
-            Self::Glob => {
-                let takes = |id| crate::models::glob_match(value, id);
-                takes(model.id) || takes(bare_model_id(model.id))
-            }
+/// The model a launch runs, as rules are matched against it. An empty `id` is the harness's own
+/// default, which no rule is about.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ModelName<'a> {
+    pub(crate) id: &'a str,
+    /// The provider the launch names; none when it leaves that open.
+    provider: Option<&'a str>,
+    rows: &'a [CachedModel],
+    /// The alias it was chosen by; none when it was named by its ID.
+    pub(crate) alias: Option<&'a str>,
+}
+
+impl<'a> ModelName<'a> {
+    /// `provider` is the one the model's name or alias holds it to
+    /// ([`NamedModel::provider_constraint`](crate::alias::NamedModel)), never one Mars worked out.
+    pub fn new(
+        id: &'a str,
+        provider: Option<&'a str>,
+        alias: Option<&'a str>,
+        rows: &'a [CachedModel],
+    ) -> Self {
+        Self {
+            id,
+            provider,
+            rows,
+            alias,
         }
+    }
+
+    /// Whether `value`, an ID, is this model's. One without a provider is the model at any
+    /// provider; one with a provider is only the model there. A model a host serves from another
+    /// provider (`openrouter/openai/x`) is at both, and so is one on a provider's subscription
+    /// (`openai-codex/x`). Where the launch names no provider, it is at the one its ID is known
+    /// for, else at every one `rows` list it under.
+    pub(crate) fn is(self, value: &str) -> bool {
+        self.matches(value, |value, name| value == name)
+    }
+
+    /// Whether an alias of `id` at `provider` is one of this model's: as [`Self::is`], but a launch
+    /// that names no provider doesn't contradict the alias's, so it takes the alias at any.
+    pub(crate) fn is_named_by(self, id: &str, provider: Option<&str>) -> bool {
+        match self.provider {
+            Some(_) => self.is(&qualified(provider, id)),
+            None => self.is(bare_model_id(id)),
+        }
+    }
+
+    /// As [`Self::is`], with `value` a glob: one without a `/` reads the model's own name alone,
+    /// or `o*` would take every model of `openai`.
+    fn is_like(self, glob: &str) -> bool {
+        self.matches(glob, glob_match)
+    }
+
+    fn matches(self, value: &str, takes: impl Fn(&str, &str) -> bool) -> bool {
+        if !value.contains('/') {
+            return takes(value, bare_model_id(self.id));
+        }
+        let value = qualified(None, value);
+        let provider = (self.provider).or_else(|| infer_provider_from_model_id(self.id));
+        let listed = (self.rows.iter())
+            .filter(|row| provider.is_none() && row.id == self.id)
+            .map(|row| row.provider_key.as_str());
+        (provider.into_iter().chain(listed))
+            .flat_map(|provider| [provider.to_owned(), provider_family(provider)])
+            .map(|provider| qualified(Some(&provider), self.id))
+            .chain([qualified(None, self.id)])
+            .any(|name| tails(&name).any(|name| takes(&value, name)))
     }
 }
 
-/// Whether two IDs name one model. A provider in front of either says where the model runs, not
-/// which one it is.
-pub(crate) fn same_model(a: &str, b: &str) -> bool {
-    bare_model_id(a) == bare_model_id(b)
-}
-
-/// The model a launch runs: its ID, and the alias it was chosen by, if any. An empty `id` is the
-/// harness's own default, which no rule is about.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModelName<'a> {
-    pub id: &'a str,
-    pub alias: Option<&'a str>,
+/// `provider/id`, each provider in it as Mars spells it. The model's own name keeps its case.
+pub(crate) fn qualified(provider: Option<&str>, id: &str) -> String {
+    let bare = bare_model_id(id);
+    let providers = id[..id.len() - bare.len()].split_terminator('/');
+    provider
+        .into_iter()
+        .chain(providers)
+        .map(|provider| catalog_provider_canonical(provider) + "/")
+        .chain([bare.to_owned()])
+        .collect()
 }
 
 /// Where a rule is written: a config file's `[agents.<name>]`, the agent's profile, or
@@ -98,16 +153,16 @@ pub(crate) struct Rule<'a> {
     file: Option<&'a str>,
 }
 
-impl<'a> Rule<'a> {
-    /// Whether the rule names the model by its ID.
-    fn names_id(&self, id: &str) -> bool {
-        matches!(self.matcher, Matcher::Name | Matcher::Model) && same_model(self.value, id)
-    }
-
-    /// The name the rule gives the model `id` if that name is an alias.
-    fn alias_for(&self, id: &str) -> Option<&'a str> {
-        (matches!(self.matcher, Matcher::Name | Matcher::Alias) && !self.names_id(id))
-            .then_some(self.value)
+impl Rule<'_> {
+    /// Whether the rule is about `model`. `is_alias` says whether a name is an alias of it that
+    /// counts for this launch.
+    fn is_about(&self, model: ModelName<'_>, is_alias: impl Fn(&str) -> bool) -> bool {
+        match self.matcher {
+            Matcher::Name => is_alias(self.value) || model.is(self.value),
+            Matcher::Alias => is_alias(self.value),
+            Matcher::Model => model.is(self.value),
+            Matcher::Glob => model.is_like(self.value),
+        }
     }
 }
 
@@ -163,11 +218,16 @@ pub struct MatchedModelPolicy {
 
 impl MatchedModelPolicy {
     /// The rules of `layer`, in precedence order, that are about `model`.
-    fn of(layer: PolicyLayer, rules: &[Rule<'_>], model: ModelName<'_>) -> Option<Self> {
+    pub(crate) fn of<'a>(
+        layer: PolicyLayer,
+        rules: impl IntoIterator<Item = Rule<'a>>,
+        model: ModelName<'_>,
+        is_alias: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
         let rules: Vec<MatchedRule> = rules
-            .iter()
+            .into_iter()
             .enumerate()
-            .filter(|(_, rule)| rule.matcher.matches(rule.value, model))
+            .filter(|(_, rule)| rule.is_about(model, &is_alias))
             .map(|(index, rule)| MatchedRule {
                 index,
                 name: rule.value.to_owned(),
@@ -209,53 +269,14 @@ impl MatchedModelPolicy {
 /// that leaves a setting unset leaves it to the next.
 #[derive(Debug, Clone, Default)]
 pub struct MatchedPolicies {
+    /// Every alias of the model, by name: whose own `append_instructions` apply.
+    pub(crate) aliases: Vec<String>,
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,
-    pub ambiguous_aliases: Option<AmbiguousAliases>,
 }
 
 impl MatchedPolicies {
-    /// Match each layer's rules, in precedence order, against `model`. A model named by its ID
-    /// takes the rules of the one alias they name that `resolves` to it. Rules naming several
-    /// such aliases disagree about which the model is, so none of those apply.
-    pub(crate) fn of(
-        overlay: &[Rule<'_>],
-        profile: &[Rule<'_>],
-        settings: &[Rule<'_>],
-        model: ModelName<'_>,
-        resolves: impl Fn(&str) -> bool,
-    ) -> Self {
-        let layers = [
-            (PolicyLayer::Overlay, overlay),
-            (PolicyLayer::Profile, profile),
-            (PolicyLayer::Settings, settings),
-        ];
-        let mut named = BTreeSet::new();
-        if model.alias.is_none() {
-            named.extend(
-                layers
-                    .into_iter()
-                    .flat_map(|(_, rules)| rules)
-                    .filter_map(|rule| rule.alias_for(model.id)),
-            );
-            named.retain(|name| resolves(name));
-        }
-        let several = named.len() > 1;
-        let model = ModelName {
-            alias: model
-                .alias
-                .or_else(|| named.first().copied().filter(|_| !several)),
-            ..model
-        };
-        Self {
-            overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model),
-            profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model),
-            settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model),
-            ambiguous_aliases: several.then(|| AmbiguousAliases::of(layers, &named, model.id)),
-        }
-    }
-
     pub fn layer(&self, layer: PolicyLayer) -> Option<&MatchedModelPolicy> {
         match layer {
             PolicyLayer::Overlay => self.overlay.as_ref(),
@@ -292,65 +313,79 @@ impl MatchedPolicies {
     }
 }
 
-/// The settings a launch skips because its model was named by ID and rules name several of the
-/// model's aliases.
-#[derive(Debug, Clone)]
-pub struct AmbiguousAliases {
-    id: String,
-    aliases: Vec<String>,
-    /// Each skipped setting with the layer it is in, leaving out what a rule for the ID, in the
-    /// same layer or above, or a glob above settles.
-    skipped: Vec<(PolicyLayer, &'static str)>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl AmbiguousAliases {
-    fn of(layers: [(PolicyLayer, &[Rule<'_>]); 3], aliases: &BTreeSet<&str>, id: &str) -> Self {
-        let mut settled = BTreeSet::new();
-        let mut skipped = Vec::new();
-        for (layer, rules) in layers {
-            let keys = |about: &dyn Fn(&Rule<'_>) -> bool| {
-                rules
-                    .iter()
-                    .filter(|rule| about(rule))
-                    .flat_map(|rule| rule.overrides.keys())
-                    .collect::<BTreeSet<_>>()
-            };
-            settled.extend(keys(&|rule| rule.names_id(id)));
-            let named = keys(&|rule| {
-                rule.alias_for(id)
-                    .is_some_and(|name| aliases.contains(name))
-            });
-            skipped.extend(named.difference(&settled).map(|key| (layer, *key)));
-            // In its own layer a glob may come after a skipped rule.
-            settled.extend(keys(&|rule| {
-                rule.matcher
-                    .matches(rule.value, ModelName { id, alias: None })
-            }));
+    #[test]
+    fn a_rule_with_a_provider_needs_it_and_one_without_takes_any() {
+        let rows = ["azure", "xai"].map(|provider| CachedModel {
+            id: "grok-4".into(),
+            provider_key: provider.into(),
+            ..Default::default()
+        });
+        // A launch as `name_literal_model` splits it, and which of the rules are about it.
+        let rules = [
+            (Matcher::Model, "foo"),
+            (Matcher::Model, "openai/foo"),
+            (Matcher::Model, "openrouter/OpenAI/foo"),
+            (Matcher::Glob, "f*"),
+            (Matcher::Glob, "openai/*"),
+            (Matcher::Glob, "openrouter/*"),
+            (Matcher::Glob, "o*"),
+            (Matcher::Model, "gpt-6"),
+            (Matcher::Model, "openai/gpt-6"),
+            (Matcher::Model, "azure/gpt-6"),
+            (Matcher::Model, "openai-codex/gpt-6"),
+            (Matcher::Model, "xai/grok-4"),
+        ];
+        for (provider, id, about) in [
+            (None, "foo", vec!["foo", "f*"]),
+            (
+                Some("openai"),
+                "foo",
+                vec!["foo", "openai/foo", "f*", "openai/*"],
+            ),
+            (Some("azure"), "foo", vec!["foo", "f*"]),
+            (
+                Some("openrouter"),
+                "openai/foo",
+                vec![
+                    "foo",
+                    "openai/foo",
+                    "openrouter/OpenAI/foo",
+                    "f*",
+                    "openai/*",
+                    "openrouter/*",
+                ],
+            ),
+            // The ID alone tells the provider, or the catalog lists some.
+            (None, "gpt-6", vec!["openai/*", "gpt-6", "openai/gpt-6"]),
+            (Some("azure"), "gpt-6", vec!["gpt-6", "azure/gpt-6"]),
+            (
+                Some("openai-codex"),
+                "gpt-6",
+                vec!["openai/*", "gpt-6", "openai/gpt-6", "openai-codex/gpt-6"],
+            ),
+            (None, "grok-4", vec!["xai/grok-4"]),
+            (Some("azure"), "grok-4", vec![]),
+        ] {
+            let model = ModelName::new(id, provider, None, &rows);
+            let overrides = ModelPolicyOverride::default();
+            let matched: Vec<&str> = rules
+                .iter()
+                .filter(|(matcher, value)| {
+                    let rule = Rule {
+                        matcher: *matcher,
+                        value,
+                        overrides: &overrides,
+                        file: None,
+                    };
+                    rule.is_about(model, |_| false)
+                })
+                .map(|(_, value)| *value)
+                .collect();
+            assert_eq!(matched, about, "{provider:?} {id}");
         }
-        Self {
-            id: id.to_owned(),
-            aliases: aliases.iter().map(|name| format!("`{name}`")).collect(),
-            skipped,
-        }
-    }
-
-    /// The warning, naming each skipped setting that `counts`: one no source above the skipped
-    /// rule's layer sets. `None` when nothing is lost.
-    pub fn warning(&self, counts: impl Fn(PolicyLayer, &str) -> bool) -> Option<String> {
-        let lost: BTreeSet<&str> = (self.skipped.iter())
-            .filter(|(layer, key)| counts(*layer, key))
-            .map(|(_, key)| *key)
-            .collect();
-        if lost.is_empty() {
-            return None;
-        }
-        let Self { id, aliases, .. } = self;
-        Some(format!(
-            "model `{id}` was named by its ID, and entries or rules name more than one alias of \
-             it ({}), so what those set ({}) does not apply. Name the model by one of the \
-             aliases, or put its settings in a `match = {{ model = \"{id}\" }}` rule",
-            aliases.join(", "),
-            Vec::from_iter(lost).join(", "),
-        ))
     }
 }

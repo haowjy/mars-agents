@@ -11,7 +11,7 @@ keywords = ["agents", "package-manager", "ai", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace]
-members = [".", "crates/mars-schema", "crates/mars-schema-wasm"]
+members = [".", "crates/mars-schema", "crates/mars-schema-wasm", "xtask"]
 resolver = "2"
 
 [profile.release]

@@ -41,11 +41,14 @@ they ignore it, and the code that finds the problem states it.
 - `Info`: nothing is lost, and it may be intended. Printed only when asked: `mars validate`,
   `mars check` and `--verbose` ask; a default `mars sync` and a launch bundle do not.
 
-Input Mars cannot use fails a sync before it writes anything (exit 2). A failed write does not stop
-the rest: the other files and targets finish, the lock is written, and the command exits 3
-(`SyncReport::exit_code`, which JSON `ok` and every syncing command read; none prints what it did as
-a success otherwise). It is never held as news: every sync that hits it reports it. Mars choosing
-not to write (an unclaimed file, a kept edit) is a `Warning`, and the command succeeds.
+Input Mars cannot use fails a sync before it writes anything (exit 2). A write or removal that fails
+in a target does not stop the rest: the other files and targets finish, the lock is written, and the
+command exits 3. `SyncReport::exit_code` decides this; JSON `ok` and every command that syncs read
+it, and a command prints its success line only when it is 0. On a failure, the last line says what
+the command saved in the config (`SyncReport::config_saved`), because that change stays. Every sync
+reports a failed write until it succeeds; the once-only rule for losses below does not apply to it.
+Where Mars chooses not to write (an unclaimed file, a kept edit), that is a `Warning` and the command
+succeeds.
 
 Two things make a problem a `Warning`, and either is enough. **Behaviour differs:** what is
 installed does less than the package declares (a restriction a target cannot carry, a hook or

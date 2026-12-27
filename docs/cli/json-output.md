@@ -1,9 +1,24 @@
 # JSON output for launchers and scripts
 
 Meridian and scripts read `--json` output instead of the text. This page describes the shapes that
-are more than a list of counts: the routes `mars agents` reports, the launch bundle
+are more than a list of counts: how a sync reports failure, the routes `mars agents` reports, the launch bundle
 `mars build launch-bundle` builds, and how lookups find a host's agents and skills. Flags and exit
 codes are in the [CLI reference](commands.md).
+
+## Whether a sync worked
+
+Check the exit code first, then read the JSON. `mars sync --json`, and the other commands that sync, print one of two shapes:
+
+- A sync that ran to its end prints its report, with `"ok": true` (exit 0) or `"ok": false`. `ok` is false with exit 3 when a file in a target could not be written or removed: `diagnostics[]` has an entry with `"level": "error"` for each problem, and any change the command made to `mars.toml` or `mars.local.toml` stays. It is false with exit 2 when the report has a `recovery_halt`.
+- A failure that stops the sync (a bad config, a source that can't be fetched, an unwritable `.mars/`) prints `{"error": {"code": "...", "message": "..."}}` and no `ok`, with exit 2 or 3. A script that reads only `ok` finds nothing there.
+
+```bash
+if out=$(mars sync --json); then
+  echo "synced"
+else
+  echo "$out" | jq -r '.error.message // (.diagnostics[] | select(.level == "error") | .message)'
+fi
+```
 
 ## What an agent runs on
 

@@ -1205,12 +1205,9 @@ fn emit_lowered_native_agent(
             crate::diagnostic::ItemGroup {
                 code: "native-agent-write",
                 subject: target_dir,
-                describe: |target, count, names| {
-                    let plural = if count == 1 { "" } else { "s" };
-                    format!("could not write {count} native agent{plural} in `{target}`: {names}")
-                },
+                describe: crate::target_sync::describe_failed,
             },
-            format!("`{}` ({error})", agent.agent_name),
+            error.to_string(),
         );
     } else {
         records.push(CompiledNativeOutput {

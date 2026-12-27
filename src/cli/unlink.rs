@@ -93,6 +93,11 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         }));
     } else if exit_code != 0 {
         output::print_diagnostics(&diagnostics, false);
+        output::print_error(&format!(
+            "`{target_name}` is no longer a target, but not everything Mars installed there was removed; \
+             fix the errors above, then run `{}`",
+            crate::layout::root_cmd("sync")
+        ));
     } else if target_was_managed {
         output::print_success(&format!(
             "unlinked `{target_name}` (removed {removed_outputs} managed output{})",

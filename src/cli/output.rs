@@ -506,8 +506,13 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     }
     if report.exit_code() != 0 && !dry {
         drop(stdout);
+        let saved = if report.config_saved.is_empty() {
+            String::new()
+        } else {
+            format!("saved {}, but ", report.config_saved.join(", "))
+        };
         print_error(&format!(
-            "not everything was written or removed; fix the errors above, then run `{}`, or the command an error names",
+            "{saved}not everything was written or removed; fix the errors above, then run `{}`, or the command an error names",
             crate::layout::root_cmd("sync")
         ));
     }
@@ -826,6 +831,7 @@ mod tests {
             hook_files_rewritten: Vec::new(),
             config_files_changed: Vec::new(),
             recovery_halt: None,
+            config_saved: Vec::new(),
             engine_fallbacks,
             user_level: false,
         }

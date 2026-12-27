@@ -294,7 +294,7 @@ The compiled native `SKILL.md` has: base frontmatter (lowered for target) + vari
 
 Variant frontmatter is **not** used for metadata — it is ignored. Only the body of a variant file matters.
 
-The frontmatter still has to be valid YAML, because Mars has to tell it from the body. When it isn't, `mars check`, `mars validate` and `mars sync` in the package that holds the variant fail with `skill.variant-invalid`, naming the file. In a package you depend on it is a warning instead, and the harness gets the base skill's body, so a base `model-invocable: false` still holds:
+A variant's frontmatter still follows the YAML rules of a base `SKILL.md`, even though its values aren't used, because Mars has to tell it from the body. It must be a closed block holding a mapping, or nothing, with no duplicate keys, anchors or `...` marker ([file rules](schema-v1.md#file-rules)). A body that opens with a `---` line reads as frontmatter that never closes: put an empty block (`---`, `---`) above it, or start with other text. When a variant breaks these rules, `mars check`, `mars validate` and `mars sync` in the package that holds the variant fail with `skill.variant-invalid`, naming the file. In a package you depend on it is a warning instead, and the harness gets the base skill's body, so a base `model-invocable: false` still holds:
 
 ```text
 $ mars sync
@@ -358,6 +358,6 @@ against the project's configured managed targets.
 | `skill-kept-loadable` | info | A `model-invocable: false` skill is written model-invocable in the named targets, because the named Agents list it (see [`model-invocable`](#model-invocable)) |
 | `skill-variant-unknown-harness` | warning | Unknown harness key under `variants/` |
 | `skill-variant-missing-skill` | warning | Model variant directory has no `SKILL.md` |
-| `skill.variant-invalid` | error, warning | A `variants/<harness>/SKILL.md` has malformed frontmatter or is not UTF-8. An error in your own package; a warning for a dependency's skill, whose base body is used |
+| `skill.variant-invalid` | error, warning | A `variants/<harness>/SKILL.md` has frontmatter that breaks the rules for a base `SKILL.md`, or is not UTF-8. An error in your own package; a warning for a dependency's skill, whose base body is used |
 
 A skill with an error fails `mars sync`, `mars check` and `mars validate` for its package before any content is written. `skill-field-dropped` and `skill-field-approximate` are warnings, not errors.

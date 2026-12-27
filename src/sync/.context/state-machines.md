@@ -28,7 +28,7 @@ stateDiagram-v2
   Targeted --> Failed: diagnostic gate
   Targeted --> Planned: create_plan
   Planned --> Failed: --frozen and the plan would change the lock
-  Planned --> Applied: apply_plan (config mutation, journal, apply)
+  Planned --> Applied: config mutation saved, then apply_plan (journal, apply)
   Applied --> Synced: sync_targets (dry run returns an empty Synced)
   Synced --> Done: finalize writes mars.lock, removes the journal
   Halted --> [*]
@@ -44,11 +44,11 @@ stateDiagram-v2
   and cleanup sweeps in `load_config`, uses `dry_run_action` instead of `execute_action`, skips
   `recovery::prepare`, and skips lock write and `recovery::complete` in `finalize`. A new write
   phase that forgets the flag writes in `mars sync --diff`.
-- **`apply_plan`'s order is load-bearing**: validate every destination, persist the user's config
-  mutation, record what each target skill copy the plan changes was installed with
-  (`target_sync::before_apply`, `.mars/pending-targets.json`), journal canonical writes, write
-  bytes. The config mutation is persisted first on
-  purpose and is never rolled back.
+- **The order around `apply_plan` is load-bearing**: `compile` validates every destination and
+  persists the user's config mutation, then `apply_plan` saves edits, records what each target skill copy the plan changes was installed with
+  (`target_sync::before_apply`, `.mars/pending-targets.json`), journals canonical writes and writes
+  bytes. The config mutation is persisted first on purpose and is never rolled back, so a failure
+  after it says what was saved (`MarsError::AfterConfigSaved`, `SyncReport::config_saved`).
 - **The lock is held for the whole pipeline** by a keepalive field, so a second Mars blocks at
   `load_config` rather than interleaving.
 - **A failed target does not stop the sync.** `finalize` writes the lock whatever the targets did, and the

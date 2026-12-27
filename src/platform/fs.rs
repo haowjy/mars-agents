@@ -19,7 +19,7 @@ pub enum CachePublishResult {
 
 pub fn replace_generated_dir(src: &Path, dest: &Path) -> Result<(), MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|e| io_context("create generated parent", parent, e))?;
+    fs::create_dir_all(parent).map_err(|e| MarsError::io("create directory", parent, e))?;
 
     let old_path = parent.join(format!(
         ".{}.old",
@@ -34,18 +34,17 @@ pub fn replace_generated_dir(src: &Path, dest: &Path) -> Result<(), MarsError> {
         #[cfg(windows)]
         clear_readonly_recursive(dest)?;
 
-        fs::rename(dest, &old_path)
-            .map_err(|e| io_context("rename destination to backup", dest, e))?;
+        fs::rename(dest, &old_path).map_err(|e| MarsError::io("move aside", dest, e))?;
 
         if let Err(e) = fs::rename(src, dest) {
             let _ = fs::rename(&old_path, dest);
             let _ = safe_remove(src);
-            return Err(io_context("rename source to destination", src, e));
+            return Err(MarsError::io("write", dest, e));
         }
 
         let _ = safe_remove(&old_path);
     } else {
-        fs::rename(src, dest).map_err(|e| io_context("rename source to destination", src, e))?;
+        fs::rename(src, dest).map_err(|e| MarsError::io("write", dest, e))?;
     }
 
     Ok(())
@@ -61,7 +60,7 @@ pub fn publish_cache_dir_if_absent(
     }
 
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| io_context("create cache parent", parent, e))?;
+        fs::create_dir_all(parent).map_err(|e| MarsError::io("create directory", parent, e))?;
     }
 
     match fs::rename(src, dest) {
@@ -70,7 +69,7 @@ pub fn publish_cache_dir_if_absent(
             let _ = safe_remove(src);
             Ok(CachePublishResult::AlreadyPresent)
         }
-        Err(e) => Err(io_context("publish cache directory", src, e)),
+        Err(e) => Err(MarsError::io("write", dest, e)),
     }
 }
 
@@ -78,20 +77,20 @@ pub fn safe_remove(path: &Path) -> Result<(), MarsError> {
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(io_context("read metadata for removal", path, e)),
+        Err(e) => return Err(MarsError::io("inspect", path, e)),
     };
 
     #[cfg(windows)]
     if metadata.is_dir() {
         clear_readonly_recursive(path)?;
     } else {
-        clear_readonly(path).map_err(|e| io_context("clear readonly bit", path, e))?;
+        clear_readonly(path).map_err(|e| MarsError::io("clear the read-only bit of", path, e))?;
     }
 
     if metadata.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| io_context("remove directory", path, e))?;
+        fs::remove_dir_all(path).map_err(|e| MarsError::io("remove directory", path, e))?;
     } else {
-        fs::remove_file(path).map_err(|e| io_context("remove file", path, e))?;
+        fs::remove_file(path).map_err(|e| MarsError::io("remove file", path, e))?;
     }
 
     Ok(())
@@ -104,21 +103,13 @@ fn clear_readonly_recursive(path: &Path) -> Result<(), MarsError> {
         .filter_map(|entry| entry.ok())
     {
         clear_readonly(entry.path())
-            .map_err(|e| io_context("clear readonly bit", entry.path(), e))?;
+            .map_err(|e| MarsError::io("clear the read-only bit of", entry.path(), e))?;
     }
     Ok(())
 }
 
-fn io_context(operation: &str, path: &Path, source: std::io::Error) -> MarsError {
-    MarsError::Io {
-        operation: operation.to_string(),
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
 pub fn atomic_copy_file(source: &Path, dest: &Path) -> Result<(), MarsError> {
-    let content = fs::read(source).map_err(|e| io_context("read source file", source, e))?;
+    let content = fs::read(source).map_err(|e| MarsError::io("read", source, e))?;
     #[cfg(windows)]
     if dest.exists() {
         crate::fs::clear_readonly(dest)?;
@@ -128,20 +119,6 @@ pub fn atomic_copy_file(source: &Path, dest: &Path) -> Result<(), MarsError> {
 
 pub fn atomic_write_file(dest: &Path, content: &[u8]) -> Result<(), MarsError> {
     atomic_write(dest, content)
-}
-
-pub fn atomic_copy_dir(source: &Path, dest: &Path) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    // A file where the destination's parent belongs (an unmanaged `.claude/mcp`,
-    // say) fails here, so the error has to name that path.
-    fs::create_dir_all(parent).map_err(|e| io_context("create copy parent", parent, e))?;
-
-    let tmp_dir = tempfile::TempDir::new_in(parent)
-        .map_err(|e| io_context("create copy staging directory in", parent, e))?;
-    copy_dir_following_symlinks(source, tmp_dir.path())?;
-    let tmp_path = tmp_dir.keep();
-
-    replace_generated_dir(&tmp_path, dest)
 }
 
 const LEGACY_STAGING_DIRS: &[&str] = &["staging", ".staging.pending", ".staging.old"];
@@ -172,17 +149,16 @@ pub(crate) fn recover_interrupted_skill_installs(mars_dir: &Path) -> Result<bool
         // apply reports in place of this sweep.
         Ok(_) => return Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(io_context("inspect canonical skills", &skills_dir, error)),
+        Err(error) => return Err(MarsError::io("inspect", &skills_dir, error)),
     }
     let entries = fs::read_dir(&skills_dir)
-        .map_err(|error| io_context("read canonical skills", &skills_dir, error))?;
+        .map_err(|error| MarsError::io("read directory", &skills_dir, error))?;
     let mut reclaimed = false;
     for entry in entries {
-        let entry =
-            entry.map_err(|error| io_context("read canonical skills", &skills_dir, error))?;
+        let entry = entry.map_err(|error| MarsError::io("read directory", &skills_dir, error))?;
         let kind = entry
             .file_type()
-            .map_err(|error| io_context("inspect", &entry.path(), error))?;
+            .map_err(|error| MarsError::io("inspect", &entry.path(), error))?;
         if !kind.is_dir() || !is_tempfile_name(&entry.file_name()) {
             continue;
         }
@@ -217,7 +193,7 @@ pub fn file_content_equal(left: &Path, right: &Path) -> Result<bool, MarsError> 
     if !left_meta.is_file() || !right_meta.is_file() {
         return Ok(false);
     }
-    let read = |path: &Path| fs::read(path).map_err(|error| io_context("read", path, error));
+    let read = |path: &Path| fs::read(path).map_err(|error| MarsError::io("read", path, error));
     Ok(read(left)? == read(right)?)
 }
 
@@ -338,7 +314,7 @@ pub(crate) fn directory_tree_snapshot_filtered(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(DirectoryTreeSnapshotResult::Unavailable);
         }
-        Err(error) => return Err(io_context("inspect", root, error)),
+        Err(error) => return Err(MarsError::io("inspect", root, error)),
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Ok(DirectoryTreeSnapshotResult::Unavailable);
@@ -424,7 +400,7 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
     {
         use std::os::unix::fs::PermissionsExt;
         let current = fs::metadata(path)
-            .map_err(|e| io_context("inspect", path, e))?
+            .map_err(|e| MarsError::io("inspect", path, e))?
             .permissions()
             .mode()
             & 0o777;
@@ -432,7 +408,7 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
             return Ok(false);
         }
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
-            .map_err(|e| io_context("set permissions on", path, e))?;
+            .map_err(|e| MarsError::io("set permissions on", path, e))?;
         Ok(true)
     }
     #[cfg(not(unix))]
@@ -440,53 +416,6 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
         let _ = (path, mode);
         Ok(false)
     }
-}
-
-/// Files are copied with plain `fs::read`+`fs::write` because the destination
-/// is inside a temp dir — the atomicity guarantee comes from the final rename
-/// of the enclosing temp dir, not from per-file atomics.
-fn copy_dir_following_symlinks(source: &Path, dest: &Path) -> Result<(), MarsError> {
-    fs::create_dir_all(dest).map_err(|e| io_context("create directory", dest, e))?;
-
-    for entry in fs::read_dir(source).map_err(|e| io_context("read directory", source, e))? {
-        let entry = entry.map_err(|e| io_context("read directory", source, e))?;
-        let source_path = entry.path();
-        let dest_path = dest.join(entry.file_name());
-
-        let metadata = match fs::metadata(&source_path) {
-            Ok(m) => m,
-            Err(e) => {
-                if entry
-                    .file_type()
-                    .map_err(|error| io_context("inspect", &source_path, error))?
-                    .is_symlink()
-                {
-                    return Err(io_context("follow symlink", &source_path, e));
-                }
-                return Err(io_context("read metadata for", &source_path, e));
-            }
-        };
-
-        if metadata.is_dir() {
-            copy_dir_following_symlinks(&source_path, &dest_path)?;
-        } else if metadata.is_file() {
-            let content =
-                fs::read(&source_path).map_err(|e| io_context("read", &source_path, e))?;
-            fs::write(&dest_path, &content).map_err(|e| io_context("write", &dest_path, e))?;
-            set_mode(&dest_path, installed_mode(&metadata))?;
-        } else {
-            return Err(io_context(
-                "read",
-                &source_path,
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "it is not a file, a directory or a link to one",
-                ),
-            ));
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -761,66 +690,5 @@ mod content_tests {
             "dest should be a regular file"
         );
         assert_eq!(fs::read_to_string(dest).expect("read dest"), "from-real");
-    }
-
-    #[test]
-    fn atomic_copy_dir_copies_tree() {
-        let dir = TempDir::new().expect("temp dir");
-        let source = dir.path().join("source");
-        fs::create_dir_all(source.join("nested")).expect("create source tree");
-        fs::write(source.join("root.txt"), "root").expect("write root");
-        fs::write(source.join("nested").join("child.txt"), "child").expect("write child");
-
-        let dest = dir.path().join("dest");
-        atomic_copy_dir(&source, &dest).expect("copy dir");
-
-        assert_eq!(
-            fs::read_to_string(dest.join("root.txt")).expect("read root"),
-            "root"
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("nested").join("child.txt")).expect("read child"),
-            "child"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn atomic_copy_dir_follows_symlinks() {
-        let dir = TempDir::new().expect("temp dir");
-        let shared = dir.path().join("shared");
-        fs::create_dir_all(shared.join("docs")).expect("create shared tree");
-        fs::write(shared.join("docs").join("guide.md"), "guide").expect("write guide");
-        fs::write(shared.join("main.txt"), "main").expect("write main");
-
-        let source = dir.path().join("source");
-        fs::create_dir_all(&source).expect("create source");
-        std::os::unix::fs::symlink(shared.join("main.txt"), source.join("main-link.txt"))
-            .expect("file symlink");
-        std::os::unix::fs::symlink(shared.join("docs"), source.join("docs-link"))
-            .expect("dir symlink");
-
-        let dest = dir.path().join("dest");
-        atomic_copy_dir(&source, &dest).expect("copy dir through symlinks");
-
-        let main_meta = fs::symlink_metadata(dest.join("main-link.txt")).expect("main metadata");
-        assert!(
-            !main_meta.file_type().is_symlink(),
-            "copied file entry should be regular"
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("main-link.txt")).expect("read copied main"),
-            "main"
-        );
-
-        let docs_meta = fs::symlink_metadata(dest.join("docs-link")).expect("docs metadata");
-        assert!(
-            !docs_meta.file_type().is_symlink(),
-            "copied dir entry should be regular directory"
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("docs-link").join("guide.md")).expect("read guide"),
-            "guide"
-        );
     }
 }

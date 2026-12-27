@@ -227,15 +227,12 @@ pub(crate) fn report_failed(target_root: &str, error: &MarsError, diag: &mut Dia
             code: "output-remove-failed",
             subject: target_root,
             describe: |target, count, names| {
-                let (noun, it) = if count == 1 {
-                    ("output", "it")
+                let failed = if count == 1 {
+                    names.to_owned()
                 } else {
-                    ("outputs", "them")
+                    format!("{count} outputs left in place: {names}")
                 };
-                format!(
-                    "could not remove {count} {noun} Mars installed in `{target}`, and keeps \
-                     {it} on record for the next sync to retry: {names}"
-                )
+                format!("target `{target}`: {failed}; the next sync tries again")
             },
         },
         error.to_string(),

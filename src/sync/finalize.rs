@@ -196,6 +196,7 @@ pub(crate) fn finalize(
         hook_files_rewritten: state.rewritten_hook_files,
         config_files_changed: state.config_files_changed,
         recovery_halt: None,
+        config_saved: Vec::new(),
         engine_fallbacks: diag.take_engine_fallbacks(),
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })

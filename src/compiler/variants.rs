@@ -395,8 +395,7 @@ fn project_prepared_skill_for_target(
     let parent = dest.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| MarsError::io("create directory", parent, error))?;
 
-    let tmp_dir = tempfile::TempDir::new_in(parent)
-        .map_err(|error| MarsError::io("create a temporary directory in", parent, error))?;
+    let tmp_dir = crate::fs::temp_dir_in(parent)?;
     if native_projection.is_some() {
         copy_dir_following_symlinks_excluding_top_level_variants(source, tmp_dir.path())?;
     } else {

@@ -186,7 +186,6 @@ fn a_file_where_the_hook_directory_belongs_warns_and_withholds_the_entry() {
 
     sync(&project)
         .code(3)
-        .stderr(predicate::str::contains("failed to copy hooks/audit"))
         .stderr(contains_path(".claude/hooks"));
     project.child(".claude/hooks").assert("user file");
     project
@@ -274,7 +273,8 @@ fn stale_managed_hook_recovers_after_transient_copy_failure() {
     fs::set_permissions(hooks_dir.path(), original_permissions).unwrap();
     failed
         .code(3)
-        .stderr(predicate::str::contains("failed to copy"));
+        .stderr(predicate::str::contains("target `.claude`: could not"))
+        .stderr(contains_path(".claude/hooks/audit"));
     project
         .child(".claude/hooks/audit/run.sh")
         .assert("#!/bin/sh\nprintf old\n");

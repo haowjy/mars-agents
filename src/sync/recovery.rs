@@ -219,7 +219,7 @@ fn validate_destination(dest: &DestPath, kind: ItemKind) -> Result<(), MarsError
 
 /// Check every action before config or output mutations, including dry runs. No name puts an item at
 /// one of these paths, but a removal goes by the path an old or edited lock records.
-pub(super) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
+pub(crate) fn validate_plan(plan: &SyncPlan) -> Result<(), MarsError> {
     for action in &plan.actions {
         let (dest, kind) = action.dest();
         validate_destination(dest, kind)?;

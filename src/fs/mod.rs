@@ -136,8 +136,10 @@ fn write_through_temp(
     let parent = dest.parent().unwrap_or(Path::new("."));
     let mut tmp = builder
         .tempfile_in(parent)
-        .map_err(|error| MarsError::io("write", dest, error))?;
-    tmp.write_all(content)
+        .map_err(|error| MarsError::io("write", dest, without_temp_name(error)))?;
+    // Through the file: `NamedTempFile` would add its random name to the error.
+    tmp.as_file_mut()
+        .write_all(content)
         .map_err(|error| MarsError::io("write", dest, error))?;
     tmp.as_file()
         .sync_all()
@@ -162,7 +164,8 @@ pub(crate) fn atomic_write_preserving_permissions(
         .map_err(|error| MarsError::io("inspect", dest, error))?
         .permissions();
     #[cfg(windows)]
-    clear_readonly(dest).map_err(|error| MarsError::io("clear readonly bit", dest, error))?;
+    clear_readonly(dest)
+        .map_err(|error| MarsError::io("clear the read-only bit of", dest, error))?;
     atomic_write(dest, content)?;
     fs::set_permissions(dest, permissions)
         .map_err(|error| MarsError::io("set permissions on", dest, error))?;
@@ -200,18 +203,66 @@ pub(crate) fn atomic_install_dir(
     excluded_top_level: &[&str],
     rewritten: Option<(&str, &str)>,
 ) -> Result<(), MarsError> {
+    install_through_temp(dest, |staged| {
+        copy_dir_recursive(src, staged, src, &|relative| {
+            is_excluded_top_level(relative, excluded_top_level)
+        })?;
+        match rewritten {
+            Some((file, content)) => {
+                atomic_write_preserving_permissions(&staged.join(file), content.as_bytes())
+            }
+            None => Ok(()),
+        }
+    })
+}
+
+/// Let `fill` write a fresh directory beside `dest`, then rename it into place. A failure names
+/// the path in `dest` it was for.
+fn install_through_temp(
+    dest: &Path,
+    fill: impl FnOnce(&Path) -> Result<(), MarsError>,
+) -> Result<(), MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| MarsError::io("create directory", parent, error))?;
+    let staged = tempfile::TempDir::new_in(parent)
+        .map_err(|error| MarsError::io("write", dest, without_temp_name(error)))?;
+    fill(staged.path()).map_err(|error| error.relocated(staged.path(), dest))?;
+    install_prepared_temp_dir(staged, dest)
+}
 
-    let tmp_dir = tempfile::TempDir::new_in(parent)
-        .map_err(|error| MarsError::io("create a temporary directory in", parent, error))?;
-    copy_dir_recursive(src, tmp_dir.path(), src, &|relative| {
-        is_excluded_top_level(relative, excluded_top_level)
-    })?;
-    if let Some((file, content)) = rewritten {
-        atomic_write_preserving_permissions(&tmp_dir.path().join(file), content.as_bytes())?;
+/// A temporary directory in the system's temp folder.
+pub(crate) fn temp_dir() -> Result<tempfile::TempDir, MarsError> {
+    temp_dir_in(&std::env::temp_dir())
+}
+
+pub(crate) fn temp_dir_in(parent: &Path) -> Result<tempfile::TempDir, MarsError> {
+    tempfile::TempDir::new_in(parent).map_err(|error| {
+        MarsError::io(
+            "create a temporary directory in",
+            parent,
+            without_temp_name(error),
+        )
+    })
+}
+
+/// `tempfile` ends the OS error with ` at path "<the random name it tried>"`, which tells the
+/// reader nothing, and gives no way to the error inside.
+fn without_temp_name(error: std::io::Error) -> std::io::Error {
+    let text = error.to_string();
+    match text.split_once(" at path ") {
+        Some((os_error, _)) => std::io::Error::new(error.kind(), os_error),
+        None => error,
     }
-    install_prepared_temp_dir(tmp_dir, dest)
+}
+
+/// [`fs::copy`] whose error names the side that failed, which the OS error does not say.
+pub(crate) fn copy_file(src: &Path, dest: &Path) -> Result<(), MarsError> {
+    fs::copy(src, dest)
+        .map(|_| ())
+        .map_err(|error| match fs::File::open(src) {
+            Ok(_) => MarsError::io("write", dest, error),
+            Err(unreadable) => MarsError::io("read", src, unreadable),
+        })
 }
 
 /// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
@@ -222,13 +273,9 @@ pub(crate) fn atomic_install_dir_projected(
     dest: &Path,
     compiled: Option<&ignore::CompiledItemIgnore<'_>>,
 ) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| MarsError::io("create directory", parent, error))?;
-
-    let tmp_dir = tempfile::TempDir::new_in(parent)
-        .map_err(|error| MarsError::io("create a temporary directory in", parent, error))?;
-    copy_dir_projected(src, tmp_dir.path(), src, compiled)?;
-    install_prepared_temp_dir(tmp_dir, dest)
+    install_through_temp(dest, |staged| {
+        copy_dir_projected(src, staged, src, compiled)
+    })
 }
 
 fn copy_dir_projected(
@@ -256,8 +303,7 @@ fn copy_dir_projected(
                 .map_err(|error| MarsError::io("create directory", &dest_path, error))?;
             copy_dir_projected(&src_path, &dest_path, root, compiled)?;
         } else {
-            fs::copy(&src_path, &dest_path)
-                .map_err(|error| MarsError::io("copy", &src_path, error))?;
+            copy_file(&src_path, &dest_path)?;
             let metadata = fs::metadata(&src_path)
                 .map_err(|error| MarsError::io("inspect", &src_path, error))?;
             let mode = crate::platform::fs::installed_mode(&metadata);
@@ -318,8 +364,7 @@ fn copy_dir_recursive(
                 .map_err(|error| MarsError::io("create directory", &dest_path, error))?;
             copy_dir_recursive(&src_path, &dest_path, root, excluded)?;
         } else {
-            fs::copy(&src_path, &dest_path)
-                .map_err(|error| MarsError::io("copy", &src_path, error))?;
+            copy_file(&src_path, &dest_path)?;
             // `fs::copy` carries the source's full mode; installs use Mars's one rule instead, so
             // a provided tree's digest (bytes plus executable bit) describes what landed.
             let metadata = fs::metadata(&src_path)

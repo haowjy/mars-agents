@@ -28,7 +28,14 @@ that write fail and name `--user`. See [The user level](user-level.md).
 | `2` | Config, resolution, validation, lock, request, collision, or frozen-violation errors, including a definition that breaks [schema v1](../config/schema-v1.md) |
 | `3` | I/O, source fetch, HTTP, or git CLI errors, including a sync that could not write or remove something |
 
-A command that syncs (`sync`, `add`, `remove`, `rename`, `upgrade`, `repair`, `link`, `override`, `adopt`) does not stop at a file it cannot write or remove: it finishes the other files and targets, writes `mars.lock`, prints `error:` lines naming the paths that failed (three per line; `mars sync --verbose` lists them all), and exits 3 with `"ok": false` in `--json`. Every sync that hits the failure reports it again; fix the cause and run `mars sync`, which retries only what is missing. `mars unlink` works the same way. A file Mars leaves alone on purpose, such as one you edited or one it did not install, is a warning and leaves the exit code at 0.
+A write or removal that fails in a target (`.claude/`, `.codex/` and so on) does not stop the command. This holds for `sync`, `add`, `remove`, `rename`, `upgrade`, `repair`, `link`, `unlink`, `override` and `adopt`:
+
+- The other files and targets are finished and `mars.lock` is written.
+- Each failure prints on an `error:` line that names its path. When several files in one target fail the same way, they share one line, which names the first three and counts the rest; `mars sync --verbose` names them all.
+- The command exits 3, with `"ok": false` in `--json`.
+- What the command changed in `mars.toml` or `mars.local.toml` stays, and the last line says what that was. After a failed `mars add`, fix the cause and run `mars sync`; you don't need to add the dependency again.
+
+Every sync reports the failure until it is fixed, and retries only what is missing. A failure in `.mars/` or `mars.lock` stops the command where it is and also exits 3. A file Mars leaves alone on purpose, such as one you edited or one it did not install, is a warning and leaves the exit code at 0.
 
 ```bash
 mars sync || echo "sync failed with $?"   # 2: nothing was installed; 3: a disk, source or network failure, and part of it may be installed
@@ -541,7 +548,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
-| `skill.variant-invalid` | error | a skill's `variants/<harness>/SKILL.md` has malformed frontmatter or is not UTF-8 |
+| `skill.variant-invalid` | error | a skill's `variants/<harness>/SKILL.md` has frontmatter that breaks the rules for a base `SKILL.md`, or is not UTF-8 |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
 | `selection.duplicate-slug` | warning, info | two dependencies install one name after `rename` (warning); a root item and a dependency's (info: the root's is installed) |
 | `field.restriction-lost`, `field.execution-ignored` | warning | a translated file lost a restriction, or an ignored `effort`, `mode` or `harness`. A sync reports it as a warning for a dependency's file too, once, with the sync that installs it |

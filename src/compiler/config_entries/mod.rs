@@ -544,9 +544,7 @@ pub(crate) fn remove_hooks(
         ),
         None => RemovalReport::confirmed(),
     };
-    report.context(format!(
-        "failed to remove prior hook entries from `{target_root}`"
-    ))
+    report.context(format!("hooks in `{target_root}` were not removed"))
 }
 
 pub(crate) fn report_removed(
@@ -692,7 +690,7 @@ fn apply_replacement_writes(
         ) {
             diag.error(
                 "config-entry-write",
-                format!("failed to write config entries to `{target_root}`: {error}"),
+                format!("hooks in `{target_root}` were not written: {error}"),
             );
             written_records
                 .entry(target_root.clone())

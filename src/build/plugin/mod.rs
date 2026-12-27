@@ -247,7 +247,7 @@ fn stage_plugin_inner(
     let root_source = SourceName::from(package.name.clone());
     let profiles = requested_tree_profiles(&metadata.harnesses);
 
-    let graph_staging = tempfile::TempDir::new()?;
+    let graph_staging = crate::fs::temp_dir()?;
     let effective = implicit_consumer_config(&lens, &root_source, &profiles)?;
     let resolve_options = ResolveOptions::default()
         .with_prepared_source(root_source.clone(), std::sync::Arc::clone(&authored));

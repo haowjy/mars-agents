@@ -31,7 +31,18 @@ pub(super) fn build_recovery_halt(
     unreadable_hook_surfaces: &BTreeMap<SourceName, std::collections::BTreeSet<String>>,
     request: &SyncRequest,
 ) -> RecoveryHalt {
-    let persisted = persisted_intent_descriptions(resolved, request);
+    let prefix = if request.options.dry_run {
+        "would persist"
+    } else {
+        "persisted"
+    };
+    let mut persisted: Vec<String> = intent_descriptions(&resolved.loaded, request)
+        .into_iter()
+        .map(|intent| format!("{prefix} {intent}"))
+        .collect();
+    if persisted.is_empty() {
+        persisted.push("nothing persisted".to_string());
+    }
     let blockers = unreadable_hook_surfaces
         .iter()
         .map(|(source_name, hook_names)| {
@@ -136,15 +147,15 @@ fn has_bump_version_changes(loaded: &LoadedConfig, request: &SyncRequest) -> boo
         )
 }
 
-/// Persist only the user's pending intent mutation. This is shared by the
+/// Persist only the user's pending intent mutation, and say what was saved. This is shared by the
 /// normal apply phase and the recovery halt at the reader/compiler boundary.
-pub(super) fn persist_pending_config_mutation(
+pub(crate) fn persist_pending_config_mutation(
     ctx: &MarsContext,
     loaded: &LoadedConfig,
     request: &SyncRequest,
-) -> Result<(), MarsError> {
+) -> Result<Vec<String>, MarsError> {
     if request.options.dry_run {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let bump_changed = has_bump_version_changes(loaded, request);
     match &request.mutation {
@@ -157,8 +168,7 @@ pub(super) fn persist_pending_config_mutation(
             }
         }
         Some(
-            ConfigMutation::UpsertDependency { .. }
-            | ConfigMutation::BatchUpsert(..)
+            ConfigMutation::UpsertDependencies(..)
             | ConfigMutation::RemoveDependency { .. }
             | ConfigMutation::SetRename { .. },
         ) => {
@@ -175,43 +185,60 @@ pub(super) fn persist_pending_config_mutation(
         }
         None => {}
     }
-    Ok(())
+    Ok(intent_descriptions(loaded, request))
 }
 
-fn persisted_intent_descriptions(resolved: &ResolvedState, request: &SyncRequest) -> Vec<String> {
-    let dry_prefix = if request.options.dry_run {
-        "would persist"
-    } else {
-        "persisted"
-    };
+/// Each change `request` makes to the config, and the file it goes in.
+fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<String> {
     match &request.mutation {
+        Some(ConfigMutation::UpsertDependencies(entries)) => {
+            let names: Vec<String> = entries
+                .iter()
+                .map(|(name, _)| format!("`{name}`"))
+                .collect();
+            let noun = if names.len() == 1 {
+                "dependency"
+            } else {
+                "dependencies"
+            };
+            vec![format!("{noun} {} in mars.toml", names.join(", "))]
+        }
+        Some(ConfigMutation::RemoveDependency { name }) => {
+            vec![format!(
+                "removal of direct dependency `{name}` in mars.toml"
+            )]
+        }
         Some(ConfigMutation::SetOverride {
             source_name,
             local_path,
         }) => vec![format!(
-            "{dry_prefix} override for `{source_name}` to `{}` in mars.local.toml",
+            "override for `{source_name}` to `{}` in mars.local.toml",
             local_path.display()
         )],
-        Some(ConfigMutation::RemoveDependency { name }) => {
-            vec![format!(
-                "{dry_prefix} removal of direct dependency `{name}` in mars.toml"
-            )]
+        Some(ConfigMutation::SetRename { from, to, .. }) => {
+            vec![format!("rename of `{from}` to `{to}` in mars.toml")]
         }
-        Some(_) => vec![format!("{dry_prefix} config mutation")],
-        None if has_bump_version_changes(&resolved.loaded, request) => resolved
-            .loaded
+        Some(ConfigMutation::LinkTarget { target, local }) => {
+            let file = if *local {
+                "mars.local.toml"
+            } else {
+                "mars.toml"
+            };
+            vec![format!("target `{target}` in {file}")]
+        }
+        None if has_bump_version_changes(loaded, request) => loaded
             .dependency_changes
             .iter()
             .filter(|change| change.old_version != change.new_version)
             .map(|change| {
                 format!(
-                    "{dry_prefix} bumped constraint for `{}` to `{}` in mars.toml",
+                    "bumped constraint for `{}` to `{}` in mars.toml",
                     change.name,
                     change.new_version.as_deref().unwrap_or("latest")
                 )
             })
             .collect(),
-        None => vec!["nothing persisted".to_string()],
+        None => Vec::new(),
     }
 }
 

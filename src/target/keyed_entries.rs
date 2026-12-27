@@ -197,7 +197,7 @@ pub(crate) fn reconcile(
         Err(error) => {
             diag.error(
                 "config-entry-write",
-                format!("failed to reconcile {} in `{target}`: {error}", kind.plural),
+                format!("{} in `{target}` were not updated: {error}", kind.plural),
             );
             Reconciled {
                 records: prior

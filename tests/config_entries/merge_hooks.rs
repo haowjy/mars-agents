@@ -386,7 +386,7 @@ fn stale_hook_diagnostics_distinguish_planned_and_unconfirmed_removals() {
     assertion
         .code(3)
         .stderr(predicate::str::contains(
-            "failed to remove prior hook entries",
+            "hooks in `.claude` were not removed",
         ))
         .stderr(predicate::str::contains("removed stale config entries").not());
 

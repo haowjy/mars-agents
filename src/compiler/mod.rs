@@ -115,6 +115,44 @@ fn compile_inner(
         check_frozen_gate(&planned)?;
     }
 
+    // The config is saved once nothing but a disk failure can stop the sync, and before any of it
+    // is installed.
+    crate::sync::recovery::validate_plan(&planned.plan)?;
+    let saved = crate::sync::persist_pending_config_mutation(
+        ctx,
+        &planned.targeted.resolved.loaded,
+        request,
+    )?;
+    match install(
+        ctx,
+        planned,
+        request,
+        refresh,
+        native_agents_policy,
+        &rendered_hooks,
+        &adopted_target_paths,
+        diag,
+    ) {
+        Ok(report) => Ok(SyncReport {
+            config_saved: saved,
+            ..report
+        }),
+        Err(error) => Err(error.after_saving(saved)),
+    }
+}
+
+/// Write everything `planned` installs: `.mars/`, the targets, then the lock.
+#[allow(clippy::too_many_arguments)]
+fn install(
+    ctx: &MarsContext,
+    planned: crate::sync::PlannedState,
+    request: &SyncRequest,
+    refresh: crate::models::ModelsRefreshControl,
+    native_agents_policy: NativeAgentsPolicy,
+    rendered_hooks: &config_entries::render::RenderedHooks,
+    adopted_target_paths: &std::collections::HashSet<(String, String)>,
+    diag: &mut DiagnosticCollector,
+) -> Result<SyncReport, MarsError> {
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, request.options.dry_run);
     let applied = apply_plan(ctx, planned, request, &saves, diag)?;
 
@@ -229,7 +267,7 @@ fn compile_inner(
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
-        &adopted_target_paths,
+        adopted_target_paths,
         &configured_emit_harnesses,
         |item, content, profile| {
             native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
@@ -280,7 +318,7 @@ fn compile_inner(
         &synced.applied,
         &mut ownership_lock,
         &synced.target_outcomes,
-        &rendered_hooks,
+        rendered_hooks,
         request.options.dry_run,
         request.options.force,
         request.options.preview_warnings,
@@ -314,7 +352,7 @@ fn compile_inner(
         layout: &ctx.layout,
         old_lock: native_ownership_lock,
         changed_canonical: &changed_canonical,
-        adopted_paths: &adopted_target_paths,
+        adopted_paths: adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
         options: native_agents::NativeAgentSurfaceCompileOptions {

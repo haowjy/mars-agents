@@ -47,7 +47,7 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   record and is reported (`output-kept`). Empty directories the removal leaves are pruned
   best-effort (`remove_empty_ancestors`). A failed delete keeps the claim as a pending deletion.
 - **Crash window for whole outputs.** Agents and hook or MCP directories are written atomically
-  (`atomic_copy_file`, `atomic_copy_dir`) and the lock is written afterwards. Killed between, the
+  (`atomic_write`, `atomic_install_dir_projected`) and the lock is written afterwards. Killed between, the
   target holds the new copy with no record: `Unclaimed { matches: true }`, adopted silently.
   `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's

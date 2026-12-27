@@ -247,13 +247,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
 /// Install `target` (a skill) into a fresh temporary directory, at `skill` inside it, as apply would
 /// install it in `.mars`: what a dry run reads to preview the copy a sync would give each target.
 pub(crate) fn stage(target: &TargetItem) -> Result<tempfile::TempDir, MarsError> {
-    let dir = tempfile::TempDir::new().map_err(|error| {
-        MarsError::io(
-            "create a temporary directory in",
-            &std::env::temp_dir(),
-            error,
-        )
-    })?;
+    let dir = crate::fs::temp_dir()?;
     install_item(target, &dir.path().join("skill"))?;
     Ok(dir)
 }

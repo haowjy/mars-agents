@@ -205,7 +205,7 @@ pub(super) fn write_file_hook_outputs(
         if let Err(error) = result {
             diag.error(
                 "config-entry-write",
-                format!("failed to write a file hook in `{target_root}`: {error}"),
+                format!("target `{target_root}`: {error}"),
             );
             continue;
         }

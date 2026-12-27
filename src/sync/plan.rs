@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::lock::{ItemId, LockedItem};
 use crate::sync::diff::{DiffEntry, SyncDiff};
 use crate::sync::target::TargetItem;
@@ -21,8 +23,10 @@ pub enum PlannedAction {
     /// Overwrite existing file with new source content. `edited` when it replaces the user's
     /// edit, which `apply_plan` saves first.
     Overwrite { target: TargetItem, edited: bool },
-    /// Skip — no changes needed.
+    /// The content is current: write none of it, only match the executable bits of `source`, the
+    /// item's directory in its package.
     Skip {
+        source: PathBuf,
         item_id: ItemId,
         dest_path: DestPath,
         source_name: SourceName,
@@ -84,6 +88,7 @@ pub fn create(diff: &SyncDiff, options: &SyncOptions) -> SyncPlan {
 
             DiffEntry::Unchanged { target, locked } => {
                 actions.push(PlannedAction::Skip {
+                    source: target.source_path.clone(),
                     item_id: target.id.clone(),
                     dest_path: target.dest_path.clone(),
                     source_name: target.source_name.clone(),

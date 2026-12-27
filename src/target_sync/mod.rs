@@ -713,8 +713,11 @@ fn write_copy(
 ) -> Result<(bool, ContentHash), MarsError> {
     match (copy.skill, copy.agent_bytes) {
         (Some(skill), _) => {
-            let wrote = !copy.record_only
-                && skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?;
+            let wrote = if copy.record_only {
+                fs_ops::match_executable_bits(&copy.source, &copy.dest)?
+            } else {
+                skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?
+            };
             skill.copy.record_lossiness(
                 copy.outcome.item_id.name.as_str(),
                 &[RecordRef::output(target_name, &copy.dest_rel)],
@@ -740,7 +743,11 @@ fn write_copy(
         }
         (None, None) => {
             let wrote = if copy.record_only {
-                false
+                let kind = copy.outcome.item_id.kind;
+                fs_ops::match_executable_bits(
+                    crate::hash::normalize_item_dir(&copy.source, kind),
+                    crate::hash::normalize_item_dir(&copy.dest, kind),
+                )?
             } else {
                 copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore)?
             };

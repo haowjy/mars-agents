@@ -5,7 +5,9 @@ use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::MarsError;
-use crate::platform::fs::{publish_cache_dir_if_absent, safe_remove};
+use crate::platform::fs::{
+    installed_mode_from, publish_cache_dir_if_absent, safe_remove, set_mode,
+};
 use flate2::read::GzDecoder;
 use tar::Archive;
 
@@ -113,6 +115,7 @@ pub(crate) fn extract_and_strip_archive(
         fs::File::create(&target_path)
             .and_then(|mut output| io::copy(&mut entry, &mut output))
             .map_err(|error| MarsError::io("unpack", &target_path, error))?;
+        set_mode(&target_path, installed_mode_from(entry.header().mode()?))?;
     }
 
     Ok(())

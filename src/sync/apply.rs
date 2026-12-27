@@ -156,18 +156,23 @@ fn execute_action(
         }
 
         PlannedAction::Skip {
+            source,
             item_id,
             dest_path,
             source_name,
             installed_checksum,
-        } => Ok(ActionOutcome {
-            item_id: item_id.clone(),
-            action: ActionTaken::Skipped,
-            dest_path: dest_path.clone(),
-            source_name: source_name.clone(),
-            source_checksum: None,
-            installed_checksum: installed_checksum.clone(),
-        }),
+        } => {
+            let dest = installed_path(root, dest_path, item_id.kind);
+            fs_ops::match_executable_bits(source, &dest)?;
+            Ok(ActionOutcome {
+                item_id: item_id.clone(),
+                action: ActionTaken::Skipped,
+                dest_path: dest_path.clone(),
+                source_name: source_name.clone(),
+                source_checksum: None,
+                installed_checksum: installed_checksum.clone(),
+            })
+        }
 
         PlannedAction::KeepLocal {
             item_id,
@@ -221,6 +226,7 @@ fn dry_run_action(action: &PlannedAction) -> ActionOutcome {
             dest_path,
             source_name,
             installed_checksum,
+            ..
         } => ActionOutcome {
             item_id: item_id.clone(),
             action: ActionTaken::Skipped,
@@ -547,6 +553,7 @@ mod tests {
         let plan = SyncPlan {
             actions: vec![
                 PlannedAction::Skip {
+                    source: PathBuf::new(),
                     item_id: ItemId {
                         kind: ItemKind::Skill,
                         name: "stays".into(),
@@ -665,6 +672,7 @@ mod tests {
 
         let plan = SyncPlan {
             actions: vec![PlannedAction::Skip {
+                source: PathBuf::new(),
                 item_id: ItemId {
                     kind: ItemKind::Agent,
                     name: "stable".into(),

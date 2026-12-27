@@ -1,0 +1,6 @@
+{
+  "overlays": [
+    "[agents.agent]\nskills = { load = [\"...\", \"c\"] }",
+    "[agents.agent]\nskills = { load = [{ skill = \"a\", drop = true }, \"...\"], available = [\"y\"] }"
+  ]
+}

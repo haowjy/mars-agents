@@ -1,0 +1,29 @@
+{
+  "models": [
+    {
+      "model": "opus",
+      "when": "review"
+    },
+    {
+      "model": "sonnet",
+      "match": "alias"
+    },
+    {
+      "model": "sol",
+      "match": "alias",
+      "no-fallback": true
+    }
+  ],
+  "has-default": true,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

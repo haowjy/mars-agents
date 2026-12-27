@@ -869,6 +869,44 @@ pub fn compose_skills(base: JsValue, layers: JsValue) -> Result<JsValue, JsValue
     to_js(&skills)
 }
 
+/// An Agent with the layers above it, lowest first: `composeAgent(fields | null, overlays)` to its
+/// models, effort, skills, `append-instructions`, description, invocability and tool rules. `fields`
+/// is what `read` returns for the Agent; `overlays` are `[package.agents.<name>]` and
+/// `[agents.<name>]` tables as `read` and `selectItems` return them. A table with a key an overlay
+/// does not have, or a list that breaks its rules, throws `input.invalid`.
+#[wasm_bindgen(js_name = composeAgent)]
+pub fn compose_agent(base: JsValue, overlays: JsValue) -> Result<JsValue, JsValue> {
+    use mars_schema::agent_overlay::AgentBase;
+    use mars_schema::config::AgentOverlay;
+    use mars_schema::skill_overlay::AgentSkillsOverlay;
+    let base: Option<AgentBase> = parse_input(base)?;
+    if js_sys::Array::is_array(&overlays) {
+        for overlay in js_sys::Array::from(&overlays).iter() {
+            check_keys::<AgentOverlay>(&overlay)?;
+            let skills =
+                js_sys::Reflect::get(&overlay, &"skills".into()).unwrap_or(JsValue::UNDEFINED);
+            if !js_sys::Array::is_array(&skills) {
+                check_keys::<AgentSkillsOverlay>(&skills)?;
+            }
+        }
+    }
+    let overlays: Vec<AgentOverlay> = parse_input(overlays)?;
+    // The model list takes each line as a config load accepts it.
+    let lines = overlays
+        .iter()
+        .filter_map(|overlay| overlay.models.as_ref());
+    if let Some(problem) = lines
+        .flat_map(mars_schema::model_policy::list_problems)
+        .next()
+    {
+        return Err(fail("input.invalid", problem.message));
+    }
+    to_js(&mars_schema::agent_overlay::compose_agent(
+        &base.unwrap_or_default(),
+        &overlays,
+    ))
+}
+
 /// The `append_instructions` a launch appends, in order: `{source, name?, file?, text}[]`, from
 /// `{layers, model?, literalModel?, agent?, dependencyAliases?, dependencyAgentInstructions?}` and
 /// every models.dev row. The code that fills the launch bundle's `append_instructions`.

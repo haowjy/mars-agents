@@ -1,0 +1,27 @@
+{
+  "models": [
+    {
+      "model": "terra"
+    },
+    {
+      "model": "sol",
+      "effort": "xhigh"
+    },
+    {
+      "model": "gpt-*",
+      "match": "glob"
+    }
+  ],
+  "has-default": true,
+  "lost-default": null,
+  "effort": "auto",
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

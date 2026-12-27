@@ -1,19 +1,47 @@
-//! The one ordered list of models an agent has. The settings each model runs with are matched in
-//! `mars_schema::config_layers`.
+//! The one ordered list of models an agent has: its profile's, with each config file's model
+//! lines applied. The settings each model runs with are matched in [`crate::config_layers`].
 //!
 //! Every consumer reads this list: the launch bundle, native agent emission, plugin builds,
-//! `mars agents` and `mars models prompting`. None derives its own backups.
-
-use mars_schema::agent::AgentProfile;
-use mars_schema::model_policy::{ModelEntry, ModelPolicyMatchType, ModelsItem};
+//! `mars agents`, `mars models prompting` and the WASM `composeAgent`. None derives its own
+//! backups.
 
 use std::path::PathBuf;
 
-use super::{Matcher, PolicyLayer};
-use crate::config::ListLayer;
+use crate::agent::AgentProfile;
+use crate::config::AgentOverlay;
+use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule, ModelsItem};
+use crate::model_rules::{Matcher, PolicyLayer};
+
+/// One config file's model lines for an agent: `model`, `models` and `model-policies` of its
+/// `[agents.<name>]` table, and the file. [`ModelList::build`] applies an agent's layers lowest
+/// first, so each file's lines edit the list the files below it left. `tier` is the caller's name
+/// for the file (the CLI's user, project or local file); the list never reads it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ListLayer<T = ()> {
+    pub tier: T,
+    pub file: Option<PathBuf>,
+    pub model: Option<String>,
+    pub models: Option<Vec<ModelsItem>>,
+    pub model_policies: Vec<ModelPolicyRule>,
+}
+
+impl<T> ListLayer<T> {
+    /// The layer `overlay` makes, `None` when it has no model line.
+    pub fn of(tier: T, file: Option<PathBuf>, overlay: &AgentOverlay) -> Option<Self> {
+        let layer = Self {
+            tier,
+            file,
+            model: overlay.model.clone(),
+            models: overlay.models.clone(),
+            model_policies: overlay.model_policies.clone().unwrap_or_default(),
+        };
+        (layer.model.is_some() || layer.models.is_some() || !layer.model_policies.is_empty())
+            .then_some(layer)
+    }
+}
 
 impl Role {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Default => "default",
             Self::Backup => "backup",
@@ -25,14 +53,14 @@ impl Role {
 /// What an entry is for: the model an agent runs unless told otherwise, one it falls back to
 /// when the entries before it can't run, or one used only when a caller asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     Default,
     Backup,
     OnRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ListEntry {
+pub struct ListEntry {
     /// The alias or model ID as written.
     pub token: String,
     pub matcher: Matcher,
@@ -56,8 +84,9 @@ struct Draft {
 
 /// How the config files' lines left an agent's list with no default, so the harness picks its
 /// model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LostDefault {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LostDefault {
     /// Every entry left is on request.
     OnRequest,
     /// The lines dropped every model; a line of only drops and no `...` is a load error, so
@@ -67,7 +96,7 @@ pub(crate) enum LostDefault {
 
 /// The agent's list of models.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ModelList {
+pub struct ModelList {
     entries: Vec<ListEntry>,
     /// How the layers left a list that had a default without one, `None` when they did not.
     lost_default: Option<LostDefault>,
@@ -76,20 +105,6 @@ pub(crate) struct ModelList {
 }
 
 impl ModelList {
-    /// The list a launch of `agent` walks: its profile, each config file's model lines for it,
-    /// and the project's `default_model` when neither sets a default.
-    pub(crate) fn for_agent(
-        config: &crate::config::EffectiveProjectConfig,
-        agent: Option<&str>,
-        profile: &AgentProfile,
-    ) -> Self {
-        Self::build(
-            profile,
-            agent.map_or(&[], |name| config.list_layers(name)),
-            config.settings.default_model.as_deref(),
-        )
-    }
-
     /// The list of `profile` with each config file's `layers` applied, lowest first.
     ///
     /// A profile's own list is `models`, or its older spelling: `model` as the first entry
@@ -103,9 +118,9 @@ impl ModelList {
     ///
     /// The default is the first entry that is not on request ([`default_of`]), wherever the
     /// layers leave it; a list whose entries are all on request has none.
-    pub(crate) fn build(
+    pub fn build<T>(
         profile: &AgentProfile,
-        layers: &[ListLayer],
+        layers: &[ListLayer<T>],
         config_default: Option<&str>,
     ) -> Self {
         let mut drafts = drafts_through(profile, layers);
@@ -175,10 +190,10 @@ impl ModelList {
     /// it, else last; a line that replaces the list below gets none. The line opens with an item
     /// that is not on request, since a line's first entry is its default: on-request entries in
     /// front move just after it, which changes no launch.
-    pub(crate) fn line_for(
+    pub fn line_for<T>(
         profile: &AgentProfile,
-        below: &[ListLayer],
-        own: Option<&ListLayer>,
+        below: &[ListLayer<T>],
+        own: Option<&ListLayer<T>>,
     ) -> Vec<ModelsItem> {
         let list = drafts_through(profile, below.iter().chain(own));
         let below_list = drafts_through(profile, below);
@@ -259,17 +274,17 @@ impl ModelList {
     }
 
     /// Every entry in order.
-    pub(crate) fn entries(&self) -> &[ListEntry] {
+    pub fn entries(&self) -> &[ListEntry] {
         &self.entries
     }
 
     /// The models the config files drop from the list, whether or not it had them.
-    pub(crate) fn dropped(&self) -> &[String] {
+    pub fn dropped(&self) -> &[String] {
         &self.dropped
     }
 
     /// The entry an agent runs unless told otherwise; `None` when it has no default.
-    pub(crate) fn default_entry(&self) -> Option<&ListEntry> {
+    pub fn default_entry(&self) -> Option<&ListEntry> {
         self.entries
             .iter()
             .find(|entry| entry.role == Role::Default)
@@ -277,14 +292,14 @@ impl ModelList {
 
     /// Whether the agent's profile or `[agents.<name>]` overlay sets a default model
     /// (`[settings] default_model` does not count).
-    pub(crate) fn agent_has_default(&self) -> bool {
+    pub fn agent_has_default(&self) -> bool {
         self.default_entry()
             .is_some_and(|entry| entry.layer != PolicyLayer::Settings)
     }
 
     /// How the layers left the agent, which had a default, with none, so the harness picks its
     /// model.
-    pub(crate) fn lost_default(&self) -> Option<LostDefault> {
+    pub fn lost_default(&self) -> Option<LostDefault> {
         self.lost_default
     }
 }
@@ -412,9 +427,9 @@ fn profile_drafts(profile: &AgentProfile) -> Vec<Draft> {
 
 /// The profile's entries with each config file's model lines applied, lowest first: `model`,
 /// then the same file's `models`.
-fn drafts_through<'a>(
+fn drafts_through<'a, T: 'a>(
     profile: &AgentProfile,
-    layers: impl IntoIterator<Item = &'a ListLayer>,
+    layers: impl IntoIterator<Item = &'a ListLayer<T>>,
 ) -> Vec<Draft> {
     let mut drafts = profile_drafts(profile);
     for layer in layers {
@@ -429,7 +444,7 @@ fn drafts_through<'a>(
 }
 
 /// A config file's `models` applied to the list below it.
-fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
+fn splice<T>(items: &[ModelsItem], layer: &ListLayer<T>, below: Vec<Draft>) -> Vec<Draft> {
     let named = |token: &str| items.iter().any(|item| item.model() == Some(token));
     // The line names each model once, kept or dropped, and holds `...` at most once (a load
     // error otherwise), and `...` leaves out what the line names, so no model appears twice and
@@ -463,7 +478,7 @@ fn splice(items: &[ModelsItem], layer: &ListLayer, below: Vec<Draft>) -> Vec<Dra
 
 /// A config file's `model`: puts `model` first (making it the default) and keeps the list below
 /// it, demoting any previous default to a backup — the same list as `models = [model, "..."]`.
-fn put_first(model: &str, layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
+fn put_first<T>(model: &str, layer: &ListLayer<T>, below: Vec<Draft>) -> Vec<Draft> {
     let items = [
         ModelsItem::Entry(ModelEntry {
             model: model.trim().to_string(),
@@ -477,25 +492,21 @@ fn put_first(model: &str, layer: &ListLayer, below: Vec<Draft>) -> Vec<Draft> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::policy::agent_rules;
+    use crate::append_instructions::ResolvedInstructions;
+    use crate::config_layers::{AgentRules, AliasView, ConfigLayers};
+    use crate::model_rules::{MatchedPolicies, ModelName};
     use indexmap::IndexMap;
-    use mars_schema::append_instructions::ResolvedInstructions;
-    use mars_schema::config_layers::{AliasView, ConfigLayers};
-    use mars_schema::model_policy::ModelPolicyRule;
-    use mars_schema::model_rules::{MatchedPolicies, ModelName};
 
     fn profile(frontmatter: &str) -> AgentProfile {
-        mars_schema::agent::read(&format!("---\nname: a\n{frontmatter}\n---\nbody\n"))
+        crate::agent::read(&format!("---\nname: a\n{frontmatter}\n---\nbody\n"))
             .fields
             .expect("profile")
     }
 
     /// One config file's `[agents.a]` table.
     fn overlay(toml: &str) -> Vec<ListLayer> {
-        let overlay: crate::config::AgentOverlay = toml::from_str(toml).expect("overlay");
-        ListLayer::of(crate::config::ConfigFile::Project, None, &overlay)
-            .into_iter()
-            .collect()
+        let overlay: AgentOverlay = toml::from_str(toml).expect("overlay");
+        ListLayer::of((), None, &overlay).into_iter().collect()
     }
 
     /// What `profile`, `files` and the settings' rules say about a model.
@@ -516,7 +527,7 @@ mod tests {
             &IndexMap::new(),
         );
         for file in files {
-            let overlay = crate::config::AgentOverlay {
+            let overlay = AgentOverlay {
                 models: file.models.clone(),
                 model_policies: Some(file.model_policies.clone()),
                 ..Default::default()
@@ -529,7 +540,13 @@ mod tests {
                 &IndexMap::from([("a".to_string(), overlay)]),
             );
         }
-        let agent = agent_rules(Some("a"), profile, Some("prober.md"), None);
+        let agent = AgentRules {
+            name: Some("a"),
+            file: Some("prober.md"),
+            package_instructions: None,
+            entries: profile.models.as_deref().unwrap_or_default(),
+            policies: &profile.model_policies,
+        };
         let model = ModelName::new(id, None, alias, &[]);
         let aliases = AliasView {
             dependency: &none,
@@ -564,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_rule_repeating_the_default_is_its_settings() {
-        let list = ModelList::build(&profile(REVIEWER), &[], None);
+        let list = ModelList::build::<()>(&profile(REVIEWER), &[], None);
         assert_eq!(
             shape(&list),
             ["opus:default(review)", "sonnet:backup", "sol:on-request"]
@@ -573,7 +590,7 @@ mod tests {
 
     #[test]
     fn rules_without_a_model_leave_no_default() {
-        let list = ModelList::build(
+        let list = ModelList::build::<()>(
             &profile("model-policies:\n  - {match: {alias: sonnet}}"),
             &[],
             None,
@@ -594,7 +611,7 @@ mod tests {
 
     #[test]
     fn an_on_request_rule_does_not_hide_a_later_backup() {
-        let list = ModelList::build(
+        let list = ModelList::build::<()>(
             &profile(
                 "model-policies:\n  - {match: {alias: sol}, no-fallback: true}\n  - {match: {alias: sonnet}}\n  - {match: {alias: sol}}",
             ),
@@ -691,7 +708,7 @@ mod tests {
         // What a line may not hold with drops in it.
         let problems = |line: &str| {
             let items = overlay(line)[0].models.clone().unwrap_or_default();
-            mars_schema::model_policy::list_problems(&items)
+            crate::model_policy::list_problems(&items)
                 .into_iter()
                 .map(|problem| problem.code)
                 .collect::<Vec<_>>()
@@ -717,7 +734,7 @@ mod tests {
     fn the_settings_default_is_the_default_only_when_nothing_else_sets_one() {
         let rules =
             profile("model-policies:\n  - {match: {alias: sonnet}}\n  - {match: {alias: opus}}");
-        let list = ModelList::build(&rules, &[], Some("opus"));
+        let list = ModelList::build::<()>(&rules, &[], Some("opus"));
         assert_eq!(shape(&list), ["opus:default", "sonnet:backup"]);
         assert_eq!(
             list.default_entry().map(|entry| entry.layer),
@@ -725,7 +742,7 @@ mod tests {
         );
 
         let own = profile("model: terra");
-        let list = ModelList::build(&own, &[], Some("opus"));
+        let list = ModelList::build::<()>(&own, &[], Some("opus"));
         assert_eq!(shape(&list), ["terra:default"]);
     }
 
@@ -926,7 +943,7 @@ mod tests {
         for (at, layer) in layers.iter().enumerate() {
             let below: Vec<ListLayer> = layers[..at].iter().flatten().cloned().collect();
             let line = ModelList::line_for(&own, &below, layer.as_ref());
-            let problems = mars_schema::model_policy::list_problems(&line);
+            let problems = crate::model_policy::list_problems(&line);
             assert!(problems.is_empty(), "{problems:?} in {line:?}");
             #[derive(serde::Serialize)]
             struct Line<'a> {
@@ -1062,18 +1079,18 @@ mod tests {
     fn append_instructions_splices_across_files_and_tracks_replaced_pieces() {
         let p = profile("models:\n  - {model: terra, append-instructions: PROFILE}");
         let user = ListLayer::of(
-            crate::config::ConfigFile::User,
+            (),
             Some(PathBuf::from("user.toml")),
-            &toml::from_str::<crate::config::AgentOverlay>(
+            &toml::from_str::<AgentOverlay>(
                 "models = [{ model = \"terra\", append-instructions = [\"...\", \"USER\"] }]",
             )
             .unwrap(),
         )
         .unwrap();
         let project = ListLayer::of(
-            crate::config::ConfigFile::Project,
+            (),
             Some(PathBuf::from("mars.toml")),
-            &toml::from_str::<crate::config::AgentOverlay>(
+            &toml::from_str::<AgentOverlay>(
                 "models = [{ model = \"terra\", append-instructions = [\"...\", \"PROJECT\"] }]",
             )
             .unwrap(),
@@ -1105,81 +1122,5 @@ mod tests {
         assert_eq!(replaced[0].text, "SETTINGS");
         assert_eq!(replaced[0].file.as_deref(), Some("settings.toml"));
         assert_eq!(replaced[0].replaced_by.as_deref(), Some("prober.md"));
-    }
-
-    #[test]
-    fn native_files_carry_append_instructions_except_agy() {
-        use crate::compiler::agents::lower::{NativeModel, lower_for_harness_with_instructions};
-        use crate::models::{ModelAlias, ModelsCache};
-        use indexmap::IndexMap;
-        use mars_schema::HarnessId;
-
-        let p = profile("models:\n  - {model: terra, append-instructions: ENTRY}");
-        let mut dep_aliases = IndexMap::new();
-        dep_aliases.insert(
-            "terra".to_string(),
-            toml::from_str::<ModelAlias>(
-                "model = \"gpt-6.1-terra\"\nappend_instructions = \"TERRA-FIRST\"",
-            )
-            .unwrap(),
-        );
-        dep_aliases.insert(
-            "earth".to_string(),
-            toml::from_str::<ModelAlias>(
-                "model = \"gpt-6.1-terra\"\nappend_instructions = \"EARTH-SECOND\"",
-            )
-            .unwrap(),
-        );
-        let cache = ModelsCache::default();
-        let aliases = AliasView {
-            dependency: &dep_aliases,
-            merged: &dep_aliases,
-            rows: &cache.models,
-        };
-        let terra = mars_schema::alias::name_model("terra", &dep_aliases, &[]).unwrap();
-        let resolved_native = crate::build::policy::profile_for_model(
-            &p,
-            None,
-            &ConfigLayers::default(),
-            &agent_rules(Some("a"), &p, None, None),
-            &aliases,
-            Some(crate::build::policy::ModelRef::new("terra", &terra, &[])),
-            &crate::build::policy::EffortRoute {
-                harness: HarnessId::Codex,
-                catalog: &cache.catalog,
-            },
-        );
-        assert_eq!(
-            resolved_native.append_instructions.as_deref(),
-            Some("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY")
-        );
-
-        let codex = String::from_utf8(
-            lower_for_harness_with_instructions(
-                HarnessId::Codex,
-                "a",
-                &resolved_native.profile,
-                "# Body",
-                &NativeModel::Set("gpt-6.1-terra".into()),
-                resolved_native.append_instructions.as_deref(),
-            )
-            .bytes,
-        )
-        .unwrap();
-        assert!(codex.contains("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY"));
-
-        let agy = String::from_utf8(
-            lower_for_harness_with_instructions(
-                HarnessId::Agy,
-                "a",
-                &resolved_native.profile,
-                "# Body",
-                &NativeModel::Clear,
-                resolved_native.append_instructions.as_deref(),
-            )
-            .bytes,
-        )
-        .unwrap();
-        assert!(!agy.contains("TERRA-FIRST") && !agy.contains("ENTRY"));
     }
 }

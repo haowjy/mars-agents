@@ -1,0 +1,6 @@
+{
+  "overlays": [
+    "[agents.agent]\nmodels = [{ model = \"sol\", drop = true }, \"...\"]",
+    "[agents.agent]\nmodels = [\"fable\", \"terra\", \"luna\", { model = \"x\", no-fallback = true }]"
+  ]
+}

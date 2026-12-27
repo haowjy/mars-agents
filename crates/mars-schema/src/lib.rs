@@ -4,6 +4,7 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod agent;
+pub mod agent_overlay;
 pub mod alias;
 pub mod append_instructions;
 pub mod check;
@@ -53,6 +54,7 @@ pub mod tool_policy;
 pub mod tool_project;
 pub mod tool_rule_map;
 
+pub mod model_list;
 pub mod model_policy;
 pub mod model_rules;
 pub mod models;
@@ -64,6 +66,7 @@ pub mod permission_set;
 pub mod diagnostic;
 pub mod disabled_models;
 pub mod edit;
+pub mod effective_tools;
 pub mod effort;
 pub mod package;
 pub mod package_tools;

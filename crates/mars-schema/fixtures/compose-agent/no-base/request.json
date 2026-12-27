@@ -1,0 +1,5 @@
+{
+  "overlays": [
+    "[agents.agent]\ndescription = \"only\"\nmodel = \"luna\"\neffort = \"low\"\nmodel-invocable = true"
+  ]
+}

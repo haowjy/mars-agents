@@ -4,7 +4,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 pkg="$root/npm/@meridian-flow/mars-schema"
-target_dir="$(realpath -m "${CARGO_TARGET_DIR:-$root/target}")"
+# Cargo reads a relative CARGO_TARGET_DIR from the current directory. (No `realpath -m`: macOS lacks it.)
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+[[ "$target_dir" == /* ]] || target_dir="$PWD/$target_dir"
 wasm="$target_dir/wasm32-unknown-unknown/wasm/mars_schema_wasm.wasm"
 
 cargo build --manifest-path "$root/Cargo.toml" -p mars-schema-wasm --profile wasm --target wasm32-unknown-unknown

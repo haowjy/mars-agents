@@ -6,7 +6,6 @@ use std::path::Path;
 
 use super::NativeAgentsPolicy;
 use super::agents::opencode_permission;
-use super::effective_tools::effective_tools;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
 use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv};
 use crate::compiler::agents::lower::NativeModel;
@@ -23,6 +22,7 @@ use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
 use mars_schema::alias::name_model;
 use mars_schema::append_instructions::AppendInstructions;
+use mars_schema::effective_tools::effective_tools;
 
 /// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
 /// written (`every_agent = true` writes one for every agent). `mars agents` reads this too.
@@ -204,7 +204,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
         name: &str,
         profile: &mars_schema::agent::AgentProfile,
     ) -> ModelList {
-        ModelList::for_agent(&self.config, Some(name), profile)
+        self.config.model_list(Some(name), profile)
     }
 
     fn with_session(

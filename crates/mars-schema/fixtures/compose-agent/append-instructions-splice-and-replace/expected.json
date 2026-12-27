@@ -1,0 +1,19 @@
+{
+  "models": [],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "append-instructions": [
+    "PROJECT",
+    "PACKAGE",
+    "USER"
+  ],
+  "description": null,
+  "model-invocable": null,
+  "user-invocable": null,
+  "tools": []
+}

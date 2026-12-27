@@ -357,3 +357,82 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
         crate::compiler::agents::lower::NativeModel::Clear
     ));
 }
+
+#[test]
+fn native_files_carry_append_instructions_except_agy() {
+    use crate::build::policy::agent_rules;
+    use crate::compiler::agents::lower::{NativeModel, lower_for_harness_with_instructions};
+    use mars_schema::config_layers::{AliasView, ConfigLayers};
+
+    let p = mars_schema::agent::read(
+        "---\nname: a\nmodels:\n  - {model: terra, append-instructions: ENTRY}\n---\nbody\n",
+    )
+    .fields
+    .expect("profile");
+    let mut dep_aliases = IndexMap::new();
+    dep_aliases.insert(
+        "terra".to_string(),
+        toml::from_str::<ModelAlias>(
+            "model = \"gpt-6.1-terra\"\nappend_instructions = \"TERRA-FIRST\"",
+        )
+        .unwrap(),
+    );
+    dep_aliases.insert(
+        "earth".to_string(),
+        toml::from_str::<ModelAlias>(
+            "model = \"gpt-6.1-terra\"\nappend_instructions = \"EARTH-SECOND\"",
+        )
+        .unwrap(),
+    );
+    let cache = ModelsCache::default();
+    let aliases = AliasView {
+        dependency: &dep_aliases,
+        merged: &dep_aliases,
+        rows: &cache.models,
+    };
+    let terra = mars_schema::alias::name_model("terra", &dep_aliases, &[]).unwrap();
+    let resolved_native = crate::build::policy::profile_for_model(
+        &p,
+        None,
+        &ConfigLayers::default(),
+        &agent_rules(Some("a"), &p, None, None),
+        &aliases,
+        Some(crate::build::policy::ModelRef::new("terra", &terra, &[])),
+        &crate::build::policy::EffortRoute {
+            harness: HarnessId::Codex,
+            catalog: &cache.catalog,
+        },
+    );
+    assert_eq!(
+        resolved_native.append_instructions.as_deref(),
+        Some("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY")
+    );
+
+    let codex = String::from_utf8(
+        lower_for_harness_with_instructions(
+            HarnessId::Codex,
+            "a",
+            &resolved_native.profile,
+            "# Body",
+            &NativeModel::Set("gpt-6.1-terra".into()),
+            resolved_native.append_instructions.as_deref(),
+        )
+        .bytes,
+    )
+    .unwrap();
+    assert!(codex.contains("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY"));
+
+    let agy = String::from_utf8(
+        lower_for_harness_with_instructions(
+            HarnessId::Agy,
+            "a",
+            &resolved_native.profile,
+            "# Body",
+            &NativeModel::Clear,
+            resolved_native.append_instructions.as_deref(),
+        )
+        .bytes,
+    )
+    .unwrap();
+    assert!(!agy.contains("TERRA-FIRST") && !agy.contains("ENTRY"));
+}

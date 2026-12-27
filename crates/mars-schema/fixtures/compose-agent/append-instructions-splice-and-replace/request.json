@@ -1,0 +1,7 @@
+{
+  "overlays": [
+    "[agents.agent]\nappend-instructions = \"PACKAGE\"",
+    "[agents.agent]\nappend-instructions = [\"...\", \"USER\"]",
+    "[agents.agent]\nappend-instructions = [\"PROJECT\", \"...\"]"
+  ]
+}

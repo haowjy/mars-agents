@@ -48,6 +48,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `effortOptions(host)` | The authored effort choices for this host before applying model constraints. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
+| `composeAgent(base, overlays)` | An Agent with the packages' and config files' tables applied: its models, effort, skills, `append-instructions`, description, invocability and tool rules. See An Agent with its layers. |
 | `composeSkills(base, layers)` | An Agent's skills with the packages' and config files' `skills` tables applied. See Skills packages and config files add. |
 | `resolveAppendInstructions(rows, launch)` | The extra prompt text a launch gets from the config files, in order. See Append instructions. |
 | `matchDisabledModels(model, entries, aliases?)` | The `[settings] disabled-models` entries that disable a model. See Disabled models. |
@@ -338,6 +339,23 @@ const files = [user, project].map((config) => config.agents?.[installedName]?.sk
 const skills = composeSkills(agent.fields.skills, [...packages, ...files]);
 ```
 
+### An Agent with its layers
+
+`composeAgent(base, overlays)` applies every layer above an Agent at once, with the code `mars sync` and a launch use, so you never merge a `models`, `skills` or `append-instructions` line yourself. Pass the Agent's `fields` and the tables lowest first: the packages' (`ExtendedAgent.skills` overlays renamed as above, and `{ "append-instructions": extended.append_instructions }`), then each config file's `[agents.<name>]`.
+
+```ts
+const composed = composeAgent(agent.fields, [
+  ...packages.map((skills) => ({ skills })),
+  { "append-instructions": extended?.append_instructions },
+  user.agents?.[installedName] ?? {},
+  project.agents?.[installedName] ?? {},
+]);
+// composed.models: [{ model: "luna" }, { model: "terra", effort: "high", when: "review" },
+//   { model: "fable", "no-fallback": true }, { model: "gpt-*", match: "glob", effort: "low" }]
+```
+
+`models` is the list a launch walks, every entry an object: the default is the first without `"no-fallback"` when `has-default` is true, the rest are backups, and `"no-fallback"` entries run only when asked for. `has-default` is false when the harness picks the model (an Agent whose old `model-policies` name no `model`; its entries then follow the harness's pick), or when no entry is left that may run unasked. Entries with `match: "glob"` come last and name no model to run: match them against the model ID with `matchModelGlob` for what a model runs with. An entry's `effort` is what its rules ask for; with none, use `composed.effort`, where `"auto"` means the harness's own default even over a lower layer's level. `append-instructions` is the Agent's text on every model; what a model adds is `resolveAppendInstructions`'s. `tools` is the Agent's rules with the overlays' on top, before `[settings.tools]`.
+
 A package's text for an Agent is `extended_agents[].append_instructions`: pass it to `resolveAppendInstructions` as `dependencyAgentInstructions: { [installedName]: text }`. It is reported with `source: "package"`, below the files' own `[agents.<name>]`.
 
 ### Disabled models
@@ -393,6 +411,7 @@ Each package's edges and `uses-providers` are read from `prepared.selection`, so
 | `read` | the file, `expected.json` | the reading of one definition or manifest |
 | `emit` | `value.json`, `expected.txt` | the YAML for one value |
 | `skills` | `request.json` (`base`, `layers`), `expected.json` | `composeSkills` |
+| `compose-agent` | `agent.md` (none for a `null` base), `request.json` (`overlays`: config files with an `[agents.agent]` table), `expected.json` | `composeAgent` over the files as `read` reads them |
 | `append-instructions` | `config.toml`, `mars.toml`, `mars.local.toml`, `agent.md` (those a case needs), `request.json`, `expected.json` | `resolveAppendInstructions` over the files as `read` reads them, and the errors reading them gave |
 | `prepare` | `input/`, `request.json`, `expected.json` | classifying and reading one root |
 | `normalize` | `input/`, `request.json`, `inspection.json`, `normalized.json`, `expected/` | reading a foreign repository |

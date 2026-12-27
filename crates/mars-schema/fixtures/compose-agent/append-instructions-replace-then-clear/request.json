@@ -1,0 +1,7 @@
+{
+  "overlays": [
+    "[agents.agent]\nappend-instructions = [\"A\", \"B\"]",
+    "[agents.agent]\nappend-instructions = \"C\"",
+    "[agents.agent]\nappend-instructions = []"
+  ]
+}

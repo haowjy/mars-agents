@@ -161,7 +161,7 @@ stateDiagram-v2
 ```
 
 ### Launch Policy Walk
-Outer loop (`src/build/policy/walk.rs:20`) over model candidates. A CLI `-m` pin disables backups; a CLI `--harness` pin restricts every attempt to that harness; an `on-request` entry is never chosen unless explicitly asked.
+Outer loop (`src/build/policy/walk.rs:20`) over model candidates. A CLI `-m` pin disables backups; a CLI `--harness` pin restricts every attempt to that harness; an `on-request` entry is never chosen unless explicitly asked. The route report's wire types live in `crates/mars-schema/src/launch_bundle.rs:1`; `src/routing/report.rs` converts the internal trace and config scope into them.
 
 ```mermaid
 stateDiagram-v2

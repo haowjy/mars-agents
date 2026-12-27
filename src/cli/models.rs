@@ -1,8 +1,9 @@
 //! CLI handlers for `mars models` subcommands.
 #![allow(clippy::print_literal)]
 
-use crate::routing::report::{RouteDecisionReport, SelectionOutcome};
+use crate::routing;
 use clap::{Parser, Subcommand};
+use mars_schema::launch_bundle::{RouteDecisionReport, SelectionOutcome};
 use std::collections::HashSet;
 
 use crate::config::routing_settings::ResolvedRoutingSettings;
@@ -402,10 +403,10 @@ fn model_report(
     trace: &crate::routing::RoutingTrace,
 ) -> RouteDecisionReport {
     let mut report =
-        RouteDecisionReport::new(&settings.harness_scope, &settings.target_source, &[]);
+        routing::report::new_report(&settings.harness_scope, &settings.target_source, &[]);
     report
         .model_attempts
-        .push(crate::routing::report::ModelAttemptReport::from_trace(
+        .push(routing::report::model_attempt_from_trace(
             name, model, source, trace,
         ));
     report.select(0);

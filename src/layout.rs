@@ -141,11 +141,15 @@ impl Layout {
 
     /// The `root` object every `--json` output carries: which root the command used. Hosts
     /// parse it; keep one shape.
-    pub fn root_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "kind": self.kind.as_str(),
-            "path": self.root.to_string_lossy(),
-        })
+    pub fn root_json(&self) -> mars_schema::launch_bundle::Root {
+        use mars_schema::launch_bundle::RootKind as Kind;
+        mars_schema::launch_bundle::Root {
+            kind: match self.kind {
+                RootKind::Project => Kind::Project,
+                RootKind::User => Kind::User,
+            },
+            path: self.root.to_string_lossy().into_owned(),
+        }
     }
 
     /// The directory the manifest sits in, against which its relative paths (path dependencies,

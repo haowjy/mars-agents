@@ -63,6 +63,7 @@
 use crate::compiler::lossiness::{Lossiness, LossyField, Lost};
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
+use mars_schema::launch_bundle::PermissionRule;
 use mars_schema::ordered::OrderedValue;
 use mars_schema::tool_natives::opencode_v2_action;
 use mars_schema::tool_policy::{EffectiveToolPolicy, ToolAction};
@@ -262,14 +263,6 @@ pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
             let bare: Vec<char> = bare.chars().collect();
             go(&bare, &text)
         })
-}
-
-/// One entry of the map in OpenCode's rule form. The launch bundle carries the list.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct PermissionRule {
-    pub permission: String,
-    pub pattern: String,
-    pub action: ToolAction,
 }
 
 /// The map Mars writes, the same rules as a list, and whether it holds a rule that is not a

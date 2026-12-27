@@ -254,7 +254,7 @@ mars build launch-bundle --agent prober --model terra --json
 
 - **Several aliases of one model:** each one's text is appended, by alias name, a text two of them share once.
 - **Disabled models:** a model that [`disabled-models`](#disable-models-labs-or-providers) covers never runs, so `mars agents show`, `mars models aliases` and native files leave out its text.
-- **Full model IDs:** a launch by the model's ID (`--model gpt-6.1-terra`, `--literal-model`, an ID in a `models` list, `default_model`, an inherited model) takes what is written for its alias: the `[models.terra]` text, and a `models` entry or `match = { alias = "terra" }` rule with its `effort`, `approval`, `sandbox` and `network`, looser or stricter. An ID without a provider takes an alias pinned to one too (`model = "opencode-go/deepseek-v4.1-flash"`); [one with a provider](schema-v1.md#model-policies) needs the alias's to match. With several aliases of the model, each one's entries and rules count, and [the usual order](schema-v1.md#model-policies) decides: put the one that should win first. A launch by an alias takes only the entries and rules of that alias, never another's of the same model.
+- **Full model IDs:** a launch by the model's ID (`--model gpt-6.1-terra`, `--literal-model`, an ID in a `models` list, `default_model`, an inherited model) takes what is written for its alias: the `[models.terra]` text, its [`default_effort`, compaction and `harness`](#set-a-models-effort-compaction-and-prompting-guidance), and a `models` entry or `match = { alias = "terra" }` rule with its `effort`, `approval`, `sandbox` and `network`, looser or stricter. An ID without a provider takes an alias pinned to one too (`model = "opencode-go/deepseek-v4.1-flash"`); [one with a provider](schema-v1.md#model-policies) needs the alias's to match. With several aliases of the model, each one's entries and rules count, and [the usual order](schema-v1.md#model-policies) decides: put the one that should win first. A launch by an alias takes only the entries and rules of that alias, never another's of the same model.
 - **Provider prefixes:** a rule for `gpt-6.1-terra` applies wherever the model runs. A rule for `openai/gpt-6.1-terra` applies only when OpenAI is the provider, so not to `azure/gpt-6.1-terra`. See [which models a rule matches](schema-v1.md#model-policies).
 - **Repointed aliases:** an alias pointed at another model (`[models.terra] model = "claude-opus-5"`) keeps its own `append_instructions` until you clear or replace them, because the text belongs to the alias.
 - **Where it applies:** Meridian launches (via the launch bundle) and synced native files for Claude, Codex, OpenCode, and Pi (updated on `mars sync`), which hold every text the same agent gets from `meridian spawn`, `[settings]` included. A native file in a repository therefore holds text from your own `~/.mars/config.toml`: keep private notes out of it if you commit those files. That text also changes the files' checksums in `mars.lock`, so two people with different `[settings]` text get different locks from the same sources. `mars build plugin` leaves out the `[settings]` text. `.agy` native files name no model and receive none; plain `claude` or `codex` run outside Meridian with no agent gets none. Full rules, splicing across layers, and `prompting` vs `append_instructions` are in [`mars.toml`](mars-toml.md#agentsname-overlay).
@@ -375,7 +375,7 @@ fast    pinned  claude-haiku-4-5  Cheap and quick [bulk reads only]
 ```
 
 `harness` is optional: without it the alias routes by what the installed harnesses list, as `-m
-NAME` does. `note` is one line of rules for this machine (quota, privacy) that shows beside the
+NAME` does. A launch by the model's ID prefers the same harness. `note` is one line of rules for this machine (quota, privacy) that shows beside the
 alias everywhere it is listed. Leave out `model` and give `match = ["*sonnet*"]` and `exclude =
 ["*thinking*"]` globs, and Mars picks the best catalog match each time. Every key is in
 [`[models]`](mars-toml.md#models). `mars models alias fast claude-haiku-4-5 --harness claude`
@@ -420,6 +420,41 @@ Give it the goal and the constraints, not the steps.
 `default_effort` is also written into the native file of an agent on this model, unless something
 above it sets an effort. The two compaction keys reach launches through Meridian only, and an agent
 has no keys of its own for them.
+
+A launch by the model's ID gets the same: `--model claude-opus-4-5` runs on `claude` at `high`, as
+`--model deep` does. So does an ID in a `models` list, `default_model` and an inherited model. `--harness`,
+`--effort`, the agent's own settings and any rule still win.
+
+**Two aliases of one model:** a launch by ID takes each setting from the first alias, by name, that
+sets it. Say you keep the model at two efforts:
+
+```toml
+[models.deep]
+model = "claude-opus-4-5"
+default_effort = "high"
+autocompact = 150000
+
+[models.quick]
+model = "claude-opus-4-5"
+default_effort = "low"
+harness = "claude"
+```
+
+`--model claude-opus-4-5` runs at `high` (`deep` comes before `quick`), compacts at 150000 and prefers
+`claude`. To choose instead:
+
+- Launch by the alias. `--model quick` takes only what `quick` sets: `low`, and no compaction setting.
+- Or set the effort for the ID, which wins over what any of its aliases sets, also when you launch by the alias: `{ model = "claude-opus-4-5", effort = "low" }`
+  in an agent's `models`, or for every agent a rule:
+
+  ```toml
+  [[settings.model-policies]]
+  match = { model = "claude-opus-4-5" }
+  override = { effort = "low" }
+  ```
+
+An entry or rule can't set compaction or a harness. For those, launch by the alias, or give the aliases
+the same value.
 
 ## Disable models, labs, or providers
 

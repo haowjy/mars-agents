@@ -1,7 +1,6 @@
 use crate::build::policy::{InheritedRank, PolicyInput, PolicySource, ResolvedField};
 use crate::config::ComposedOverlay;
 use crate::error::{ConfigError, MarsError};
-use crate::models::ModelAlias;
 use crate::routing;
 
 #[derive(Debug)]
@@ -23,11 +22,11 @@ pub(super) enum HarnessAttempt {
 
 /// The harness the command line, the inherited layer (above or below overlay/profile according to
 /// `input.inherited.rank`, and only when the chosen model did not come from a higher layer), the
-/// overlay, the profile, or the model's alias asks for, in that order, and who asked.
+/// overlay, the profile, or the model's aliases ask for, in that order, and who asked.
 /// `with_inherited` false leaves the inherited layer out: the preference after it.
 fn harness_preference<'a>(
     input: &'a PolicyInput<'a>,
-    alias: Option<&'a ModelAlias>,
+    alias_harness: Option<&'a str>,
     overlay: Option<&'a ComposedOverlay>,
     model_source: PolicySource,
     with_inherited: bool,
@@ -59,9 +58,7 @@ fn harness_preference<'a>(
                 .or(overlay.map(|harness| (harness, routing::RouteSource::Overlay)))
                 .or(profile.map(|harness| (harness, routing::RouteSource::Profile)))
                 .or(below)
-                .or(alias
-                    .and_then(|entry| entry.harness.as_deref())
-                    .map(|harness| (harness, routing::RouteSource::Alias)))
+                .or(alias_harness.map(|harness| (harness, routing::RouteSource::Alias)))
         })
 }
 
@@ -70,7 +67,7 @@ fn harness_preference<'a>(
 /// with a warning naming the skipped harness and why. Returns the preference the route used.
 pub(super) fn route_preferred<'a, F>(
     input: &'a PolicyInput<'a>,
-    alias: Option<&'a ModelAlias>,
+    alias_harness: Option<&'a str>,
     overlay: Option<&'a ComposedOverlay>,
     model_source: PolicySource,
     evidence: routing::RoutingEvidence<'_>,
@@ -87,7 +84,7 @@ where
         let attempt = resolve_harness(None, evidence, probe_resolver, &auth_check)?;
         return Ok((None, attempt));
     }
-    let asked = harness_preference(input, alias, overlay, model_source, true);
+    let asked = harness_preference(input, alias_harness, overlay, model_source, true);
     let attempt = resolve_harness(asked, evidence.clone(), probe_resolver, &auth_check)?;
     let Some((inherited, routing::RouteSource::Inherited)) = asked else {
         return Ok((asked, attempt));
@@ -113,7 +110,7 @@ where
     })
     .unwrap_or("no_model_match");
     let why = mars_schema::launch_bundle::reason_text(code, inherited);
-    let next = harness_preference(input, alias, overlay, model_source, false);
+    let next = harness_preference(input, alias_harness, overlay, model_source, false);
     let mut attempt = match next {
         Some(_) => resolve_harness(next, evidence, probe_resolver, &auth_check)?,
         None => attempt,

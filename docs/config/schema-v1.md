@@ -177,7 +177,7 @@ model-policies:
 
 An entry of `models` is a rule for its model: it is written with its settings flat (`{model: sol, effort: high}`), matches by name (an alias of that name, else the model ID), and sits in the same layer as the `model-policies` rules beside it, ahead of them.
 
-**A model named by its ID** (`-m gpt-6.1-terra`, `--literal-model`, an ID in a list, `default_model`, an inherited ID) takes the entries and rules of every alias that resolves to it, beside those that name the ID and the globs. A model named by an alias takes only that alias's, the ID's and the globs'. See [an example](choosing-models.md#check-it-worked).
+**A model named by its ID** (`-m gpt-6.1-terra`, `--literal-model`, an ID in a list, `default_model`, an inherited ID) takes the entries and rules of every alias that resolves to it, beside those that name the ID and the globs. A model named by an alias takes only that alias's, the ID's and the globs'. The same aliases give the launch the `default_effort`, `autocompact`, `autocompact_pct` and `harness` of their `[models.<alias>]` tables: a launch by an alias takes that alias's own, and one by the ID takes each from the first alias, by name, that sets it. See [an example](choosing-models.md#check-it-worked).
 
 **A provider in a rule has to match; a rule without one takes any.** This holds for an ID in an entry, in `model` and in `model-glob`:
 
@@ -187,7 +187,7 @@ An entry of `models` is a rule for its model: it is written with its settings fl
 | `openai/gpt-6.1-terra`, `openai/*` | yes | yes | no | yes |
 | `openrouter/openai/gpt-6.1-terra`, `openrouter/*` | no | no | no | yes |
 
-**An alias's own provider counts only when the launch names one**, in the ID or through an alias that has a provider. `-m deepseek-v4.1-flash` takes everything written for `[models.flash] model = "opencode-go/deepseek-v4.1-flash"`: its `append_instructions`, its entries and its `alias` rules. A launch by an alias that has no provider likewise takes the `append_instructions` of all the model's aliases. `-m deepseek/deepseek-v4.1-flash` names another provider than `flash` does, so it takes none of that.
+**An alias's own provider counts only when the launch names one**, in the ID or through an alias that has a provider. `-m deepseek-v4.1-flash` takes everything written for `[models.flash] model = "opencode-go/deepseek-v4.1-flash"`: its `append_instructions`, `default_effort`, compaction and `harness`, its entries and its `alias` rules. A launch by an alias that has no provider likewise takes the `append_instructions` of all the model's aliases. `-m deepseek/deepseek-v4.1-flash` names another provider than `flash` does, so it takes none of that.
 
 For a rule that has a provider, a model launched without one is at the provider its name is known for (`gpt-` is `openai`), else at every one the catalog lists it under. `openai` also covers Pi's `openai-codex`, as in [`disabled-models`](choosing-models.md#disable-models-labs-or-providers), and `openai-codex` only itself. This is the provider the launch names, not the one a harness then picks: a bare `gpt-6.1-terra` that OpenCode runs through Azure still takes the `openai/*` rule and not `azure/*`. To restrict a model wherever it runs, leave the provider out of the rule. A glob without a `/` is compared with the name after the last `/` only, so write `openai/*`, not `openai*`.
 
@@ -203,7 +203,7 @@ For a rule that has a provider, a model launched without one is at the provider 
 6. inherited defaults from a source session (`--inherited-effort`, `--inherited-sandbox`, `--inherited-approval`; moves immediately below step 1 when `--inherited-rank above-profile` is passed)
 7. the matched rule's `override`, when the rule comes from `[[settings.model-policies]]`
 8. the consumer's `[settings] default-network` (`network` only), then the user config's
-9. the model alias's `default_effort` (`effort` only)
+9. the model alias's `default_effort` (`effort` only), for a launch by the model's ID too
 10. unset: the harness decides
 
 For `effort`, layer 8 is `--config-effort`. Whatever layer wins, the model and harness then resolve it as above.

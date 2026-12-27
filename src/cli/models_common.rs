@@ -6,7 +6,7 @@ use mars_schema::append_instructions::{
     AppendInstructionPiece, ReplacedInstructionPiece, ResolvedInstructions,
 };
 use mars_schema::config_layers::{AgentRules, ConfigLayers};
-use mars_schema::model_rules::ModelName;
+use mars_schema::model_rules::{AliasSettings, ModelName};
 
 pub(super) fn load_project_config_layers_optional(
     layout: &crate::layout::Layout,
@@ -51,22 +51,21 @@ pub(super) fn alias_instructions_for(
     layers(project_config, &none).alias_instructions(name, dependency_aliases)
 }
 
-/// The `append_instructions` of a launch on `model` with no agent.
-pub(super) fn model_instructions_for(
+/// What the aliases of `model` set for a launch on it with no agent, and the
+/// `append_instructions` it gets.
+pub(super) fn model_settings_for(
     model: ModelName<'_>,
     aliases: &models::Aliases,
     project_config: Option<&crate::config::LoadedProjectConfig>,
     cache: &models::ModelsCache,
-) -> ResolvedInstructions {
+) -> (AliasSettings, ResolvedInstructions) {
     let none = ConfigLayers::default();
     let layers = layers(project_config, &none);
     let agent = AgentRules::default();
     let aliases = aliases.view(&cache.models);
-    layers.instructions(
-        &agent,
-        aliases.dependency,
-        &layers.match_policies(&agent, model, &aliases),
-    )
+    let matched = layers.match_policies(&agent, model, &aliases);
+    let instructions = layers.instructions(&agent, aliases.dependency, &matched);
+    (matched.alias_settings, instructions)
 }
 
 /// Print active and replaced `append_instructions` pieces under `header`, indented by `indent`.

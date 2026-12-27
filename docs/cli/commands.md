@@ -779,10 +779,10 @@ Each line is the entry's kind (`alias` or `model`) and name, then its `when` tex
 
 ### `mars models resolve`
 
-Show the resolution chain for one alias.
+Show what an alias or a model ID runs, and what it gets: the harness, and in `--json` the `default_effort`, `autocompact` and `autocompact_pct` its [aliases](../config/choosing-models.md#set-a-models-effort-compaction-and-prompting-guidance) set.
 
 ```bash
-mars models resolve <alias> [--refresh-models|--no-refresh-models]
+mars models resolve <alias|model-id> [--refresh-models|--no-refresh-models]
 ```
 
 ```bash

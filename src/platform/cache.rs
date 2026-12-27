@@ -86,11 +86,15 @@ pub fn git_cache_component(url: &str) -> Result<String, MarsError> {
     ))
 }
 
+/// Content directories are never rewritten, so change this whenever what Mars writes into one
+/// changes: every package is then fetched again. `2` keeps the executable bits of a GitHub archive.
+const CONTENT_FORMAT: u32 = 2;
+
 pub fn archive_cache_component(url: &str, sha: &str) -> Result<String, MarsError> {
     let canonical = mars_schema::git_url::canonicalize_git_url(url);
     Ok(safe_component_with_hash_of(
         &format!("{canonical}@{sha}"),
-        &format!("{url}@{sha}"),
+        &format!("{CONTENT_FORMAT}:{url}@{sha}"),
     ))
 }
 

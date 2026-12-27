@@ -22,7 +22,7 @@ stateDiagram-v2
  Unclaimed --> Current: Adopt: matches what Mars writes, silently
  Unclaimed --> Current: Adopt with --force, warn target-unmanaged-adopted
  Unclaimed --> Unclaimed: Adopt refused, warn target-unmanaged-collision
- Current --> Current: Record, write nothing
+ Current --> Current: Record, match executable bits, write nothing else
  Current --> Stale: the package changed it, or Mars renders it differently
  Stale --> Current: Write, silently
  Current --> Edited: differs from what the lock records

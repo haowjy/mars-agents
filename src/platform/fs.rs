@@ -384,13 +384,45 @@ pub(crate) fn installed_mode(metadata: &fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        0o644 | (metadata.permissions().mode() & 0o111)
+        installed_mode_from(metadata.permissions().mode())
     }
     #[cfg(not(unix))]
     {
         let _ = metadata;
         0o644
     }
+}
+
+/// [`installed_mode`] for a source that is not on disk yet, such as an archive entry.
+pub(crate) fn installed_mode_from(source_mode: u32) -> u32 {
+    0o644 | (source_mode & 0o111)
+}
+
+/// Give each file under `installed` the executable bits of the same file under `source`, returning
+/// whether any changed. No content hash records them, so a copy whose bytes are current can still
+/// have the wrong ones. A file only one side has is left alone, as is everything when `source` is
+/// not a directory.
+pub(crate) fn match_executable_bits(source: &Path, installed: &Path) -> Result<bool, MarsError> {
+    let mut changed = false;
+    if !source.is_dir() {
+        return Ok(changed);
+    }
+    for entry in walkdir::WalkDir::new(installed)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+    {
+        let Ok(relative) = entry.path().strip_prefix(installed) else {
+            continue;
+        };
+        if let (Ok(shipped), Ok(found)) = (fs::metadata(source.join(relative)), entry.metadata())
+            && shipped.is_file()
+            && installed_mode(&shipped) != installed_mode(&found)
+        {
+            changed |= set_mode(entry.path(), installed_mode(&shipped))?;
+        }
+    }
+    Ok(changed)
 }
 
 /// Set `path`'s Unix permission bits to `mode` if they differ, returning whether they changed.

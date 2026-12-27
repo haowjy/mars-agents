@@ -182,9 +182,14 @@ fn link_at(text: &str, open: usize) -> Option<Link<'_>> {
 /// Past the optional title and `)` that end a link whose destination ends at `at`.
 fn link_close(text: &str, at: usize) -> Option<usize> {
     let mut end = skip_space(text, at);
-    if end > at && text[end..].starts_with(['"', '\'']) {
+    if end > at
+        && let Some(quote) = text[end..]
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '"' | '\''))
+    {
         let title = end + 1;
-        end = skip_space(text, title + text[title..].find(['"', '\''])? + 1);
+        end = skip_space(text, title + text[title..].find(quote)? + 1);
     }
     text[end..].starts_with(')').then_some(end + 1)
 }
@@ -456,13 +461,20 @@ fn html_ids(text: &str) -> Vec<String> {
     let mut at = 0;
     while let Some(open) = text[at..].find('<').map(|len| at + len) {
         at = open + 1;
-        let letters = |c: char| c.is_ascii_alphabetic();
-        let name = text.len() - text[at..].trim_start_matches(letters).len();
-        let is_word = |c: char| c == '_' || c.is_ascii_alphanumeric();
-        if name == at || text[name..].starts_with(is_word) {
+        if !text[at..].starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        let end = name + text[name..].find('>').unwrap_or(text.len() - name);
+        let name = text.len()
+            - text[at..]
+                .trim_start_matches(|c: char| c.is_ascii_alphanumeric())
+                .len();
+        let is_word = |c: char| c == '_' || c.is_ascii_alphanumeric();
+        if text[name..].starts_with(is_word) {
+            continue;
+        }
+        let Some(end) = text[name..].find('>').map(|len| name + len) else {
+            continue;
+        };
         let attribute = (name..end).rev().find_map(|key| {
             // The character before `key` ends a word.
             if !text.is_char_boundary(key) || text[..key].ends_with(is_word) {
@@ -474,9 +486,10 @@ fn html_ids(text: &str) -> Vec<String> {
             if key_len == 4 && !word.eq_ignore_ascii_case("name") {
                 return None;
             }
-            let value = text[key + key_len..].strip_prefix("=")?;
-            let value = value.strip_prefix(['"', '\''])?;
-            let len = value.find(['"', '\'']).filter(|len| *len > 0)?;
+            let value = text.get(key + key_len..end)?.strip_prefix("=")?;
+            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let value = &value[1..];
+            let len = value.find(quote).filter(|len| *len > 0)?;
             Some((value[..len].to_owned(), key + key_len + 2 + len + 1))
         });
         if let Some((id, after)) = attribute {
@@ -790,8 +803,8 @@ mod tests {
     #[test]
     fn links_anchors_and_conflict_markers_are_checked() {
         let readme = [
-            "[ok](docs/a.md#agentsname-overlay) [dir](docs) [web](https://example.com/x) `[code](gone.md)`",
-            "[gone](docs/gone.md)",
+            "[ok](docs/a.md#agentsname-overlay) [html](docs/a.md#sec) [dir](docs) [web](https://example.com/x) `[code](gone.md)`",
+            "[gone](docs/gone.md \"it's gone\")",
             "[heading](docs/a.md#nope)",
             "```",
             "[fenced](gone.md)",
@@ -803,7 +816,10 @@ mod tests {
         .join("\n");
         let repo = TempRepo::new(&[
             ("README.md", &readme),
-            ("docs/a.md", "# `[agents.<name>]` overlay\r\n"),
+            (
+                "docs/a.md",
+                "# `[agents.<name>]` overlay\r\n<h2 id=\"sec\">Section</h2>\n",
+            ),
             ("tests/fixtures/x.md", "[gone](gone.md)\n"),
         ]);
         repo.commit();

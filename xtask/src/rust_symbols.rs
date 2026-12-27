@@ -853,7 +853,7 @@ fn read_items<'t, 'a>(
     let mut items = Vec::new();
     let mut i = start;
     while i < end {
-        if is(tokens, i, "#") && is(tokens, i + 1, "!") {
+        if is(tokens, i, "#") && is(tokens, i + 1, "!") && is(tokens, i + 2, "[") {
             i = group_end(tokens, i + 2)?;
             continue;
         }

@@ -33,6 +33,9 @@ fn read_dependencies(manifest: &str) -> Vec<Dependency> {
             continue;
         }
         let Some(kind) = kind else { continue };
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
         let renamed = renamed_package(line);
         if in_own_table {
             if let (Some(name), Some(last)) = (renamed, found.last_mut()) {

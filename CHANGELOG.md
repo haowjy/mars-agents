@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.9] - 2026-12-27
+
+### Added
+- A package can add or drop `load` and `available` skills and append instructions on its own or a dependency's agents using `[package.agents.<name>]` in `mars.toml`, propagating through `mars sync`, `mars build plugin`, `mars build launch-bundle`, and `mars-schema`. Both `[package.agents.<name>]` and consumer `[agents.<name>.skills]` use `"..."` inheritance and `{ skill = "x", drop = true }` drops across `~/.mars/config.toml`, `mars.toml`, and `mars.local.toml`. See [mars.toml](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md) and [Schema v1](https://github.com/haowjy/mars-agents/blob/main/docs/config/schema-v1.md). (#674)
+
+### Fixed
+- `mars why <skill>` now counts skills added to an agent by a package's `[package.agents.<name>.skills]` or a consumer's `[agents.<name>.skills]`. (#674)
+
 ## [0.55.8] - 2026-12-27
 
 ### Changed

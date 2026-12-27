@@ -27,7 +27,8 @@ impl GlobalCache {
     }
 
     /// One directory per `(url, commit)`: a GitHub tarball extracted, or any other git source
-    /// exported from its clone. Content directories are written whole and never changed.
+    /// exported from its clone. Content directories are written whole and never changed; when what
+    /// goes into one changes, `platform::cache::CONTENT_FORMAT` gives them all new names.
     pub fn archives_dir(&self) -> PathBuf {
         self.root.join("archives")
     }

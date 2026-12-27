@@ -151,7 +151,7 @@ stateDiagram-v2
   Overwrite --> Written
   Removed --> Written
   Kept --> Written: nothing written
-  Skipped --> Written: nothing written
+  Skipped --> Written: only executable bits, where they differ from the source
 ```
 
 - **"Local changed" is always against `installed_checksum`,** with or without `--force`
@@ -164,6 +164,9 @@ stateDiagram-v2
   failed save stops the sync with nothing written.
 - **An identical-bytes `Update` still happens when the source changed.** Bytes can match while
   ownership moves to another source; skipping it drops the claim.
+- **Executable bits are matched in place, not planned as an `Update`**
+  (`platform::fs::match_executable_bits`). No hash records them, so a copy can be `Unchanged` with
+  the wrong ones. An `Update` would count as a package change, and replace an edited target copy.
 - **`Conflict` is not a merge.** Source wins, after `apply_plan` saves the local copy, with a
   `conflict-overwrite` warning naming the folder that holds it; nothing merges it.
 - **Disk already at the planned bytes is not a local change** (`diff::edited`'s `planned`, the

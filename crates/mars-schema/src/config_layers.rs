@@ -122,8 +122,12 @@ impl ConfigLayers {
         model: ModelName<'_>,
         aliases: &AliasView<'_>,
     ) -> MatchedPolicies {
+        let names = resolving_alias_names(aliases.merged, model, aliases.rows);
         if model.id.is_empty() {
-            return MatchedPolicies::default();
+            return MatchedPolicies {
+                aliases: names,
+                ..Default::default()
+            };
         }
         let overlay = self
             .agent_lines(agent.name)
@@ -139,24 +143,24 @@ impl ConfigLayers {
             .flat_map(|(policies, file)| rules([], policies, file));
         let is_alias = |name: &str| match model.alias {
             Some(alias) => alias == name,
-            None => (aliases.merged.get(name))
-                .is_some_and(|alias| alias.resolves_to(model, aliases.rows)),
+            None => names.iter().any(|alias| alias == name),
         };
         MatchedPolicies {
             overlay: MatchedModelPolicy::of(PolicyLayer::Overlay, overlay, model, is_alias),
             profile: MatchedModelPolicy::of(PolicyLayer::Profile, profile, model, is_alias),
             settings: MatchedModelPolicy::of(PolicyLayer::Settings, settings, model, is_alias),
+            aliases: names,
         }
     }
 
-    /// The `append_instructions` of a launch of `agent` on `model`, in the order they are
-    /// appended: `[settings]`, every alias that resolves to the model (by name, a text two of
-    /// them hold once), the agent, then the `matched` entries and rules.
+    /// The `append_instructions` of a launch of `agent` on the model `matched` is for, in the order
+    /// they are appended: `[settings]`, every alias that resolves to the model (by name, a text two
+    /// of them hold once), the agent, then the matched entries and rules. `dependency` is
+    /// [`AliasView::dependency`].
     pub fn instructions(
         &self,
         agent: &AgentRules<'_>,
-        model: ModelName<'_>,
-        aliases: &AliasView<'_>,
+        dependency: &IndexMap<String, ModelAlias>,
         matched: &MatchedPolicies,
     ) -> ResolvedInstructions {
         let mut resolved = ResolvedInstructions::fold(self.0.iter().filter_map(|layer| {
@@ -168,8 +172,8 @@ impl ConfigLayers {
             })
         }));
         let mut seen = HashSet::new();
-        for name in resolving_alias_names(aliases.merged, model, aliases.rows) {
-            let mut alias = self.alias_instructions(name, aliases.dependency);
+        for name in &matched.aliases {
+            let mut alias = self.alias_instructions(name, dependency);
             alias.pieces.retain(|piece| seen.insert(piece.text.clone()));
             resolved.extend(alias);
         }
@@ -345,7 +349,7 @@ pub fn resolve_append_instructions(
     }
     let model = ModelName::new(
         &named.id,
-        named.provider.as_deref(),
+        named.provider_constraint.as_deref(),
         named.alias.map(|_| token),
         &rows,
     );
@@ -371,8 +375,7 @@ pub fn resolve_append_instructions(
     Ok(layers
         .instructions(
             &agent,
-            model,
-            &aliases,
+            aliases.dependency,
             &layers.match_policies(&agent, model, &aliases),
         )
         .pieces)

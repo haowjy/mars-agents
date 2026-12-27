@@ -342,7 +342,7 @@ fn unrouted<T>(
 fn model_name<'a>(model: &'a model::ResolvedModel<'_>, env: &'a RouteEnv) -> ModelName<'a> {
     ModelName::new(
         &model.model,
-        model.provider_for_order.as_deref(),
+        model.provider_constraint.as_deref(),
         model.alias.is_some().then_some(model.model_token.as_str()),
         &env.cache.models,
     )
@@ -1329,8 +1329,7 @@ impl Routes<'_> {
         }
         let append_instructions = effective_config.layers.instructions(
             &self.agent_rules(),
-            model_name(&resolved_model, self.env),
-            &input.aliases.view(&cache.models),
+            &input.aliases.dependency,
             &matched_policy,
         );
         if !append_instructions.pieces.is_empty() {
@@ -1462,7 +1461,7 @@ impl<'a> ModelRef<'a> {
             id: &named.id,
             name: ModelName::new(
                 &named.id,
-                named.provider.as_deref(),
+                named.provider_constraint.as_deref(),
                 named.alias.map(|_| token),
                 rows,
             ),
@@ -1581,7 +1580,9 @@ pub(crate) fn profile_for_model(
     resolved.network_deny = PermissionSet::Add(network.deny);
     ModelProfile {
         profile: resolved,
-        append_instructions: layers.instructions(agent, name, aliases, &matched).text(),
+        append_instructions: layers
+            .instructions(agent, aliases.dependency, &matched)
+            .text(),
         effort_moved,
     }
 }

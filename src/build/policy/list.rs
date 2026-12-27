@@ -537,7 +537,7 @@ mod tests {
             rows: &[],
         };
         let matched = layers.match_policies(&agent, model, &aliases);
-        let instructions = layers.instructions(&agent, model, &aliases, &matched);
+        let instructions = layers.instructions(&agent, aliases.dependency, &matched);
         (matched, instructions)
     }
 

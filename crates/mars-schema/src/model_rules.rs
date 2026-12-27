@@ -6,7 +6,7 @@ use crate::disabled_models::{bare_model_id, tails};
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
 use crate::models::{
     CachedModel, catalog_provider_canonical, glob_match, infer_provider_from_model_id,
-    provider_family, provider_is_resolved,
+    provider_family,
 };
 
 /// How an entry or a rule names the model it is about.
@@ -37,6 +37,7 @@ impl From<ModelPolicyMatchType> for Matcher {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ModelName<'a> {
     pub(crate) id: &'a str,
+    /// The provider the launch names; none when it leaves that open.
     provider: Option<&'a str>,
     rows: &'a [CachedModel],
     /// The alias it was chosen by; none when it was named by its ID.
@@ -44,17 +45,14 @@ pub struct ModelName<'a> {
 }
 
 impl<'a> ModelName<'a> {
-    /// `provider` is what the model's name or alias says; where they say none, it is the one its
-    /// ID is known for, else every one `rows` list it under.
+    /// `provider` is the one the model's name or alias holds it to
+    /// ([`NamedModel::provider_constraint`](crate::alias::NamedModel)), never one Mars worked out.
     pub fn new(
         id: &'a str,
         provider: Option<&'a str>,
         alias: Option<&'a str>,
         rows: &'a [CachedModel],
     ) -> Self {
-        let provider = provider
-            .filter(|provider| provider_is_resolved(provider))
-            .or_else(|| infer_provider_from_model_id(id));
         Self {
             id,
             provider,
@@ -66,9 +64,19 @@ impl<'a> ModelName<'a> {
     /// Whether `value`, an ID, is this model's. One without a provider is the model at any
     /// provider; one with a provider is only the model there. A model a host serves from another
     /// provider (`openrouter/openai/x`) is at both, and so is one on a provider's subscription
-    /// (`openai-codex/x`).
+    /// (`openai-codex/x`). Where the launch names no provider, it is at the one its ID is known
+    /// for, else at every one `rows` list it under.
     pub(crate) fn is(self, value: &str) -> bool {
         self.matches(value, |value, name| value == name)
+    }
+
+    /// Whether an alias of `id` at `provider` is one of this model's: as [`Self::is`], but a launch
+    /// that names no provider doesn't contradict the alias's, so it takes the alias at any.
+    pub(crate) fn is_named_by(self, id: &str, provider: Option<&str>) -> bool {
+        match self.provider {
+            Some(_) => self.is(&qualified(provider, id)),
+            None => self.is(bare_model_id(id)),
+        }
     }
 
     /// As [`Self::is`], with `value` a glob: one without a `/` reads the model's own name alone,
@@ -82,10 +90,11 @@ impl<'a> ModelName<'a> {
             return takes(value, bare_model_id(self.id));
         }
         let value = qualified(None, value);
+        let provider = (self.provider).or_else(|| infer_provider_from_model_id(self.id));
         let listed = (self.rows.iter())
-            .filter(|row| self.provider.is_none() && row.id == self.id)
+            .filter(|row| provider.is_none() && row.id == self.id)
             .map(|row| row.provider_key.as_str());
-        (self.provider.into_iter().chain(listed))
+        (provider.into_iter().chain(listed))
             .flat_map(|provider| [provider.to_owned(), provider_family(provider)])
             .map(|provider| qualified(Some(&provider), self.id))
             .chain([qualified(None, self.id)])
@@ -260,6 +269,8 @@ impl MatchedModelPolicy {
 /// that leaves a setting unset leaves it to the next.
 #[derive(Debug, Clone, Default)]
 pub struct MatchedPolicies {
+    /// Every alias of the model, by name: whose own `append_instructions` apply.
+    pub(crate) aliases: Vec<String>,
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,

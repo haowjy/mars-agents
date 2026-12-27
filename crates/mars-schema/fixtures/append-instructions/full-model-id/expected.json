@@ -1,35 +1,75 @@
 {
-  "pieces": [
-    {
-      "source": "alias",
-      "name": "earth",
-      "file": "config.toml",
-      "text": "Alias earth."
-    },
-    {
-      "source": "overlay-model-policy",
-      "name": "terra",
-      "file": "config.toml",
-      "text": "Rule for alias terra."
-    },
-    {
-      "source": "overlay-model-policy",
-      "name": "openai/*",
-      "file": "config.toml",
-      "text": "Rule for the provider."
-    },
-    {
-      "source": "overlay-model-policy",
-      "name": "earth",
-      "file": "config.toml",
-      "text": "Entry for alias earth."
-    },
-    {
-      "source": "overlay-model-policy",
-      "name": "terra",
-      "file": "config.toml",
-      "text": "Entry for alias terra."
-    }
-  ],
+  "pieces": {
+    "openai/gpt-6.1-terra": [
+      {
+        "source": "alias",
+        "name": "earth",
+        "file": "config.toml",
+        "text": "Alias earth."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "terra",
+        "file": "config.toml",
+        "text": "Rule for alias terra."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "openai/*",
+        "file": "config.toml",
+        "text": "Rule for the provider."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "earth",
+        "file": "config.toml",
+        "text": "Entry for alias earth."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "terra",
+        "file": "config.toml",
+        "text": "Entry for alias terra."
+      }
+    ],
+    "gpt-6.1-terra": [
+      {
+        "source": "alias",
+        "name": "azure",
+        "file": "config.toml",
+        "text": "An alias of the model at another provider."
+      },
+      {
+        "source": "alias",
+        "name": "earth",
+        "file": "config.toml",
+        "text": "Alias earth."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "terra",
+        "file": "config.toml",
+        "text": "Rule for alias terra."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "openai/*",
+        "file": "config.toml",
+        "text": "Rule for the provider."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "earth",
+        "file": "config.toml",
+        "text": "Entry for alias earth."
+      },
+      {
+        "source": "overlay-model-policy",
+        "name": "terra",
+        "file": "config.toml",
+        "text": "Entry for alias terra."
+      }
+    ]
+  },
   "errors": []
 }

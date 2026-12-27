@@ -765,7 +765,7 @@ fn run_resolve_exact_alias(
     } = model_instructions_for(
         ModelName::new(
             canonical_id,
-            resolved_entry.as_ref().map(|r| r.provider.as_str()),
+            models::provider_constraint_for_alias(alias).as_deref(),
             Some(name),
             &runtime.cache.models,
         ),

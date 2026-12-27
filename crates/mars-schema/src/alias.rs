@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::EffortRequest;
 use crate::append_instructions::AppendInstructions;
 use crate::disabled_models::{bare_model_id, comparable, name_matches, tails, without_variant};
-use crate::model_rules::{ModelName, qualified};
+use crate::model_rules::ModelName;
 use crate::models::{
     CachedModel, auto_resolve_all, glob_match, id_selected, infer_provider_from_model_id,
 };
@@ -434,24 +434,6 @@ impl ModelAlias {
         self.resolve(rows)
     }
 
-    /// Whether the alias resolves to `model`: its own model and provider are about `model` as a
-    /// rule that names them would be.
-    pub(crate) fn resolves_to(&self, model: ModelName<'_>, rows: &[CachedModel]) -> bool {
-        // Ranking the rows an alias selects is the slow part: skip it when none is `model`.
-        let selects = || {
-            (rows.iter()).any(|row| {
-                bare_model_id(&row.id) == bare_model_id(model.id) && self.may_select(&row.id)
-            })
-        };
-        (self.pinned_model_id().is_some() || selects())
-            && self.resolve_model(rows).is_some_and(|id| {
-                model.is(&qualified(
-                    provider_constraint_for_alias(self).as_deref(),
-                    &id,
-                ))
-            })
-    }
-
     /// Whether `match` and `exclude` let the alias select a row with this id, whatever its
     /// provider: the cheap half of [`Self::selected`], which reads every row.
     fn may_select(&self, id: &str) -> bool {
@@ -554,20 +536,29 @@ pub fn name_literal_model(token: &str) -> NamedModel<'static> {
 
 /// Every alias that resolves to `model`, by name, with the alias it was chosen by even when
 /// `rows` can't resolve that one.
-pub fn resolving_alias_names<'a>(
-    aliases: &'a IndexMap<String, ModelAlias>,
-    model: ModelName<'a>,
+pub(crate) fn resolving_alias_names(
+    aliases: &IndexMap<String, ModelAlias>,
+    model: ModelName<'_>,
     rows: &[CachedModel],
-) -> Vec<&'a str> {
+) -> Vec<String> {
     if model.id.is_empty() {
-        return model.alias.into_iter().collect();
+        return model.alias.map(str::to_owned).into_iter().collect();
     }
-    let mut names: Vec<&str> = aliases
+    // Ranking the rows an alias selects is the slow part: skip it when none is `model`.
+    let listed: Vec<&str> = (rows.iter())
+        .map(|row| row.id.as_str())
+        .filter(|id| bare_model_id(id) == bare_model_id(model.id))
+        .collect();
+    let resolves = |alias: &ModelAlias| {
+        (alias.pinned_model_id().is_some() || listed.iter().any(|id| alias.may_select(id)))
+            && alias.resolve_model(rows).is_some_and(|id| {
+                model.is_named_by(&id, provider_constraint_for_alias(alias).as_deref())
+            })
+    };
+    let mut names: Vec<String> = aliases
         .iter()
-        .filter(|(name, alias)| {
-            model.alias == Some(name.as_str()) || alias.resolves_to(model, rows)
-        })
-        .map(|(name, _)| name.as_str())
+        .filter(|(name, alias)| model.alias == Some(name.as_str()) || resolves(alias))
+        .map(|(name, _)| name.clone())
         .collect();
     names.sort_unstable();
     names

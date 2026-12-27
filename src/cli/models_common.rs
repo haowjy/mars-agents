@@ -64,8 +64,7 @@ pub(super) fn model_instructions_for(
     let aliases = aliases.view(&cache.models);
     layers.instructions(
         &agent,
-        model,
-        &aliases,
+        aliases.dependency,
         &layers.match_policies(&agent, model, &aliases),
     )
 }

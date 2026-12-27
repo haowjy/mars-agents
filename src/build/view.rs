@@ -16,6 +16,7 @@ use super::policy::{
 use crate::cli::MarsContext;
 use crate::config::EffectiveProjectConfig;
 use crate::error::MarsError;
+use crate::lock::LockFile;
 use crate::models::{Aliases, ModelsRefreshControl};
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
@@ -119,6 +120,7 @@ pub(crate) struct AgentModels {
 
 pub(crate) struct AgentViews<'a> {
     config: &'a EffectiveProjectConfig,
+    lock: LockFile,
     aliases: Aliases,
     env: RouteEnv,
     excluded: &'a [HarnessId],
@@ -133,11 +135,13 @@ impl<'a> AgentViews<'a> {
         refresh: ModelsRefreshControl,
         probe_auth: bool,
     ) -> Result<Self, MarsError> {
-        let aliases = Aliases::load(&ctx.layout, Some(&config.models))?;
+        let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+        let aliases = Aliases::of(&lock, Some(&config.models));
         let env = RouteEnv::load(config, &ctx.layout, refresh, probe_auth, &aliases)
             .with_spawner_model(spawner_model.map(str::to_owned));
         Ok(Self {
             config,
+            lock,
             aliases,
             env,
             excluded,
@@ -164,6 +168,7 @@ impl<'a> AgentViews<'a> {
         let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         let profile_file = source_path.display().to_string();
         input.profile_file = Some(&profile_file);
+        input.package_instructions = self.lock.agent_instructions(name);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;
         let mut selected = self.selected_of(assessed.launch, list, source_path, detailed)?;
         if selected.fell_back_from.is_some() {

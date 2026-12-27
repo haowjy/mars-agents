@@ -22,6 +22,7 @@ use crate::target_sync::removal::Removal;
 use mars_schema::HarnessId;
 use mars_schema::agent::AgentMode;
 use mars_schema::alias::name_model;
+use mars_schema::append_instructions::AppendInstructions;
 
 /// Whether the harness's own agent tool is a route for the agent, wherever a file for it is
 /// written (`every_agent = true` writes one for every agent). `mars agents` reads this too.
@@ -112,6 +113,8 @@ pub(crate) struct MarsCanonicalAgent {
     /// The consumer's `[agents.<name>]` overlay, already merged into `profile` except for
     /// the scalar layers that outrank model policies.
     pub overlay: Option<crate::config::ComposedOverlay>,
+    /// What the packages append for it.
+    pub package_instructions: Option<AppendInstructions>,
     pub body: String,
 }
 
@@ -127,6 +130,21 @@ impl MarsAgentScan {
 
     pub(crate) fn agents(&self) -> &[MarsCanonicalAgent] {
         &self.agents
+    }
+
+    /// Give each agent what the packages append for it, which its file does not hold.
+    pub(crate) fn with_package_instructions(
+        mut self,
+        target: &crate::sync::target::TargetState,
+    ) -> Self {
+        for item in target.agents() {
+            for agent in &mut self.agents {
+                if agent.canonical_dest_path == item.dest_path.as_str() {
+                    agent.package_instructions = item.packages_add.append_instructions.clone();
+                }
+            }
+        }
+        self
     }
 }
 
@@ -217,6 +235,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
     ) -> Result<ResolvedPolicy, MarsError> {
         let mut input = PolicyInput::for_agent(agent.name, agent.profile, self.aliases, &[]);
         input.target_harness = target_harness;
+        input.package_instructions = agent.package_instructions;
         crate::build::policy::resolve_policy_in(&mut self.env, &self.config, input, list)
     }
 
@@ -394,7 +413,12 @@ impl<'a> NativeModelRoutingRuntime<'a> {
             agent.profile,
             agent.overlay,
             &self.config.layers,
-            &crate::build::policy::agent_rules(Some(agent.name), agent.profile, None),
+            &crate::build::policy::agent_rules(
+                Some(agent.name),
+                agent.profile,
+                None,
+                agent.package_instructions,
+            ),
             &self.aliases.view(rows),
             named
                 .as_ref()
@@ -508,6 +532,7 @@ pub(crate) fn scan_mars_agents(
             raw_content: content,
             profile,
             overlay: None,
+            package_instructions: None,
             body,
         });
     }
@@ -777,6 +802,7 @@ pub(crate) fn effective_native_profile(
     if let Some(description) = &overlay.description {
         effective.description = Some(description.clone());
     }
+    effective.skills = overlay.skills.apply(&profile.skills);
 
     // Overlay-provided invocation axes must flip the profile presence bits: lowering
     // keys off `had_*_invocable_field` to decide explicit false is warn-dropped vs
@@ -800,6 +826,7 @@ pub(crate) struct AgentRef<'a> {
     pub name: &'a str,
     pub profile: &'a mars_schema::agent::AgentProfile,
     pub overlay: Option<&'a crate::config::ComposedOverlay>,
+    pub package_instructions: Option<&'a AppendInstructions>,
 }
 
 /// One native artifact to lower: the harness, its model field, and the profile as it
@@ -893,6 +920,7 @@ pub(crate) fn route_declared(
         name,
         profile,
         overlay,
+        package_instructions: item.packages_add.append_instructions.as_ref(),
     };
     qualifying_agent_emissions(agent, policy, harnesses, model_router).harnesses()
 }
@@ -911,6 +939,7 @@ fn agent_emissions(
                     name: &agent.agent_name,
                     profile: &agent.profile,
                     overlay: agent.overlay.as_ref(),
+                    package_instructions: agent.package_instructions.as_ref(),
                 },
                 policy,
                 configured_emit_harnesses,
@@ -1286,6 +1315,7 @@ fn resolve_native_agent_profiles(
                 raw_content: agent.raw_content.clone(),
                 profile,
                 overlay: overlay.cloned(),
+                package_instructions: agent.package_instructions.clone(),
                 body: agent.body.clone(),
             }
         })

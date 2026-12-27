@@ -546,7 +546,8 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
-| `skill-ref.missing` | error | an Agent names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
+| `package-agent.missing` | warning | a `[package.agents.<name>]` names an Agent that is in neither the package nor its dependencies, so it changes nothing |
+| `skill-ref.missing` | error | an Agent, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
 | `skill.variant-invalid` | error | a skill's `variants/<harness>/SKILL.md` has frontmatter that breaks the rules for a base `SKILL.md`, or is not UTF-8 |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
@@ -572,7 +573,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), and a `deny` or `ask` in `[package.tools]` (0.30.0). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), and `[package.agents]` (0.55.9). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values

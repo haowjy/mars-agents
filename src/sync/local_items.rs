@@ -275,6 +275,7 @@ impl LocalMerge<'_> {
             rewritten_content: None,
             ignore_meta,
             renamed: None,
+            packages_add: Default::default(),
         });
         Ok(())
     }

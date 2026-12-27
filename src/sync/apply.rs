@@ -363,6 +363,7 @@ mod tests {
             rewritten_content: None,
             ignore_meta: None,
             renamed: None,
+            packages_add: Default::default(),
         }
     }
 
@@ -382,6 +383,7 @@ mod tests {
             rewritten_content: None,
             ignore_meta: None,
             renamed: None,
+            packages_add: Default::default(),
         }
     }
 
@@ -749,6 +751,7 @@ mod tests {
             rewritten_content: None,
             ignore_meta: None,
             renamed: None,
+            packages_add: Default::default(),
         };
 
         let plan = SyncPlan {
@@ -803,6 +806,7 @@ mod tests {
             rewritten_content: None,
             ignore_meta: None,
             renamed: None,
+            packages_add: Default::default(),
         };
 
         let plan = SyncPlan {

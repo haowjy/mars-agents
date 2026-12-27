@@ -552,6 +552,7 @@ mod tests {
             version: None,
             source_checksum: expected_hash.clone().into(),
             source_path: None,
+            append_instructions: None,
             outputs,
         };
         (key, item)
@@ -706,6 +707,7 @@ mod tests {
                 version: None,
                 source_checksum: data.clone().into(),
                 source_path: None,
+                append_instructions: None,
                 outputs: vec![crate::lock::OutputRecord::installed(
                     ".agy".to_string(),
                     "hooks/mars-guard.hooks.json".into(),

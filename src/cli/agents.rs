@@ -245,7 +245,7 @@ fn visible_agents(
                 continue;
             }
         };
-        let profile = match mars_schema::agent::read(&content).into_fields() {
+        let mut profile = match mars_schema::agent::read(&content).into_fields() {
             Ok(profile) => profile,
             Err(why) => {
                 warnings.push(Diagnostic::warning(
@@ -256,6 +256,7 @@ fn visible_agents(
             }
         };
         let name = path_stem(&disk_path);
+        profile.skills = config.agent_skills(&name, &profile.skills);
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where

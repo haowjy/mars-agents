@@ -15,6 +15,7 @@ use mars_schema::alias::overlay_aliases;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 use mars_schema::permission_set::PermissionSet;
 use mars_schema::permission_set::compose_permission_sets;
+use mars_schema::skill_overlay::AgentSkillsOverlay;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
 /// An agent's overlay composed across the config files: every field but the model lines and
@@ -36,6 +37,8 @@ pub struct ComposedOverlay {
     /// The file whose overlay set `cross_family`.
     pub cross_family_file: Option<PathBuf>,
     pub tools: ToolRuleMap,
+    /// The files' `skills` tables as one, to apply to the agent's own.
+    pub skills: AgentSkillsOverlay,
 }
 
 impl ComposedOverlay {
@@ -66,6 +69,8 @@ impl ComposedOverlay {
                 None => self.cross_family_file.clone(),
             },
             tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
+            skills: (higher.skills.as_ref())
+                .map_or_else(|| self.skills.clone(), |skills| skills.over(&self.skills)),
         }
     }
 }

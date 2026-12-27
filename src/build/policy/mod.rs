@@ -15,7 +15,9 @@ use crate::models;
 use crate::models::disabled::DisabledModels;
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
-use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece, joined};
+use mars_schema::append_instructions::{
+    AppendInstructionPiece, AppendInstructions, ReplacedInstructionPiece, joined,
+};
 use mars_schema::launch_bundle::{
     ExecutionPolicy, ModelAttemptReport, RouteDecisionReport, SelectionOutcome,
 };
@@ -69,6 +71,8 @@ pub struct PolicyInput<'a> {
     pub profile: &'a AgentProfile,
     /// The profile's file, to say where its `append-instructions` came from.
     pub profile_file: Option<&'a str>,
+    /// What the packages' `[package.agents.<agent>]` append, below every config file's.
+    pub package_instructions: Option<&'a AppendInstructions>,
     pub model_override: Option<&'a str>,
     pub literal_model: bool,
     pub harness_override: Option<&'a str>,
@@ -147,6 +151,7 @@ impl<'a> PolicyInput<'a> {
             agent: None,
             profile,
             profile_file: None,
+            package_instructions: None,
             model_override: None,
             literal_model: false,
             harness_override: None,
@@ -539,6 +544,7 @@ impl<'a> Routes<'a> {
             self.input.agent,
             self.input.profile,
             self.input.profile_file,
+            self.input.package_instructions,
         )
     }
 
@@ -1434,11 +1440,12 @@ pub(crate) fn agent_rules<'a>(
     name: Option<&'a str>,
     profile: &'a AgentProfile,
     file: Option<&'a str>,
+    package_instructions: Option<&'a AppendInstructions>,
 ) -> AgentRules<'a> {
     AgentRules {
         name,
         file,
-        package_instructions: None,
+        package_instructions,
         entries: profile.models.as_deref().unwrap_or_default(),
         policies: &profile.model_policies,
     }

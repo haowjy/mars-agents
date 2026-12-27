@@ -292,6 +292,17 @@ pub struct EffectiveProjectConfig {
 }
 
 impl EffectiveProjectConfig {
+    /// The skills of `agent`, whose installed profile has `base`, with its `[agents.<name>]` on top.
+    pub(crate) fn agent_skills(
+        &self,
+        agent: &str,
+        base: &mars_schema::frontmatter::SkillsSpec,
+    ) -> mars_schema::frontmatter::SkillsSpec {
+        self.agents
+            .get(agent)
+            .map_or_else(|| base.clone(), |overlay| overlay.skills.apply(base))
+    }
+
     /// The model lines the config files hold for `agent`, lowest layer first.
     pub(crate) fn list_layers(&self, agent: &str) -> &[ListLayer] {
         self.agent_list_layers.get(agent).map_or(&[], Vec::as_slice)

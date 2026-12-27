@@ -29,6 +29,7 @@ impl ResolvedGraph {
         self.order.sort();
         self.selection.items.extend(other.selection.items);
         self.selection.renames.extend(other.selection.renames);
+        (self.selection.extended_agents).extend(other.selection.extended_agents);
         self.unreadable_hook_surfaces
             .extend(other.unreadable_hook_surfaces);
     }
@@ -174,6 +175,9 @@ pub struct ResolveOptions {
     pub(crate) source_overrides: indexmap::IndexMap<SourceName, std::path::PathBuf>,
     pub(crate) prepared_sources:
         indexmap::IndexMap<SourceName, std::sync::Arc<mars_schema::prepare::Prepared>>,
+    /// What selection reads of the package being synced, whose items join after resolution: its
+    /// `[package.agents]`, and its own Agents and skills by name. For the project's graph only.
+    pub(crate) own_package: Option<mars_schema::selection::SelectionFacts>,
     /// Optional progress sink for transient terminal status updates.
     pub progress: Option<crate::progress::SharedProgress>,
 }
@@ -188,6 +192,7 @@ impl Default for ResolveOptions {
             ignore_requires_meridian: false,
             source_overrides: indexmap::IndexMap::new(),
             prepared_sources: indexmap::IndexMap::new(),
+            own_package: None,
             progress: None,
         }
     }

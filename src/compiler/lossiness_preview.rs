@@ -105,6 +105,7 @@ pub fn collect_prepared_source_lossiness_diagnostics(
                 name: &definition.slug,
                 profile: &profile,
                 overlay: None,
+                package_instructions: None,
             },
             &policy,
             &configured_harnesses,
@@ -126,9 +127,10 @@ pub fn collect_prepared_source_lossiness_diagnostics(
     };
     let kept_loadable = KeptLoadable::for_package(
         contents(mars_schema::item::DefinitionKind::Skill),
-        contents(mars_schema::item::DefinitionKind::Agent),
+        contents(mars_schema::item::DefinitionKind::Agent)
+            .filter_map(|(name, content)| Some((name, mars_schema::agent::read(&content).fields?))),
         &configured_harnesses,
-        |name, _| {
+        |name| {
             preview_agents
                 .get(name)
                 .map(|(_, emissions)| emissions.iter().map(|emission| emission.harness).collect())

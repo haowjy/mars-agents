@@ -623,7 +623,12 @@ fn lower_agent(
             &IndexMap::new(),
             input.agent_overlays,
         );
-        let agent = crate::build::policy::agent_rules(overlay_name, &profile, None);
+        let agent = crate::build::policy::agent_rules(
+            overlay_name,
+            &profile,
+            None,
+            item.packages_add.append_instructions.as_ref(),
+        );
         let resolved = crate::build::policy::profile_for_model(
             &effective,
             overlay,

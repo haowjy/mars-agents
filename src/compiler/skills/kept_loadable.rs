@@ -16,7 +16,9 @@ use mars_schema::HarnessId;
 use mars_schema::agent::AgentProfile;
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
+use mars_schema::skill_overlay::AgentSkillsOverlay;
 
+use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::DiagnosticCollector;
 use crate::sync::target::{TargetItem, TargetState};
 
@@ -106,6 +108,7 @@ impl KeptLoadable {
         target: &TargetState,
         adopted: &HashSet<(String, String)>,
         harnesses: &[HarnessId],
+        config: &EffectiveProjectConfig,
         mut written_for: impl FnMut(&TargetItem, &str, &AgentProfile) -> Vec<HarnessId>,
     ) -> Self {
         let machine_local =
@@ -144,7 +147,7 @@ impl KeptLoadable {
                     let profile = mars_schema::agent::read(&content).fields?;
                     let agent = ListingAgent {
                         name: item.id.name.to_string(),
-                        skills: profile.skills.clone(),
+                        skills: config.agent_skills(item.id.name.as_str(), &profile.skills),
                         counts_for,
                     };
                     Some((agent, (item, content, profile)))
@@ -162,30 +165,35 @@ impl KeptLoadable {
         })
     }
 
-    /// For a built plugin: each tree ships every Agent, and its harness runs them.
-    pub(crate) fn for_plugin(target: &TargetState, harnesses: &[HarnessId]) -> Self {
-        let contents = |kind: ItemKind| {
-            target
-                .items
-                .values()
-                .filter(move |item| item.id.kind == kind)
-                .map(|item| (item.id.name.to_string(), item.content()))
-        };
-        Self::for_package(
-            contents(ItemKind::Skill),
-            contents(ItemKind::Agent),
-            harnesses,
-            |_, _| harnesses.to_vec(),
-        )
+    /// For a built plugin: each tree ships every Agent, and its harness runs them. `overlay` is
+    /// what the package's own config does to an Agent's skills.
+    pub(crate) fn for_plugin<'a>(
+        target: &TargetState,
+        harnesses: &[HarnessId],
+        overlay: impl Fn(&TargetItem) -> Option<&'a AgentSkillsOverlay>,
+    ) -> Self {
+        let skills = target
+            .items
+            .values()
+            .filter(|item| item.id.kind == ItemKind::Skill)
+            .map(|item| (item.id.name.to_string(), item.content()));
+        let agents = target.agents().filter_map(|item| {
+            let mut profile = mars_schema::agent::read(&item.content()).fields?;
+            if let Some(overlay) = overlay(item) {
+                profile.skills = overlay.apply(&profile.skills);
+            }
+            Some((item.id.name.to_string(), profile))
+        });
+        Self::for_package(skills, agents, harnesses, |_| harnesses.to_vec())
     }
 
-    /// For one package, or one tree, whose items are all the author's: skills and Agents as
-    /// `(name, content)`, and the harnesses each Agent gets a file for.
+    /// For one package, or one tree, whose items are all the author's: skills as
+    /// `(name, content)`, Agents by name, and the harnesses each Agent gets a file for.
     pub(crate) fn for_package(
         skills: impl Iterator<Item = (String, String)>,
-        agents: impl Iterator<Item = (String, String)>,
+        agents: impl Iterator<Item = (String, AgentProfile)>,
         harnesses: &[HarnessId],
-        mut written_for: impl FnMut(&str, &AgentProfile) -> Vec<HarnessId>,
+        mut written_for: impl FnMut(&str) -> Vec<HarnessId>,
     ) -> Self {
         let hidden: Vec<HiddenSkill> = skills
             .filter(|(_, content)| is_hidden(content))
@@ -194,19 +202,15 @@ impl KeptLoadable {
                 machine_local: false,
             })
             .collect();
-        let (agents, profiles): (Vec<ListingAgent>, Vec<AgentProfile>) = agents
-            .filter_map(|(name, content)| {
-                let profile = mars_schema::agent::read(&content).fields?;
-                let agent = ListingAgent {
-                    name,
-                    skills: profile.skills.clone(),
-                    counts_for: CountsFor::EverySkill,
-                };
-                Some((agent, profile))
+        let agents: Vec<ListingAgent> = agents
+            .map(|(name, profile)| ListingAgent {
+                name,
+                skills: profile.skills,
+                counts_for: CountsFor::EverySkill,
             })
-            .unzip();
+            .collect();
         Self::decide(&hidden, &agents, harnesses, |index| {
-            written_for(&agents[index].name, &profiles[index])
+            written_for(&agents[index].name)
         })
     }
 

@@ -17,15 +17,18 @@ pub fn read(
         diag.fail_on_errors()?;
     }
 
-    let mut resolved = resolve_graph(ctx, loaded, request, diag)?;
+    // Read before resolution, which decides what the project's `[package.agents]` changes.
+    let package = loaded.config.package.as_ref();
+    let mut local_items = local_source::discover_local_items(
+        &ctx.layout,
+        package.map(|package| package.name.as_str()),
+        diag,
+    )?;
+    let own_package = package
+        .filter(|package| !package.agents.is_empty())
+        .map(|package| local_source::own_package_facts(package, &local_items));
+    let mut resolved = resolve_graph(ctx, loaded, own_package, request, diag)?;
 
-    let package_name = resolved
-        .loaded
-        .config
-        .package
-        .as_ref()
-        .map(|p| p.name.as_str());
-    let mut local_items = local_source::discover_local_items(&ctx.layout, package_name, diag)?;
     // Only a target `mars.toml` names: a file in a local-only target is this machine's, and
     // adopting it would carry it into the project's targets and `mars.lock`.
     let project_targets = crate::config::targets::project_targets(&resolved.loaded.config);

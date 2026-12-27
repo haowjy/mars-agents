@@ -26,12 +26,12 @@ Mars resolves abstract model aliases and agent model policies into a concrete `(
 group data "Catalog, Probes & Aliases"
   catalog["Model Catalog Cache\nmodels-catalog-vN.json"]:::teal file="src/models/catalog_cache.rs:284"
   probes["Probe Cache\npi · opencode · agy"]:::teal file="src/models/probes/cache.rs:23"
-  aliases["Alias Merge\nDeps → Consumer → Builtins"]:::amber file="src/models/mod.rs:378"
+  aliases["Alias Merge\nDeps → Consumer → Builtins"]:::amber file="src/models/mod.rs:386"
 end
 group eval "Session, Routing & Policy"
   session["CapabilitySession &\nAuthState"]:::violet file="src/harness/host.rs:50"
   router["Harness Router\nevaluate_candidates"]:::primary file="src/routing/mod.rs:366"
-  policy["Launch Policy\nresolve_policy"]:::primary file="src/build/policy/mod.rs:897"
+  policy["Launch Policy\nresolve_policy"]:::primary file="src/build/policy/mod.rs:903"
   effort["Effort & Slug Tiers\nresolve_routing"]:::accent file="src/build/policy/runnable.rs:55"
   curation["Curation Fold\nDisplay-Only"]:::slate file="src/curation/mod.rs:25"
 end
@@ -54,8 +54,8 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 - File: src/models/probes/cache.rs:23
 
 ## aliases
-`merge_model_config` (`src/models/mod.rs:378`) merges dependency `[models]` in consumer `mars.toml` declaration order (first-wins on sibling conflicts; diamond deps inherit the earliest reaching direct dep), then overlays consumer config on top. Builtin aliases (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`) appear **only** when neither packages nor consumer config provide any.
-- File: src/models/mod.rs:378
+`merge_model_config` (`src/models/mod.rs:386`) merges dependency `[models]` in consumer `mars.toml` declaration order (first-wins on sibling conflicts; diamond deps inherit the earliest reaching direct dep), then overlays consumer config on top. Builtin aliases (`opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini`) appear **only** when neither packages nor consumer config provide any.
+- File: src/models/mod.rs:386
 
 ## session
 `CapabilitySession` (`src/harness/host.rs:50`) checks executables eagerly in `collect`, loads probe-backed listings lazily on first access, and runs native auth status commands (`claude auth status`, `codex login status`, 2s timeout) with per-command memoization in `NativeAuthCache`.
@@ -66,8 +66,8 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 - File: src/routing/mod.rs:366
 
 ## policy
-`resolve_policy` (`src/build/policy/mod.rs:897`) drives the outer candidate loop (`walk::walk` in `src/build/policy/walk.rs:20`) over `-m` asked model, `Inherited`, profile default, and backups. Prefers the first verified route; falls back to the best unverified rank if none is verified; errors on exhaustion.
-- File: src/build/policy/mod.rs:897
+`resolve_policy` (`src/build/policy/mod.rs:903`) drives the outer candidate loop (`walk::walk` in `src/build/policy/walk.rs:20`) over `-m` asked model, `Inherited`, profile default, and backups. Prefers the first verified route; falls back to the best unverified rank if none is verified; errors on exhaustion.
+- File: src/build/policy/mod.rs:903
 
 ## effort
 `runnable::resolve_routing` (`src/build/policy/runnable.rs:55`) joins the selected harness model to its catalog row and resolves effort levels (`mars_schema::effort::resolve_effort`). For `SlugShape::Bare` harnesses (`agy`), `pick_tier` maps effort onto listed family tier slugs.

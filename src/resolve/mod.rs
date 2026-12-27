@@ -319,7 +319,7 @@ fn finish(
 
     // Selection places the skills an Agent names and never judges a ref: sync judges against
     // what it installs (`sync::validate`), `mars check` against the package (`mars_schema::check`).
-    let view = select::registry_view(config, &registry);
+    let view = select::registry_view(config, &registry, options.own_package.clone());
     let mut selection = mars_schema::selection::select(&view);
     if prefix.is_none() {
         // Warn when a dependency points at a folder with nothing Mars recognizes (`source.empty`).
@@ -371,6 +371,29 @@ fn finish(
                         mars_schema::selection::unmatched_name_message(&unmatched),
                     )
                 },
+            );
+        }
+        for missing in &selection.missing_agents {
+            // The project's own is said until it is fixed; a package's is news with its release.
+            let records = missing.package.iter().flat_map(|by| {
+                [
+                    RecordRef::Dependency(by.clone()),
+                    RecordRef::Source(by.clone()),
+                ]
+            });
+            let of = missing
+                .package
+                .as_ref()
+                .map_or_else(String::new, |by| format!(" of `{by}`"));
+            let agent = &missing.agent;
+            diag.hold_any(
+                records.collect(),
+                crate::diagnostic::Diagnostic::warning(
+                    "package-agent.missing",
+                    format!(
+                        "`[package.agents.{agent}]`{of} changes nothing: no package here has an agent `{agent}`"
+                    ),
+                ),
             );
         }
     }
@@ -427,6 +450,12 @@ fn finish(
                 {
                     *package = layer_name(prefix, package);
                 }
+            }
+        }
+        for agent in &mut selection.extended_agents {
+            let authors = agent.skills.iter_mut().map(|layer| &mut layer.by);
+            for package in authors.chain([&mut agent.package]).flatten() {
+                *package = layer_name(prefix, package);
             }
         }
     }

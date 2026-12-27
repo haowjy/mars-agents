@@ -167,6 +167,7 @@ Each item key is the logical item identity (e.g., `agent/coder`, `skill/review`)
 | `kind` | string | `"agent"` or `"skill"` |
 | `version` | string? | Version from the source's resolved graph node |
 | `source_checksum` | string | SHA-256 of the item as the package provides it after preparation (see below) |
+| `append_instructions` | string or string[]? | Agents only: the text packages append to it with [`[package.agents.<name>]`](../config/mars-toml.md#extend-a-dependencys-agent-packageagentsname), composed over all of them. Launches and native files read it here, as the lowest layer under the config files |
 | `outputs` | array | Per-target materialized outputs |
 
 ### `[[items."<kind/name>".outputs]]`

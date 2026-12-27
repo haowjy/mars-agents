@@ -126,9 +126,10 @@ requires-meridian = ">=0.15.0"                       # optional
 | `homepage` | string | no | Package or project homepage used in generated plugin manifests |
 | `repository` | string | no | Source repository, as an `https://` URL. Generated plugin manifests carry it as written, and `.mars-provenance.json` as a web address, so someone who installed the plugin can find where to report or fix a problem. See [Trace an item to its repository](../publishing.md#trace-an-item-to-its-repository) |
 | `license` | string | no | Package license identifier used in generated plugin manifests |
-| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), and a `deny` or `ask` in `[package.tools]` `>=0.30.0`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
+| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), a `deny` or `ask` in `[package.tools]` `>=0.30.0`, and `[package.agents]` `>=0.55.9`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
 | `requires-meridian` | semver requirement | no | Meridian versions that can consume this package; skipped when Mars runs standalone |
 | `tools` | table | no | Tool rules applied to each agent this package ships. See [Package tool rules](#package-tool-rules-packagetools) |
+| `agents` | table | no | Skills and instructions this package adds to its own or a dependency's agents. See [Extend a dependency's agent](#extend-a-dependencys-agent-packageagentsname) |
 | `uses-providers` | string[] | no | The hosts the package expects to supply skills at sync time, such as `["meridian"]`; each is a provider name (`[a-z0-9][a-z0-9-]*`). See [Provided skills and `uses-providers`](#provided-skills-and-uses-providers) |
 
 #### Provided skills and `uses-providers`
@@ -525,6 +526,69 @@ requires-mars = ">=0.30.0"
   it belongs to the author's machine. A scoped rule that a plugin target cannot carry is
   reported by the usual lost-restriction lines.
 
+#### Extend a dependency's agent: `[package.agents.<name>]`
+
+A package that builds on another one often has skills that belong on the other one's agents.
+`[package.agents.<name>]` adds them, and extra instructions, without copying the agent's file:
+the agent keeps following its own package as that changes. Say `creative-writing-skills` depends
+on `meridian-base`, which ships `web-researcher` and `kb-lead`:
+
+```toml
+# mars.toml of the package `creative-writing-skills`
+[package]
+name = "creative-writing-skills"
+version = "1.4.0"
+schema = 1
+requires-mars = ">=0.55.9"
+
+[dependencies.meridian-base]
+url = "https://github.com/example/meridian-base"
+version = "^1.2"
+
+[package.agents.web-researcher.skills]
+available = ["...", "creative-research"]
+
+[package.agents.kb-lead]
+append-instructions = ["...", "In a story project, record what a chapter establishes with `/story-memory`."]
+
+[package.agents.kb-lead.skills]
+load = ["...", "story-memory"]
+```
+
+Everyone who installs `creative-writing-skills` gets both agents extended, and nobody else does.
+The table takes two keys:
+
+| Key | Type | What it does |
+|---|---|---|
+| `skills` | table with `load`, `available` or both | Edits that list of the agent's `skills`. `"..."` stands for the list so far, `{ skill = "x", drop = true }` takes `x` out of it, a list without `"..."` replaces it and `[]` clears it. A list you leave out stays as it is. The same lists as in a [config overlay](#skills-in-an-overlay) |
+| `append-instructions` | string \| string[] | Text appended to the agent's prompt on every model. `"..."` stands for what other packages append; without it, your text replaces theirs. Write `["...", "your text"]` unless you mean to. `append_instructions` is read too |
+
+Give the agent a skill with `model-invocable: false` when only the agents you name should have it:
+their harness's copy stays loadable for them
+([`model-invocable`](skill-compilation.md#model-invocable)).
+
+- **Names mean what they mean in your package.** `<name>` and each skill are found as a skill ref of
+  your own agents is: your package's own item, then your dependencies', then any other package's. If a
+  consumer renames the agent or a skill, the extension follows. A skill you add is installed with the
+  agent, even where the consumer picked only some of your items; one the consumer lists in `exclude` is
+  not, and the sync warns that the agent runs without it.
+- **Several packages can extend one agent.** They apply in dependency order: a package's extension
+  goes on top of its dependencies'. Of two packages that don't depend on each other, the one the
+  consumer lists first in `[dependencies]` is on top. With `"..."` in both, the agent gets both.
+- **Where it ends up.** Sync writes the skills into the installed `.mars/agents/<name>.md` and
+  the text into `mars.lock`, so native files, launch bundles, `mars agents show` and `mars build plugin`
+  all have both. (An `.agy` agent file takes no appended text, a package's or a config file's.)
+- **Your users have the last word.** Their [`[agents.<name>]`](#agentsname-overlay) applies on top: its
+  `"..."` includes what you added, and it can drop a skill or clear the text.
+- **A name no package has** changes nothing: `mars check` and `mars sync` warn
+  `package-agent.missing`. A skill no package ships is an error in `mars check`, and a
+  `missing-skill` warning in the sync that installs it.
+- **Older Mars versions** (before 0.55.9) install the agents without the extension. `mars check` fails
+  until `requires-mars` is `">=0.55.9"` or higher, and `mars version` writes it.
+
+To change an agent only in your own project, use `[agents.<name>]` instead: it is never
+exported.
+
 ### Project-wide tool rules
 
 `[settings.tools]` maps tool keys to `"allow"`, `"ask"` or `"deny"` for every agent in the
@@ -659,9 +723,9 @@ The earlier per-agent `fanout:` frontmatter key is gone from schema 1; this list
 
 ### `[agents.<name>]` (overlay)
 
-Overlays are **your project's** policy for an installed agent or skill, layered over the package's text without forking it. They are consumer configuration: they are not part of [schema v1](schema-v1.md), the package files never see them, and a dependency's own `[agents.*]` and `[skills.*]` tables are inert in your project. Available in both `mars.toml` and `mars.local.toml`; a matching local block merges with the project block field by field (the network and `tools` permission sets compose; see [`mars.local.toml`](#marslocaltoml)).
+Overlays are **your project's** policy for an installed agent or skill, layered over the package's text without forking it. They are consumer configuration: they are not part of [schema v1](schema-v1.md), the package files never see them, and a dependency's own `[agents.*]` and `[skills.*]` tables are inert in your project. What a package can export is [`[package.agents.<name>]`](#extend-a-dependencys-agent-packageagentsname), which adds skills and instructions to an agent for everyone who installs the package; your overlay applies on top of it. Available in both `mars.toml` and `mars.local.toml`; a matching local block merges with the project block field by field (the network and `tools` permission sets compose; see [`mars.local.toml`](#marslocaltoml)).
 
-An agent overlay is read when Mars builds a launch bundle and when it writes native agent files. `.mars/agents/<name>.md` keeps the package's text. A launch bundle applies the overlay to an agent from `--provided-root` too, by its name.
+An agent overlay is read when Mars builds a launch bundle and when it writes native agent files. `.mars/agents/<name>.md` keeps the packages' text. A launch bundle applies the overlay to an agent from `--provided-root` too, by its name.
 
 ```toml
 [agents.reviewer]
@@ -689,6 +753,7 @@ agent = "deny"
 | Field | Type | Description |
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
+| `skills` | table | Edits the agent's `load` and `available` skills. Needs Mars 0.55.9 (an older one ignores it). See [`skills` in an overlay](#skills-in-an-overlay) |
 | `append-instructions` | string \| string[] | Extra instructions appended to this agent's prompt on every model (also accepts `append_instructions`). A string or list without `"..."` replaces a lower layer's text (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 | `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
@@ -718,7 +783,53 @@ instance, fails `mars.toml` at load. Network host sets are deliberately not vali
 settings rules; see [Model policies](schema-v1.md#model-policies) and the profile's
 [`model-policies`](agent-profiles.md#model-policies).
 
-`append_instructions` has four places (`[settings]`, `[models.<alias>]`, `[agents.<name>]`, and `models` entries with `model-policies` `override`), which append in that order separated by blank lines; [Append instructions](choosing-models.md#append-instructions-to-a-model-or-agent) shows them together and says which to use. Within one place, a string or list without `"..."` replaces the lower layer (`""` or `[]` clears). A text that is only `...`, spaces around it or not, always stands for the lower layer's text, as a list item or as the whole string; with nothing below it adds nothing. `...` twice in a list, or anywhere in a package profile, is an error; inside a longer text it is literal. Alias text comes from every alias that currently resolves to the chosen model (including full model IDs and `--literal-model`), in alphabetical order of alias name with duplicates dropped — not every ID a `match` glob could accept. An entry's or `match = { alias = "..." }` rule's text applies, as its `effort` and permissions do, to a launch by that alias, and to one by the model's ID. Repointing an alias to another model keeps that alias's `append_instructions` until cleared or replaced. `prompting` stays separate (advice for the caller).
+`append_instructions` has four places (`[settings]`, `[models.<alias>]`, `[agents.<name>]`, and `models` entries with `model-policies` `override`), which append in that order separated by blank lines; [Append instructions](choosing-models.md#append-instructions-to-a-model-or-agent) shows them together and says which to use. Within one place, a string or list without `"..."` replaces the lower layer (`""` or `[]` clears). A text that is only `...`, spaces around it or not, always stands for the lower layer's text, as a list item or as the whole string; with nothing below it adds nothing. For an agent, the lowest layer is what packages append with [`[package.agents.<name>]`](#extend-a-dependencys-agent-packageagentsname), so `["...", "extra"]` keeps it and `""` clears it. `...` twice in a list, or anywhere in a package profile, is an error; inside a longer text it is literal. Alias text comes from every alias that currently resolves to the chosen model (including full model IDs and `--literal-model`), in alphabetical order of alias name with duplicates dropped — not every ID a `match` glob could accept. An entry's or `match = { alias = "..." }` rule's text applies, as its `effort` and permissions do, to a launch by that alias, and to one by the model's ID. Repointing an alias to another model keeps that alias's `append_instructions` until cleared or replaced. `prompting` stays separate (advice for the caller).
+
+#### `skills` in an overlay
+
+Give an installed agent a skill of yours, or take one away, without forking its file:
+
+```toml
+# mars.toml
+[agents.kb-lead.skills]
+load = ["...", "house-style", { skill = "story-memory", drop = true }]   # add one, take one out
+
+[agents.reader-sim.skills]
+available = []   # clear the list
+```
+
+`load` holds the skills the agent starts with, `available` the ones it can load when it needs them
+([agent profiles](agent-profiles.md)). Each is edited on its own, and one you leave out stays as it is.
+
+- `"..."` stands for the list from the layer below. Without it, the list replaces that one, and `[]`
+  clears it.
+- `{ skill = "x", drop = true }` removes `x` from what `"..."` brings in. A drop of a skill the list
+  doesn't have does nothing, so it is safe to keep in your user config. Move a skill between the lists by
+  dropping it from one and naming it in the other.
+- `"..."` twice, a skill named twice, or only drops with no `"..."` fails the load.
+
+The layers apply lowest first, each to the list the ones below produced: the agent's file, the
+[packages that extend it](#extend-a-dependencys-agent-packageagentsname), `~/.mars/config.toml`,
+`mars.toml`, then `mars.local.toml`:
+
+```toml
+# ~/.mars/config.toml: in every project of yours
+[agents.kb-lead.skills]
+available = ["...", "my-notes"]
+
+# mars.local.toml: only this checkout, without the team's `house-style`
+[agents.kb-lead.skills]
+load = ["...", { skill = "house-style", drop = true }]
+```
+
+Use the skill's installed name, after any `rename`. An overlay installs nothing: `mars sync` and
+`mars validate` warn (`missing-skill`) when it adds a skill that is not installed here. For a line in your
+user config, which need not fit every project, only `mars validate` and `mars sync --verbose` say so. A
+skill with `model-invocable: false` stays loadable in a harness while an agent there has it, so adding or
+dropping one can change the skill's copy in the target too.
+
+A file with this table needs `min_mars_version = "0.55.9"` under `[settings]`, so an older Mars stops
+instead of ignoring it.
 
 #### `models` in an overlay
 

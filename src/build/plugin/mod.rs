@@ -276,6 +276,12 @@ fn stage_plugin_inner(
         &mars_schema::tool_rule_map::ToolRuleMap::default(),
         diag,
     )?;
+    // The author's `[agents.<name>]` is about the package's own agents, as in `tree::lower_agent`.
+    let own_overlay = |item: &crate::sync::target::TargetItem| {
+        (item.source_name == root_source)
+            .then(|| manifest.agents.get(item.id.name.as_str())?.skills.as_ref())
+            .flatten()
+    };
     // A plugin build has no project-local items (its root is a graph node) and carries no
     // provided skills, so it passes no installed record: every ref is judged by what the graph
     // ships.
@@ -288,6 +294,15 @@ fn stage_plugin_inner(
             declared: None,
         },
         &std::collections::HashSet::new(),
+        &crate::sync::validate::ConfigSkills {
+            overlay: &own_overlay,
+            file: &|_, _| {
+                (
+                    crate::config::ConfigFile::Project,
+                    crate::layout::CONFIG_FILE.to_string(),
+                )
+            },
+        },
         diag,
     );
     // The plugin ships the installed tree, so its skills' links, the root's among them, are
@@ -306,6 +321,7 @@ fn stage_plugin_inner(
     let kept_loadable = crate::compiler::skills::kept_loadable::KeptLoadable::for_plugin(
         &prepared_target.target,
         &tree_harnesses,
+        own_overlay,
     );
     kept_loadable.report(diag);
     let tree_input = tree::TreeInput {

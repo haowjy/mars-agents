@@ -257,17 +257,30 @@ fn record_agent_instructions(lock: &mut LockFile, target: &crate::sync::target::
     }
 }
 
-/// Whether the sync changes what `mars.lock` says the packages append for an agent.
+/// Whether the sync changes what `mars.lock` says the packages append for an agent, including a
+/// project agent displaced on this machine by a user-level or host agent.
 pub(super) fn agent_instructions_change(
     old: &LockFile,
     target: &crate::sync::target::TargetState,
 ) -> bool {
     target
-        .agents()
-        .filter(|item| !crate::layer::is_machine_local(item.source_name.as_str()))
+        .with_displaced()
+        .filter(|item| {
+            item.id.kind == ItemKind::Agent
+                && !crate::layer::is_machine_local(item.source_name.as_str())
+        })
         .any(|item| {
-            old.agent_instructions(item.id.name.as_str())
-                != item.packages_add.append_instructions.as_ref()
+            let key = crate::lock::item_key(&item.id);
+            let previous = old
+                .displaced_committed
+                .get(&key)
+                .or_else(|| {
+                    old.items
+                        .get(&key)
+                        .filter(|locked| !crate::layer::is_machine_local(locked.source.as_str()))
+                })
+                .and_then(|locked| locked.append_instructions.as_ref());
+            previous != item.packages_add.append_instructions.as_ref()
         })
 }
 

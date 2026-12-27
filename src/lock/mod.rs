@@ -1026,7 +1026,7 @@ pub(crate) fn build(
                         version: old_item.version.clone(),
                         source_checksum: old_item.source_checksum.clone(),
                         source_path: old_item.source_path.clone(),
-                        append_instructions: None,
+                        append_instructions: old_item.append_instructions.clone(),
                         outputs: outputs_with_carried_non_canonical(
                             Some(old_item),
                             OutputRecord::installed(

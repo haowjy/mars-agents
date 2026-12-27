@@ -1,6 +1,8 @@
 //! Which `models` entries and `model-policies` rules are about a model, and in what order they
 //! count. Approval, sandbox, network, effort and `append_instructions` all read this one match.
 
+use crate::agent::EffortRequest;
+use crate::alias::ModelAlias;
 use crate::append_instructions::Layer;
 use crate::disabled_models::{bare_model_id, tails};
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyOverride, ModelPolicyRule};
@@ -264,6 +266,29 @@ impl MatchedModelPolicy {
     }
 }
 
+/// What a model's aliases themselves set for a launch: the lowest layer of each.
+#[derive(Debug, Clone, Default)]
+pub struct AliasSettings {
+    pub harness: Option<String>,
+    pub default_effort: Option<EffortRequest>,
+    pub autocompact: Option<u32>,
+    pub autocompact_pct: Option<u8>,
+}
+
+impl AliasSettings {
+    /// Each setting from the first of `aliases` that sets it.
+    pub(crate) fn first_of<'a>(aliases: impl IntoIterator<Item = &'a ModelAlias>) -> Self {
+        aliases
+            .into_iter()
+            .fold(Self::default(), |set, alias| Self {
+                harness: set.harness.or_else(|| alias.harness.clone()),
+                default_effort: set.default_effort.or(alias.default_effort),
+                autocompact: set.autocompact.or(alias.autocompact),
+                autocompact_pct: set.autocompact_pct.or(alias.autocompact_pct),
+            })
+    }
+}
+
 /// The rules each layer has for one model. A setting comes from the highest layer with a rule
 /// that sets it; within a layer, the entry comes first and then its rules in order, and a rule
 /// that leaves a setting unset leaves it to the next.
@@ -271,6 +296,8 @@ impl MatchedModelPolicy {
 pub struct MatchedPolicies {
     /// Every alias of the model, by name: whose own `append_instructions` apply.
     pub(crate) aliases: Vec<String>,
+    /// From the alias the model was chosen by, else from [`Self::aliases`] in their order.
+    pub alias_settings: AliasSettings,
     pub(crate) overlay: Option<MatchedModelPolicy>,
     pub(crate) profile: Option<MatchedModelPolicy>,
     pub(crate) settings: Option<MatchedModelPolicy>,

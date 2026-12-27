@@ -18,13 +18,13 @@ use crate::models::probes::cache::CachedProbeOutcome;
 use crate::models::{self, HarnessSource, ModelAlias, ModelSpec};
 use crate::types::MarsContext;
 use mars_schema::append_instructions::ResolvedInstructions;
-use mars_schema::model_rules::ModelName;
+use mars_schema::model_rules::{AliasSettings, ModelName};
 
 use super::output;
 
 pub use super::models_alias::AddAliasArgs;
 use super::models_common::{
-    catalog_providers, load_project_config_layers_optional, model_instructions_for,
+    catalog_providers, load_project_config_layers_optional, model_settings_for,
     models_cache_ttl_hours, print_alias_instructions_text,
 };
 pub use super::models_prompting::PromptingArgs;
@@ -232,6 +232,8 @@ struct RouteTraceInput<'a> {
 struct OutputResolvedInput<'a> {
     name: &'a str,
     resolved: &'a models::ResolvedAlias,
+    alias_settings: &'a AliasSettings,
+    instructions: &'a ResolvedInstructions,
     source: &'a str,
     route_trace: &'a crate::routing::RoutingTrace,
     routing_settings: &'a ResolvedRoutingSettings,
@@ -328,6 +330,18 @@ fn route_trace_for_resolved_model_with_probes(
     crate::routing::evaluate_candidates(&routing_input, probe_resolver, |harness| {
         input.auth.state(harness)
     })
+}
+
+fn add_alias_settings_json(obj: &mut serde_json::Value, settings: &AliasSettings) {
+    if let Some(default_effort) = settings.default_effort {
+        obj["default_effort"] = serde_json::json!(default_effort);
+    }
+    if let Some(autocompact) = settings.autocompact {
+        obj["autocompact"] = serde_json::json!(autocompact);
+    }
+    if let Some(autocompact_pct) = settings.autocompact_pct {
+        obj["autocompact_pct"] = serde_json::json!(autocompact_pct);
+    }
 }
 
 fn add_availability_json_fields(
@@ -543,9 +557,29 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
     {
         let base_alias = models::alias_prefix_base(&args.name, &aliases.merged);
         let provider_constraint = base_alias.and_then(models::provider_constraint_for_alias);
+        // A model's own ID gets what a launch by it gets; a shorthand (`opus-4-6`) takes the
+        // settings of the alias it starts with.
+        let (alias_settings, instructions) = if resolved.model_id == args.name {
+            model_settings_for(
+                ModelName::new(&args.name, None, None, &cache.models),
+                &aliases,
+                project_config.as_ref(),
+                cache,
+            )
+        } else {
+            (
+                AliasSettings {
+                    harness: base_alias.and_then(|alias| alias.harness.clone()),
+                    default_effort: resolved.default_effort,
+                    autocompact: resolved.autocompact,
+                    autocompact_pct: resolved.autocompact_pct,
+                },
+                ResolvedInstructions::default(),
+            )
+        };
         let catalog_slugs = models::catalog_model_slugs(cache);
         let route_input = RouteTraceInput {
-            preferred_harness: base_alias.and_then(|alias| alias.harness.as_deref()),
+            preferred_harness: alias_settings.harness.as_deref(),
             auth: &native_auth,
             model_id: &resolved.model_id,
             provider_for_order: models::infer_provider_from_model_id(&resolved.model_id)
@@ -590,6 +624,8 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         return run_output_resolved(OutputResolvedInput {
             name: &args.name,
             resolved: &resolved,
+            alias_settings: &alias_settings,
+            instructions: &instructions,
             source: "alias_prefix",
             route_trace: &route_trace,
             routing_settings: &routing_settings,
@@ -759,10 +795,13 @@ fn run_resolve_exact_alias(
         .as_ref()
         .map(|r| r.model_id.as_str())
         .unwrap_or("");
-    let ResolvedInstructions {
-        pieces: append_instructions,
-        replaced: replaced_append_instructions,
-    } = model_instructions_for(
+    let (
+        alias_settings,
+        ResolvedInstructions {
+            pieces: append_instructions,
+            replaced: replaced_append_instructions,
+        },
+    ) = model_settings_for(
         ModelName::new(
             canonical_id,
             models::provider_constraint_for_alias(alias).as_deref(),
@@ -799,15 +838,7 @@ fn run_resolve_exact_alias(
             if let Some(error) = unavailable_harness_error(r) {
                 out["error"] = serde_json::json!(error);
             }
-            if let Some(default_effort) = &r.default_effort {
-                out["default_effort"] = serde_json::json!(default_effort);
-            }
-            if let Some(autocompact) = r.autocompact {
-                out["autocompact"] = serde_json::json!(autocompact);
-            }
-            if let Some(autocompact_pct) = r.autocompact_pct {
-                out["autocompact_pct"] = serde_json::json!(autocompact_pct);
-            }
+            add_alias_settings_json(&mut out, &alias_settings);
             add_availability_json_fields(&mut out, r.availability.as_ref());
             if let Some(warning) = cache_warning.as_ref().map(|d| d.message.as_str()) {
                 out["cache_warning"] = serde_json::json!(warning);
@@ -962,6 +993,12 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
     let OutputResolvedInput {
         name,
         resolved,
+        alias_settings,
+        instructions:
+            ResolvedInstructions {
+                pieces: append_instructions,
+                replaced: replaced_append_instructions,
+            },
         source,
         route_trace,
         routing_settings,
@@ -999,14 +1036,12 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         if let Some(error) = unavailable_harness_error(resolved) {
             out["error"] = serde_json::json!(error);
         }
-        if let Some(default_effort) = &resolved.default_effort {
-            out["default_effort"] = serde_json::json!(default_effort);
+        add_alias_settings_json(&mut out, alias_settings);
+        if !append_instructions.is_empty() {
+            out["append_instructions"] = serde_json::json!(append_instructions);
         }
-        if let Some(autocompact) = resolved.autocompact {
-            out["autocompact"] = serde_json::json!(autocompact);
-        }
-        if let Some(autocompact_pct) = resolved.autocompact_pct {
-            out["autocompact_pct"] = serde_json::json!(autocompact_pct);
+        if !replaced_append_instructions.is_empty() {
+            out["replaced_append_instructions"] = serde_json::json!(replaced_append_instructions);
         }
         out["probe_cache"] = serde_json::json!(cache_outcome.cache_status());
         add_availability_json_fields(&mut out, resolved.availability.as_ref());
@@ -1045,6 +1080,7 @@ fn run_output_resolved(input: OutputResolvedInput<'_>) -> Result<i32, MarsError>
         if let Some(note) = &resolved.note {
             println!("Note:     {}", note);
         }
+        print_alias_instructions_text(append_instructions, replaced_append_instructions, "");
         print_route_text(&report);
     }
 
@@ -1098,19 +1134,36 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         .as_deref()
         .or(provider_constraint.as_deref())
         .unwrap_or("unknown");
-    let routing_evidence = crate::routing::RoutingSettingsEvidence::new(
-        &passthrough_model_id,
-        Some(provider_for_order),
-        provider_constraint.as_deref(),
-        installed,
-        catalog_model_slugs,
-        Some(disabled),
-        routing_settings,
+    let (
+        alias_settings,
+        ResolvedInstructions {
+            pieces: append_instructions,
+            replaced: replaced_append_instructions,
+        },
+    ) = model_settings_for(
+        ModelName::new(
+            &passthrough_model_id,
+            provider_constraint.as_deref(),
+            None,
+            &cache.models,
+        ),
+        aliases,
+        project_config,
+        cache,
     );
-    let trace = crate::routing::evaluate_candidates(
-        &routing_evidence.routing_input(),
+    let trace = route_trace_for_resolved_model_with_probes(
+        &RouteTraceInput {
+            preferred_harness: alias_settings.harness.as_deref(),
+            auth,
+            model_id: &passthrough_model_id,
+            provider_for_order,
+            provider_constraint: provider_constraint.as_deref(),
+            installed,
+            catalog_model_slugs,
+            disabled,
+            routing_settings,
+        },
         capability_session,
-        |harness| auth.state(harness),
     );
     if let Some(message) = disabled_message(
         disabled,
@@ -1181,25 +1234,13 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
     let harness = installed
         .contains(trace.selected_harness())
         .then_some(trace.selected_harness().to_string());
-    let harness_source = "pattern_guess";
+    let harness_source = match trace.source {
+        crate::routing::RouteSource::Alias => "explicit",
+        _ => "pattern_guess",
+    };
     let harness_candidates = models::harness::harness_candidates_for_provider(provider_for_order);
 
     let warning = passthrough_catalog_warning(name, &trace);
-    let ResolvedInstructions {
-        pieces: append_instructions,
-        replaced: replaced_append_instructions,
-    } = model_instructions_for(
-        ModelName::new(
-            &passthrough_model_id,
-            provider_constraint.as_deref(),
-            None,
-            &cache.models,
-        ),
-        aliases,
-        project_config,
-        cache,
-    );
-
     if json {
         let mut out = serde_json::json!({
             "name": name,
@@ -1218,6 +1259,7 @@ fn run_output_passthrough(input: OutputPassthroughInput<'_>) -> Result<i32, Mars
         if !replaced_append_instructions.is_empty() {
             out["replaced_append_instructions"] = serde_json::json!(replaced_append_instructions);
         }
+        add_alias_settings_json(&mut out, &alias_settings);
         if let Some(warning) = warning.as_deref() {
             out["warning"] = serde_json::json!(warning);
         }

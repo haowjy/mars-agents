@@ -4,7 +4,6 @@ use crate::build::policy::{
     matched_policy_string_override,
 };
 use crate::config::{ComposedOverlay, Settings};
-use crate::models::ModelAlias;
 use mars_schema::agent::{AgentProfile, ApprovalMode, EffortRequest, SandboxMode};
 use mars_schema::launch_bundle::ExecutionNetworkPolicy;
 use mars_schema::model_rules::MatchedPolicies;
@@ -25,7 +24,6 @@ pub(super) struct ExecutionResolution {
 
 pub(super) fn resolve_execution_policy(
     input: &PolicyInput<'_>,
-    alias: Option<&ModelAlias>,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
     settings: &Settings,
@@ -37,7 +35,6 @@ pub(super) fn resolve_execution_policy(
         input.inherited.rank,
         input.config_effort,
         input.profile,
-        alias,
         overlay,
         matched_policy,
     );
@@ -68,8 +65,8 @@ pub(super) fn resolve_execution_policy(
         matched_policy,
         Some(settings),
     );
-    let autocompact = alias_field(alias.and_then(|entry| entry.autocompact));
-    let autocompact_pct = alias_field(alias.and_then(|entry| entry.autocompact_pct));
+    let autocompact = alias_field(matched_policy.alias_settings.autocompact);
+    let autocompact_pct = alias_field(matched_policy.alias_settings.autocompact_pct);
 
     ExecutionResolution {
         effort,
@@ -172,7 +169,6 @@ pub(super) fn effort_layer(
     inherited_rank: InheritedRank,
     config: Option<EffortRequest>,
     profile: &AgentProfile,
-    alias: Option<&ModelAlias>,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
 ) -> ResolvedField<Option<EffortRequest>> {
@@ -187,7 +183,7 @@ pub(super) fn effort_layer(
             inherited,
             inherited_rank,
             settings: config,
-            alias: alias.and_then(|entry| entry.default_effort),
+            alias: matched_policy.alias_settings.default_effort,
         },
     )
 }

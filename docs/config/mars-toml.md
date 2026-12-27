@@ -936,7 +936,7 @@ exclude = ["*thinking*"]
 | `prompting` | string | no | Guidance text that `mars models prompting <alias>` prints (for the caller, not the run's system prompt) |
 | `append_instructions` | string \| string[] | no | Extra instructions appended to the system prompt of every launch on this model (also accepts `append-instructions`). A string or list without `"..."` replaces the lower layer (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0. See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 
-Compaction settings come only from the alias. An Agent has no compaction keys in schema 1, and an `[agents.<name>]` overlay has none, so a threshold moves with the model rather than with the Agent. `default_effort` is the last step of the [precedence chain](schema-v1.md#model-policies).
+`harness`, `default_effort` and the two compaction keys also apply to a launch by the model's ID; [with several aliases of one model](choosing-models.md#set-a-models-effort-compaction-and-prompting-guidance), each comes from the first alias, by name, that sets it. Compaction settings come only from the alias. An Agent has no compaction keys in schema 1, and an `[agents.<name>]` overlay has none, so a threshold moves with the model rather than with the Agent. `default_effort` is the last step of the [precedence chain](schema-v1.md#model-policies).
 
 When `model` is omitted, Mars auto-resolves by querying the cached model catalog with `match`/`exclude` patterns and selecting the best match.
 

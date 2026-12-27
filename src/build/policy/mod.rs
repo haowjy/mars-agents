@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use crate::config::{ComposedOverlay, EffectiveProjectConfig};
 use crate::error::{ConfigError, MarsError};
 use crate::harness::host::{CapabilityCollectionOptions, CapabilitySession};
+use crate::models;
 use crate::models::disabled::DisabledModels;
-use crate::models::{self, ModelAlias};
 use crate::routing;
 use mars_schema::agent::{AgentProfile, EffortRequest};
 use mars_schema::append_instructions::{AppendInstructionPiece, ReplacedInstructionPiece, joined};
@@ -294,9 +294,9 @@ struct Unrouted {
     warnings: Vec<String>,
 }
 
-type Walked<'l, 'm> = walk::Walk<'l, Attempt<'m>, Unrouted>;
+type Walked<'l> = walk::Walk<'l, Attempt, Unrouted>;
 
-impl Evaluation<Attempt<'_>, Unrouted> {
+impl Evaluation<Attempt, Unrouted> {
     fn row(&self) -> ModelAttemptReport {
         match self {
             Evaluation::Routable { value, .. } => routing::report::model_attempt_from_trace(
@@ -339,11 +339,11 @@ fn unrouted<T>(
     }
 }
 
-fn model_name<'a>(model: &'a model::ResolvedModel<'_>, env: &'a RouteEnv) -> ModelName<'a> {
+fn model_name<'a>(model: &'a model::ResolvedModel, env: &'a RouteEnv) -> ModelName<'a> {
     ModelName::new(
         &model.model,
         model.provider_constraint.as_deref(),
-        model.alias.is_some().then_some(model.model_token.as_str()),
+        model.by_alias.then_some(model.model_token.as_str()),
         &env.cache.models,
     )
 }
@@ -497,8 +497,8 @@ impl RouteEnv {
 /// What one candidate of the walk resolved to: the whole attempt travels with the result, so a
 /// deferred model's settings, provider constraints and provenance are not overwritten by a
 /// later one.
-struct Attempt<'a> {
-    model: model::ResolvedModel<'a>,
+struct Attempt {
+    model: model::ResolvedModel,
     matched: MatchedPolicies,
     resolution: harness::HarnessResolution,
     /// Why the route is not what the entry looks like: a preferred harness out of reach or
@@ -573,7 +573,7 @@ impl<'a> Routes<'a> {
 
     /// Why no harness offered `model`: the denial of the harness its provider makes it for, when
     /// that harness can't be chosen.
-    fn denied_home(&self, model: &model::ResolvedModel<'_>) -> Option<walk::Reason> {
+    fn denied_home(&self, model: &model::ResolvedModel) -> Option<walk::Reason> {
         let provider = model
             .provider_constraint
             .as_deref()
@@ -600,13 +600,10 @@ impl<'a> Routes<'a> {
         })
     }
 
-    fn evaluate<'m>(
+    fn evaluate(
         &mut self,
         named: walk::Candidate<'_>,
-    ) -> Result<Evaluation<Attempt<'m>, Unrouted>, MarsError>
-    where
-        'a: 'm,
-    {
+    ) -> Result<Evaluation<Attempt, Unrouted>, MarsError> {
         let input = self.input;
         // A model the caller asked for fails the launch; an entry of the list that cannot be
         // resolved is skipped.
@@ -678,7 +675,7 @@ impl<'a> Routes<'a> {
         let native_auth = &self.env.native_auth;
         let routed = harness::route_preferred(
             input,
-            candidate.alias,
+            matched.alias_settings.harness.as_deref(),
             self.overlay,
             candidate.model_source,
             routing::RoutingEvidence {
@@ -966,14 +963,14 @@ pub(crate) fn resolve_policy_in(
     ))
 }
 
-fn first_unroutable_reason(walked: &Walked<'_, '_>) -> Option<walk::Reason> {
+fn first_unroutable_reason(walked: &Walked<'_>) -> Option<walk::Reason> {
     match walked.first_evaluated()? {
         (_, Evaluation::Unroutable { reason, .. }) => Some(reason.clone()),
         (_, Evaluation::Routable { .. }) => None,
     }
 }
 
-fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
+fn first_warnings(walked: &Walked<'_>) -> Vec<String> {
     walked
         .evaluations()
         .next()
@@ -981,7 +978,7 @@ fn first_warnings(walked: &Walked<'_, '_>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn exhaustion_reasons(walked: &Walked<'_, '_>) -> String {
+fn exhaustion_reasons(walked: &Walked<'_>) -> String {
     walked
         .unroutable_reasons()
         .map(|(_, reason)| format!("; {}", reason.message))
@@ -1120,7 +1117,7 @@ impl Routes<'_> {
     #[allow(clippy::too_many_arguments)]
     fn chosen(
         &self,
-        attempt: Attempt<'_>,
+        attempt: Attempt,
         mut report: RouteDecisionReport,
         position: usize,
         first_warnings: Vec<String>,
@@ -1183,7 +1180,7 @@ impl Routes<'_> {
     }
 
     /// The route report of a finished walk: a row for each entry it evaluated, in order.
-    fn report(&self, walked: &Walked<'_, '_>) -> RouteDecisionReport {
+    fn report(&self, walked: &Walked<'_>) -> RouteDecisionReport {
         let mut report = self.empty_report();
         report.model_attempts = walked
             .evaluations()
@@ -1208,7 +1205,7 @@ impl Routes<'_> {
     /// carries. `warnings` and `provenance` hold what the caller already learned.
     fn finish(
         &self,
-        attempt: Attempt<'_>,
+        attempt: Attempt,
         report: RouteDecisionReport,
         mut warnings: Vec<String>,
         mut provenance: BTreeMap<String, String>,
@@ -1285,7 +1282,6 @@ impl Routes<'_> {
             .and_then(|harness| input.profile.effective_native_config(&harness));
         let execution_resolution = execution::resolve_execution_policy(
             input,
-            resolved_model.alias,
             overlay,
             &matched_policy,
             &effective_config.settings,
@@ -1451,7 +1447,6 @@ pub(crate) fn agent_rules<'a>(
 pub(crate) struct ModelRef<'a> {
     id: &'a str,
     name: ModelName<'a>,
-    alias: Option<&'a ModelAlias>,
 }
 
 impl<'a> ModelRef<'a> {
@@ -1465,7 +1460,6 @@ impl<'a> ModelRef<'a> {
                 named.alias.map(|_| token),
                 rows,
             ),
-            alias: named.alias,
         }
     }
 }
@@ -1515,7 +1509,6 @@ pub(crate) fn profile_for_model(
     use mars_schema::agent::{ApprovalMode, SandboxMode};
     let name = model.as_ref().map(|model| model.name).unwrap_or_default();
     let matched = layers.match_policies(agent, name, aliases);
-    let alias = model.as_ref().and_then(|model| model.alias);
     let mut resolved = profile.clone();
     let mut effort_moved = None;
     resolved.effort = execution::effort_layer(
@@ -1524,7 +1517,6 @@ pub(crate) fn profile_for_model(
         InheritedRank::BelowProfile,
         None,
         profile,
-        alias,
         overlay,
         &matched,
     )

@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.7] - 2026-12-27
+
+### Fixed
+- Scripts in a package installed from GitHub can be run directly again: Mars keeps the executable bit their author set. Existing installs are corrected by the next `mars sync`, which downloads each package once more.
+
 ## [0.55.6] - 2026-12-27
 
 ### Changed

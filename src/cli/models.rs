@@ -555,18 +555,19 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
         && let Some(mut resolved) =
             models::resolve_with_alias_prefix_static(&args.name, &aliases.merged, cache)
     {
-        let base_alias = models::alias_prefix_base(&args.name, &aliases.merged);
-        let provider_constraint = base_alias.and_then(models::provider_constraint_for_alias);
         // A model's own ID gets what a launch by it gets; a shorthand (`opus-4-6`) takes the
-        // settings of the alias it starts with.
-        let (alias_settings, instructions) = if resolved.model_id == args.name {
-            model_settings_for(
+        // settings and the provider of the alias it starts with.
+        let (alias_settings, instructions, provider_constraint) = if resolved.model_id == args.name
+        {
+            let (alias_settings, instructions) = model_settings_for(
                 ModelName::new(&args.name, None, None, &cache.models),
                 &aliases,
                 project_config.as_ref(),
                 cache,
-            )
+            );
+            (alias_settings, instructions, None)
         } else {
+            let base_alias = models::alias_prefix_base(&args.name, &aliases.merged);
             (
                 AliasSettings {
                     harness: base_alias.and_then(|alias| alias.harness.clone()),
@@ -575,6 +576,7 @@ fn run_resolve(args: &ResolveAliasArgs, ctx: &MarsContext, json: bool) -> Result
                     autocompact_pct: resolved.autocompact_pct,
                 },
                 ResolvedInstructions::default(),
+                base_alias.and_then(models::provider_constraint_for_alias),
             )
         };
         let catalog_slugs = models::catalog_model_slugs(cache);

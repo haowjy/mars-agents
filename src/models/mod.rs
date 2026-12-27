@@ -266,8 +266,12 @@ pub fn resolve_with_alias_prefix_static(
     let mut candidates: Vec<&CachedModel> = deduped.values().collect();
     sort_best_first(&mut candidates);
 
-    // A whole ID is that model, not a longer name that ranks above it.
-    let winner = (deduped.get(input)).or_else(|| candidates.into_iter().next())?;
+    // A whole ID is that model, never short for a longer name an alias also takes.
+    let winner = if cache.models.iter().any(|model| model.id == input) {
+        deduped.get(input)?
+    } else {
+        candidates.into_iter().next()?
+    };
     let provider = winner.provider.to_ascii_lowercase();
     let (default_effort, autocompact, autocompact_pct) = match base_alias {
         Some(ModelAlias {

@@ -109,8 +109,8 @@ fn rejected_preference_can_yield_to_an_unverified_route_without_changing_model()
 fn alias_prefix_retains_base_harness_preference() {
     let (value, status, calls) = model_command(
         "targets=[\".pi\",\".opencode\"]\nharness_order=[\"opencode\",\"pi\"]",
-        "[models.gpt]\nmodel=\"gpt-5\"\nprovider=\"openai\"\nharness=\"pi\"",
-        &["models", "resolve", "gpt-5"],
+        "[models.pt]\nmodel=\"gpt-5\"\nprovider=\"openai\"\nharness=\"pi\"",
+        &["models", "resolve", "pt-5"],
         false,
     );
     assert_eq!(status, 0, "{value}");
@@ -132,8 +132,8 @@ fn alias_prefix_retains_base_harness_preference() {
 fn alias_prefix_preserves_provider_constraint_before_native_auth() {
     let (value, status, calls) = model_command(
         "targets=[\".codex\"]",
-        "[models.gpt]\nmodel=\"gpt-5\"\nprovider=\"openrouter\"\nharness=\"codex\"",
-        &["models", "resolve", "gpt-5"],
+        "[models.pt]\nmodel=\"gpt-5\"\nprovider=\"openrouter\"\nharness=\"codex\"",
+        &["models", "resolve", "pt-5"],
         false,
     );
     assert_eq!(status, 1, "{value}");

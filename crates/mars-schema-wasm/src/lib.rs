@@ -878,11 +878,17 @@ pub fn compose_skills(base: JsValue, layers: JsValue) -> Result<JsValue, JsValue
 pub fn compose_agent(base: JsValue, overlays: JsValue) -> Result<JsValue, JsValue> {
     use mars_schema::agent_overlay::AgentBase;
     use mars_schema::config::AgentOverlay;
+    use mars_schema::skill_overlay::AgentSkillsOverlay;
     let base: Option<AgentBase> = parse_input(base)?;
     if js_sys::Array::is_array(&overlays) {
-        js_sys::Array::from(&overlays)
-            .iter()
-            .try_for_each(|overlay| check_keys::<AgentOverlay>(&overlay))?;
+        for overlay in js_sys::Array::from(&overlays).iter() {
+            check_keys::<AgentOverlay>(&overlay)?;
+            let skills =
+                js_sys::Reflect::get(&overlay, &"skills".into()).unwrap_or(JsValue::UNDEFINED);
+            if !js_sys::Array::is_array(&skills) {
+                check_keys::<AgentSkillsOverlay>(&skills)?;
+            }
+        }
     }
     let overlays: Vec<AgentOverlay> = parse_input(overlays)?;
     // The model list takes each line as a config load accepts it.

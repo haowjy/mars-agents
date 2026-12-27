@@ -12,6 +12,7 @@ use crate::error::MarsError;
 use crate::layout::Layout;
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::{PrepareContext, PreparedDefinition};
+use mars_schema::selection::{Definition, SelectionFacts};
 
 pub use mars_schema::prepare::LOCAL_SOURCE_DIR;
 
@@ -93,6 +94,29 @@ pub fn discover_local_items(
         }
     }
     Ok(selected)
+}
+
+/// The project's own package as selection reads it. Its Agents' skill refs are left out: they are
+/// judged by what is installed and pull nothing in, so only `[package.agents]` can.
+pub(crate) fn own_package_facts(
+    package: &crate::config::PackageInfo,
+    items: &[LocalDiscoveredItem],
+) -> SelectionFacts {
+    let definitions = items.iter().filter_map(|item| match &item.content {
+        LocalItemContent::Prepared { definition, .. } => Some(Definition {
+            kind: definition.kind,
+            slug: item.discovered.id.name.to_string(),
+            output_path: definition.output_path.clone(),
+            skills: Vec::new(),
+        }),
+        _ => None,
+    });
+    SelectionFacts {
+        definitions: definitions.collect(),
+        uses_providers: package.uses_providers.clone(),
+        agents: package.agents.clone(),
+        ..Default::default()
+    }
 }
 
 /// Discover unstamped agent `.md` files under `targets` (`<target>/agents/<name>.md`)

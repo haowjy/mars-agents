@@ -1,0 +1,100 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "writing"
+    ],
+    [
+      "version",
+      "1.0.0"
+    ],
+    [
+      "schema",
+      1
+    ],
+    [
+      "agents",
+      {
+        "web-researcher": {
+          "skills": {
+            "available": [
+              "...",
+              " creative-research ",
+              {
+                "skill": "tech-docs",
+                "drop": true
+              }
+            ]
+          }
+        },
+        "kb-lead": {
+          "append_instructions": [
+            "...",
+            "Never edit prose chapters."
+          ],
+          "model": "opus",
+          "skills": {
+            "load": [],
+            "always": [
+              "story-memory"
+            ]
+          }
+        }
+      }
+    ]
+  ],
+  "fields": {
+    "name": "writing",
+    "version": "1.0.0",
+    "schema": 1,
+    "agents": {
+      "kb-lead": {
+        "skills": {
+          "load": []
+        },
+        "append-instructions": [
+          "...",
+          "Never edit prose chapters."
+        ]
+      },
+      "web-researcher": {
+        "skills": {
+          "available": [
+            "...",
+            "creative-research",
+            {
+              "skill": "tech-docs",
+              "drop": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "package",
+        "agents",
+        "kb-lead",
+        "model"
+      ],
+      "message": "[package.agents.kb-lead] unknown key `model` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    },
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "package",
+        "agents",
+        "kb-lead",
+        "skills",
+        "always"
+      ],
+      "message": "[package.agents.kb-lead.skills] unknown key `always` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    }
+  ]
+}

@@ -55,7 +55,8 @@ pub(crate) fn finalize(
     let mut dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
     dep_model_aliases.sort_keys();
     let locked_dependencies_changed =
-        crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases);
+        crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases)
+            || agent_instructions_change(old_lock, &state.applied.planned.targeted.target);
 
     // Write lock file (regardless of target sync outcome).
     if !request.options.dry_run {
@@ -83,6 +84,7 @@ pub(crate) fn finalize(
             .yielded_items()
             .to_vec();
         record_hook_source_paths(&mut new_lock, &state.applied.planned.targeted.target, graph);
+        record_agent_instructions(&mut new_lock, &state.applied.planned.targeted.target);
         let mut confirmed_output_removals: Vec<(String, String)> = state
             .target_outcomes
             .iter()
@@ -231,6 +233,7 @@ fn displaced_committed_records(
                 version,
                 source_checksum: item.source_hash.clone(),
                 source_path,
+                append_instructions: item.packages_add.append_instructions.clone(),
                 outputs: vec![crate::lock::OutputRecord::installed(
                     crate::lock::CANONICAL_TARGET_ROOT.to_string(),
                     item.dest_path.clone(),
@@ -240,6 +243,45 @@ fn displaced_committed_records(
         );
     }
     Ok(displaced)
+}
+
+/// Record what the packages append for each installed agent. No file of `.mars/` holds it, so a
+/// sync that changes nothing else writes it too.
+fn record_agent_instructions(lock: &mut LockFile, target: &crate::sync::target::TargetState) {
+    for item in target.agents() {
+        if let Some(locked) = lock.items.get_mut(&crate::lock::item_key(&item.id))
+            && locked.source == item.source_name
+        {
+            locked.append_instructions = item.packages_add.append_instructions.clone();
+        }
+    }
+}
+
+/// Whether the sync changes what `mars.lock` says the packages append for an agent, including a
+/// project agent displaced on this machine by a user-level or host agent.
+pub(super) fn agent_instructions_change(
+    old: &LockFile,
+    target: &crate::sync::target::TargetState,
+) -> bool {
+    target
+        .with_displaced()
+        .filter(|item| {
+            item.id.kind == ItemKind::Agent
+                && !crate::layer::is_machine_local(item.source_name.as_str())
+        })
+        .any(|item| {
+            let key = crate::lock::item_key(&item.id);
+            let previous = old
+                .displaced_committed
+                .get(&key)
+                .or_else(|| {
+                    old.items
+                        .get(&key)
+                        .filter(|locked| !crate::layer::is_machine_local(locked.source.as_str()))
+                })
+                .and_then(|locked| locked.append_instructions.as_ref());
+            previous != item.packages_add.append_instructions.as_ref()
+        })
 }
 
 /// Record where each hook directory sits in its package, so a later sync finds the install
@@ -347,6 +389,7 @@ fn unplaced_hook_records(
                 source_path: graph.nodes.get(&source).and_then(|node| {
                     kept_hooks::lock_source_path(&node.rooted_ref.package_root, &hook.hook_dir)
                 }),
+                append_instructions: None,
                 source,
                 kind: ItemKind::Hook,
                 version: None,

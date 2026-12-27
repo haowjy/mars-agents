@@ -1,0 +1,147 @@
+{
+  "items": [
+    {
+      "package": "first",
+      "kind": "skill",
+      "slug": "first-skill",
+      "path": "skills/first-skill",
+      "required_by": [
+        {
+          "by": "consumer"
+        },
+        {
+          "by": "package",
+          "package": "first"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "lead",
+      "path": "agents/lead.md",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "first"
+        },
+        {
+          "by": "package",
+          "package": "second"
+        },
+        {
+          "by": "package",
+          "package": "middle"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "skill",
+      "slug": "base-skill",
+      "path": "skills/base-skill",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "first"
+        },
+        {
+          "by": "package",
+          "package": "second"
+        },
+        {
+          "by": "package",
+          "package": "middle"
+        },
+        {
+          "by": "package",
+          "package": "base"
+        }
+      ]
+    },
+    {
+      "package": "middle",
+      "kind": "skill",
+      "slug": "middle-skill",
+      "path": "skills/middle-skill",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "first"
+        },
+        {
+          "by": "package",
+          "package": "middle"
+        }
+      ]
+    },
+    {
+      "package": "second",
+      "kind": "skill",
+      "slug": "second-skill",
+      "path": "skills/second-skill",
+      "required_by": [
+        {
+          "by": "consumer"
+        },
+        {
+          "by": "package",
+          "package": "second"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "extended_agents": [
+    {
+      "package": "base",
+      "slug": "lead",
+      "skills": [
+        {
+          "by": "base",
+          "overlay": {
+            "load": [
+              "...",
+              "base-skill"
+            ]
+          }
+        },
+        {
+          "by": "second",
+          "overlay": {
+            "load": [
+              "...",
+              "second-skill"
+            ]
+          }
+        },
+        {
+          "by": "middle",
+          "overlay": {
+            "load": [
+              "...",
+              "middle-skill"
+            ]
+          }
+        },
+        {
+          "by": "first",
+          "overlay": {
+            "load": [
+              "...",
+              "first-skill"
+            ]
+          }
+        }
+      ],
+      "append_instructions": [
+        "...",
+        "base.",
+        "second.",
+        "middle.",
+        "first."
+      ]
+    }
+  ],
+  "diagnostics": []
+}

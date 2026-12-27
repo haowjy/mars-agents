@@ -529,7 +529,7 @@ mod tests {
                 &IndexMap::from([("a".to_string(), overlay)]),
             );
         }
-        let agent = agent_rules(Some("a"), profile, Some("prober.md"));
+        let agent = agent_rules(Some("a"), profile, Some("prober.md"), None);
         let model = ModelName::new(id, None, alias, &[]);
         let aliases = AliasView {
             dependency: &none,
@@ -1141,7 +1141,7 @@ mod tests {
             &p,
             None,
             &ConfigLayers::default(),
-            &agent_rules(Some("a"), &p, None),
+            &agent_rules(Some("a"), &p, None, None),
             &aliases,
             Some(crate::build::policy::ModelRef::new("terra", &terra, &[])),
             &crate::build::policy::EffortRoute {

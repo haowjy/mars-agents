@@ -25,6 +25,12 @@ and rules, so never add a binary-side copy.
   list, which references follow too. Callers read `SelectedItem::renamed` and `installed_name`, and use
   `slug` only to find the item in its package. A package's `rename`s give a name to one item of a kind
   (first in the file), or a ref to that name would have two answers.
+- `[package.agents.<name>]` lets a package edit another package's Agent. `selection` finds the Agent and
+  the skills it adds from the package that wrote it, by the steps an Agent's own refs take, and returns
+  the layers in order (`extended_agents`). It applies however the package is reached, as its aliases and
+  MCP servers do. The names in those layers are the writing package's, because a rename can still change
+  after selection (`set_rename`): a caller renames them, then applies them. `skill_overlay.rs` is the one
+  composition of a `skills` list, for packages and config files alike; never merge two lists elsewhere.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its

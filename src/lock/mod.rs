@@ -1,3 +1,4 @@
+use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::item::ItemKind;
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
@@ -108,6 +109,14 @@ impl LockFile {
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         }
+    }
+
+    /// What the packages append for the installed agent `name`.
+    pub(crate) fn agent_instructions(&self, name: &str) -> Option<&AppendInstructions> {
+        self.items
+            .get(&format!("{}/{name}", ItemKind::Agent))?
+            .append_instructions
+            .as_ref()
     }
 
     /// The item installed at `dest_path` in the store.
@@ -339,6 +348,10 @@ pub struct LockedItemV2 {
     /// older Mars also ignores and drops on rewrite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
+    /// What the packages' `[package.agents.<name>]` append for an agent, as one layer. A launch
+    /// reads it here, and on the item it follows its agent to the file that records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append_instructions: Option<AppendInstructions>,
     pub outputs: Vec<OutputRecord>,
 }
 
@@ -1013,6 +1026,7 @@ pub(crate) fn build(
                         version: old_item.version.clone(),
                         source_checksum: old_item.source_checksum.clone(),
                         source_path: old_item.source_path.clone(),
+                        append_instructions: old_item.append_instructions.clone(),
                         outputs: outputs_with_carried_non_canonical(
                             Some(old_item),
                             OutputRecord::installed(
@@ -1077,6 +1091,7 @@ pub(crate) fn build(
                         version,
                         source_checksum,
                         source_path: None,
+                        append_instructions: None,
                         outputs,
                     },
                 );
@@ -1209,6 +1224,7 @@ pub fn apply_apply_outcomes_to_lock(
                         version: flat.version,
                         source_checksum: flat.source_checksum,
                         source_path: None,
+                        append_instructions: None,
                         outputs: vec![OutputRecord::installed(
                             CANONICAL_TARGET_ROOT.to_string(),
                             flat.dest_path,
@@ -1231,6 +1247,7 @@ pub fn apply_apply_outcomes_to_lock(
                         version: flat.version,
                         source_checksum: flat.source_checksum,
                         source_path: None,
+                        append_instructions: None,
                         outputs: vec![OutputRecord::installed(
                             CANONICAL_TARGET_ROOT.to_string(),
                             flat.dest_path,
@@ -1296,6 +1313,7 @@ pub fn apply_apply_outcomes_to_lock(
                         version: None,
                         source_checksum: source_checksum.clone(),
                         source_path: None,
+                        append_instructions: None,
                         outputs,
                     },
                 );
@@ -1453,6 +1471,7 @@ pub fn retain_unremoved_noncanonical_outputs(
                 version: old_item.version.clone(),
                 source_checksum: old_item.source_checksum.clone(),
                 source_path: old_item.source_path.clone(),
+                append_instructions: None,
                 // A retry tombstone may carry only unresolved noncanonical outputs.
                 // It must never resurrect an old canonical output: only the current
                 // apply pass can grant canonical ownership and deletion authority.
@@ -1743,6 +1762,7 @@ mod tests {
                 version: Some("v1.0.0".into()),
                 source_checksum: "sha256:aaa".into(),
                 source_path: None,
+                append_instructions: None,
                 outputs: vec![OutputRecord::installed(
                     ".mars".to_string(),
                     "agents/coder.md".into(),
@@ -1758,6 +1778,7 @@ mod tests {
                 version: Some("v1.0.0".into()),
                 source_checksum: "sha256:ccc".into(),
                 source_path: None,
+                append_instructions: None,
                 outputs: vec![OutputRecord::installed(
                     ".mars".to_string(),
                     "skills/review".into(),
@@ -1828,6 +1849,7 @@ mod tests {
                 version: None,
                 source_checksum: "sha256:eee".into(),
                 source_path: None,
+                append_instructions: None,
                 outputs: vec![OutputRecord::installed(
                     ".agy".to_string(),
                     "skills/probe__meridian".into(),
@@ -2126,6 +2148,7 @@ installed_checksum = "sha256:bbb"
                         version: None,
                         source_checksum: "sha256:coder-src".into(),
                         source_path: None,
+                        append_instructions: None,
                         outputs: vec![
                             OutputRecord::installed(
                                 ".mars".to_string(),
@@ -2148,6 +2171,7 @@ installed_checksum = "sha256:bbb"
                         version: None,
                         source_checksum: "sha256:review-src".into(),
                         source_path: None,
+                        append_instructions: None,
                         outputs: vec![
                             OutputRecord::installed(
                                 ".mars".to_string(),
@@ -2235,6 +2259,7 @@ installed_checksum = "sha256:bbb"
                     version: None,
                     source_checksum: "sha256:old-src".into(),
                     source_path: None,
+                    append_instructions: None,
                     outputs: vec![
                         OutputRecord::installed(
                             ".mars".to_string(),
@@ -2315,6 +2340,7 @@ installed_checksum = "sha256:bbb"
                     version: None,
                     source_checksum: "sha256:old-src".into(),
                     source_path: None,
+                    append_instructions: None,
                     outputs: vec![
                         OutputRecord::installed(
                             ".mars".to_string(),
@@ -2752,6 +2778,7 @@ installed_checksum = "sha256:bbb"
                     version: None,
                     source_checksum: "sha256:self".into(),
                     source_path: None,
+                    append_instructions: None,
                     outputs: vec![OutputRecord::installed(
                         ".mars".to_string(),
                         DestPath::from("skills/local-skill"),
@@ -2864,6 +2891,7 @@ installed_checksum = "sha256:bbb"
                     version: None,
                     source_checksum: "".into(),
                     source_path: None,
+                    append_instructions: None,
                     outputs: vec![OutputRecord::installed(
                         ".mars".to_string(),
                         DestPath::from("agents/coder.md"),

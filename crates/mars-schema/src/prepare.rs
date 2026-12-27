@@ -132,7 +132,7 @@ pub struct Prepared {
 }
 
 /// What item selection reads of a prepared package: its Agents' and skills' skill refs, and the
-/// `[dependencies]` entries and `uses-providers` its manifest reads.
+/// `[dependencies]` entries, `[package.agents]` and `uses-providers` its manifest reads.
 pub(crate) fn selection_facts(
     classification: &Classification,
     manifest: Option<&PreparedManifest>,
@@ -173,6 +173,10 @@ pub(crate) fn selection_facts(
         uses_providers: reading
             .and_then(|reading| reading.package.fields.as_ref())
             .map(|package| package.uses_providers.clone())
+            .unwrap_or_default(),
+        agents: reading
+            .and_then(|reading| reading.package.fields.as_ref())
+            .map(|package| package.agents.clone())
             .unwrap_or_default(),
         unreadable: matches!(
             classification,

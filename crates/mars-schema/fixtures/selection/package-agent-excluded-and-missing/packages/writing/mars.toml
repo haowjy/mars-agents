@@ -1,0 +1,17 @@
+[package]
+name = "writing"
+version = "1.0.0"
+schema = 1
+uses-providers = ["meridian"]
+
+[package.agents.lead.skills]
+load = ["...", "memory", "nowhere", "spawn__meridian", "chat__other"]
+
+[package.agents.idle.skills]
+load = ["...", "never-looked-for"]
+
+[package.agents.nobody.skills]
+load = ["...", "memory"]
+
+[dependencies.base]
+url = "https://github.com/acme/base"

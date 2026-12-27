@@ -100,6 +100,7 @@ impl From<PendingWrite> for LockedItemV2 {
             version: write.version,
             source_checksum: write.source_checksum,
             source_path: None,
+            append_instructions: None,
             outputs: vec![OutputRecord::installed(
                 CANONICAL_TARGET_ROOT.to_string(),
                 write.dest_path,

@@ -21,6 +21,7 @@ use crate::names::SourceName;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::package::PackageMetadata as PackageInfo;
 use crate::permission_set::PermissionSet;
+use crate::skill_overlay::{AgentSkillsOverlay, skills_table};
 use crate::tool_rule_map::ToolRuleMap;
 
 /// Top-level mars.toml configuration.
@@ -173,6 +174,13 @@ pub struct AgentOverlay {
         skip_serializing_if = "Option::is_none"
     )]
     pub append_instructions: Option<AppendInstructions>,
+    /// Edits the agent's `load` and `available` skills, each on its own.
+    #[serde(
+        default,
+        deserialize_with = "skills_table",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub skills: Option<AgentSkillsOverlay>,
     /// Puts this model first (making it the default and demoting any previous default to a
     /// backup, the same list as `models = [x, "..."]`). Beside `models` in one table it applies
     /// first, then `models` edits the list.
@@ -512,6 +520,10 @@ pub fn read<T: DeserializeOwned>(
     let value = serde_ignored::deserialize(toml::Deserializer::new(content), |at| {
         ignored.push(segments(&at));
     })?;
+    // `[package]` and `[plugin]` belong to the package readers, which report their own.
+    ignored.retain(|at| {
+        !matches!(at.as_slice(), [PathSegment::Key(table), _, ..] if table == "package" || table == "plugin")
+    });
     let mut unknown_keys = unknown_notes(ignored, &[]);
     let table = content.parse::<toml::Table>().ok();
     unknown_keys.extend(table.iter().flat_map(crate::retired::config_notes));
@@ -533,11 +545,6 @@ fn unknown_notes(ignored: Vec<Vec<PathSegment>>, prefix: &[PathSegment]) -> Vec<
         let Some(PathSegment::Key(key)) = at.pop() else {
             continue;
         };
-        // `[package]` and `[plugin]` belong to the package readers, which report their own.
-        if matches!(at.first(), Some(PathSegment::Key(table)) if table == "package" || table == "plugin")
-        {
-            continue;
-        }
         let table = table_name(&at);
         let mut path = at;
         path.push(PathSegment::Key(key.clone()));
@@ -703,7 +710,8 @@ fn read_disabled_models(value: &toml::Value, issues: &mut Vec<ConfigIssue>) -> V
     out
 }
 
-fn read_value<T: DeserializeOwned>(
+/// `value` read alone; `at` is where it stands in the file.
+pub(crate) fn read_value<T: DeserializeOwned>(
     value: &toml::Value,
     at: Vec<PathSegment>,
     unknown: &mut Vec<SchemaDiagnostic>,

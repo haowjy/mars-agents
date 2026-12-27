@@ -1,0 +1,53 @@
+{
+  "frontmatter": [],
+  "fields": null,
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "config.invalid",
+      "severity": "error",
+      "path": [
+        "agents",
+        "flat"
+      ],
+      "message": "invalid type: sequence, expected a `skills` table with `load`, `available` or both\nin `skills`"
+    },
+    {
+      "code": "config.invalid",
+      "severity": "error",
+      "path": [
+        "agents",
+        "twice"
+      ],
+      "message": "the list names skill `review` twice\nin `skills.load`"
+    },
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "agents",
+        "coder",
+        "skills",
+        "avialable"
+      ],
+      "message": "[agents.coder.skills] unknown key `avialable` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    }
+  ],
+  "agents": {
+    "coder": {
+      "skills": {
+        "load": [
+          "review",
+          "..."
+        ],
+        "available": [
+          "...",
+          {
+            "skill": "tech-docs",
+            "drop": true
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "requests": [
+    {
+      "name": "writing",
+      "exclude": [
+        "memory"
+      ]
+    },
+    {
+      "name": "base",
+      "exclude": [
+        "idle"
+      ]
+    }
+  ]
+}

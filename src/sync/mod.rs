@@ -8,6 +8,7 @@ pub(crate) mod layers;
 mod local_items;
 pub(crate) mod machine_local;
 pub mod mutation;
+mod package_agents;
 pub(crate) mod package_dir;
 mod package_tools;
 pub mod plan;
@@ -434,6 +435,7 @@ pub(crate) fn load_config(
 pub(crate) fn resolve_graph(
     ctx: &MarsContext,
     mut loaded: LoadedConfig,
+    own_package: Option<mars_schema::selection::SelectionFacts>,
     request: &SyncRequest,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedState, MarsError> {
@@ -441,8 +443,9 @@ pub(crate) fn resolve_graph(
     let source_provider = crate::resolve::RealSourceProvider::new(&cache, ctx.layout.root());
     let source_overrides = loaded.local.source_overrides(ctx.layout.root());
     let preparation = crate::fs::temp_dir()?;
-    let resolve_options = to_resolve_options(&request.resolution, &request.options)
+    let mut resolve_options = to_resolve_options(&request.resolution, &request.options)
         .with_source_overrides(source_overrides);
+    resolve_options.own_package = own_package;
     let mut resolver =
         crate::resolve::Resolver::new(&source_provider, resolve_options.progress.as_deref());
     let mut graph = resolver.resolve(
@@ -498,6 +501,7 @@ pub(crate) fn resolve_graph(
         let layer_options = ResolveOptions {
             mode: layer.mode.clone(),
             source_overrides: std::mem::take(&mut layer.source_overrides),
+            own_package: None,
             ..resolve_options.clone()
         };
         let layer_graph = resolver
@@ -612,6 +616,7 @@ pub(crate) fn apply_target_renames(
     } = built;
     let rename_index = rewrite::RenameIndex::new(&explicit_renames, &target);
     rewrite::apply_renames(&mut target, &rename_index, diag)?;
+    package_agents::fold(&mut target, graph, &rename_index);
     package_tools::fold(&mut target, graph, local_tools, diag);
     target.settle_copies(diag);
 
@@ -716,6 +721,14 @@ pub(crate) fn build_target(
                 .map(|package| package.uses_providers.as_slice()),
         ),
         &held_back_skills,
+        &validate::ConfigSkills {
+            overlay: &|item| {
+                let overlay =
+                    (resolved.loaded.effective.project.agents).get(item.id.name.as_str())?;
+                Some(&overlay.skills)
+            },
+            file: &|agent, skill| validate::skill_config_file(&resolved.loaded, agent, skill),
+        },
         diag,
     );
 
@@ -949,7 +962,12 @@ pub(crate) fn check_frozen_gate(planned: &PlannedState) -> Result<(), MarsError>
             plan::PlannedAction::Overwrite { .. } | plan::PlannedAction::Remove { .. } => true,
         }
     });
-    if has_changes {
+    if has_changes
+        || finalize::agent_instructions_change(
+            &planned.targeted.resolved.loaded.old_lock,
+            &planned.targeted.target,
+        )
+    {
         return Err(MarsError::FrozenViolation {
             message: "lock file would change but --frozen is set".into(),
         });

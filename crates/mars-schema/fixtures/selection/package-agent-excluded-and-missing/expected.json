@@ -1,0 +1,81 @@
+{
+  "items": [
+    {
+      "package": "writing",
+      "kind": "skill",
+      "slug": "outline",
+      "path": "skills/outline",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "lead",
+      "path": "agents/lead.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        },
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [
+    {
+      "skill": "nowhere",
+      "agent": "lead",
+      "package": "writing",
+      "extension": true,
+      "searched": [
+        "base",
+        "writing"
+      ],
+      "hint": null
+    },
+    {
+      "skill": "chat__other",
+      "agent": "lead",
+      "package": "writing",
+      "extension": true,
+      "searched": [
+        "base",
+        "writing"
+      ],
+      "hint": "if `other` is a host that provides this skill, declare it in `[package] uses-providers`; otherwise check the name"
+    }
+  ],
+  "missing_agents": [
+    {
+      "agent": "nobody",
+      "package": "writing"
+    }
+  ],
+  "extended_agents": [
+    {
+      "package": "base",
+      "slug": "lead",
+      "skills": [
+        {
+          "by": "writing",
+          "overlay": {
+            "load": [
+              "...",
+              "memory",
+              "nowhere",
+              "spawn__meridian",
+              "chat__other"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

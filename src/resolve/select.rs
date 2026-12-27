@@ -17,6 +17,7 @@ use crate::types::SourceName;
 pub(super) fn registry_view(
     config: &crate::config::EffectiveConfig,
     registry: &IndexMap<SourceName, super::RegisteredPackage>,
+    own_package: Option<SelectionFacts>,
 ) -> GraphView {
     let packages = registry
         .iter()
@@ -28,7 +29,7 @@ pub(super) fn registry_view(
             )
         })
         .collect();
-    graph_view(consumer_requests(config), packages)
+    graph_view(consumer_requests(config), own_package, packages)
 }
 
 /// Selection for a hand-built graph, whose bootstrap documents, hooks and MCP servers are found
@@ -53,11 +54,14 @@ pub(crate) fn select_for_test(
             (name, node, extra_items(items.iter(), node))
         })
         .collect();
-    mars_schema::selection::select(&graph_view(consumer_requests(config), packages))
+    mars_schema::selection::select(&graph_view(consumer_requests(config), None, packages))
 }
 
+/// With an `own_package`, the consumer's entries are that package's edges, so its
+/// `[package.agents]` names what they bring as any package's does.
 fn graph_view(
     requests: Vec<Request>,
+    own_package: Option<SelectionFacts>,
     packages: Vec<(&SourceName, &super::ResolvedNode, Vec<Item>)>,
 ) -> GraphView {
     let packages: HashMap<_, _> = packages
@@ -69,9 +73,19 @@ fn graph_view(
             )
         })
         .collect();
+    let (requests, root) = match own_package {
+        Some(facts) => {
+            let facts = SelectionFacts {
+                edges: requests,
+                ..facts
+            };
+            (Vec::new(), Some(package_view(facts, Vec::new())))
+        }
+        None => (requests, None),
+    };
     GraphView {
         requests,
-        root: None,
+        root,
         packages,
     }
 }

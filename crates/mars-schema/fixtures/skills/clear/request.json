@@ -1,0 +1,21 @@
+{
+  "base": {
+    "load": [
+      "a",
+      "b",
+      "c"
+    ],
+    "available": [
+      "x"
+    ]
+  },
+  "layers": [
+    {
+      "load": [],
+      "available": [
+        "...",
+        "y"
+      ]
+    }
+  ]
+}

@@ -48,6 +48,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `effortOptions(host)` | The authored effort choices for this host before applying model constraints. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
+| `composeSkills(base, layers)` | An Agent's skills with the packages' and config files' `skills` tables applied. See Skills packages and config files add. |
 | `resolveAppendInstructions(rows, launch)` | The extra prompt text a launch gets from the config files, in order. See Append instructions. |
 | `matchDisabledModels(model, entries, aliases?)` | The `[settings] disabled-models` entries that disable a model. See Disabled models. |
 | `emitValue(value, indent)` | YAML for one value, to splice after a key. |
@@ -236,7 +237,7 @@ Marketplace fields are untrusted input: a marketplace is third-party text, and a
 
 A level says what the author loses. **Error**: the file or package won't load or install (a duplicate `name`, a skill ref no package ships, a requirement that isn't one). **Warning**: something written won't take effect (a skill folder with no `SKILL.md`, a restriction translation dropped, a skill ref to a package the file doesn't declare). **Info**: nothing written is lost (an Agent with no `description`, a `name` that differs from the file name, a repaired value). Show errors and warnings by default and info on request. A file with an error is unusable; an error on `mars.toml` makes the whole package unusable.
 
-Per path, `diagnostics` lists what `prepare` returns for the file and then the check's own findings, errors first, so the two never disagree: dropping the check's codes leaves `prepare`'s list. The check's own codes are `package.requirement`, `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `definition.duplicate-name`, `selection.duplicate-slug`, `skill-ref.missing`, `skill-ref.provider`, `skill.no-definition`, `skill.variant-invalid`, and from a translated package `field.restriction-lost`, `field.execution-ignored` and `frontmatter.repaired`.
+Per path, `diagnostics` lists what `prepare` returns for the file and then the check's own findings, errors first, so the two never disagree: dropping the check's codes leaves `prepare`'s list. The check's own codes are `package.requirement`, `agent.description-missing`, `agent.name-missing`, `definition.name-mismatch`, `definition.duplicate-name`, `selection.duplicate-slug`, `skill-ref.missing`, `skill-ref.provider`, `package-agent.missing`, `skill.no-definition`, `skill.variant-invalid`, and from a translated package `field.restriction-lost`, `field.execution-ignored` and `frontmatter.repaired`.
 
 `dependencies` is the whole closure: every package reachable from the root through any `[dependencies]` entry, filtered or not, one entry per source, keyed by the name the declaring table gives it, each as `{ prepared: prepare(...) }` (the shape of `selectItems`' `packages`, `extra_items` included though `check` ignores it), as a plain object or a `Map`; an unknown key in an entry throws `input.invalid` either way. A dependency's own Agent that names a skill no package ships is `skill-ref.dependency` in `dependency_diagnostics`, by dependency and then the Agent's output path: it is not the root's to fix, so a Save that fails on errors in `diagnostics` leaves it out.
 
@@ -325,6 +326,20 @@ It is the code that fills a launch bundle's `append_instructions`, so Flow and t
 
 To set or remove one, use `editToml` with the spelling the file already has (`append_instructions` or `append-instructions`); a table that holds both is refused.
 
+### Skills packages and config files add
+
+A package's `[package.agents.<name>]` and a config file's `[agents.<name>]` can edit an Agent's `load` and `available` skills without a copy of its file. `selectItems` finds which Agent each package means, installs the skills it adds, and returns what the packages say in `extended_agents`. Apply it in this order:
+
+```ts
+const extended = result.extended_agents?.find((a) => a.package === item.package && a.slug === item.slug);
+// The packages' layers name skills as the Agents of `by` do: rewrite them for `result.renames` first.
+const packages = (extended?.skills ?? []).map(({ by, overlay }) => rewriteNames(by, overlay));
+const files = [user, project].map((config) => config.agents?.[installedName]?.skills ?? {});
+const skills = composeSkills(agent.fields.skills, [...packages, ...files]);
+```
+
+A package's text for an Agent is `extended_agents[].append_instructions`: pass it to `resolveAppendInstructions` as `dependencyAgentInstructions: { [installedName]: text }`. It is reported with `source: "package"`, below the files' own `[agents.<name>]`.
+
 ### Disabled models
 
 `matchDisabledModels(model, entries, aliases?)` returns the entries that disable a model, as `mars models resolve` judges them: an empty array means it may run. `model` is `{ id, lab?, provider? }`, with `lab` from `modelLab` and `provider` the provider the call connects to. An alias pattern with a `/` (`qwen/*`) reads the `id` behind that `provider`, so pass it when the `id` carries no prefix.
@@ -377,6 +392,7 @@ Each package's edges and `uses-providers` are read from `prepared.selection`, so
 |---|---|---|
 | `read` | the file, `expected.json` | the reading of one definition or manifest |
 | `emit` | `value.json`, `expected.txt` | the YAML for one value |
+| `skills` | `request.json` (`base`, `layers`), `expected.json` | `composeSkills` |
 | `append-instructions` | `config.toml`, `mars.toml`, `mars.local.toml`, `agent.md` (those a case needs), `request.json`, `expected.json` | `resolveAppendInstructions` over the files as `read` reads them, and the errors reading them gave |
 | `prepare` | `input/`, `request.json`, `expected.json` | classifying and reading one root |
 | `normalize` | `input/`, `request.json`, `inspection.json`, `normalized.json`, `expected/` | reading a foreign repository |

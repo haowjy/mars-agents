@@ -1,0 +1,15 @@
+[package]
+name = "writing"
+version = "1.0.0"
+schema = 1
+
+[package.agents.web-researcher.skills]
+available = ["...", " creative-research ", { skill = "tech-docs", drop = true }]
+
+[package.agents.kb-lead]
+append_instructions = ["...", "Never edit prose chapters."]
+model = "opus"
+
+[package.agents.kb-lead.skills]
+load = []
+always = ["story-memory"]

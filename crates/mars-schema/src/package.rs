@@ -1,9 +1,11 @@
 //! Versioned package metadata and manifest classification.
 
+use indexmap::IndexMap;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::keys::Floor;
+use crate::skill_overlay::PackageAgentExtension;
 use crate::tool_rule_map::ToolRuleMap;
 
 /// Parse a `requires-mars` or `requires-meridian` requirement. A bare version means `>=` it
@@ -193,6 +195,10 @@ pub struct PackageMetadata {
     /// package ships; a key the profile already has keeps the profile's action.
     #[serde(default, skip_serializing_if = "ToolRuleMap::is_empty")]
     pub tools: ToolRuleMap,
+    /// `[package.agents.<name>]`: what the package adds to an Agent, by the name the package's own
+    /// Agents would call it.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub agents: IndexMap<String, PackageAgentExtension>,
 }
 
 /// The schema dispatch result for a package root's optional `mars.toml`.

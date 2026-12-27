@@ -32,6 +32,7 @@ fn transitive_override_does_not_collapse_conflicting_declared_identities() {
 
     let manifest_with_shared = |name: &str, relative_path: &str| Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: name.to_string(),
             version: "1.0.0".to_string(),
             description: None,
@@ -162,6 +163,7 @@ fn source_identity_mismatch_detects_different_subpaths_for_same_name() {
     );
     let manifest_a = Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: "a".to_string(),
             version: "1.0.0".to_string(),
             description: None,
@@ -337,6 +339,7 @@ fn resolver_reads_manifest_from_package_root_not_checkout_root() {
 
     let manifest = Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: "foo".to_string(),
             version: "1.0.0".to_string(),
             description: None,
@@ -736,6 +739,7 @@ fn transitive_dep_propagates_subpath_into_source_identity() {
     );
     let manifest_a = Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: "a".to_string(),
             version: "1.0.0".to_string(),
             description: None,

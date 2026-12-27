@@ -1,0 +1,7 @@
+[package]
+name = "far"
+version = "1.0.0"
+schema = 1
+
+[package.agents.scout.skills]
+load = ["...", "gone"]

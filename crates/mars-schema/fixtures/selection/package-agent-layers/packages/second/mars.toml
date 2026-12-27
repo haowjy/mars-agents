@@ -1,0 +1,13 @@
+[package]
+name = "second"
+version = "1.0.0"
+schema = 1
+
+[package.agents.lead]
+append-instructions = ["...", "second."]
+
+[package.agents.lead.skills]
+load = ["...", "second-skill"]
+
+[dependencies.base]
+url = "https://github.com/acme/base"

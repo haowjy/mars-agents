@@ -1,0 +1,57 @@
+{
+  "items": [
+    {
+      "package": "writing",
+      "kind": "skill",
+      "slug": "outline",
+      "path": "skills/outline",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "base",
+      "kind": "agent",
+      "slug": "lead",
+      "path": "agents/lead.md",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    },
+    {
+      "package": "library",
+      "kind": "skill",
+      "slug": "research",
+      "path": "skills/research",
+      "required_by": [
+        {
+          "by": "package",
+          "package": "writing"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "extended_agents": [
+    {
+      "package": "base",
+      "slug": "lead",
+      "skills": [
+        {
+          "by": "writing",
+          "overlay": {
+            "available": [
+              "...",
+              "research"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

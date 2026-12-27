@@ -1,0 +1,23 @@
+{
+  "base": {
+    "load": [
+      "a",
+      "b",
+      "c"
+    ],
+    "available": [
+      "x"
+    ]
+  },
+  "layers": [
+    {
+      "available": [
+        "y",
+        {
+          "skill": "x",
+          "drop": true
+        }
+      ]
+    }
+  ]
+}

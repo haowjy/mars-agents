@@ -152,7 +152,7 @@ override = { append-instructions = ["...", "Run the full table before writing th
 
 `prober` on `terra` gets all four texts. `prober` on another model gets the first and third, another agent on `terra` the first two, and `mars build launch-bundle --model opus` with no agent only the first.
 
-The levels add up: a text on `[agents.prober]` never replaces the one on `[settings]`. Within one level, your config files layer (`~/.mars/config.toml`, then `mars.toml`, then `mars.local.toml`, over what a package ships). Use `["...", "your text"]` to add to what a package or lower config file already has instead of replacing it (`""` or `[]` clears it).
+The levels add up: a text on `[agents.prober]` never replaces the one on `[settings]`. Within one level, your config files layer (`~/.mars/config.toml`, then `mars.toml`, then `mars.local.toml`, over what a package ships; for an agent that includes what packages append with [`[package.agents.<name>]`](mars-toml.md#extend-a-dependencys-agent-packageagentsname)). Use `["...", "your text"]` to add to what a package or lower config file already has instead of replacing it (`""` or `[]` clears it).
 
 A text that is only `...` always stands for the lower layer's text, whether it is a list item or the whole string, and with or without spaces around it. So `append_instructions = "..."` keeps the lower text as it is, and with nothing below it adds nothing. It may appear once in a list. A package profile can't use it, because a profile has no layer below. Inside a longer text, `...` is ordinary punctuation.
 

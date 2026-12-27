@@ -8,6 +8,8 @@ use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, child_path, key
 use crate::ordered::{MAX_SAFE_INTEGER, OrderedValue};
 use crate::package::PackageMetadata;
 use crate::read::DefinitionRead;
+use crate::skill_overlay::PackageAgentExtension;
+use indexmap::IndexMap;
 use serde::Serialize;
 
 /// The reading of a `mars.toml`: the `[package]` table as every definition reading has it, the
@@ -259,6 +261,7 @@ fn read_package(
         "license",
         "uses-providers",
         "tools",
+        "agents",
     ];
     // A newer schema's other fields may mean something this Mars cannot read, so the one thing
     // to say is to upgrade.
@@ -344,8 +347,11 @@ fn read_package(
             "`package.version` must be a string",
         )),
     }
-    let fields = match toml::Value::Table(package.clone()).try_into::<PackageMetadata>() {
-        Ok(fields) => {
+    let mut rest = package.clone();
+    let agents = read_agents(rest.remove("agents"), &mut diagnostics);
+    let fields = match toml::Value::Table(rest).try_into::<PackageMetadata>() {
+        Ok(mut fields) => {
+            fields.agents = agents;
             if let Some(message) = fields.tools.wildcard_refusal(
                 "[package.tools]",
                 "an agent's own `'*'` rule is its default",
@@ -377,6 +383,47 @@ fn read_package(
         body: None,
         diagnostics,
     }
+}
+
+/// `[package.agents]`, each entry read alone so that every broken one is reported.
+fn read_agents(
+    agents: Option<toml::Value>,
+    diagnostics: &mut Vec<SchemaDiagnostic>,
+) -> IndexMap<String, PackageAgentExtension> {
+    let entries = match agents {
+        None => return IndexMap::new(),
+        Some(toml::Value::Table(entries)) => entries,
+        Some(_) => {
+            diagnostics.push(SchemaDiagnostic::new(
+                "field.type",
+                Severity::Error,
+                child_path("package", "agents"),
+                "`package.agents` must be a table of agent names",
+            ));
+            return IndexMap::new();
+        }
+    };
+    let mut read = IndexMap::new();
+    for (name, value) in entries {
+        // `table_pairs` reports a name JSON cannot hold.
+        if reject_key(&name).is_err() {
+            continue;
+        }
+        let mut path = child_path("package", "agents");
+        path.push(PathSegment::Key(name.clone()));
+        match crate::config::read_value(&value, path, diagnostics) {
+            Ok(extension) => {
+                read.insert(name, extension);
+            }
+            Err(issue) => diagnostics.push(SchemaDiagnostic::new(
+                "manifest.invalid-field",
+                Severity::Error,
+                issue.path,
+                format!("invalid `[package.agents.{name}]`: {}", issue.message),
+            )),
+        }
+    }
+    read
 }
 
 /// The pairs of the table `name` in file order, at every depth. A value JSON cannot hold exactly

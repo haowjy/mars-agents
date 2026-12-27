@@ -241,6 +241,7 @@ fn make_manifest(name: &str, version: &str, deps: Vec<(&str, &str, &str)>) -> Ma
     }
     Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: name.to_string(),
             version: version.to_string(),
             description: None,
@@ -289,6 +290,7 @@ fn make_manifest_with_filters(
     }
     Manifest {
         package: PackageInfo {
+            agents: Default::default(),
             name: name.to_string(),
             version: version.to_string(),
             description: None,

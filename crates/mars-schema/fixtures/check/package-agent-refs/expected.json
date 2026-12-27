@@ -1,0 +1,57 @@
+{
+  "diagnostics": {
+    "mars.toml": [
+      {
+        "code": "skill-ref.missing",
+        "severity": "error",
+        "path": [
+          "package",
+          "agents",
+          "lead",
+          "skills"
+        ],
+        "message": "`[package.agents.lead]` references skill `nowhere` not found in local package or dependencies\n  searched: (this package), base, far\n  hint: add the skill's source package as a dependency, or remove the skill reference"
+      },
+      {
+        "code": "skill-ref.provider",
+        "severity": "error",
+        "path": [
+          "package",
+          "agents",
+          "lead",
+          "skills"
+        ],
+        "message": "`[package.agents.lead]` references skill `chat__other`, which is not in this package or its dependencies; if `other` is a host that provides this skill, declare it in `[package] uses-providers`; otherwise check the name"
+      },
+      {
+        "code": "package-agent.missing",
+        "severity": "warning",
+        "path": [
+          "package",
+          "agents",
+          "laed"
+        ],
+        "message": "`[package.agents.laed]` changes nothing: no agent `laed` is in this package or its dependencies; check the name, or add the agent's package as a dependency"
+      }
+    ]
+  },
+  "dependency_diagnostics": {
+    "far": {
+      "mars.toml": [
+        {
+          "code": "skill-ref.dependency",
+          "severity": "error",
+          "path": [
+            "package",
+            "agents",
+            "scout",
+            "skills"
+          ],
+          "message": "`[package.agents.scout]` of dependency `far` references skill `gone` not found in local package or dependencies\n  searched: far, base\n  hint: use a version of `far` that ships it, or add a dependency that does"
+        }
+      ]
+    }
+  },
+  "missing_dependencies": [],
+  "unreadable_dependencies": []
+}

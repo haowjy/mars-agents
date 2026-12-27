@@ -15,10 +15,11 @@ use crate::lock::RecordRef;
 use crate::resolve::ResolvedGraph;
 use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
-use crate::sync::target::{ExplicitRename, TargetState, default_dest_path};
+use crate::sync::target::{ExplicitRename, TargetItem, TargetState, default_dest_path};
 use crate::types::{DestPath, SourceName};
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
+use mars_schema::skill_overlay::AgentSkillsOverlay;
 
 /// The project's own source, whose items are not a graph node: its `[package] uses-providers`
 /// (`None` without a `[package]` table) and the folder its items are authored in, the package
@@ -50,6 +51,7 @@ pub(crate) fn validate_skill_refs(
     provided: Option<&HostSkills>,
     own: &OwnSource<'_>,
     held_back_skills: &HashSet<String>,
+    config: &ConfigSkills<'_>,
     diag: &mut DiagnosticCollector,
 ) {
     let available_skills: HashSet<String> = target
@@ -80,37 +82,104 @@ pub(crate) fn validate_skill_refs(
         .map(|item| (item.id.name.as_str(), item.source_name.as_str()))
         .collect();
 
-    for item in target
-        .items
-        .values()
-        .filter(|item| item.id.kind == ItemKind::Agent)
-    {
-        let (owner, declared) = match graph.nodes.get(&item.source_name) {
-            Some(node) => (node.owner(), node.declared()),
-            None => (Owner::Own { dir: &own.dir }, own.declared),
-        };
-        let skills = mars_schema::agent::read(&item.content())
+    let source = |name: &SourceName| match graph.nodes.get(name) {
+        Some(node) => (node.owner(), node.declared()),
+        None => (Owner::Own { dir: &own.dir }, own.declared),
+    };
+    for item in target.agents() {
+        let agent = item.id.name.as_str();
+        let installed = mars_schema::agent::read(&item.content())
             .fields
-            .map(|profile| profile.skills.all())
+            .map(|profile| profile.skills)
             .unwrap_or_default();
+        let skills = match (config.overlay)(item) {
+            Some(overlay) => overlay.apply(&installed),
+            None => installed.clone(),
+        };
+        let installed = installed.all();
         let project_agent = !crate::layer::is_machine_local(item.source_name.as_str());
-        for skill_name in &skills {
+        for skill_name in &skills.all() {
+            let from_config =
+                (!installed.contains(skill_name)).then(|| (config.file)(agent, skill_name));
+            let package = (item.packages_add.skills.iter())
+                .find(|(skill, _)| skill == skill_name)
+                .map(|(_, by)| by);
+            let (owner, declared) = match from_config {
+                // A config file is nobody's package, so it declares no provider.
+                Some(_) => (Owner::Own { dir: &own.dir }, None),
+                None => source(package.unwrap_or(&item.source_name)),
+            };
+            let (named_by, listed_in) = match (&from_config, package) {
+                (Some((_, file)), _) => {
+                    let table = format!("`[agents.{}.skills]`", toml_edit::Key::new(agent));
+                    (format!("{table} in {file}"), "that table")
+                }
+                (None, Some(_)) => {
+                    let slug = (item.renamed.as_ref()).map_or(agent, |rename| &rename.slug);
+                    let table = format!("`[package.agents.{}.skills]`", toml_edit::Key::new(slug));
+                    (format!("{table}{}", owner.whose()), "that table")
+                }
+                (None, None) => (
+                    format!("agent `{agent}`{}", owner.whose()),
+                    "the agent's `skills`",
+                ),
+            };
+            let tier = from_config.map(|(tier, _)| tier);
             let reference = SkillRef {
-                agent: item.id.name.as_str(),
+                named_by: &named_by,
+                listed_in,
                 skill_name,
                 owner,
                 declared,
                 provided_here: provided.is_some_and(|names| names.contains(skill_name)),
+                // A user's or a machine's own config file is not what anyone else runs with.
                 user_only: user_only
                     .get(skill_name.as_str())
                     .copied()
-                    .filter(|_| project_agent),
+                    .filter(|_| project_agent && tier.is_none_or(|t| t == ConfigFile::Project)),
             };
-            if let Some(found) = classify_skill_ref(&reference, &available_skills) {
-                diag.hold_skill_ref(owner, skill_name, found);
+            let Some(found) = classify_skill_ref(&reference, &available_skills) else {
+                continue;
+            };
+            match tier {
+                None => diag.hold_skill_ref(owner, skill_name, &item.dest_path, found),
+                // No lock record holds a config line, so it is said until it is fixed. A user
+                // config serves every project, and need not fit each one.
+                Some(ConfigFile::User) => diag.info(found.code, found.message),
+                Some(_) => diag.extend(vec![found]),
             }
         }
     }
+}
+
+/// What the config files' `[agents.<name>.skills]` do to the installed agents.
+pub(crate) struct ConfigSkills<'a> {
+    pub overlay: &'a dyn Fn(&TargetItem) -> Option<&'a AgentSkillsOverlay>,
+    /// The file that adds a skill to an agent, and what to call it.
+    pub file: &'a dyn Fn(&str, &str) -> (ConfigFile, String),
+}
+
+/// The highest config file whose `[agents.<agent>.skills]` adds `skill`.
+pub(crate) fn skill_config_file(
+    loaded: &LoadedConfig,
+    agent: &str,
+    skill: &str,
+) -> (ConfigFile, String) {
+    let adds = |agents: &indexmap::IndexMap<String, crate::config::AgentOverlay>| {
+        agents
+            .get(agent)
+            .and_then(|overlay| overlay.skills.as_ref())
+            .is_some_and(|skills| skills.added().any(|name| name == skill))
+    };
+    let tier = if adds(&loaded.local.agents) {
+        ConfigFile::Local
+    } else if adds(&loaded.config.agents) {
+        ConfigFile::Project
+    } else {
+        ConfigFile::User
+    };
+    let file = loaded.effective.project.file(tier);
+    (tier, config_label(file, tier))
 }
 
 /// Warns of a `fanout`, `[agents.<name>]` or `[skills.<name>]` name that no longer means the item it
@@ -469,7 +538,10 @@ pub(crate) fn report_skill_links(
 /// `provided_here` is whether a host makes the name available on this machine
 /// (`sync::layers::HostSkills`).
 pub(crate) struct SkillRef<'a> {
-    pub agent: &'a str,
+    /// The Agent, or the table that gives it the skill, and whose it is.
+    pub named_by: &'a str,
+    /// Where to take the name out.
+    pub listed_in: &'a str,
     pub skill_name: &'a str,
     pub owner: Owner<'a>,
     pub declared: Option<&'a [String]>,
@@ -487,7 +559,8 @@ pub(crate) fn classify_skill_ref(
     available_skills: &HashSet<String>,
 ) -> Option<Diagnostic> {
     let SkillRef {
-        agent,
+        named_by,
+        listed_in,
         skill_name,
         owner,
         declared,
@@ -496,17 +569,16 @@ pub(crate) fn classify_skill_ref(
     } = *reference;
     if let Some(source) = user_only {
         let edit_agent = match owner {
-            Owner::Own { .. } | Owner::Path { .. } => ", or remove it from the agent's `skills`",
+            Owner::Own { .. } | Owner::Path { .. } => format!(", or remove it from {listed_in}"),
             // An installer can't edit a package's agent.
-            Owner::Dependency(_) => "",
+            Owner::Dependency(_) => String::new(),
         };
         return Some(Diagnostic::new(
             DiagnosticLevel::Warning,
             "user-only-skill",
             format!(
-                "agent `{agent}`{} uses skill `{skill_name}`, which only your {} supplies; anyone \
+                "{named_by} uses skill `{skill_name}`, which only your {} supplies; anyone \
                  else runs the agent without it. Add the skill to this project{edit_agent}",
-                owner.whose(),
                 crate::layer::source_label(source),
             ),
         ));
@@ -518,7 +590,6 @@ pub(crate) fn classify_skill_ref(
         Owner::Own { .. } | Owner::Path { .. } => DiagnosticLevel::Warning,
         Owner::Dependency(_) => DiagnosticLevel::Info,
     };
-    let whose = owner.whose();
     Some(match mars_schema::provider::provider_of(skill_name) {
         // The package declares the provider: the ref is valid wherever it supplies the skill, and
         // says so where it does not.
@@ -532,7 +603,7 @@ pub(crate) fn classify_skill_ref(
                 DiagnosticLevel::Warning,
                 "provided-skill-unavailable",
                 format!(
-                    "agent `{agent}`{whose} references skill `{skill_name}`, which provider \
+                    "{named_by} references skill `{skill_name}`, which provider \
                      `{provider}` supplies; it is not provided here, so the agent runs without it"
                 ),
             )
@@ -546,7 +617,7 @@ pub(crate) fn classify_skill_ref(
                 own_level,
                 "provided-skill-undeclared",
                 format!(
-                    "agent `{agent}`{whose} references skill `{skill_name}`, provided here by \
+                    "{named_by} references skill `{skill_name}`, provided here by \
                      `{provider}`, but this package's `[package] uses-providers` does not list \
                      `{provider}`; consumers will not resolve it"
                 ),
@@ -573,7 +644,7 @@ pub(crate) fn classify_skill_ref(
                             "; no package ships it, and `{provider}` has not provided it here"
                         ),
                         None => format!(
-                            "; create it in {}, or remove it from the agent's `skills`",
+                            "; create it in {}, or remove it from {listed_in}",
                             dir.join("skills").join(skill_name).display()
                         ),
                     }
@@ -583,9 +654,7 @@ pub(crate) fn classify_skill_ref(
             Diagnostic::new(
                 DiagnosticLevel::Warning,
                 "missing-skill",
-                format!(
-                    "agent `{agent}`{whose} references missing skill `{skill_name}`{suggestion}{fix}"
-                ),
+                format!("{named_by} references missing skill `{skill_name}`{suggestion}{fix}"),
             )
         }
     })

@@ -31,7 +31,7 @@ and skill files follow [schema v1](config/schema-v1.md). Mars finds `agents/`, `
 declares `[package]` also installs its own agents and skills into its `.mars/` under the source
 name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consumer would get
 without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
-`uses-providers`, `tools`) is in [`[package]`](config/mars-toml.md#package-optional).
+`uses-providers`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
 
 An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
 Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
@@ -123,6 +123,23 @@ uses-providers = ["meridian"]
 
 The rest of what `uses-providers` does is in
 [Provided skills and `uses-providers`](config/mars-toml.md#provided-skills-and-uses-providers).
+
+## Add your skills to a dependency's agents
+
+When your skills belong on an agent another package ships, don't copy the agent. Name it in your
+`mars.toml`, and everyone who installs your package gets it extended:
+
+```toml
+[package.agents.kb-lead]
+append-instructions = ["...", "Record what a chapter establishes with `/story-memory`."]
+
+[package.agents.kb-lead.skills]
+load = ["...", "story-memory"]
+```
+
+`"..."` keeps what the agent and other packages already have.
+[Extend a dependency's agent](config/mars-toml.md#extend-a-dependencys-agent-packageagentsname) has the
+rules for names, for several packages extending one agent, and the `requires-mars` it needs.
 
 ## Rename a dependency's skill for your users
 

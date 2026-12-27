@@ -216,7 +216,8 @@ fn install(
         mars_dir,
         |path| installed_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
         diag,
-    );
+    )
+    .with_package_instructions(&applied.planned.targeted.target);
     // A harness whose one provider is disabled runs a disabled model whatever the file says.
     let mut configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -269,6 +270,7 @@ fn install(
         &applied.planned.targeted.target,
         adopted_target_paths,
         &configured_emit_harnesses,
+        effective_project,
         |item, content, profile| {
             native_agents::planned_harnesses(&planned_agents, item, content).unwrap_or_else(|| {
                 native_agents::route_declared(

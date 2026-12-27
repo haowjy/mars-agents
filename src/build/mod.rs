@@ -154,8 +154,11 @@ pub fn build_launch_bundle(
     let profile_file = agent_source_path
         .as_ref()
         .map(|path| path.display().to_string());
-    let aliases =
-        crate::models::Aliases::load(&ctx.layout, Some(&effective_project_config.models))?;
+    if let Some(agent) = request.agent.as_deref() {
+        profile.skills = effective_project_config.agent_skills(agent, &profile.skills);
+    }
+    let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
+    let aliases = crate::models::Aliases::of(&lock, Some(&effective_project_config.models));
 
     let policy = resolve_policy(
         &effective_project_config,
@@ -165,6 +168,8 @@ pub fn build_launch_bundle(
             agent: request.agent.as_deref(),
             profile: &profile,
             profile_file: profile_file.as_deref(),
+            package_instructions: (request.agent.as_deref())
+                .and_then(|agent| lock.agent_instructions(agent)),
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),

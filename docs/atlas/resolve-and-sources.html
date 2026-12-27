@@ -94,7 +94,7 @@ Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit 
 
 ## Package Resolution & Restart Loop
 
-`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:415`) is a pure function over `Answers`. Both the CLI and Meridian Flow drive it in a frontier loop: each pass collects all unanswered lookups into `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`), which `CliAnswers::fulfill_needs` fetches concurrently with `std::thread::scope` before re-entering the solver.
+`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:438`) is a pure function over `Answers`. Both the CLI and Meridian Flow drive it in a frontier loop: each pass collects all unanswered lookups into `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`), which `CliAnswers::fulfill_needs` fetches concurrently with `std::thread::scope` before re-entering the solver.
 
 ```mermaid
 stateDiagram-v2

@@ -1,0 +1,16 @@
+{
+  "requests": [
+    {
+      "name": "writing",
+      "skills": [
+        "outline"
+      ]
+    },
+    {
+      "name": "base",
+      "agents": [
+        "lead"
+      ]
+    }
+  ]
+}

@@ -76,7 +76,15 @@ impl Aliases {
         consumer: Option<&IndexMap<String, ModelAlias>>,
     ) -> Result<Self, MarsError> {
         let lock = crate::lock::load_for_runtime_aliases(layout)?;
-        Ok(Self::new(lock.dependency_model_aliases, consumer))
+        Ok(Self::of(&lock, consumer))
+    }
+
+    /// [`Self::load`] for a caller that reads more of the lock.
+    pub(crate) fn of(
+        lock: &crate::lock::LockFile,
+        consumer: Option<&IndexMap<String, ModelAlias>>,
+    ) -> Self {
+        Self::new(lock.dependency_model_aliases.clone(), consumer)
     }
 
     pub(crate) fn view<'a>(&'a self, rows: &'a [CachedModel]) -> AliasView<'a> {

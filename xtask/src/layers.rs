@@ -95,7 +95,7 @@ const MODULE_LAYERS: &[&[&str]] = &[
     // Command line
     &["cli"],
     // Products: What one command produces from an installed tree, or shows about it.
-    &["build", "curation", "hook_run", "validate"],
+    &["build", "curation", "hook_run"],
     // Sync: Orders the steps of a sync: read, resolve, compile, write, finalize.
     &["home_project", "reader", "sync"],
     // Compile and write targets: Turns resolved items into target files, and decides which

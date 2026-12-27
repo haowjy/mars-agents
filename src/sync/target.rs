@@ -1,3 +1,4 @@
+use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::item::ItemKind;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -245,6 +246,12 @@ impl Offered {
 }
 
 impl TargetState {
+    pub(crate) fn agents(&self) -> impl Iterator<Item = &TargetItem> {
+        self.items
+            .values()
+            .filter(|item| item.id.kind == ItemKind::Agent)
+    }
+
     pub(crate) fn displaced_items(&self) -> &[TargetItem] {
         &self.displaced_items
     }
@@ -281,10 +288,11 @@ impl TargetState {
         } in std::mem::take(&mut self.same_source)
         {
             // With the winner's place taken by an unmanaged file, that is what gets reported.
-            let is_same = self
-                .items
-                .get(&item.dest_path)
-                .is_none_or(|winner| winner.nameless_content() == item.nameless_content());
+            let is_same = self.items.get(&item.dest_path).is_none_or(|winner| {
+                winner.nameless_content() == item.nameless_content()
+                    && winner.packages_add.append_instructions
+                        == item.packages_add.append_instructions
+            });
             let (level, why) = if is_same { same } else { otherwise };
             self.leave_out(&Candidate::Item(item), level, why, diag);
         }
@@ -545,6 +553,16 @@ pub struct TargetItem {
     pub(crate) ignore_meta: Option<crate::fs::ignore::InstalledItemIgnore>,
     /// The `rename` that gave it its name, if one did.
     pub(crate) renamed: Option<Rename>,
+    pub(crate) packages_add: PackagesAdd,
+}
+
+/// What the packages' `[package.agents.<name>]` do to an agent beyond its text
+/// (`sync::package_agents`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PackagesAdd {
+    /// The skills in its text that a package put there, by installed name, and that package.
+    pub(crate) skills: Vec<(String, SourceName)>,
+    pub(crate) append_instructions: Option<AppendInstructions>,
 }
 
 impl TargetItem {
@@ -1099,6 +1117,7 @@ pub(crate) fn build(
                 rewritten_content: None,
                 ignore_meta,
                 renamed: chosen.renamed.clone(),
+                packages_add: PackagesAdd::default(),
             };
 
             offered.item(target_item);
@@ -1252,6 +1271,7 @@ pub(crate) fn package_dir_target_item(
         rewritten_content: None,
         ignore_meta,
         renamed: None,
+        packages_add: Default::default(),
     }
 }
 

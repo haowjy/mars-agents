@@ -95,7 +95,8 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
     let mars_dir = ctx.layout.store();
     let required_by = if item.kind == ItemKind::Skill {
         let skill_name = dest_path.item_name(ItemKind::Skill);
-        find_referencing_agents(mars_dir, &lock, &skill_name)
+        let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
+        find_referencing_agents(mars_dir, &lock, &config, &skill_name)
     } else {
         Vec::new()
     };
@@ -141,6 +142,7 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
 fn find_referencing_agents(
     root: &Path,
     lock: &crate::lock::LockFile,
+    config: &crate::config::EffectiveProjectConfig,
     skill_name: &str,
 ) -> Vec<String> {
     let mut refs = Vec::new();
@@ -151,8 +153,12 @@ fn find_referencing_agents(
         }
 
         let agent_path = dest_path.resolve(root);
-        if let Ok(skills) = crate::validate::parse_agent_skills(&agent_path)
-            && skills.iter().any(|s| s == skill_name)
+        let name = dest_path.item_name(ItemKind::Agent);
+        if let Ok(content) = std::fs::read_to_string(&agent_path)
+            && let Some(profile) = mars_schema::agent::read(&content).fields
+            && (config.agent_skills(&name, &profile.skills).all())
+                .iter()
+                .any(|skill| skill == skill_name)
         {
             refs.push(dest_path.to_string());
         }

@@ -14,7 +14,7 @@ Mars installs agent profiles, skills, hooks, bootstrap documents, and MCP server
 
 ::: stats "Codebase Snapshot"
 - **3** Workspace crates (mars-agents, mars-schema, mars-schema-wasm)
-- **38** Top-level modules (src/lib.rs)
+- **37** Top-level modules (src/lib.rs)
 - **5** Managed harness targets (.claude, .codex, .opencode, .pi, .agy)
 - **53** Documented state machines (across 5 domains)
 - **v0.50.2** Release version (edition 2024)
@@ -32,12 +32,12 @@ group inputs "Inputs & Sources"
 end
 group core "Mars Core"
   schema["mars-schema\nPure Read & Resolve"]:::violet file="crates/mars-schema/src/lib.rs:1"
-  pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:227"
-  store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:18"
+  pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:228"
+  store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:19"
 end
 group outputs "Targets & Runtime"
   targets["Harness Targets\n.claude .codex .opencode .pi .agy"]:::accent file="src/target/table.rs:28"
-  routing["Models, Probes &\nLaunch Routing"]:::rose file="src/build/policy/mod.rs:897"
+  routing["Models, Probes &\nLaunch Routing"]:::rose file="src/build/policy/mod.rs:903"
 end
 
 caller -> cfg : "configures"
@@ -71,12 +71,12 @@ Pure, zero-I/O crate (`crates/mars-schema`) shared with `mars-schema-wasm`. Owns
 
 ## pipeline
 Seven typed phases (`LoadedConfig` → `ResolvedState` → `TargetedState` → `PlannedState` → `AppliedState` → `SyncedState` → `finalize`) under `.mars/sync.lock`. Nothing on disk changes until all preparation and diagnostic gates pass.
-- File: src/sync/mod.rs:227
+- File: src/sync/mod.rs:228
 - Opens: sync-pipeline.html
 
 ## store
 `.mars/` holds canonical installed agents, skills, hooks, MCP directories, `.mars/ignore-rules.json` (per-item covering ancestor `.gitignore` layers and shipped-file manifests), and an auto-created `.mars/.gitignore` (prepared package trees stage in an ephemeral `TempDir` dropped at the end of each run). `mars.lock` (schema v3) and `.mars/machine.lock` (machine-local & host-provided entries) form the ownership registry recording dual checksums and exact emitted config entries.
-- File: src/lock/mod.rs:18
+- File: src/lock/mod.rs:19
 - Opens: sync-pipeline.html
 
 ## targets
@@ -86,7 +86,7 @@ Managed targets declared in `src/target/table.rs`: `.claude`, `.codex`, `.openco
 
 ## routing
 Combines the machine-shared model catalog, per-harness probe caches, live native auth checks, and two-loop launch policy to select a concrete `(harness, model, effort)` for every launch or native agent copy.
-- File: src/build/policy/mod.rs:897
+- File: src/build/policy/mod.rs:903
 - Opens: models-and-routing.html
 :::
 
@@ -98,7 +98,7 @@ Drill into each subsystem page for typed pipelines, state machines verified agai
 ### Sync & Upgrade Pipeline {#sub-sync .primary} [Pipeline] [Core]
 Seven typed phases from `load_config` through `finalize`, dual-checksum diffing, crash journals (`.mars/pending-canonical.json`, `.mars/pending-targets.json`), ephemeral `TempDir` staging, offline locked `mars sync`, and `mars upgrade --diff`.
 - Scope: `src/sync/`, `src/staging/`, `src/lock/`
-- File: src/sync/mod.rs:227
+- File: src/sync/mod.rs:228
 - Opens: sync-pipeline.html
 
 ### Resolution & Source Caching {#sub-resolve .teal} [Core] [I/O]
@@ -134,8 +134,8 @@ Mars overwrites or deletes **only** what it installed and recorded in `mars.lock
 
 | Invariant | Enforcement Mechanism | Source Anchor |
 | --- | --- | --- |
-| **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:227` |
-| **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:277` |
+| **Resolve first, then act** | Phases 1–4 are read-only; preparation and diagnostic gates fail before `apply_plan` writes any project content. | `src/sync/mod.rs:228` |
+| **Atomic writes & crash recovery** | Temp+rename for config, lock, and canonical files; `.mars/pending-canonical.json` and `.mars/pending-targets.json` recover partial writes. | `src/sync/recovery.rs:278` |
 | **Structured diagnostics once per change** | All problems are `Diagnostic` values settled in `finalize` against the old vs new `mars.lock` (`DiagnosticCollector::settle`). | `src/diagnostic.rs:1` |
 | **Pure schema boundary** | `mars-schema` performs zero filesystem or network I/O, reading only through `TreeSource` and `Answers` traits. | `crates/mars-schema/src/prepare.rs:272` |
 | **First-class Windows & no VCS lock-in** | No POSIX-only assumptions; project root found by walking `Path::parent()`, never `.git`. | `src/layout.rs:1` |

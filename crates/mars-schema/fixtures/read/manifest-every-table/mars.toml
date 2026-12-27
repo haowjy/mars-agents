@@ -9,6 +9,12 @@ uses-providers = ["anthropic"]
 [package.tools]
 "bash(git push *)" = "ask"
 
+[package.agents.scribe]
+append-instructions = "Keep notes."
+
+[package.agents.scribe.skills]
+available = ["...", "notes"]
+
 [dependencies.base]
 url = "https://github.com/example/base"
 version = "^1.0"
@@ -84,6 +90,9 @@ network = "allow"
 network-allow = ["docs.example.com"]
 model-invocable = true
 user-invocable = false
+
+[agents.coder.skills]
+load = ["...", { skill = "notes", drop = true }]
 
 [agents.coder.tools]
 "bash(git *)" = "allow"

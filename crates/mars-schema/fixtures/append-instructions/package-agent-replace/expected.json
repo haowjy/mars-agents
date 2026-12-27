@@ -1,0 +1,16 @@
+{
+  "pieces": [
+    {
+      "source": "settings",
+      "file": "config.toml",
+      "text": "Settings."
+    },
+    {
+      "source": "overlay",
+      "name": "kb-lead",
+      "file": "mars.toml",
+      "text": "Only this."
+    }
+  ],
+  "errors": []
+}

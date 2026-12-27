@@ -63,6 +63,7 @@ fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> Loc
             version: None,
             source_checksum: "sha256:src".into(),
             source_path: None,
+            append_instructions: None,
             outputs,
         },
     );
@@ -78,6 +79,7 @@ fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
         raw_content: content.to_string(),
         profile,
         overlay: None,
+        package_instructions: None,
         body,
     }
 }
@@ -335,6 +337,7 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
         name: "a",
         profile: &profile,
         overlay: None,
+        package_instructions: None,
     };
     let list = router.model_list(agent.name, agent.profile);
     // Spawn leaves the model to the harness, so neither kind of copy takes the backup's.

@@ -182,6 +182,7 @@ mod tests {
                     version: None,
                     source_checksum: "sha256:src".into(),
                     source_path: None,
+                    append_instructions: None,
                     outputs: vec![OutputRecord::installed(
                         target_root.to_string(),
                         dest_path.into(),

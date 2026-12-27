@@ -1,0 +1,10 @@
+[agents.coder.skills]
+load = ["review", "..."]
+available = ["...", { skill = "tech-docs", drop = true }]
+avialable = ["typo"]
+
+[agents.flat]
+skills = ["review"]
+
+[agents.twice.skills]
+load = ["review", "review"]

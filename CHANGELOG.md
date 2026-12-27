@@ -1489,7 +1489,7 @@ None. CI-only change: workflow actions move to majors that run on Node 24; nothi
 
 ## [0.20.0] - 2026-10-26
 
-Schema v1: one versioned format for agent definitions, skills and the `[package]` table, read by `mars-schema` and shared with the npm package. See [Schema v1](docs/config/schema-v1.md) and [Migrating a package](docs/config/migrating-to-schema-v1.md).
+Schema v1: one versioned format for agent definitions, skills and the `[package]` table, read by `mars-schema` and shared with the npm package. See [Schema v1](docs/config/schema-v1.md) and [Migrating a package](docs/config/retired-keys.md#package-without-schema).
 
 ### Breaking
 - Sync reads every package as schema v1 before writing any installed content. An error (removed key, invalid value, `tools` list form, unclosed or non-mapping frontmatter, duplicate key, YAML anchor, `yes`, `no`, `on` or `off` in a boolean field) now fails `mars sync`, `mars add` and `mars upgrade` with exit 2 and changes no installed content, target file or `mars.lock` (a fresh project still gains `.mars/sync.lock`); `mars check` exits 1. Before, sync installed such files with a warning. Unknown keys still warn and are kept. A package with no `schema` in `[package]` is upgraded in memory with one warning that names it; a tree with no `mars.toml` is translated by its dialect's rules, and a key or value translation cannot make schema v1 moves under `harness-overrides.<dialect>` (or is dropped when no harness reads it) with a warning that names it, so only an authored schema v1 file is refused for its fields.
@@ -1550,7 +1550,7 @@ Schema v1: one versioned format for agent definitions, skills and the `[package]
 - `effort: none` (and `--effort none`) asks for no reasoning effort and stays distinct from absent end to end. Codex writes `model_reasoning_effort = "none"`; Claude has no off value, so its agent file omits `effort` and reports the loss; OpenCode, Pi and Cursor write no effort field.
 - `when` on a `model-policies` rule (one non-empty line) describes when the rule's model fits. `mars models prompting @agent` prints the Agent's guide ahead of the alias's text, and the Agent inventory marks Agents that have one. `mars check` warns on a policy alias it cannot resolve, naming the agent and file.
 - `ls` and `work` are tool capabilities. `harness-overrides.flow` is a reserved namespace for Flow that Mars passes through and never interprets.
-- Reference pages for [schema v1](docs/config/schema-v1.md) and [migration](docs/config/migrating-to-schema-v1.md), and READMEs for the crate and the npm package.
+- Reference pages for [schema v1](docs/config/schema-v1.md) and [migration](docs/config/retired-keys.md#package-without-schema), and READMEs for the crate and the npm package.
 - `mars check` warns when committed plugin output was built by another Mars version than the running one (the sentinel's `mars_version`): a Mars upgrade can write different files for the same inputs, which the input fingerprint cannot see. Rebuild with `mars build plugin`.
 - `mars check` warns when a package that declares `schema = 1` has a `requires-mars` that allows a Mars older than `0.20.0`, the first release that reads schema 1. A plugin package with no `schema` keeps the `0.19.0` floor; the warning names one floor, the higher. v0.19.0 built `schema = 1` packages without complaint, and wrongly.
 

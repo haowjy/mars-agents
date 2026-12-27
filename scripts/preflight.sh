@@ -9,6 +9,17 @@ run_step() {
   "$@"
 }
 
+run_node_checks() {
+  if ! command -v node >/dev/null 2>&1; then
+    printf 'preflight: skipping tools/ci checks (node not installed)\n' >&2
+    return
+  fi
+  run_step node tools/ci/check-layers.mjs
+  run_step node tools/ci/check-context.mjs
+  run_step node tools/ci/check-specs.mjs
+  run_step node --test tools/ci/test/*.test.mjs
+}
+
 case "$MODE" in
   fast)
     cd "$ROOT_DIR"
@@ -17,6 +28,7 @@ case "$MODE" in
   full)
     cd "$ROOT_DIR"
     run_step cargo fmt --check
+    run_node_checks
     run_step cargo clippy --all-targets -- -D warnings
     if [[ "${CI:-}" == "true" ]]; then
       run_step cargo test

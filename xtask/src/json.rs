@@ -304,3 +304,44 @@ impl Parser<'_> {
         u32::from_str_radix(digits, 16).ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn round_trips_nested_values_escapes_surrogates_and_key_order() {
+        let raw = r#"{"b": -1.5e+2, "a": [true, false, null, "hi\n\t\"\\\u0001\uD83D\uDE00", {}]}"#;
+        let parsed = Json::parse(raw).unwrap();
+        let pretty = parsed.pretty();
+        assert_eq!(Json::parse(&pretty).unwrap(), parsed);
+        assert!(pretty.find("\"b\"").unwrap() < pretty.find("\"a\"").unwrap());
+        assert!(pretty.contains("😀"));
+        assert!(pretty.contains("\\u0001"));
+    }
+
+    #[test]
+    fn rejects_malformed_json() {
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            r#"{"a": 1,}"#,
+            "01",
+            "-01",
+            "1.",
+            "1e+",
+            "true1",
+            r#""unterminated"#,
+            "\"raw\nnewline\"",
+            r#""\x""#,
+            r#""\u123é""#,
+            r#""\uD800""#,
+            r#""\uD800\u0041""#,
+            r#""\uDC00""#,
+            "1 2",
+        ] {
+            assert!(Json::parse(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+}

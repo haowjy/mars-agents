@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.8] - 2026-12-27
+
+### Changed
+- A launch by a model's full ID now also gets what `[models.<alias>]` sets for that model: `default_effort`, `autocompact`, `autocompact_pct` and `harness`. **It can therefore run on another harness than before, and be billed to another provider:** with `[models.terra] harness = "opencode"`, `--model gpt-6.1-terra` now prefers OpenCode, as `--model terra` does. `--harness`, `--effort`, the agent's own settings and rules still win. With several aliases of one model, each setting comes from the first alias, by name, that sets it. See [how to choose between two aliases](https://github.com/haowjy/mars-agents/blob/main/docs/config/choosing-models.md#set-a-models-effort-compaction-and-prompting-guidance).
+- The next `mars sync` can update the installed file of an agent that names its model by ID: it gains the effort, and with `every_agent = false` it can move to the alias's harness, for example from `.codex/` to `.opencode/`.
+- `mars models resolve <model-id>` shows these settings and the model's `append_instructions`.
+
+### Fixed
+- `mars models resolve <model-id>` no longer answers with a longer-named model that one of your aliases also matches (`gpt-6.1-terra` gave `gpt-6.1-terra-healthcare`), and no longer applies the provider of an alias for another model.
+
 ## [0.55.7] - 2026-12-27
 
 ### Fixed

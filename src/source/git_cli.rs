@@ -153,8 +153,8 @@ fn fetch_commit(cache_path: &Path, sha: &str) -> Result<(), MarsError> {
 
 /// Write the files of `commit` into `content_path`, whole or not at all, via a unique staging
 /// `TempDir` published atomically if absent. `git archive` is what GitHub makes its downloads with,
-/// so a package is the same files either way: it leaves out what the commit's `.gitattributes`
-/// marks `export-ignore`, and reads nothing from the clone's working tree.
+/// so both leave out what the commit's `.gitattributes` marks `export-ignore`. It reads nothing
+/// from the clone's working tree, and the user's `core.autocrlf` doesn't change the files.
 fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), MarsError> {
     super::archive::publish_archive_entry(content_path, |staging| {
         let dir = crate::fs::temp_dir()?;
@@ -162,6 +162,8 @@ fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), 
         let output = format!("--output={}", tar.display());
         run_git(
             &[
+                "-c",
+                "core.autocrlf=false",
                 "archive",
                 "--format=tar",
                 "--prefix=commit/",
@@ -172,7 +174,11 @@ fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), 
             "export cached git commit",
         )?;
         let file = std::fs::File::open(&tar).map_err(|error| MarsError::io("open", &tar, error))?;
-        super::archive::extract_and_strip_archive(std::io::BufReader::new(file), staging)
+        super::archive::extract_and_strip_archive(
+            std::io::BufReader::new(file),
+            staging,
+            super::archive::Symlinks::Keep,
+        )
     })?;
     Ok(())
 }

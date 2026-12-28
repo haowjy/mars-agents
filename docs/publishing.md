@@ -38,7 +38,7 @@ Windows device names such as `CON`); Mars skips an agent that isn't, with an err
 
 ### What a skill folder ships
 
-From any skill folder — both nested `skills/<name>/` folders and flat root skills (`SKILL.md` at the package root) — only `.gitignore` rules decide what is skipped. Mars evaluates every covering `.gitignore` file (each `.gitignore` from the repository or package root down to the skill folder, plus any `.gitignore` inside the skill folder) with full gitignore semantics (negations, nested files, directory patterns):
+From any skill folder — both nested `skills/<name>/` folders and flat root skills (`SKILL.md` at the package root) — only `.gitignore` and `export-ignore` rules decide what is skipped. Mars evaluates every covering `.gitignore` file (each `.gitignore` from the repository or package root down to the skill folder, plus any `.gitignore` inside the skill folder) with full gitignore semantics (negations, nested files, directory patterns):
 
 - **Tracked and packaged files always ship:** files tracked in git always install and publish even if a `.gitignore` rule matches them — for example, `dist/run.js` added with `git add -f` while `dist/` is ignored. Every file in a clean git commit export also ships.
 - **`export-ignore` keeps a file in your repository and out of the package:** mark it in a committed `.gitattributes`, for example `skills/writer/tests/ export-ignore`. Whoever installs the package from git or GitHub doesn't get it. A package installed from a local path still does.

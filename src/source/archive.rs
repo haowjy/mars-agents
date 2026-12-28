@@ -38,9 +38,21 @@ where
     Ok(cache_path.to_path_buf())
 }
 
-/// Unpack a tar that `git archive` made, here or at GitHub, without its top directory. Links are
-/// written as they are: whoever reads the package refuses one that leaves it.
-pub(crate) fn extract_and_strip_archive(tar: impl Read, dest: &Path) -> Result<(), MarsError> {
+/// A GitHub download drops a package's symlinks and a git source keeps them: see
+/// <https://github.com/haowjy/mars-agents/issues/691>.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Symlinks {
+    Drop,
+    Keep,
+}
+
+/// Unpack a tar that `git archive` made, here or at GitHub, without its top directory. A kept link
+/// is written as it is: whoever reads the package refuses one that leaves it.
+pub(crate) fn extract_and_strip_archive(
+    tar: impl Read,
+    dest: &Path,
+    symlinks: Symlinks,
+) -> Result<(), MarsError> {
     let mut archive = Archive::new(tar);
     // Made last, so no file is written through one.
     let mut links = Vec::new();
@@ -98,7 +110,8 @@ pub(crate) fn extract_and_strip_archive(tar: impl Read, dest: &Path) -> Result<(
             continue;
         }
 
-        if !entry_type.is_file() && !entry_type.is_symlink() {
+        let kept_link = entry_type.is_symlink() && symlinks == Symlinks::Keep && cfg!(unix);
+        if !entry_type.is_file() && !kept_link {
             continue;
         }
 
@@ -107,7 +120,7 @@ pub(crate) fn extract_and_strip_archive(tar: impl Read, dest: &Path) -> Result<(
                 .map_err(|error| MarsError::io("create directory", parent, error))?;
         }
 
-        if entry_type.is_symlink() {
+        if kept_link {
             if let Some(points_at) = entry.link_name()? {
                 links.push((points_at.into_owned(), target_path));
             }
@@ -221,21 +234,22 @@ mod tests {
         let tarball = build_raw_tar_gz_single_file("repo-abc/../escape.txt", b"bad");
         let out = TempDir::new().unwrap();
 
-        let err = extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path()).unwrap_err();
+        let err =
+            extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path(), Symlinks::Drop)
+                .unwrap_err();
         assert!(matches!(err, MarsError::InvalidRequest { .. }));
         assert!(!out.path().join("escape.txt").exists());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn extract_and_strip_archive_keeps_symlinks() {
+    fn extract_and_strip_archive_skips_symlinks() {
         let tarball = build_tar_gz_with_symlink();
         let out = TempDir::new().unwrap();
 
-        extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path()).unwrap();
+        extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path(), Symlinks::Drop)
+            .unwrap();
 
         assert!(out.path().join("agents/coder.md").exists());
-        let link = out.path().join("agents/link.md");
-        assert_eq!(fs::read_link(link).unwrap(), Path::new("coder.md"));
+        assert!(!out.path().join("agents/link.md").exists());
     }
 }

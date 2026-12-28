@@ -53,8 +53,8 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
   and need no `archives/<key>.lock`. On error, `TempDir`'s `Drop` cleans it up automatically; a
   hard kill between export and rename leaves a `.tmp-*` directory behind.
 - **The export reads the commit and nothing else in the clone.** It runs `git archive`, as GitHub
-  does for its tarballs, so `.gitattributes`, `export-ignore` included, and filters come from the exported commit, and a
-  package is the same files whichever way it was fetched. A clone made by an older mars still
+  does for its tarballs, so `.gitattributes`, `export-ignore` included, and filters come from the exported commit, and
+  both ways leave out the same files. Symlinks are the exception: a GitHub download drops them. A clone made by an older mars still
   has a working tree at some other commit; `checkout-index` in the clone read its attributes and
   wrote CRLF or LFS pointers into a commit that has neither, and the directory is permanent. Reading
   files out of `git/<entry>` instead of the content directory brings back the bug where two

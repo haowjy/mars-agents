@@ -5,6 +5,7 @@
 use crate::error::MarsError;
 use crate::source::GlobalCache;
 use crate::source::parse::extract_hostname;
+use flate2::read::GzDecoder;
 use std::path::PathBuf;
 
 use super::archive;
@@ -49,7 +50,11 @@ pub fn fetch_content(
         && let Some(bytes) = repo.archive(commit)?
     {
         return archive::publish_archive_entry(&content_path, |staging| {
-            archive::extract_and_strip_archive(&bytes, staging)
+            archive::extract_and_strip_archive(
+                GzDecoder::new(&bytes[..]),
+                staging,
+                archive::Symlinks::Drop,
+            )
         });
     }
     git_cli::fetch_git_content(url, tag, tag.is_none(), commit, cache)

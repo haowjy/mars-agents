@@ -413,43 +413,9 @@ pub(crate) fn remove_git_local_env(command: &mut Command) {
 }
 
 pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsError> {
-    run_git_with_index(args, cwd, context, None)
-}
-
-/// Start `git` in `group`, with its output on a pipe. It asks for no password, on a terminal, in a
-/// window or through an askpass program: one it needs makes it fail.
-pub(crate) fn spawn_background_git(
-    args: &[&str],
-    group: &mut BackgroundGroup,
-) -> io::Result<Child> {
-    let mut command = Command::new("git");
-    remove_git_local_env(&mut command);
-    command
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    group.spawn(&mut command)
-}
-
-/// `run_git` with `GIT_INDEX_FILE` set after the inherited repository environment is cleared.
-pub(crate) fn run_git_with_index(
-    args: &[&str],
-    cwd: &Path,
-    context: &str,
-    index_file: Option<&Path>,
-) -> Result<String, MarsError> {
     let command_display = display_command(args);
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
-    if let Some(index_file) = index_file {
-        command.env("GIT_INDEX_FILE", index_file);
-    }
     let output = command
         .current_dir(cwd)
         .args(args)
@@ -482,6 +448,27 @@ pub(crate) fn run_git_with_index(
             ),
         })
     }
+}
+
+/// Start `git` in `group`, with its output on a pipe. It asks for no password, on a terminal, in a
+/// window or through an askpass program: one it needs makes it fail.
+pub(crate) fn spawn_background_git(
+    args: &[&str],
+    group: &mut BackgroundGroup,
+) -> io::Result<Child> {
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    command
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    group.spawn(&mut command)
 }
 
 /// The entries of the user's git configuration whose key matches the regular expression `keys`, as

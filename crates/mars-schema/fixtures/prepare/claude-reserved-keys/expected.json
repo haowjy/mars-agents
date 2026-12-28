@@ -171,7 +171,7 @@
           "tools",
           "Bash"
         ],
-        "message": "`tools.Bash` is not valid in schema v1 (agent field `tools.Bash` has invalid value `sometimes`; allowed: allow, deny, or ask); that entry was dropped and the rest of `tools` is kept"
+        "message": "`tools.Bash` is not valid in schema v1 (agent field `tools.Bash` has invalid value `sometimes`; allowed: allow, defer, deny, or ask); that entry was dropped and the rest of `tools` is kept"
       }
     ],
     "skills/lint/SKILL.md": [

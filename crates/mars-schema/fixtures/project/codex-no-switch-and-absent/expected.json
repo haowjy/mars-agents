@@ -43,6 +43,7 @@
     }
   ],
   "allow": [],
+  "defer": [],
   "deny": [],
   "ask": [],
   "available": []

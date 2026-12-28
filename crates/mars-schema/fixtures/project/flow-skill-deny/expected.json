@@ -66,6 +66,7 @@
   "allow": [
     "skill"
   ],
+  "defer": [],
   "deny": [
     "skill(deep-research)"
   ],

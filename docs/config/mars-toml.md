@@ -491,7 +491,7 @@ in your own `mars.toml` and `mars.local.toml`.
 
 `[package.tools]` acts as if each entry were written in the `tools:` map of every agent the
 package ships, and of no other agent. It takes the keys of a profile's `tools:` map
-(`bash(pkill -f *)`, `edit`, `mcp(github)`) with the values `deny`, `ask` and `allow`. It
+(`bash(pkill -f *)`, `edit`, `mcp(github)`) with the values `deny`, `ask`, `defer` and `allow`. It
 exists so a package states a rule once instead of in every profile.
 
 ```toml
@@ -518,12 +518,12 @@ requires-mars = ">=0.30.0"
 - **Consumers can exempt an agent.** `[agents.<name>.tools]` replaces the same key, as it does
   for a profile's rule.
 - **Refused at read:** `*` (an agent's own `'*'` rule is its default), a value other than
-  `allow`, `deny` or `ask`, two spellings of one key in the table, and a package without
+  `allow`, `defer`, `deny` or `ask`, a `defer` with a scope, two spellings of one key in the table, and a package without
   `schema = 1`.
 - **Older Mars versions** (before 0.30.0) warn `unknown package field `tools` is preserved`
   and install the agents without the rules, exit code 0. Set `requires-mars = ">=0.30.0"`
   so they refuse the package instead; `mars check` fails when a package with a `deny` or `ask`
-  in `[package.tools]` does not, and `mars version` writes it.
+  in `[package.tools]` does not, and `mars version` writes it. A `defer` needs `>=0.55.17`.
 - **Plugin builds** carry the rules in each agent. `[settings.tools]` stays out of a plugin:
   it belongs to the author's machine. A scoped rule that a plugin target cannot carry is
   reported by the usual lost-restriction lines.
@@ -594,7 +594,7 @@ exported. It is also the only place to change which agents another package's age
 
 ### Project-wide tool rules
 
-`[settings.tools]` maps tool keys to `"allow"`, `"ask"` or `"deny"` for every agent in the
+`[settings.tools]` maps tool keys to `"allow"`, `"defer"`, `"ask"` or `"deny"` for every agent in the
 project, and for a launch with no agent. It takes the keys of a profile's `tools:` map
 (`bash(pkill -f *)`, `edit`, `read(secret/**)`, `mcp(github)`), with the same normalization.
 
@@ -606,7 +606,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
 ```
 
 - **One precedence.** Of the rules that match a call, the strictest wins on every harness: deny,
-  then `ask`, then `allow`. How narrow a pattern is never matters, so a profile's
+  then `ask`, then `defer`, then `allow`. How narrow a pattern is never matters, so a profile's
   `bash(git status *): allow` does not beat a project-wide `"bash(git *)" = "deny"`, and
   `bash: deny` beside `bash(rg *): allow` turns Bash off
   ([what to write for each case](../agent-settings.md#what-to-write)). `*` is refused in `[settings.tools]`,
@@ -625,6 +625,8 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   to it, becomes an `ask` on the agent allow's own key (origin `project`). A pattern Mars
   cannot compare (`bash(*--force*)`, anything with a `*` but the last character) puts an `ask`
   on every scoped Bash allow of every allowlist agent, and an `ask` is a refusal in a spawn.
+  A project-wide `defer` is held to the same limit for an agent with `'*': deny` or `'*': ask`: it
+  defers only tools the agent allows, and leaves a scoped allow (`bash(git *)`) as it is.
   Someone who wants one agent widened writes it in `[agents.<name>.tools]`, which names the
   agent.
 - **Covered rules stay.** A rule a stricter rule covers by key never applies, as a project
@@ -648,7 +650,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   ```
 
   Only the exact key is replaced: `bash = "allow"` does not remove a project-wide
-  `"bash(pkill -f *)" = "deny"`. An entry's value is `allow`, `deny` or `ask`; its key is any
+  `"bash(pkill -f *)" = "deny"`. An entry's value is `allow`, `defer`, `deny` or `ask`; its key is any
   profile tool key. The `allowed` and `disallowed` lists of Mars before 0.31.0 are no longer read:
   the table takes rule entries only, so a list fails the load (see
   [Tool lists in `[agents.<name>.tools]`](retired-keys.md#tool-lists-in-agentsnametools)).
@@ -666,7 +668,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   - `mars check`, `mars init` and the plugin build never apply these rules, since they preview
     or build a package for other projects.
 
-- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule.
+- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule. A `defer` needs `"0.55.17"`: an older Mars can't read the file.
 
 ### User config
 

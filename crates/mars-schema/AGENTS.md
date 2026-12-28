@@ -75,7 +75,15 @@ for a fresh version selection (including `refresh`), even if it selects the same
 
 ## Tool projection for Meridian Flow
 
-Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the one list of the connection tools that `mcp(...)` rules and MCP wire tokens lower onto, and a new connection tool joins by being listed there. Flow cannot scope them to one server, so `project_flow_connection_tools` errs toward fewer connections: a deny or ask of any `mcp(...)` lands on every one of them (the `note` says it covers every server, which can be broader than written), and an allow or ask under an allow-list (`*` that is not `allow`) gives none and stays `known` with a note, which the consumer shows as a warning (`unscopable` is refused, so it must not be used here). An allow with no allow-list changes nothing, since the tools are already available. Other hosts' MCP lowering must not change when Flow's does.
+`defer` is a grant that says what is loaded, not what is allowed: test `ToolAction::is_grant`, never
+`== Allow`, on a policy that has not been projected. `tool_project::project` is the only place it
+becomes `allow`, for every host but Flow, so nothing that reads a projection (the launch bundle, a
+native file) meets one; a bundle that held `defer` would need a new `LAUNCH_BUNDLE_VERSION`. It takes no
+scope (`ToolAction::accepts`), because a host given `allow` for `bash(git push *): defer` would grant
+that command under `'*': deny`. Everything that reads an authored rule asks `accepts`, through
+`ToolRule::parse` or `ToolRuleMap`.
+
+Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the one list of the connection tools that `mcp(...)` rules and MCP wire tokens lower onto, and a new connection tool joins by being listed there. Flow cannot scope them to one server, so `project_flow_connection_tools` errs toward fewer connections: a deny or ask of any `mcp(...)` lands on every one of them (the `note` says it covers every server, which can be broader than written), and an allow or ask under an allow-list (`*` that is `deny` or `ask`) gives none and stays `known` with a note, which the consumer shows as a warning (`unscopable` is refused, so it must not be used here). An allow with no allow-list changes nothing, since the tools are already available. Other hosts' MCP lowering must not change when Flow's does.
 
 ## Models catalog
 
@@ -196,8 +204,9 @@ A file's version floor is `keys::floor` over the keys it uses, and every caller 
 files are the caller's to add as `Used::hook` and `Used::profile_rule` (`check::package_floor`
 does, and `mars check` and `mars version` both call it); the consumer reader
 (`config::read`) calls `used` with `Document::Consumer`. A gated row is `Gate::Present` (the
-key's presence) or `Gate::Rules` (each rule whose action restricts: `deny` and `ask`, not
-`allow`). A consumer floor is reported only above `MIN_MARS_VERSION_SINCE`, since a Mars older
+key's presence) or `Gate::Rules` (each rule whose action the row names).
+A key can have several rows, and the floor is the highest that applies: `tools` has one for `deny` and
+`ask`, which an older Mars drops, and one for `defer`, which it refuses. A consumer floor is reported only above `MIN_MARS_VERSION_SINCE`, since a Mars older
 than that ignores `min_mars_version`.
 
 What a reader does with a key it has no field for depends on the table, nothing else:

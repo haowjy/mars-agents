@@ -442,12 +442,12 @@ subagents: [explorer, reviewer, coder]
 
 | | |
 |---|---|
-| Type | mapping (`tool-name: allow\|deny\|ask`) |
+| Type | mapping (`tool-name: allow\|defer\|deny\|ask`) |
 | Required | no |
 | Default | empty (harness default tool set) |
 
 Tool policy for the agent, written as rules: a capability, an optional scope, and an action
-(`allow`, `deny` or `ask`). Capability names are Mars's snake_case vocabulary
+(`allow`, `defer`, `deny` or `ask`). Capability names are Mars's snake_case vocabulary
 ([the capability table](schema-v1.md#tool-capabilities)); a scope goes in parentheses,
 `tool(pattern)`. Mars maps each capability to the harness's real tool names while it builds the
 launch bundle and lowers agent files; the author never writes a harness spelling.
@@ -457,7 +457,7 @@ Add `'*': deny` to make the map an allowlist: only the capabilities it allows re
 scoped allow (`bash(rg *)`) only pre-approves the calls it matches and restricts nothing.
 
 **Precedence.** Of the rules that match a call, the strictest wins on every harness: `deny`,
-then `ask`, then `allow`. How narrow a key is never matters, and neither does the order of
+then `ask`, then `defer`, then `allow`. How narrow a key is never matters, and neither does the order of
 the map. `'*'` is not one of the competing rules: it decides only the calls no other rule
 matches. Rules from [`[package.tools]`](mars-toml.md#package-tool-rules-packagetools) and
 [`[settings.tools]`](mars-toml.md#project-wide-tool-rules) join the map and follow the same
@@ -465,7 +465,7 @@ precedence.
 
 What to write for each case (a scoped deny, an allowlist, a shell limited to some commands, an exception inside a deny) is the table in [Changing an agent for your project](../agent-settings.md#what-to-write).
 
-An `allow` or `ask` that a stricter rule covers stays in the agent's rules, and `mars validate`
+An `allow`, `defer` or `ask` that a stricter rule covers stays in the agent's rules, and `mars validate`
 names the pair (`tool-rule-covered`), so a rule that can never apply is visible.
 
 A list (`tools: [read, grep]`) and the scalar spellings (`tools: allow`, `tools: Read, Grep`) are
@@ -474,6 +474,24 @@ deny it listed is **not applied**, so the tool stays allowed ([Retired keys](ret
 `tools: {replace: [...]}` is an error as well: replacement tables belong to the consumer's
 `[agents.<name>.tools]` overlay, and a profile has no lower package policy to replace. See
 [Adding to or replacing a permission list](mars-toml.md#adding-to-or-replacing-a-permission-list).
+
+`defer` permits a tool like `allow` does, but keeps its definition out of what the agent is sent at
+the start of each request: the agent sees the name and asks for the rest when it needs it. Use it
+for tools an agent needs now and then, so the ones it uses every time are not crowded out:
+
+```yaml
+tools:
+  "*": defer      # everything not listed: available, not loaded
+  read: allow
+  edit: allow
+  agent: deny
+```
+
+Only Meridian Flow defers a tool this way. For Claude Code, Codex, OpenCode, Pi and Agy, Mars writes
+`defer` as `allow`, so the agent has the same tools there and loads them as that app always does;
+`--verbose` lists it. `'*': defer` is not an allowlist: every tool stays available. A definition loads
+whole, so `defer` takes a whole tool: `bash(git push *): defer` and `mcp(github): defer` are errors. A
+package that uses it sets `requires-mars` to `>=0.55.17`; `mars check` says so.
 
 `ask` asks before the call. Native agent files (`.claude/agents/`) have no field for it; Mars
 reports it as dropped lossiness, and Meridian enforces it from the launch bundle. An allowlist

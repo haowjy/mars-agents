@@ -7,7 +7,7 @@ use crate::diagnostic::{SchemaDiagnostic, Severity, key_path, push_invalid, unre
 use crate::field_catalog::{EnumValue, Field, FieldDef, FieldShape, FieldStatus};
 use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::harness_overrides::{HarnessOverrides, parse_harness_overrides};
-use crate::invocability::parse_invocability_axis;
+use crate::invocability::{parse_invocability_axis, value_label};
 use crate::item::DefinitionKind;
 use crate::model_policy::{ModelEntry, ModelPolicyMatchType, ModelPolicyRule, ModelsItem};
 use crate::network::{NetworkHost, NetworkPolicy};
@@ -310,7 +310,7 @@ pub fn cross_family_unknown_diagnostics(
 /// - Compile-time validation (mode values, passthrough shape)
 /// - Dual-surface routing (harness → output target)
 /// - Per-target lowering (field lowering per agent-compilation-mapping.md)
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct AgentProfile {
     // --- Identity fields ---
@@ -335,6 +335,9 @@ pub struct AgentProfile {
     pub model_invocable: bool,
     /// Whether the user can invoke this agent directly (slash command, picker, etc.).
     pub user_invocable: bool,
+    /// `false`: a Meridian host does not give the agent the project's standing orders and
+    /// instructions or the current work's name, goal and status. No native file carries it.
+    pub standing_context: bool,
     /// `true` when source frontmatter explicitly set `model-invocable`.
     #[serde(skip)]
     pub had_model_invocable_field: bool,
@@ -358,6 +361,37 @@ pub struct AgentProfile {
     // --- Override tables ---
     pub harness_overrides: HarnessOverrides,
     pub model_policies: Vec<ModelPolicyRule>,
+}
+
+/// A profile with no frontmatter: every key at its default.
+impl Default for AgentProfile {
+    fn default() -> Self {
+        Self {
+            name: None,
+            description: None,
+            harness: None,
+            model: None,
+            models: None,
+            cross_family: Vec::new(),
+            mode: None,
+            model_invocable: true,
+            user_invocable: true,
+            standing_context: true,
+            had_model_invocable_field: false,
+            had_user_invocable_field: false,
+            approval: None,
+            sandbox: None,
+            network: None,
+            network_allow: PermissionSet::default(),
+            network_deny: PermissionSet::default(),
+            effort: None,
+            skills: SkillsSpec::default(),
+            subagents: Vec::new(),
+            tools: EffectiveToolPolicy::default(),
+            harness_overrides: HarnessOverrides::default(),
+            model_policies: Vec::new(),
+        }
+    }
 }
 
 impl AgentProfile {
@@ -882,7 +916,7 @@ fn model_overrides() -> Vec<FieldDef> {
     .collect()
 }
 
-pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::new(|| {
+pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::new(|| {
     use FieldShape as Shape;
     let mut model = Field::new(
         "model",
@@ -976,6 +1010,16 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 20]> = LazyLock::
             |key, value, profile, diags| {
                 (profile.user_invocable, profile.had_user_invocable_field) =
                     parse_invocability_field(key, Some(value), diags);
+            },
+        ),
+        Field::new(
+            "standing-context",
+            Shape::Bool,
+            json!(true),
+            "Whether Meridian hosts give the project's standing orders and instructions and the current work.",
+            |key, value, profile, diags| match value.as_bool() {
+                Some(on) => profile.standing_context = on,
+                None => push_agent_invalid(diags, key_path(key), value_label(value), "boolean"),
             },
         ),
         model,
@@ -1225,30 +1269,7 @@ pub(crate) fn read_fields(
     fm: &Frontmatter,
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
 ) -> AgentProfile {
-    let mut profile = AgentProfile {
-        name: None,
-        description: None,
-        harness: None,
-        model: None,
-        models: None,
-        cross_family: Vec::new(),
-        mode: None,
-        model_invocable: true,
-        user_invocable: true,
-        had_model_invocable_field: false,
-        had_user_invocable_field: false,
-        approval: None,
-        sandbox: None,
-        network: None,
-        network_allow: PermissionSet::default(),
-        network_deny: PermissionSet::default(),
-        effort: None,
-        skills: SkillsSpec::default(),
-        subagents: Vec::new(),
-        tools: EffectiveToolPolicy::default(),
-        harness_overrides: HarnessOverrides::default(),
-        model_policies: Vec::new(),
-    };
+    let mut profile = AgentProfile::default();
 
     for key in fm.keys() {
         let value = fm.get(&key).expect("frontmatter key came from mapping");

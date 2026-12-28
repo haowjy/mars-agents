@@ -234,6 +234,26 @@ model-invocable: false
 
 ---
 
+### `standing-context`
+
+| | |
+|---|---|
+| Type | boolean |
+| Required | no |
+| Default | `true` |
+
+Whether the Meridian hosts (the `meridian` CLI and Meridian Flow) give the agent the project's standing orders and instructions and the current work's name, goal and status. With `false`, the agent gets its brief and none of that. Set it to `false` for an agent that must judge something knowing only what its brief says, such as a simulated reader or a cold reader of a draft, where the work's goal would tell it what to find. A value must be `true` or `false`.
+
+`false` does not reach what the harness loads by itself: Claude Code, Codex and the others still read the repository's own `AGENTS.md` or `CLAUDE.md`.
+
+The key stays in the installed profile under `.mars/agents/`, where the Meridian hosts read it. No native agent file or built plugin carries it, and nothing reports it as lost: nothing outside the Meridian hosts adds this context, so those files lose nothing. An `[agents.<name>]` overlay does not set it.
+
+```yaml
+standing-context: false
+```
+
+---
+
 ### `approval`
 
 | | |

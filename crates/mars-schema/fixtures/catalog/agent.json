@@ -90,6 +90,15 @@
     "summary": "Whether users can invoke this agent directly."
   },
   {
+    "key": "standing-context",
+    "shape": {
+      "type": "bool"
+    },
+    "default": true,
+    "status": "current",
+    "summary": "Whether Meridian hosts give the project's standing orders and instructions and the current work."
+  },
+  {
     "key": "model",
     "shape": {
       "type": "string",

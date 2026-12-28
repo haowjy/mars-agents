@@ -73,6 +73,7 @@
                 "mode": null,
                 "model-invocable": true,
                 "user-invocable": true,
+                "standing-context": true,
                 "approval": null,
                 "sandbox": null,
                 "network": null,

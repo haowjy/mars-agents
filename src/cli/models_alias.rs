@@ -97,7 +97,7 @@ pub fn run(args: &AddAliasArgs, ctx: &MarsContext, json: bool) -> Result<i32, Ma
     // is checked on the stack as it will stand, so it is the route a launch's `-m <alias>` takes.
     let config = file.composed();
     let aliases = models::Aliases::load(&ctx.layout, Some(&config.models))?;
-    let profile = crate::build::empty_agent_profile();
+    let profile = mars_schema::agent::AgentProfile::default();
     let policy = resolve_policy(
         &config,
         &ctx.layout,

@@ -52,6 +52,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 | `mode` | `primary`, `subagent` | |
 | `model-invocable` | boolean, default `true` | Whether another model can invoke this Agent. |
 | `user-invocable` | boolean, default `true` | Whether the user can invoke it directly. |
+| `standing-context` | boolean, default `true` | `false`: the Meridian hosts do not give the agent the project's standing orders and instructions or the current work's name, goal and status. Written to no native file or plugin. See [Agent profiles](agent-profiles.md#standing-context). |
 | `approval` | `default`, `auto`, `confirm`, `never` | Tool-call approval policy. `default` is an explicit request for the harness default; leaving the key out means unset. |
 | `sandbox` | `default`, `read-only`, `workspace-write`, `danger-full-access` | Filesystem access. |
 | `network` | `allow`, `deny`, `allowlist` | Shell network access; see [Network](#network). |

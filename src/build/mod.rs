@@ -25,7 +25,6 @@ use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::Diagnostic;
 use crate::error::{ConfigError, MarsError};
 use mars_schema::agent::{AgentProfile, EffortRequest};
-use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 
 pub struct LaunchBundleRequest {
@@ -105,7 +104,7 @@ pub fn build_launch_bundle(
         agent_source_path = Some(agent_path);
         profile = valid.fields;
     } else {
-        profile = empty_agent_profile();
+        profile = AgentProfile::default();
         agent_body = None;
         agent_source_path = None;
     }
@@ -239,33 +238,6 @@ pub fn build_launch_bundle(
             .map(|diagnostic| diagnostic.message)
             .collect(),
     })
-}
-
-pub(crate) fn empty_agent_profile() -> AgentProfile {
-    AgentProfile {
-        name: None,
-        description: None,
-        harness: None,
-        model: None,
-        mode: None,
-        model_invocable: true,
-        user_invocable: true,
-        had_model_invocable_field: false,
-        had_user_invocable_field: false,
-        approval: None,
-        sandbox: None,
-        network: None,
-        network_allow: Default::default(),
-        network_deny: Default::default(),
-        effort: None,
-        skills: SkillsSpec::default(),
-        subagents: Vec::new(),
-        tools: Default::default(),
-        harness_overrides: Default::default(),
-        models: None,
-        cross_family: Vec::new(),
-        model_policies: Vec::new(),
-    }
 }
 
 pub(crate) fn load_effective_project_config_or_default(

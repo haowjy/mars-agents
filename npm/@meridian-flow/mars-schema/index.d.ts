@@ -172,6 +172,9 @@ export interface AgentFields {
   mode: "primary" | "subagent" | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
+  /** `false`: the Meridian hosts do not give the agent the project's standing orders and
+   * instructions or the current work's name, goal and status. No native harness file carries it. */
+  "standing-context": boolean;
   approval: Approval | null;
   sandbox: Sandbox | null;
   /** Shell network mode; `null` follows the sandbox. */

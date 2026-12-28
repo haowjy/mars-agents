@@ -58,6 +58,7 @@ pub mod model_list;
 pub mod model_policy;
 pub mod model_rules;
 pub mod models;
+pub mod name_list;
 pub mod names;
 pub mod network;
 pub mod ordered;

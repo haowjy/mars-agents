@@ -729,7 +729,7 @@
     },
     "default": [],
     "status": "current",
-    "summary": "Other agents this agent can call."
+    "summary": "Other agents this agent is offered to start."
   },
   {
     "key": "tools",

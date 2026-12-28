@@ -1,0 +1,16 @@
+{
+  "models": [],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "subagents": [],
+  "append-instructions": [],
+  "description": null,
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

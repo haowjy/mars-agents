@@ -587,7 +587,8 @@ their harness's copy stays loadable for them
   until `requires-mars` is `">=0.55.9"` or higher, and `mars version` writes it.
 
 To change an agent only in your own project, use `[agents.<name>]` instead: it is never
-exported.
+exported. It is also the only place to change which agents another package's agent is offered
+([`subagents` in an overlay](#subagents-in-an-overlay)).
 
 ### Project-wide tool rules
 
@@ -754,6 +755,7 @@ agent = "deny"
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
 | `skills` | table | Edits the agent's `load` and `available` skills. Needs Mars 0.55.9 (an older one ignores it). See [`skills` in an overlay](#skills-in-an-overlay) |
+| `subagents` | (string \| table)[] | The agents this one is offered; a subagent with none can't start any. `"..."` stands for the list so far, `{ subagent = "x", drop = true }` takes `x` out of it, a list without `"..."` replaces it and `[]` clears it. Needs Mars 0.55.12 (an older one ignores it). See [`subagents` in an overlay](#subagents-in-an-overlay) |
 | `append-instructions` | string \| string[] | Extra instructions appended to this agent's prompt on every model (also accepts `append_instructions`). A string or list without `"..."` replaces a lower layer's text (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 | `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
@@ -830,6 +832,46 @@ dropping one can change the skill's copy in the target too.
 
 A file with this table needs `min_mars_version = "0.55.9"` under `[settings]`, so an older Mars stops
 instead of ignoring it.
+
+#### `subagents` in an overlay
+
+A package's agent is offered the agents its author listed, and a spawned agent with no list can't
+start any. Name the ones you want it to hand work to:
+
+```toml
+# mars.toml
+[agents.prober]
+subagents = ["subagent"]                                              # prober's file lists none
+
+[agents.lead]
+subagents = ["...", "tester", { subagent = "explorer", drop = true }]   # add one, take one out
+
+[agents.reviewer]
+subagents = []                                                        # reviews alone
+```
+
+```text
+$ mars agents show prober
+...
+subagents:        subagent
+```
+
+The list goes into the launch bundle, and [Meridian](../with-meridian.md) decides from it: the agent is
+offered those agents and may start agents, or, with `[]`, a subagent may not. The list doesn't limit
+which ones: an agent that may start agents can start any installed one by name. A profile that sets
+`harness-overrides.meridian-cli.capabilities.spawn: false` still may not start any. No native agent
+file has a field for the list, a profile's or yours, so a harness you start by hand doesn't read it.
+
+- The items, the layers and the errors are those of [`skills`](#skills-in-an-overlay): `~/.mars/config.toml`,
+  then `mars.toml`, then `mars.local.toml`, each to the list the ones below produced.
+- Use an agent's installed name, after any `rename`. A name that isn't installed is kept in the list,
+  as one in a profile is, and Meridian leaves it out of what it offers.
+- Whether an agent may start others is your choice, so a package can't make it for another package's agent:
+  `subagents` under `[package.agents.<name>]` is not read. A package sets it in the frontmatter of its
+  own agents.
+
+A file with this key needs `min_mars_version = "0.55.12"` under `[settings]`. An older Mars ignores the
+key, so an agent whose list you emptied would still start agents.
 
 #### `models` in an overlay
 

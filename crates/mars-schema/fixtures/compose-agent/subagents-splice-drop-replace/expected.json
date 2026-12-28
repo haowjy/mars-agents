@@ -1,0 +1,20 @@
+{
+  "models": [],
+  "has-default": false,
+  "lost-default": null,
+  "effort": null,
+  "skills": {
+    "load": [],
+    "available": []
+  },
+  "subagents": [
+    "tester",
+    "coder",
+    "reviewer"
+  ],
+  "append-instructions": [],
+  "description": "a layer that says nothing about them",
+  "model-invocable": true,
+  "user-invocable": true,
+  "tools": []
+}

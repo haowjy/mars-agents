@@ -294,15 +294,15 @@ pub struct EffectiveProjectConfig {
 }
 
 impl EffectiveProjectConfig {
-    /// The skills of `agent`, whose installed profile has `base`, with its `[agents.<name>]` on top.
-    pub(crate) fn agent_skills(
+    /// Puts the `skills` and `subagents` of `[agents.<agent>]` on its installed `profile`'s own.
+    pub(crate) fn apply_agent_lists(
         &self,
         agent: &str,
-        base: &mars_schema::frontmatter::SkillsSpec,
-    ) -> mars_schema::frontmatter::SkillsSpec {
-        self.agents
-            .get(agent)
-            .map_or_else(|| base.clone(), |overlay| overlay.skills.apply(base))
+        profile: &mut mars_schema::agent::AgentProfile,
+    ) {
+        if let Some(overlay) = self.agents.get(agent) {
+            overlay.apply_lists(profile);
+        }
     }
 
     /// The model lines the config files hold for `agent`, lowest layer first.

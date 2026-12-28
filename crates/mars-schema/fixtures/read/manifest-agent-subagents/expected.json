@@ -1,0 +1,98 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "agents"
+    ],
+    [
+      "version",
+      "1.0.0"
+    ],
+    [
+      "schema",
+      1
+    ],
+    [
+      "agents",
+      {
+        "prober": {
+          "append-instructions": "Probe.",
+          "subagents": [
+            "coder"
+          ]
+        }
+      }
+    ]
+  ],
+  "fields": {
+    "name": "agents",
+    "version": "1.0.0",
+    "schema": 1,
+    "agents": {
+      "prober": {
+        "append-instructions": "Probe."
+      }
+    }
+  },
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "package",
+        "agents",
+        "prober",
+        "subagents"
+      ],
+      "message": "[package.agents.prober] unknown key `subagents` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    },
+    {
+      "code": "config.invalid",
+      "severity": "error",
+      "path": [
+        "agents",
+        "one"
+      ],
+      "message": "invalid type: string \"coder\", expected a list, each item a subagent name, `...`, or `{ subagent = \"name\", drop = true }`\nin `subagents`"
+    },
+    {
+      "code": "config.invalid",
+      "severity": "error",
+      "path": [
+        "agents",
+        "skill"
+      ],
+      "message": "a drop takes only `subagent` and `drop`, found `skill`\nin `subagents`"
+    },
+    {
+      "code": "config.invalid",
+      "severity": "error",
+      "path": [
+        "agents",
+        "twice"
+      ],
+      "message": "the list names subagent `coder` twice\nin `subagents`"
+    }
+  ],
+  "agents": {
+    "lead": {
+      "subagents": [
+        "reviewer",
+        "...",
+        {
+          "subagent": "coder",
+          "drop": true
+        }
+      ]
+    },
+    "prober": {
+      "subagents": [
+        "subagent"
+      ]
+    },
+    "quiet": {
+      "subagents": []
+    }
+  }
+}

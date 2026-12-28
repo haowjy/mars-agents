@@ -427,9 +427,9 @@ it does not produce a lossiness warning. See
 | Required | no |
 | Default | empty |
 
-The agents this agent is allowed to spawn. `subagents` is a first-class parsed field: mars preserves it in the `.mars/` canonical artifact and reports it in `mars agents --json`. Meridian reads that list to scope the agent's spawnable roster.
+The agents this one is offered when it hands off work. A list also lets a subagent start agents, and one with no list can't start any. It is not a limit on which: an agent that may start agents can start any installed one by name. A consumer can change the list with [`subagents` in an overlay](mars-toml.md#subagents-in-an-overlay). Mars puts the result in `mars agents show` and the launch bundle, and Meridian decides from it.
 
-Like `model-policies`, `subagents` is Meridian-oriented metadata — preserved in `.mars/` for runtime consumers, with no harness-native field equivalent.
+No harness's agent file has a field for it, so a harness started by hand doesn't read it.
 
 ```yaml
 subagents: [explorer, reviewer, coder]

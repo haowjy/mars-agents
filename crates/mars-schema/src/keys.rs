@@ -272,6 +272,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 9),
         gate: Gate::Present,
     },
+    // `[agents.<name>] subagents`. Mars before 0.55.12 ignores the key, so the agent keeps its
+    // profile's list: one `[]` takes away stays, and one the file adds is missing.
+    Gated {
+        key: "subagents",
+        surfaces: &[AgentOverlay],
+        since: Release(0, 55, 12),
+        gate: Gate::Present,
+    },
     // `append_instructions` / `append-instructions` in `[settings]`, on a model alias, an agent
     // overlay, a `models` entry, or a `model-policies` override. Mars before 0.52.0 ignores the key
     // in settings, on aliases, overlays, and `models` entries and rejects unknown `override` keys.

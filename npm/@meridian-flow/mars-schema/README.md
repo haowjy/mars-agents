@@ -48,7 +48,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `effortOptions(host)` | The authored effort choices for this host before applying model constraints. |
 | `narrowRows(rows, providers?)` | The rows of a project's `catalog_providers`, which `mars models resolve` resolves over. |
 | `resolveAlias(rows, alias)`, `aliasCandidates(rows, alias)`, `resolveAliases(manifest, rows)` | Resolve a `[models.<alias>]` over models.dev rows, as `mars models resolve` does. See Effort and aliases. |
-| `composeAgent(base, overlays)` | An Agent with the packages' and config files' tables applied: its models, effort, skills, `append-instructions`, description, invocability and tool rules. See An Agent with its layers. |
+| `composeAgent(base, overlays)` | An Agent with the packages' and config files' tables applied: its models, effort, skills, subagents, `append-instructions`, description, invocability and tool rules. See An Agent with its layers. |
 | `composeSkills(base, layers)` | An Agent's skills with the packages' and config files' `skills` tables applied. See Skills packages and config files add. |
 | `resolveAppendInstructions(rows, launch)` | The extra prompt text a launch gets from the config files, in order. See Append instructions. |
 | `matchDisabledModels(model, entries, aliases?)` | The `[settings] disabled-models` entries that disable a model. See Disabled models. |
@@ -341,7 +341,7 @@ const skills = composeSkills(agent.fields.skills, [...packages, ...files]);
 
 ### An Agent with its layers
 
-`composeAgent(base, overlays)` applies every layer above an Agent at once, with the code `mars sync` and a launch use, so you never merge a `models`, `skills` or `append-instructions` line yourself. Pass the Agent's `fields` and the tables lowest first: the packages' (`ExtendedAgent.skills` overlays renamed as above, and `{ "append-instructions": extended.append_instructions }`), then each config file's `[agents.<name>]`.
+`composeAgent(base, overlays)` applies every layer above an Agent at once, with the code `mars sync` and a launch use, so you never merge a `models`, `skills`, `subagents` or `append-instructions` line yourself. Pass the Agent's `fields` and the tables lowest first: the packages' (`ExtendedAgent.skills` overlays renamed as above, and `{ "append-instructions": extended.append_instructions }`), then each config file's `[agents.<name>]`.
 
 ```ts
 const composed = composeAgent(agent.fields, [

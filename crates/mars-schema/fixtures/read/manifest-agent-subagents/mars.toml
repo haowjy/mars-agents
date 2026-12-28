@@ -1,0 +1,26 @@
+[package]
+name = "agents"
+version = "1.0.0"
+schema = 1
+
+[package.agents.prober]
+append-instructions = "Probe."
+subagents = ["coder"]
+
+[agents.prober]
+subagents = ["subagent"]
+
+[agents.lead]
+subagents = ["reviewer", "...", { subagent = "coder", drop = true }]
+
+[agents.quiet]
+subagents = []
+
+[agents.one]
+subagents = "coder"
+
+[agents.skill]
+subagents = ["...", { skill = "coder", drop = true }]
+
+[agents.twice]
+subagents = ["coder", "coder"]

@@ -36,10 +36,32 @@ error: config error: failed to parse mars.toml: TOML parse error at line 10, col
 
 The overlay is applied when Mars builds a launch bundle and when it writes native agent files into
 your targets (`.claude/agents/reviewer.md` gets `effort: high`). `.mars/agents/reviewer.md` keeps
-the package's text. Every overlay key (`description`, `harness`, `skills`, `append-instructions`,
+the package's text. Every overlay key (`description`, `harness`, `skills`, `subagents`, `append-instructions`,
 `network`, `network-allow`, the `model-invocable` flags) is in
 [`[agents.<name>]`](config/mars-toml.md#agentsname-overlay); a package extending a dependency's
 agent uses [`[package.agents.<name>]`](config/mars-toml.md#extend-a-dependencys-agent-packageagentsname).
+
+## Let an agent start other agents
+
+Say a package's `prober` works alone, and you want it to hand side checks to `subagent`:
+
+```toml
+# mars.toml
+[agents.prober]
+subagents = ["subagent"]
+```
+
+```text
+$ mars agents show prober
+...
+subagents:        subagent
+```
+
+The next `prober` Meridian launches is offered `subagent` and may start
+agents (any installed one, if it asks by name). To keep an agent's own
+list and add to it, write `["...", "subagent"]`; to stop a spawned agent from starting any, write
+`[]`. A package can't change this list for another package's agent.
+The full rules are in [`subagents` in an overlay](config/mars-toml.md#subagents-in-an-overlay).
 
 ## Layers: your machine, your project, one developer
 
@@ -54,7 +76,7 @@ Three files hold the same tables, lowest first:
 A higher layer sets only what it names. With `sandbox` and `effort` in `mars.toml` and `approval`
 in `mars.local.toml`, `mars agents show` reports all three; the local file did not wipe the other
 two. Lists replace the list below, except `targets`, network hosts and tool rules, which add or
-merge by key. The exact rules are in [Layering and precedence](config/mars-toml.md#layering-and-precedence).
+merge by key; in `models`, `skills` and `subagents`, `"..."` keeps the list below. The exact rules are in [Layering and precedence](config/mars-toml.md#layering-and-precedence).
 
 ## Keep a command away from every agent
 

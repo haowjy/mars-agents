@@ -46,7 +46,10 @@ fn launch(settings: &str, local: Option<&str>, args: &[&str]) -> (Value, i32, St
 fn report_records_failed_primary_and_selected_backup_with_local_scope() {
     let (bundle, code, calls) = launch("", Some("[settings]\ntargets=[\".codex\"]"), &[]);
     assert_eq!(code, 0, "{bundle}");
-    assert_eq!(bundle["version"], 4);
+    assert_eq!(
+        bundle["version"],
+        mars_schema::launch_bundle::LAUNCH_BUNDLE_VERSION
+    );
     let report = &bundle["routing"]["route_trace"];
     assert_eq!(report["version"], 3);
     assert_eq!(report["outcome"], "selected");

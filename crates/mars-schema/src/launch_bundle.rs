@@ -29,7 +29,7 @@ use crate::tool_project::CoveredBy;
 /// A new field that is only informative does not bump it: a reader ignores unknown fields. Give
 /// that field `Option` or `#[serde(default)]`, so this reader still reads the bundles an older
 /// Mars printed at the same version.
-pub const LAUNCH_BUNDLE_VERSION: u32 = 4;
+pub const LAUNCH_BUNDLE_VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchBundleError {
@@ -83,6 +83,10 @@ pub struct LaunchBundle {
     pub scaffold_slots: ScaffoldSlots,
     pub tools: ToolsSpec,
     pub skills: Skills,
+    /// The agents this one is offered, and whether it may start any: its profile's `subagents` with the config
+    /// files' `[agents.<name>]` applied. A launcher decides from this list, never from the
+    /// profile file. A name here need not be installed.
+    pub subagents: Vec<String>,
     pub provenance: BTreeMap<String, String>,
     pub warnings: Vec<String>,
     /// Notices about state outside the root (a renamed variable, a config file at an old path).

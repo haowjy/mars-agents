@@ -17,6 +17,7 @@ use crate::diagnostic::{PathSegment, SchemaDiagnostic, unknown_field};
 use crate::disabled_models::DisabledModel;
 use crate::keys;
 use crate::model_policy::{ModelPolicyRule, ModelsItem};
+use crate::name_list::{NameList, Subagents};
 use crate::names::SourceName;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::package::PackageMetadata as PackageInfo;
@@ -159,6 +160,9 @@ pub fn cross_family_value<'de, D: serde::Deserializer<'de>>(
     deserializer.deserialize_any(CrossFamilyVisitor)
 }
 
+/// One file's `[agents.<name>] subagents`.
+pub type SubagentList = NameList<Subagents>;
+
 /// Per-agent launch-bundle overlay policy in mars.toml `[agents.<name>]`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AgentOverlay {
@@ -181,6 +185,10 @@ pub struct AgentOverlay {
         skip_serializing_if = "Option::is_none"
     )]
     pub skills: Option<AgentSkillsOverlay>,
+    /// Edits the list of agents the agent is offered; a subagent with none can't start any. A config file's alone: a
+    /// package cannot grant it to another package's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<SubagentList>,
     /// Puts this model first (making it the default and demoting any previous default to a
     /// backup, the same list as `models = [x, "..."]`). Beside `models` in one table it applies
     /// first, then `models` edits the list.

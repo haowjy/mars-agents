@@ -1,0 +1,6 @@
+{
+  "overlays": [
+    "[agents.agent]\nsubagents = []",
+    "[agents.agent]\nsubagents = [\"...\", \"reviewer\"]"
+  ]
+}

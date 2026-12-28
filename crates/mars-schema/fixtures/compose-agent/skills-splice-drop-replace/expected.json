@@ -12,6 +12,7 @@
       "y"
     ]
   },
+  "subagents": [],
   "append-instructions": [],
   "description": null,
   "model-invocable": true,

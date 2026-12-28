@@ -1,0 +1,5 @@
+{
+  "overlays": [
+    "[agents.agent]\nsubagents = [\"...\", { subagent = \"coder\", drop = true }]\nskills.load = [\"...\", { skill = \"planning\", drop = true }]"
+  ]
+}

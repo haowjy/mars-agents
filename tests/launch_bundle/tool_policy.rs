@@ -347,7 +347,10 @@ Review code changes."#;
 #[test]
 fn bundle_tools_rules_carry_capability_and_native_names_apart() {
     let bundle = bundle_for(TYPED_RULES_AGENT, "claude");
-    assert_eq!(bundle["version"], 4, "rules are additive in schema 4");
+    assert_eq!(
+        bundle["version"],
+        mars_schema::launch_bundle::LAUNCH_BUNDLE_VERSION
+    );
 
     assert_eq!(
         *rule(&bundle, "edit", None),

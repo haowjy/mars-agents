@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentProfile, EffortRequest};
 use crate::append_instructions::{Layer, ResolvedInstructions};
-use crate::config::AgentOverlay;
+use crate::config::{AgentOverlay, SubagentList};
 use crate::config_layers::{AgentRules, AliasView, ConfigLayers};
 use crate::effective_tools::effective_tools;
 use crate::frontmatter::SkillsSpec;
 use crate::model_list::{ListLayer, LostDefault, ModelList, Role};
 use crate::model_policy::{ModelPolicyMatchType, ModelPolicyRule, ModelsItem};
 use crate::model_rules::{MatchedPolicies, Matcher, ModelName, PolicyLayer};
+use crate::name_list::NameList;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::permission_set::{PermissionSet, compose_permission_sets};
 use crate::skill_overlay::AgentSkillsOverlay;
@@ -45,6 +46,8 @@ pub struct ComposedOverlay {
     pub tools: ToolRuleMap,
     /// The files' `skills` tables as one, to apply to the agent's own.
     pub skills: AgentSkillsOverlay,
+    /// The files' `subagents` lists as one.
+    pub subagents: Option<SubagentList>,
 }
 
 impl ComposedOverlay {
@@ -77,7 +80,14 @@ impl ComposedOverlay {
             tools: ToolRuleMap::merge_by_key(&self.tools, &higher.tools),
             skills: (higher.skills.as_ref())
                 .map_or_else(|| self.skills.clone(), |skills| skills.over(&self.skills)),
+            subagents: NameList::stack(higher.subagents.as_ref(), self.subagents.as_ref()),
         }
+    }
+
+    /// Puts the files' `skills` and `subagents` on the agent's own.
+    pub fn apply_lists(&self, profile: &mut AgentProfile) {
+        profile.skills = self.skills.apply(&profile.skills);
+        profile.subagents = NameList::apply(self.subagents.as_ref(), &profile.subagents);
     }
 }
 
@@ -105,6 +115,8 @@ pub struct AgentBase {
     #[serde(default)]
     pub skills: Option<SkillsSpec>,
     #[serde(default)]
+    pub subagents: Vec<String>,
+    #[serde(default)]
     pub tools: Vec<ToolRule>,
     #[serde(default, rename = "model-invocable")]
     pub model_invocable: Option<bool>,
@@ -126,6 +138,7 @@ pub struct ComposedAgent {
     pub lost_default: Option<LostDefault>,
     pub effort: Option<EffortRequest>,
     pub skills: SkillsSpec,
+    pub subagents: Vec<String>,
     #[serde(rename = "append-instructions")]
     pub append_instructions: Vec<String>,
     pub description: Option<String>,
@@ -200,6 +213,7 @@ pub fn compose_agent(base: &AgentBase, overlays: &[AgentOverlay]) -> ComposedAge
         skills: composed
             .skills
             .apply(&base.skills.clone().unwrap_or_default()),
+        subagents: NameList::apply(composed.subagents.as_ref(), &base.subagents),
         append_instructions: ResolvedInstructions::fold(overlays.iter().filter_map(|overlay| {
             Some(Layer {
                 source: PolicyLayer::Overlay.label(),

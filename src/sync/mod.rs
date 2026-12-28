@@ -5,6 +5,7 @@ mod finalize;
 mod halt;
 pub(crate) mod kept_hooks;
 pub(crate) mod layers;
+mod left_out;
 mod local_items;
 pub(crate) mod machine_local;
 pub mod mutation;
@@ -738,6 +739,13 @@ pub(crate) fn build_target(
     );
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
+    left_out::report(
+        &target_state,
+        &resolved.graph,
+        &resolved.loaded.effective,
+        &GlobalCache::new()?,
+        diag,
+    )?;
 
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);

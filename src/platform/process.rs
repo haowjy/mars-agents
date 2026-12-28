@@ -413,9 +413,20 @@ pub(crate) fn remove_git_local_env(command: &mut Command) {
 }
 
 pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsError> {
+    run_git_with(args, cwd, &[], context)
+}
+
+/// [`run_git`] with `env` set for it, after the repository-scoped variables are removed.
+pub(crate) fn run_git_with(
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &OsStr)],
+    context: &str,
+) -> Result<String, MarsError> {
     let command_display = display_command(args);
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
+    command.envs(env.iter().copied());
     let output = command
         .current_dir(cwd)
         .args(args)

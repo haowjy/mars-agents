@@ -522,8 +522,23 @@ fn examine(
     offline: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<Examined, MarsError> {
-    let (lens, prepared) = crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)?;
-    let mut errors = Vec::new();
+    // Before the package is read, which stops at the first link that leaves it.
+    let links = bad_links(base)?;
+    let (lens, prepared) = match crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)
+    {
+        Ok(loaded) => loaded,
+        Err(error) if !links.is_empty() => {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "{}\nThe rest of the package was not checked: {error}",
+                    links.join("\n")
+                ),
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let links_ok = links.is_empty();
+    let mut errors = links;
 
     // Both are required to fetch: `[package]` makes this a publishable package, and
     // `[dependencies]` are the packages a skill could come from. Uses only `[dependencies]`: the
@@ -637,7 +652,9 @@ fn examine(
     );
     let portable_hooks = crate::compiler::hooks::check_portable_hooks(&contents.hooks, diag);
     errors.extend(contents.errors.iter().cloned());
+    // A copy stops at the first bad link, which is already reported.
     if contents.errors.is_empty()
+        && links_ok
         && let Err(error) = crate::staging::try_materialize(base, &prepared)
     {
         errors.push(error.to_string());
@@ -693,6 +710,32 @@ fn examine(
         dependency_aliases,
         report,
     })
+}
+
+/// Each link in the package that a consumer would not get, read as a download of it holds it
+/// (`source::package_tree`), with the package folder as the root a link may not leave: a path
+/// install refuses one that leaves it. A link below a hidden folder is not judged, because no item
+/// is found there.
+fn bad_links(base: &Path) -> Result<Vec<String>, MarsError> {
+    let tree = crate::source::package_tree::package_tree(base)?;
+    let hidden_folder = |path: &str| {
+        let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
+        folders.split('/').any(|folder| folder.starts_with('.'))
+    };
+    Ok(tree
+        .copies()
+        .left_out
+        .into_iter()
+        .filter(|link| !hidden_folder(&link.path))
+        .map(|link| {
+            format!(
+                "[link-left-out] `{}`: its link {}, so consumers would not get it\n  hint: point it at a file or folder inside the package, or delete it; see {}",
+                link.path,
+                link.reason.describe("the package folder"),
+                mars_schema::diagnostic::doc_ref("publishing.md", "Links inside a package"),
+            )
+        })
+        .collect())
 }
 
 /// The first component of `path` under `base` that is a symlink, as a path under `base`.

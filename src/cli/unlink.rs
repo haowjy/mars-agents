@@ -1,4 +1,4 @@
-//! `mars unlink <target>` — remove Mars-owned content from a managed target.
+//! `mars unlink <target>...` — remove Mars-owned content from managed targets.
 
 use crate::error::MarsError;
 use crate::target_sync::removal::{remove_empty_ancestors, remove_served};
@@ -8,76 +8,85 @@ use super::output;
 /// Arguments for `mars unlink`.
 #[derive(Debug, clap::Args)]
 pub struct UnlinkArgs {
-    /// Target directory to remove (e.g. `.agents`).
-    pub target: String,
-    /// Remove the target from `mars.local.toml` only. A target `mars.toml` names stays linked
+    /// Target directories to remove, separated by spaces or commas (e.g. `.agents`).
+    #[arg(required = true, value_name = "TARGET")]
+    pub targets: Vec<String>,
+    /// Remove the targets from `mars.local.toml` only. A target `mars.toml` names stays linked
     /// and keeps its files.
     #[arg(long)]
     pub local: bool,
 }
 
+/// What became of one named target.
+struct Unlinked {
+    target: String,
+    was_managed: bool,
+    /// `--local` leaves the project's own link, and what it installed, alone.
+    project_keeps: bool,
+    settings_updated: bool,
+    local_updated: bool,
+    removed_outputs: usize,
+    removed_dir: bool,
+}
+
 /// Run `mars unlink`.
 pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let parsed_target = super::target::normalize_target_name(&args.target)?;
-    let target_name = crate::config::migrations::link::normalize_link(&parsed_target).target;
+    let targets = super::target::named_directories(&args.targets)?;
 
     let _sync_lock = ctx.layout.acquire_sync_lock()?;
 
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
     let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
-    let mut settings_updated = false;
-    let mut local_updated = false;
-    let mut target_was_managed = false;
+    let mut diagnostics = Vec::new();
+    let mut unlinked = Vec::new();
 
-    if !args.local
-        && crate::config::targets::unset_target(&mut config.settings.targets, &target_name)
-    {
-        settings_updated = true;
-        target_was_managed = true;
-    }
-    if crate::config::targets::unset_target(&mut local.settings.targets, &target_name) {
-        local_updated = true;
-        target_was_managed = true;
-    }
+    for target in targets {
+        let settings_updated = !args.local
+            && crate::config::targets::unset_target(&mut config.settings.targets, &target);
+        let local_updated =
+            crate::config::targets::unset_target(&mut local.settings.targets, &target);
+        let project_keeps = crate::config::targets::project_targets(&config).contains(&target);
+        // A kill before unlink's lock write leaves a claim in the lock that no settings file
+        // lists; the lock is what `unlink` has to clean up.
+        let was_managed = !project_keeps
+            && (settings_updated || local_updated || super::target::lock_claims(&lock, &target));
 
-    // A kill between link's lock write and its settings write leaves a claim in the lock
-    // that no settings file lists; the lock is what `unlink` has to clean up.
-    if super::target::lock_claims(&lock, &target_name) {
-        target_was_managed = true;
+        let mut removed_outputs = 0;
+        let mut removed_dir = false;
+        if was_managed {
+            let target_dir = ctx.layout.target(&target);
+            let had_dir = target_dir.exists();
+            let (kept, served) = lock.split_targets(|other| other != target);
+            lock = kept;
+            let removed = remove_served(&ctx.layout, &mut lock, served)?;
+            removed_outputs = removed.outputs.len();
+            diagnostics.extend(removed.diagnostics);
+            remove_empty_ancestors(&target_dir, &target_dir);
+            removed_dir = had_dir && !target_dir.exists();
+        }
+        unlinked.push(Unlinked {
+            target,
+            was_managed,
+            project_keeps,
+            settings_updated,
+            local_updated,
+            removed_outputs,
+            removed_dir,
+        });
     }
-
-    // `--local` leaves the project's own link, and what it installed, alone.
-    let project_keeps = crate::config::targets::project_targets(&config).contains(&target_name);
-    let target_was_managed = target_was_managed && !project_keeps;
-
-    let target_dir = ctx.layout.target(&target_name);
-    let had_dir = target_dir.exists();
-    let (removed_outputs, mut diagnostics) = if target_was_managed {
-        let (kept, served) = lock.split_targets(|target| target != target_name);
-        lock = kept;
-        let removed = remove_served(&ctx.layout, &mut lock, served)?;
-        (removed.outputs.len(), removed.diagnostics)
-    } else {
-        (0, Vec::new())
-    };
-    if target_was_managed {
-        remove_empty_ancestors(&target_dir, &target_dir);
-    }
-    let removed_dir = target_was_managed && had_dir && !target_dir.exists();
 
     let mut saved = Vec::new();
-    if settings_updated {
+    if let Some(removal) = removal_from("mars.toml", &unlinked, |one| one.settings_updated) {
         crate::config::save(&ctx.layout, &config)?;
-        saved.push(format!("removal of target `{target_name}` in mars.toml"));
+        saved.push(removal);
     }
-    if local_updated {
-        crate::config::save_local(&ctx.layout, &local)?;
-        saved.push(format!(
-            "removal of target `{target_name}` in mars.local.toml"
-        ));
+    if let Some(removal) = removal_from("mars.local.toml", &unlinked, |one| one.local_updated) {
+        crate::config::save_local(&ctx.layout, &local)
+            .map_err(|error| error.after_saving(saved.clone()))?;
+        saved.push(removal);
     }
-    if target_was_managed {
+    if unlinked.iter().any(|one| one.was_managed) {
         let published = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
@@ -90,41 +99,83 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let exit_code = crate::diagnostic::exit_code(&diagnostics);
 
     if json {
-        output::print_json(&serde_json::json!({
+        let mut value = serde_json::json!({
             "ok": exit_code == 0,
-            "target": target_name,
-            "settings_updated": settings_updated || local_updated,
-            "removed_dir": removed_dir,
-            "removed_outputs": removed_outputs,
+            "targets": unlinked.iter().map(|one| serde_json::json!({
+                "name": one.target,
+                "removed_dir": one.removed_dir,
+                "removed_outputs": one.removed_outputs,
+            })).collect::<Vec<_>>(),
+            "settings_updated": unlinked.iter().any(|one| one.settings_updated || one.local_updated),
+            "removed_dir": unlinked.iter().any(|one| one.removed_dir),
+            "removed_outputs": unlinked.iter().map(|one| one.removed_outputs).sum::<usize>(),
             "diagnostics": diagnostics,
-        }));
-    } else if exit_code != 0 {
+        });
+        if let [only] = &unlinked[..] {
+            value["target"] = only.target.as_str().into();
+        }
+        output::print_json(&value);
+        return Ok(exit_code);
+    }
+    if exit_code != 0 {
         output::print_diagnostics(&diagnostics, false);
+        let gone = quoted(unlinked.iter().filter(|one| one.was_managed));
         output::print_error(&format!(
-            "`{target_name}` is no longer a target, but not everything was written or removed; \
+            "no longer linked: {gone}, but not everything was written or removed; \
              fix the errors above, then run `{}`",
             crate::layout::root_cmd("sync")
         ));
-    } else if target_was_managed {
-        output::print_success(&format!(
-            "unlinked `{target_name}` (removed {removed_outputs} managed output{})",
-            if removed_outputs == 1 { "" } else { "s" }
-        ));
-        output::print_diagnostics(&diagnostics, false);
-    } else if project_keeps && local_updated {
-        output::print_success(&format!(
-            "removed `{target_name}` from mars.local.toml; mars.toml still links it"
-        ));
-    } else if project_keeps {
-        output::print_info(&format!(
-            "mars.toml links `{target_name}`, not mars.local.toml: `--local` changes nothing; \
-             run `mars unlink {target_name}` to remove it for everyone"
-        ));
-    } else {
-        output::print_info(&format!(
-            "`{target_name}` is not a managed target; no changes made"
-        ));
+        return Ok(exit_code);
     }
-
+    for one in &unlinked {
+        one.print();
+    }
+    output::print_diagnostics(&diagnostics, false);
     Ok(exit_code)
+}
+
+fn quoted<'a>(unlinked: impl Iterator<Item = &'a Unlinked>) -> String {
+    unlinked
+        .map(|one| format!("`{}`", one.target))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The change to `file`, or `None` when no target left it.
+fn removal_from(
+    file: &str,
+    unlinked: &[Unlinked],
+    left: impl Fn(&Unlinked) -> bool,
+) -> Option<String> {
+    let names = quoted(unlinked.iter().filter(|one| left(one)));
+    (!names.is_empty()).then(|| format!("removal of target {names} in {file}"))
+}
+
+impl Unlinked {
+    fn print(&self) {
+        let Self {
+            target,
+            removed_outputs,
+            ..
+        } = self;
+        if self.was_managed {
+            output::print_success(&format!(
+                "unlinked `{target}` (removed {removed_outputs} managed output{})",
+                if *removed_outputs == 1 { "" } else { "s" }
+            ));
+        } else if self.project_keeps && self.local_updated {
+            output::print_success(&format!(
+                "removed `{target}` from mars.local.toml; mars.toml still links it"
+            ));
+        } else if self.project_keeps {
+            output::print_info(&format!(
+                "mars.toml links `{target}`, not mars.local.toml: `--local` changes nothing; \
+                 run `mars unlink {target}` to remove it for everyone"
+            ));
+        } else {
+            output::print_info(&format!(
+                "`{target}` is not a managed target; no changes made"
+            ));
+        }
+    }
 }

@@ -22,7 +22,8 @@ pub struct InitArgs {
     /// Optional directory name to create for managed output.
     pub target: Option<String>,
 
-    /// Directories to link after initialization. Repeatable.
+    /// Directories to link after initialization, as `mars link` names them. Repeatable, and
+    /// takes several separated by commas.
     #[arg(long, value_name = "DIR")]
     pub link: Vec<String>,
 }
@@ -115,14 +116,20 @@ pub(super) fn initialize_project(
         return Err(MarsError::Config(ConfigError::Invalid { message }));
     }
 
+    let target = target_override
+        .map(|target| {
+            validate_target(target)?;
+            super::target::normalize_target_name(target)
+        })
+        .transpose()?;
+
     let layout = Layout::project(&project_root);
     layout.ensure_store()?;
 
     let already_initialized = ensure_consumer_config(&layout)?;
 
-    if let Some(target) = target_override {
-        validate_target(target)?;
-        std::fs::create_dir_all(layout.target(target))?;
+    if let Some(target) = target {
+        std::fs::create_dir_all(layout.target(&target))?;
         persist_target(&layout, target)?;
     }
 
@@ -134,6 +141,11 @@ pub(super) fn initialize_project(
 
 /// Init creates a project at cwd or `--root` target. It does NOT walk up.
 pub fn run(args: &InitArgs, explicit_root: Option<&Path>, json: bool) -> Result<i32, MarsError> {
+    if !args.link.is_empty() {
+        let root =
+            explicit_root.map_or_else(std::env::current_dir, |root| Ok(root.to_path_buf()))?;
+        super::target::linkable_directories(&args.link, &Layout::project(root))?;
+    }
     let initialized = initialize_project(explicit_root, args.target.as_deref())?;
     let project_root = initialized.project_root;
     let already_initialized = initialized.already_initialized;
@@ -149,17 +161,20 @@ pub fn run(args: &InitArgs, explicit_root: Option<&Path>, json: bool) -> Result<
         }
     }
 
-    if !args.link.is_empty() {
+    let linked = if args.link.is_empty() {
+        None
+    } else {
+        let link_args = super::link::LinkArgs {
+            targets: args.link.clone(),
+            force: false,
+            local: false,
+            host: Default::default(),
+        };
         let ctx = super::MarsContext::new(project_root.clone())?;
-        for link_target in &args.link {
-            let link_args = super::link::LinkArgs {
-                target: link_target.clone(),
-                force: false,
-                local: false,
-                host: Default::default(),
-            };
-            super::link::run(&link_args, &ctx, json)?;
-        }
+        Some(super::link::link(&link_args, &ctx, json)?)
+    };
+    if !json && let Some(linked) = &linked {
+        linked.print();
     }
 
     // Only a project that declares `[package]` publishes anything to check; a consumer
@@ -190,20 +205,20 @@ pub fn run(args: &InitArgs, explicit_root: Option<&Path>, json: bool) -> Result<
     }
 
     if json {
-        output::print_json(&serde_json::json!({
-            "ok": true,
-            "project_root": project_root.to_string_lossy(),
-            "already_initialized": already_initialized,
-            "links": args.link,
-        }));
+        let mut value = match &linked {
+            Some(linked) => linked.json(),
+            None => serde_json::json!({ "ok": true, "links": [] }),
+        };
+        value["project_root"] = project_root.to_string_lossy().into();
+        value["already_initialized"] = already_initialized.into();
+        output::print_json(&value);
     }
 
-    Ok(0)
+    Ok(linked.map_or(0, |linked| linked.report.exit_code()))
 }
 
 /// Add `target` to `settings.targets`, as `mars link` records it.
-fn persist_target(layout: &Layout, target: &str) -> Result<(), MarsError> {
-    let target = crate::config::migrations::link::normalize_link(target).target;
+fn persist_target(layout: &Layout, target: String) -> Result<(), MarsError> {
     let mut config = crate::config::load(layout)?;
     let settings = &mut config.settings;
     // The key is retired; leaving it beside the `targets` just written would only warn.

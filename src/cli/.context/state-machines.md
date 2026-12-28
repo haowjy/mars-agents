@@ -82,21 +82,24 @@ stateDiagram-v2
 ## Target claim
 
 One target directory going from "not managed" to "managed by Mars": a settings entry, files in the
-target and lock records. `mars link` (`link.rs`) is `ConfigMutation::LinkTarget { target, local }` plus the sync
-pipeline, as `mars add` is: the target joins `targets` under the sync lock (`mutation.rs`), and the one sync installs
+target and lock records. `mars link` (`link.rs`) is `ConfigMutation::LinkTargets { targets, local }` plus the sync
+pipeline, as `mars add` is: the named targets join `targets` together under the sync lock (`mutation.rs`), and the one sync installs
 everything a sync installs there: files, native agents, hooks and MCP servers. `link` has no install code of its own.
 `--local` writes `mars.local.toml` where this says `targets`, and the lock publish files the records in `.mars/machine.lock` for a target `mars.toml` does not name; plain `link` also removes the target from `mars.local.toml`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Unlinked: target absent from settings.targets
-  Unlinked --> Refused: no mars.toml
+  Unlinked --> Refused: any name on the command line is invalid, retired, or unknown and undotted
   Unlinked --> Linked: named in targets, then the sync installs and records each output
   Linked --> Linked: a destination Mars has no claim for is kept and warned (--force adopts it)
 ```
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
+- **A refusal writes nothing**, not even the project `link` and `init --link` would create:
+  `target::linkable_directories` runs before either creates one. An undotted name the project
+  already links (a custom directory) is accepted, so it depends on the config when there is one.
 - **A kill after the config save and before the lock write** leaves a target `targets` names with
   no records: the next sync installs it. The files left by a kill after the copies are adopted
   when their content is what Mars would write, silently; the rest warn
@@ -131,12 +134,15 @@ stateDiagram-v2
   deletion, so the next sync drops them. A kill between `config.save` and `lock::write` leaves a
   target out of settings that still has lock records, the mirror of what `link`'s crash leaves;
   the next `unlink` finishes it through `lock_claims`.
-- **A target is managed if mars.toml, mars.local.toml or the lock names it** (`target_was_managed`).
+- **A target is managed if mars.toml, mars.local.toml or the lock names it** (`was_managed`).
   `unlink` edits both settings files; the user config can't list targets (its loader drops
   `targets`). An unmanaged target is not touched at all, even if files exist
   there: it prints and exits 0.
-- `settings_updated` and `target_was_managed` are two bools that can disagree (settings changed
-  for a target that was not managed); both are set from the same retain and clear block.
+- **Several targets are removed one after another, then the config and the lock are written once.** A
+  kill between two targets is a kill before the config save: `mars.toml` still names them, so the next
+  `unlink` finishes (a `sync` would reinstall what was removed).
+- `was_managed` and the two `*_updated` flags (`Unlinked`) can disagree: `--local` on a target
+  `mars.toml` also names edits `mars.local.toml` and removes nothing.
 
 ## Item adoption
 
@@ -261,4 +267,4 @@ stateDiagram-v2
   `init` finishes the job. A failed `mars add` that auto-initialized can leave it too.
 - **`already_initialized` means only "mars.toml existed".** It says nothing about `.mars`.
 - `init` is idempotent and `--link` runs after initialization, so `mars init --link .claude` runs
-  the target claim above as a nested step.
+  the target claim above as a nested step. Its names are checked before initialization.

@@ -76,8 +76,7 @@ where a cell explicitly says docs-only.
 ```bash
 mars init
 mars add haowjy/meridian-dev-workflow
-mars link .claude
-mars link .codex
+mars link claude codex
 ```
 
 Your agents and skills are now installed and available in both Claude Code and Codex. Update them with `mars upgrade`, check for drift with `mars doctor`.

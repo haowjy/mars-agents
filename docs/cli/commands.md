@@ -54,14 +54,15 @@ mars init [TARGET] [--link DIR...]
 | Argument/Flag | Description |
 |---|---|
 | `TARGET` | Optional managed output directory to create (default: none) |
-| `--link DIR` | Directories to link after init (repeatable) |
+| `--link DIR` | Directories to link after init, named as [`mars link`](#mars-link) names them. Takes several separated by commas, and can be repeated |
 
 **Behavior:**
 - Creates `<project-root>/mars.toml` with `[dependencies]` section
 - Creates `.mars/` internal state directory with `.mars/.gitignore` (`*`) so git ignores it
-- Creates `TARGET`, when given, and adds it to `settings.targets`
+- Creates `TARGET`, when given, and adds it to `settings.targets`. `claude` and `.claude` both mean `.claude/`
 - Leaves the repository's `.gitignore` alone: add `mars.local.toml` and generated targets yourself
 - Idempotent: re-running is a no-op for init, but still processes `--link`
+- Links every `--link` directory in one sync, after the project exists. A `--link` name `mars link` would refuse stops the command before it creates the project, and a link that could not write a file makes `init` exit 3
 - Refuses the home directory, which is never a project (install for yourself with
   `mars --user add`); `mars add` and `mars link` with no project around them init one the
   same way, and refuse home the same way
@@ -74,6 +75,7 @@ mars init [TARGET] [--link DIR...]
 mars init                    # No target directory; link one with `mars link`
 mars init .claude            # Create .claude/ as the single managed target
 mars init --link .claude     # No extra directory; add `.claude` to settings.targets
+mars init --link claude,codex   # Link both in one sync
 ```
 
 ---
@@ -430,30 +432,34 @@ Writes to `mars.local.toml` and re-syncs. A relative `--path` resolves and is st
 
 ## `mars link`
 
-Add a managed target directory.
+Copy what the project installs into the directories your harnesses read. Name every harness you use in one command: Mars syncs once for all of them.
 
 ```bash
-mars link <target> [--force] [--local]
+mars link <target>... [--force] [--local]
 ```
+
+Separate several targets with spaces or commas: `mars link claude codex pi` and `mars link claude,codex,pi` do the same.
 
 | Flag | Description |
 |---|---|
-| `--force` | Same as `mars sync --force`: adopt colliding paths in every target, not only this one, and reset local edits to managed items under `.mars/` |
-| `--local` | Add the target to `mars.local.toml` instead of `mars.toml`: only this machine syncs it, and its lock records go to `.mars/machine.lock`, so `mars.toml` and the committed `mars.lock` do not change |
+| `--force` | Same as `mars sync --force`: adopt colliding paths in every target, not only the ones named, and reset local edits to managed items under `.mars/` |
+| `--local` | Add every named target to `mars.local.toml` instead of `mars.toml`: only this machine syncs them, and their lock records go to `.mars/machine.lock`, so `mars.toml` and the committed `mars.lock` do not change |
 
 **Behavior:**
-- Adds `<target>` to `mars.toml [settings] targets` and runs a sync, so the target gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and its records move from `.mars/machine.lock` to `mars.lock`
-- With `--local`, a target `mars.toml` already names stays a project target, nothing is written, and the command says so; otherwise the target is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
+- Adds each `<target>` to `mars.toml [settings] targets` and runs one sync, so each gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and its records move from `.mars/machine.lock` to `mars.lock`
+- With `--local`, a target `mars.toml` already names stays a project target, nothing is written for it, and the command says so; any other is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
 - If a path in the target exists on disk without an installed-content claim for that `target_root` (no output record, or a pending-deletion record), Mars preserves it and warns `target-unmanaged-collision`, as a sync does. `mars link <target> --force` is `mars sync --force`: it adopts colliding paths in every target, not only this one, and resets local edits to managed items under `.mars/`, which a plain sync keeps with a `disk-lock-divergent` warning
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
 - `mars link grok` copies the installed skills to `.grok/skills/`, which Grok reads. It writes no hooks or MCP servers. Without Meridian it also copies the agents to `.grok/agents/` as they stand in `.mars/`, not translated for Grok, so don't rely on their model or tool limits there
-- Any other name is linked too, because a tool Mars doesn't know can read a copy of the skills. It warns `target-unrecognized`, in `diagnostics` under `--json`, so a typo such as `mars link codx` doesn't pass unseen: undo it with `mars unlink .codx`
+- A name without a dot must be one Mars knows: `claude`, `codex`, `opencode`, `pi`, `agy`, `agents` or `grok`. Any other, such as `mars link claude codx`, fails with exit 2 and the list of known names, and nothing is written: `claude` isn't linked either, and no project is created
+- To give the skills to a tool Mars doesn't know, write its directory with the dot: `mars link .mytool`. It warns `target-unrecognized`, in `diagnostics` under `--json`, with the `mars unlink` that undoes it. Once the project links `.mytool`, `mars link mytool` works too
 - `mars link cursor` fails: Mars no longer writes `.cursor` ([Cursor](../config/retired-keys.md#cursor)). A project whose `targets` still names it gets a `retired-target` warning on every sync
-- `mars link --json` prints the sync's report with `target`, `local`, `settings_updated`, `synced` and `removed` added. There `synced` and `removed` count the linked target's files only, not the sync's totals (`mars sync --json`'s `removed` counts items); `targets[]` carries each target's own counts.
+- `mars link --json` prints the sync's report and says which directories it linked: see [Which directories were linked](json-output.md#which-directories-were-linked)
 - Materialization depends on target and `[settings.native_agents]` (e.g. `.opencode` receives skills/MCP while native agent files follow `harnesses` and `every_agent`)
 
 ```bash
-mars link .claude            # Copy managed content into .claude/
+mars link claude codex pi    # Copy managed content into .claude/, .codex/ and .pi/ in one sync
+mars link .claude            # The directory's own name works too
 mars link .opencode          # Copy skills/MCP into .opencode
 mars link grok               # Copy skills into .grok/skills/
 mars link agy                # Write an `agy` plugin into .agy and list it in .agents/plugins.json
@@ -465,30 +471,34 @@ mars link .agy --local       # Sync .agy on this machine only
 
 ## `mars unlink`
 
-Stop managing a target and remove Mars-owned content from it.
+Stop managing targets and remove Mars-owned content from them.
 
 ```bash
-mars unlink <target> [--local]
+mars unlink <target>... [--local]
 ```
+
+Separate several targets with spaces or commas, as for `mars link`.
 
 | Flag | Description |
 |---|---|
 | `--local` | Remove `<target>` from `mars.local.toml` only. A target `mars.toml` also names stays linked and keeps its files; one it does not name is removed as below |
 
 **Behavior:**
-- Removes `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only)
+- Removes each `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only)
 - Runs the removal a sync runs for a target you took out of `targets` by hand: the next `mars sync` removes what Mars installed there the same way, so `unlink` is for removing it now and for a retired target the config still names
 - Treats a target the lock still claims as managed, so an interrupted `link` or `unlink` can be finished
 - Rejects `.mars`, the canonical store, which is not a target
 - Removes only outputs and config entries owned by the target's lock records, which includes a hook's or MCP server's copy under `.mars/<surface>/<target>/` and its record on a target that takes none of it. For `.agy` that includes its entry in `.agents/plugins.json` and its keys in `.agy/plugin.json`; a file those entries leave empty is deleted when Mars's change emptied it, and so is `.agents/` when that leaves it empty
 - Removes empty ancestor directories, including the target directory when it becomes empty; preserves handwritten or otherwise unowned content
 - Removes an output only while it is what Mars wrote. Files you added inside a skill directory stay, silently. An output that differs from its recorded checksum (an edited skill, a tree with a dangling symlink) stays, loses its record, and is reported once per target (`output-kept`); `removed_outputs` counts what was deleted. An output that cannot be deleted (`output-remove-failed`) keeps its record and the rest go on; the command then exits 3 with `"ok": false`, and the next sync or `unlink` retries it
-- Reports if the target was not managed (no-op)
+- Says so when a target was not managed, and changes nothing for it. The others are still unlinked: `unlink` refuses no name for being unknown, because there is nothing it could wrongly create
+- `--json` prints `targets`, one `{name, removed_outputs, removed_dir}` per target in the order named. `removed_outputs` and `removed_dir` beside it are the total and whether any directory went; `target` is there only when one target was named
 - Works for a retired target (`.cursor`): it removes what the lock records, including the MCP servers and hook entries Mars added to `.cursor/mcp.json` and `.cursor/hooks.json` ([Cursor](../config/retired-keys.md#cursor))
 
 ```bash
 mars unlink .agents          # Remove deprecated .agents target
 mars unlink .claude          # Stop managing .claude
+mars unlink claude,codex     # Stop managing both
 mars unlink .agy --local     # Stop syncing .agy on this machine; the project's own link stays
 ```
 

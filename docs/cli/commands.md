@@ -111,6 +111,9 @@ mars add <source...> [filter flags]
 - A dependency whose definitions break schema v1 is rejected before any content is written: the command exits 2 and `mars.toml` does not gain the dependency (see [sync](#mars-sync)).
 - Archive-download and direct file-download URLs are rejected in v1.
 
+With `--json`, the sync's report also has `declared_primary_agent` when an added package names the
+agent to start with ([JSON output](json-output.md#the-agent-a-package-starts-with)).
+
 Dependency naming model:
 - `mars add` uses the source specifier to derive a dependency name (for example, `haowjy/meridian-base` -> `meridian-base`).
 - That dependency name is the key stored in `mars.toml` under `[dependencies.<NAME>]`.
@@ -443,6 +446,8 @@ mars link <target> [--force] [--local]
 - With `--local`, a target `mars.toml` already names stays a project target, nothing is written, and the command says so; otherwise the target is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
 - If a path in the target exists on disk without an installed-content claim for that `target_root` (no output record, or a pending-deletion record), Mars preserves it and warns `target-unmanaged-collision`, as a sync does. `mars link <target> --force` is `mars sync --force`: it adopts colliding paths in every target, not only this one, and resets local edits to managed items under `.mars/`, which a plain sync keeps with a `disk-lock-divergent` warning
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
+- `mars link grok` copies the installed skills to `.grok/skills/`, which Grok reads. It writes no hooks or MCP servers. Without Meridian it also copies the agents to `.grok/agents/` as they stand in `.mars/`, not translated for Grok, so don't rely on their model or tool limits there
+- Any other name is linked too, because a tool Mars doesn't know can read a copy of the skills. It warns `target-unrecognized`, in `diagnostics` under `--json`, so a typo such as `mars link codx` doesn't pass unseen: undo it with `mars unlink .codx`
 - `mars link cursor` fails: Mars no longer writes `.cursor` ([Cursor](../config/retired-keys.md#cursor)). A project whose `targets` still names it gets a `retired-target` warning on every sync
 - `mars link --json` prints the sync's report with `target`, `local`, `settings_updated`, `synced` and `removed` added. There `synced` and `removed` count the linked target's files only, not the sync's totals (`mars sync --json`'s `removed` counts items); `targets[]` carries each target's own counts.
 - Materialization depends on target and `[settings.native_agents]` (e.g. `.opencode` receives skills/MCP while native agent files follow `harnesses` and `every_agent`)
@@ -450,6 +455,7 @@ mars link <target> [--force] [--local]
 ```bash
 mars link .claude            # Copy managed content into .claude/
 mars link .opencode          # Copy skills/MCP into .opencode
+mars link grok               # Copy skills into .grok/skills/
 mars link agy                # Write an `agy` plugin into .agy and list it in .agents/plugins.json
 mars link .claude --force    # Same as `mars sync --force`: adopts collisions in every target
 mars link .agy --local       # Sync .agy on this machine only
@@ -545,6 +551,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | Code | Level | When |
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
+| `package.primary-agent` | error | `[package] primary-agent` names no agent this package ships. `mars validate` and `mars sync` in the package's repository fail on it too. For a project that installs the package it is `info` for a git source and a warning for a local folder |
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `package-agent.missing` | warning | a `[package.agents.<name>]` names an Agent that is in neither the package nor its dependencies, so it changes nothing |
 | `skill-ref.missing` | error | an Agent, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
@@ -573,7 +580,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), and `[package.agents]` (0.55.9). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), `[package.agents]` (0.55.9), and `primary-agent` (0.55.13). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values

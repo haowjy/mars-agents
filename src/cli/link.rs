@@ -5,6 +5,7 @@
 //! machine syncs it.
 //! Use `mars unlink <target>` to remove a target.
 
+use crate::diagnostic::{Diagnostic, DiagnosticCategory};
 use crate::error::MarsError;
 use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::managed_cmd;
@@ -74,13 +75,6 @@ fn link_target(
         });
     }
 
-    if !json && !super::is_recognized_target(target_name) {
-        output::warn(
-            "target-unrecognized",
-            format!("`{target_name}` is not a recognized tool directory — managing anyway"),
-        );
-    }
-
     let config = crate::config::load(&ctx.layout)?;
     let local = crate::config::load_local(&ctx.layout)?;
     let (settings_changed, local_changed) =
@@ -105,8 +99,20 @@ fn link_target(
         recovery: Default::default(),
         lossiness_mode: crate::diagnostic::LossinessMode::Written,
     };
-    let report = crate::sync::execute(ctx, &request)?;
+    let mut report = crate::sync::execute(ctx, &request)?;
     progress.clear();
+    if !super::is_recognized_target(target_name) {
+        report.diagnostics.push(Diagnostic {
+            category: Some(DiagnosticCategory::Advisory),
+            ..Diagnostic::warning(
+                "target-unrecognized",
+                format!(
+                    "`{target_name}` is not a tool directory Mars knows, and it is managed anyway; if the name is a mistake, run `{}`",
+                    managed_cmd(&format!("mars unlink {target_name}"))
+                ),
+            )
+        });
+    }
     let (synced, removed) = report
         .target_outcomes
         .iter()

@@ -20,6 +20,22 @@ else
 fi
 ```
 
+## The agent a package starts with
+
+A package can say which of its agents people should start in ([`primary-agent`](../publishing.md#name-the-agent-people-start-with)).
+`mars add --json` prints a sync's report, and adds `declared_primary_agent` when a source named in the
+command declares one, so a launcher can make it the project's default:
+
+```bash
+mars add acme/team-agents --json | jq -r '.declared_primary_agent // empty'
+# lead
+```
+
+- It is the name the agent is installed under, after any `rename`, so it can be passed to a launch as it is.
+- The key is absent when no named source declares one, or when the agent isn't installed from that source: a filter left it out, or the project's own agent or another package's has the name.
+- With several sources, it is the first one's, in command order, that has one to report. An added package's dependencies are never asked.
+- Adding a source again reports it again, so a script can be re-run.
+
 ## What an agent runs on
 
 Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness` and `--spawner-model`), so what they say is what a launch would do. They differ in what they may read:

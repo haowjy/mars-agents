@@ -360,13 +360,13 @@ pub(crate) fn report_dependency(
         Owner::Dependency(_) => Subject::Dependency(package_name, owner, version, upgrading),
         _ => Subject::Package(package_name, owner),
     };
-    report_diagnostics(
-        prepared,
-        &|relative| format!("{package_name}: {relative}"),
-        &subject,
-        false,
-        diag,
-    );
+    let label = |relative: &str| format!("{package_name}: {relative}");
+    // Everything the package ships still installs, so its author's error is advice here.
+    if let Some(mut finding) = mars_schema::check::primary_agent(prepared) {
+        finding.severity = mars_schema::diagnostic::Severity::Warning;
+        diag.schema(&finding, &label("mars.toml"), owner);
+    }
+    report_diagnostics(prepared, &label, &subject, false, diag);
 }
 
 /// How diagnostics name a dependency: by its manifest, else by its source name; never by where
@@ -425,6 +425,9 @@ fn reported(
             report_diagnostics(&prepared, &label, &subject, own_files, diag);
             for (path, diagnostic) in &variants {
                 diag.schema(diagnostic, &label(path), Owner::Own { dir: root });
+            }
+            if let Some(finding) = mars_schema::check::primary_agent(&prepared) {
+                diag.schema(&finding, &label("mars.toml"), Owner::Own { dir: root });
             }
         }
         FileFindings::Leave => report_translation(&prepared, &subject, diag),

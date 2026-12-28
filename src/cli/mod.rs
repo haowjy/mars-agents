@@ -50,9 +50,10 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use crate::error::{ConfigError, LockError, MarsError};
 pub use crate::types::MarsContext;
 
-pub const WELL_KNOWN: &[&str] = &[".agents"];
+/// Directories that tools other than Mars's harnesses read. Grok reads `.grok/skills/`.
+const WELL_KNOWN: &[&str] = &[".agents", ".grok"];
 
-/// `.agents` or a harness's target directory.
+/// A [`WELL_KNOWN`] directory or a harness's target directory.
 pub fn is_recognized_target(name: &str) -> bool {
     WELL_KNOWN.contains(&name) || crate::harness::registry::harness_for_target(name).is_some()
 }

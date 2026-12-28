@@ -31,7 +31,7 @@ and skill files follow [schema v1](config/schema-v1.md). Mars finds `agents/`, `
 declares `[package]` also installs its own agents and skills into its `.mars/` under the source
 name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consumer would get
 without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
-`uses-providers`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
+`uses-providers`, `primary-agent`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
 
 An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
 Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
@@ -110,6 +110,32 @@ mars override team-agents --path ../team-agents
 This writes `[overrides.team-agents]` to `mars.local.toml`, so nobody else's project changes. Edit
 the package, run `mars sync`, and the project installs what is on disk. To return to the git
 source, delete the table and sync.
+
+## Name the agent people start with
+
+If your package has one agent that leads the others, name it. Someone who installs the package
+doesn't know which of its agents to open first:
+
+```toml
+[package]
+name = "team-agents"
+version = "0.2.0"
+schema = 1
+requires-mars = ">=0.55.13"
+primary-agent = "lead"
+```
+
+After `meridian init --add acme/team-agents`, a bare `meridian` in that project starts `lead`. Without
+the key, each user has to find the name and run `meridian config set primary.agent lead`. A default
+the project already has is kept.
+
+- The name is the agent's file name: `agents/lead.md` is `lead`, whatever its `name:` says.
+- Name an agent your package ships, not one from a dependency. `mars check` fails on any other name,
+  so a typo or a deleted agent doesn't reach a release.
+- A user who renamed the agent gets it under their name for it. One who left it out gets no default.
+- Mars itself starts nothing: it reports the name in
+  [`mars add --json`](cli/json-output.md#the-agent-a-package-starts-with). Mars before 0.55.13
+  ignores the key, so its users get no default. `mars version` writes the `requires-mars` it needs.
 
 ## Declare that you depend on Meridian's skills
 

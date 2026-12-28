@@ -32,6 +32,7 @@ use crate::sync::apply::ApplyResult;
 pub use crate::sync::apply::SyncOptions;
 use crate::sync::target::TargetState;
 use crate::types::{MarsContext, SourceName};
+use mars_schema::names::ItemName;
 
 pub(crate) use crate::sync::finalize::finalize;
 use crate::sync::halt::build_recovery_halt;
@@ -81,6 +82,9 @@ pub struct SyncReport {
     /// failed write leaves it there. A recovery halt lists its own (`RecoveryHalt::persisted`).
     pub config_saved: Vec<String>,
     pub engine_fallbacks: Vec<crate::resolve::EngineFallback>,
+    /// The installed name of each package's `[package] primary-agent`. A package whose agent is
+    /// not installed from it (filtered out, or another source's has the name) is not listed.
+    pub primary_agents: BTreeMap<SourceName, ItemName>,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,
 }
@@ -268,6 +272,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             config_saved: Vec::new(),
             recovery_halt: Some(recovery_halt),
             engine_fallbacks: diag.take_engine_fallbacks(),
+            primary_agents: BTreeMap::new(),
             user_level: ctx.layout.kind() == crate::layout::RootKind::User,
         });
     }

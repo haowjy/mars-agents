@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.1] - 2026-12-28
+
+### Added
+- `defer` in an agent's `tools`, `[package.tools]`, `[settings.tools]` and `[agents.<name>.tools]`: the agent may use the tool, but its definition is not loaded until it asks. Meridian Flow defers it; Claude Code, Codex, OpenCode, Pi and Agy are given `allow`. It takes a whole tool, so `bash(git *): defer` and `mcp(server): defer` are errors. A file that uses it needs Mars 0.56.1.
+- `@meridian-flow/mars-schema`: `project()` returns a `defer` list, and `default` can be `"defer"`.
+
 ## [0.56.0] - 2026-12-28
 
 ### Upgrade notes

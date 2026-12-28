@@ -134,6 +134,10 @@ pub fn run(args: &ListArgs, ctx: &super::MarsContext, json: bool) -> Result<i32,
                     "why": record.why,
                 }))
                 .collect::<Vec<_>>(),
+            "primary": lock.primary.as_ref().map(|primary| serde_json::json!({
+                "agent": primary.agent,
+                "source": crate::layer::source_label(&primary.source),
+            })),
         }));
     } else {
         output::print_catalog(&agents, &skills, &bootstrap, args.kind.as_deref());

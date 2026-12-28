@@ -20,21 +20,34 @@ else
 fi
 ```
 
-## The agent a package starts with
+## The agent a project starts with
 
-A package can say which of its agents people should start in ([`primary-agent`](../publishing.md#name-the-agent-people-start-with)).
-`mars add --json` prints a sync's report, and adds `declared_primary_agent` when a source named in the
-command declares one, so a launcher can make it the project's default:
+A package can say which of its agents people should start in
+([`[package.primary]`](../publishing.md#name-the-agent-people-start-with)). `mars list --json`
+reports the one this project gets, so a launcher can start it when the user's own settings name none:
 
 ```bash
-mars add acme/team-agents --json | jq -r '.declared_primary_agent // empty'
+mars list --json | jq -r '.primary.agent // empty'
 # lead
 ```
 
-- It is the name the agent is installed under, after any `rename`, so it can be passed to a launch as it is.
-- The key is absent when no named source declares one, or when the agent isn't installed from that source: a filter left it out, or the project's own agent or another package's has the name.
-- With several sources, it is the first one's, in command order, that has one to report. An added package's dependencies are never asked.
-- Adding a source again reports it again, so a script can be re-run.
+| Field | Meaning |
+|---|---|
+| `primary` | `null` when no package supplies a default. Absent from Mars before 0.56.1 |
+| `primary.agent` | The name the agent is installed under, after any `rename`, so it can be passed to a launch as it is |
+| `primary.source` | The package that supplies it: its name in `mars.toml`, `_self` for the project's own, `team-agents (user level)` for the user level's |
+
+- It is what the last sync worked out, read from `.mars/` with no network, so a fresh clone needs a
+  `mars sync` first. After an upgrade from Mars before 0.56.1 it is `null` until the next sync.
+- Ask at each launch instead of saving the answer: an upgrade, a `rename` or a removed package
+  changes it.
+- `--source` and `--kind` don't change it.
+- [Name the agent people start with](../publishing.md#name-the-agent-people-start-with) says which
+  package comes first, and when one is skipped.
+
+`mars add --json` still reports `declared_primary_agent`, the agent the first package named in the
+command declares. It is deprecated: it doesn't say what the project starts in when another package
+comes first, and a copy of it goes stale. Read `primary` instead.
 
 ## Which directories were linked
 

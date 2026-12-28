@@ -114,7 +114,8 @@ mars add <source...> [filter flags]
 - Archive-download and direct file-download URLs are rejected in v1.
 
 With `--json`, the sync's report also has `declared_primary_agent` when an added package names the
-agent to start with ([JSON output](json-output.md#the-agent-a-package-starts-with)).
+agent to start with. It is deprecated: read `primary` from `mars list --json`
+([JSON output](json-output.md#the-agent-a-project-starts-with)).
 
 Dependency naming model:
 - `mars add` uses the source specifier to derive a dependency name (for example, `haowjy/meridian-base` -> `meridian-base`).
@@ -341,7 +342,7 @@ mars list [--source NAME] [--kind KIND] [--status]
 
 Default view shows name + description from frontmatter (the YAML metadata block at the top of each Markdown profile). With `--status`, output includes the dependency source name, version, and integrity status (`ok`, `modified`, `missing`, `conflicted`). Items left out because another source provides the same name (another package, the project's own copy, the [user level](user-level.md#in-a-project) or a host) are listed under NOT INSTALLED HERE, with the reason.
 
-`--json` prints an object: `root`, `agents`, `skills`, `bootstrap` and `yielded` (each with `name`, `kind`, `target`, `source` and `why`). `--status --json` prints a top-level array of the status rows.
+`--json` prints an object: `root`, `agents`, `skills`, `bootstrap`, `yielded` (each with `name`, `kind`, `target`, `source` and `why`) and `primary`, the agent a package makes the project's default ([JSON output](json-output.md#the-agent-a-project-starts-with)). `--status --json` prints a top-level array of the status rows.
 
 ---
 
@@ -562,7 +563,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | Code | Level | When |
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
-| `package.primary-agent` | error | `[package] primary-agent` names no agent this package ships. `mars validate` and `mars sync` in the package's repository fail on it too. For a project that installs the package it is `info` for a git source and a warning for a local folder |
+| `package.primary-agent` | error | `[package.primary] agent` (or the deprecated `primary-agent`) names no agent this package ships. `mars validate` and `mars sync` in the package's repository fail on it too. For a project that installs the package it is `info` for a git source and a warning for a local folder |
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `package-agent.missing` | warning | a `[package.agents.<name>]` names an Agent that is in neither the package nor its dependencies, so it changes nothing |
 | `skill-ref.missing` | error | an Agent, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
@@ -574,7 +575,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `definition.name-mismatch` | warning, info | a `name` that differs from the Agent's file name, where it has no effect (warning), or from the skill's folder (info) |
 | `agent.description-missing`, `agent.name-missing`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a value quoted so YAML could read it |
 
-Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
+Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, the deprecated `primary-agent` is a `field.deprecated` warning, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 
 `mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
 - Package structure: a package must ship at least one thing consumers can receive:
@@ -591,7 +592,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), `[package.agents]` (0.55.9), and `primary-agent` (0.55.13). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), `[package.agents]` (0.55.9), and `[package.primary]` (0.56.1). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values

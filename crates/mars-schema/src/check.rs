@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::claude::translate::REPAIRED;
-use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, key_path};
+use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, child_path, key_path};
 use crate::discover::{Boundary, basename, holds_file, join, kept_skill_containers};
 use crate::item::{DefinitionKind, ItemKind};
 use crate::prepare::{Classification, Prepared, PreparedDefinition};
@@ -107,7 +107,7 @@ pub fn check(
     }
 }
 
-/// `package.primary-agent`: a `[package] primary-agent` that is not an Agent of `prepared`. Like
+/// `package.primary-agent`: a `[package.primary] agent` that is not an Agent of `prepared`. Like
 /// [`skill_variants`], for callers that read a package without running [`check`].
 pub fn primary_agent(prepared: &Prepared) -> Option<SchemaDiagnostic> {
     let package = prepared
@@ -117,7 +117,17 @@ pub fn primary_agent(prepared: &Prepared) -> Option<SchemaDiagnostic> {
         .package
         .fields
         .as_ref()?;
-    let name = package.primary_agent.as_deref()?;
+    let name = package.primary_agent()?;
+    let (path, written) = match package.primary {
+        Some(_) => (
+            [child_path("package", "primary"), key_path("agent")].concat(),
+            format!("[package.primary] agent = \"{name}\""),
+        ),
+        None => (
+            child_path("package", "primary-agent"),
+            format!("[package] primary-agent = \"{name}\""),
+        ),
+    };
     let shipped = prepared
         .definitions
         .iter()
@@ -126,12 +136,9 @@ pub fn primary_agent(prepared: &Prepared) -> Option<SchemaDiagnostic> {
         SchemaDiagnostic::new(
             "package.primary-agent",
             Severity::Error,
-            vec![
-                PathSegment::Key("package".into()),
-                PathSegment::Key("primary-agent".into()),
-            ],
+            path,
             format!(
-                "`[package] primary-agent = \"{name}\"` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
+                "`{written}` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
             ),
         )
     })

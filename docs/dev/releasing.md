@@ -46,6 +46,12 @@ against the final diff, with evidence from the commit being merged. A big fix or
 also needs an independent review. A merge can release, so take the label with care:
 `release:patch` publishes to users, and a change with no user effect takes `release:skip`.
 
+**A release run that lost a job.** Nothing is published until every build has succeeded. When
+GitHub drops a build ("The job was not acquired by Runner of type hosted"), run
+`gh run rerun <run-id> --failed`: it repeats that build, then publishes everywhere. The same
+command finishes a run whose publish job failed; the channels that already have the version
+are left as they are.
+
 **A release run GitHub will not finish.** When `release.yml` fails on GitHub's side (artifact
 upload errors during an incident) and the run then stays `in_progress`, it can be neither
 cancelled nor re-run, and its tag is published nowhere. Do not move the tag. Merge the next

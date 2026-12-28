@@ -103,6 +103,23 @@ idempotent. That job reads the tag's `CHANGELOG.md`, so the tagged commit must
 carry the fix: a tag left on a sectionless release commit needs a new release,
 not a re-run.
 
+## Build Jobs
+
+`release.yml` builds everything first, and each publish job (PyPI, npm, crates.io, GitHub
+Release) waits for the provenance check and every build. A lost build therefore publishes
+nothing. Re-run it with `gh run rerun <run-id> --failed`: that repeats the lost build and the
+publish jobs it held back, which use the files the other builds already uploaded. A new
+build job goes in the `every-build` list on `pypi-publish`, which the other three reuse.
+
+One job, `build-macos`, makes both Mac binaries and both Mac wheels. GitHub drops a job that
+gets no machine within about 15 minutes, and Mac machines run short, so a release asks for
+one. It runs on an Intel Mac because GitHub dropped far more of our ARM Mac jobs; the ARM
+files are cross-built and are not run before they are published.
+
+The job compiles once per target, both at the same time. maturin builds the wheel, and the
+binary that npm and the GitHub Release ship is taken out of that wheel, so all three carry the
+same file.
+
 ## User docs in the packages
 
 `scripts/stage-user-docs.sh DEST` copies `docs/` without `dev/` and `internals/`. `release.yml`

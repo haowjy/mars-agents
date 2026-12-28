@@ -48,13 +48,43 @@ From any skill folder — both nested `skills/<name>/` folders and flat root ski
 
 ### Links inside a package
 
-A package can use symlinks to share one file between items: Mars installs a copy of whatever the link points at.
+A package can use symlinks to share one file or folder between items: every install gets a copy of
+whatever the link points at, never the link itself.
 
 ```bash
 ln -s ../../shared/style-guide.md skills/writer/style-guide.md
+ln -s ../../shared/templates skills/writer/templates
 ```
 
-The target has to be inside the package's own folder (the `subpath` folder, for a package in a larger repository). `mars check` and `mars sync` stop at a link that leaves it, naming the package and the link, because an install must never copy files from the user's machine. Replace such a link with a copy of the file, or list it in `.gitignore` if it is local tooling you don't ship. A `.gitignore` that is itself a link is not read for rules, as in git.
+A link may point through other links, and at a file or folder anywhere in the package's folder.
+Commit the target too: an install from GitHub or git copies only what a download of the commit
+holds, so a target that is untracked and ignored, or marked `export-ignore`, is missing for your
+users.
+
+Some links can't be copied. Here is what happens to each kind, and how to fix it:
+
+| The link | What an install does | Fix |
+| --- | --- | --- |
+| points at something that does not exist (a typo, an ignored or `export-ignore`d file) | leaves the link out | point it at a committed file, or delete it |
+| leaves the package folder (`../../../shared` from a package in a subfolder) | a GitHub or git install copies it while the target is in the repository; an install from a local path stops with an error | move the target into the package folder |
+| is absolute (`/etc/hosts`, or a path into your own checkout) | leaves it out | make it relative |
+| points at a folder that contains it, or at a chain of links that never ends | leaves it out | point it somewhere else |
+
+`mars check` reads your folder as a download of it would hold it once you commit, so it sees what
+your users will get, and fails with one line for each of these links:
+
+```text
+$ mars check
+  ✗ [link-left-out] `skills/writer/notes.md`: its link points at something that does not exist
+  ✗ [link-left-out] `skills/writer/shared`: its link leaves the package folder
+  hint: a link must reach a file or folder inside the package folder, the only one a path install reads; point each one there or delete it
+```
+
+A user who installs a release with such a link gets a warning naming your package, the item and
+the link, once, on the sync that installs it: inside an item, the item installs without it; a link
+that is itself a skill or agent, or the `agents` or `skills` folder, installs nothing.
+`mars check` and `mars sync` never follow a link in a local environment that `.gitignore` lists,
+such as `.venv/`. A `.gitignore` that is itself a link is not read for rules, as in git.
 
 ## Check it, then release it
 

@@ -61,12 +61,15 @@ A project's own `.mars-src` follows the same rule. After staging, readers see on
 hold no links. A `.gitignore` that is a link is not read, as in git, because its rules are stored in
 `.mars/ignore-rules.json`. A subpath can't
 leave its checkout (`apply_subpath` in `src/resolve/answers.rs`). Destinations are `DestPath`s, which
-reject absolute and `..` paths (`src/types.rs`). Archive extraction rejects traversal,
-and skips the symlinks of a GitHub download (`src/source/archive.rs`). Per-mechanism docs:
+reject absolute and `..` paths (`src/types.rs`). Archive extraction rejects traversal and makes
+no link: each link of a fetched package is written as a copy of a file the same archive holds,
+resolved by the archive's own entries and never through the disk (`src/source/links.rs`), and a
+copy never replaces a file of the archive. A link that leaves the repository, is absolute, reaches
+nothing or loops is left out and listed beside the tree (`src/source/archive.rs`). Per-mechanism docs:
 `src/package_prepare/AGENTS.md`, `src/source/AGENTS.md`,
 `src/discover/.context/CONTEXT.md`.
 
-**Checked by** `tests/local_package.rs` (package links, end to end) and unit tests: `src/source/archive.rs`, `src/discover/tests.rs`
+**Checked by** `tests/local_package.rs` (package links, end to end) and unit tests: `src/source/archive.rs` (one per way out of an archive), `src/discover/tests.rs`
 (bootstrap escape), `src/resolve/tests/integration_tests.rs`, `src/types.rs`
 (`dest_path_rejects_escape`), `src/cli/mod.rs` (symlinked managed root).
 

@@ -35,6 +35,7 @@ group io "src/resolve & src/source (I/O)"
   github["github.rs\nDirect HTTPS to GitHub"]:::teal file="src/source/github.rs:40"
   gitcli["git_cli.rs\nClone + git archive"]:::teal file="src/source/git_cli.rs:37"
   archive["archive.rs\nExtract & Publish"]:::teal file="src/source/archive.rs:12"
+  links["links.rs\nLinks as copies"]:::teal file="src/source/links.rs:1"
   cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:38"
 end
 
@@ -47,9 +48,10 @@ answers -> gitcli : "git URLs"
 answers -> github : "github.com tarballs"
 lsremote -> github : "github.com refs"
 github -> archive : "tar.gz bytes"
+archive -> links : "tree of entries"
 github -.-> gitcli : "fallback: private, other proxy or CA"
-gitcli -> cache : "git/ + archives/<url>@<sha>"
-archive -> cache : "archives/<url>@<sha>"
+gitcli -> cache : "git/ + archives/<url>@<sha>/tree"
+archive -> cache : "tree/ + left-out.json"
 
 ## run
 `Run` (`package.rs`) drives one or more `Pass` walks over the dependency graph. A restart discards the current `Pass` (registry, constraints, diagnostics) and rebuilds it with `overrides`, `history`, and `exclusions` (all keyed by `SourceId`).
@@ -84,11 +86,15 @@ Clones repositories without checkout under `git/`, checks `git_has_commit` befor
 - File: src/source/git_cli.rs:37
 
 ## archive
-Extracts a GitHub `.tar.gz` into a unique `.tmp-*` `TempDir` and publishes it if absent (`publish_archive_entry`), without needing an `archives/` lock. `git_cli` publishes its exports the same way.
+Extracts a GitHub `.tar.gz` into a unique `.tmp-*` `TempDir` and publishes it if absent (`publish_archive_entry`), without needing an `archives/` lock. `git_cli` publishes its exports the same way. No link is made: each one becomes a copy of what it reaches (`links.rs`), and the ones that can't be copied go to `left-out.json` beside `tree/`.
 - File: src/source/archive.rs:12
 
+## links
+The link rule, read from the archive's own entries and never the disk: resolve each link component by component, copy what it reaches, leave out one that is absolute, leaves the root, reaches nothing or loops. `mars check` runs it over the author's folder as a download would hold it (`package_tree.rs`), and sync warns about left-out links in the items it installs (`sync/left_out.rs`).
+- File: src/source/links.rs:1
+
 ## cache
-Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>`, so two dependencies on the same repository at different versions never collide.
+Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit exports live in `archives/<url>@<commit>/tree`, beside the `left-out.json` of their links, so two dependencies on the same repository at different versions never collide.
 - File: src/source/git.rs:38
 :::
 
@@ -161,7 +167,7 @@ stateDiagram-v2
 
 ## Source Cache Mechanics
 
-Every resolved commit is materialized into an immutable directory under `~/.cache/mars/cache/archives/<sanitized-url>@<commit>`.
+Every resolved commit is materialized into an immutable directory under `~/.cache/mars/cache/archives/<sanitized-url>@<commit>`: its files in `tree/`, with each link written as a copy of what it reaches, and the links that could not be copied in `left-out.json`.
 
 ### Git Cache Entry (`git_cli.rs`)
 Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git archive`, as GitHub does for its tarballs, so `.gitattributes` (`export-ignore` included) and filters come strictly from the exported commit, and published via the shared `publish_archive_entry` helper.

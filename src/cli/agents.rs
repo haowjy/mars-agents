@@ -34,7 +34,7 @@ struct AgentEntry {
     /// Named in `[settings.meridian.fanout].agents`: spawned through Meridian even where it
     /// is also native.
     fanout: bool,
-    /// Agents this one may spawn: the profile's `subagents` with `[agents.<name>]` applied.
+    /// Agents this one is offered to start: the profile's `subagents` with `[agents.<name>]` applied.
     subagents: Vec<String>,
 }
 

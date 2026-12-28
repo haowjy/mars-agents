@@ -57,7 +57,8 @@ $ mars agents show prober
 subagents:        subagent
 ```
 
-The next `prober` Meridian launches is offered `subagent` and may start agents. To keep an agent's own
+The next `prober` Meridian launches is offered `subagent` and may start
+agents (any installed one, if it asks by name). To keep an agent's own
 list and add to it, write `["...", "subagent"]`; to stop a spawned agent from starting any, write
 `[]`. A package can't change this list for another package's agent.
 The full rules are in [`subagents` in an overlay](config/mars-toml.md#subagents-in-an-overlay).

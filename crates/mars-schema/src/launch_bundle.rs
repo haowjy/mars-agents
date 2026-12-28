@@ -83,7 +83,7 @@ pub struct LaunchBundle {
     pub scaffold_slots: ScaffoldSlots,
     pub tools: ToolsSpec,
     pub skills: Skills,
-    /// The agents this one is offered and may start: its profile's `subagents` with the config
+    /// The agents this one is offered, and whether it may start any: its profile's `subagents` with the config
     /// files' `[agents.<name>]` applied. A launcher decides from this list, never from the
     /// profile file. A name here need not be installed.
     pub subagents: Vec<String>,

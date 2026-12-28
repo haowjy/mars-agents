@@ -185,7 +185,7 @@ pub struct AgentOverlay {
         skip_serializing_if = "Option::is_none"
     )]
     pub skills: Option<AgentSkillsOverlay>,
-    /// Edits the list of agents the agent is offered and may start. A config file's alone: a
+    /// Edits the list of agents the agent is offered; a subagent with none can't start any. A config file's alone: a
     /// package cannot grant it to another package's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagents: Option<SubagentList>,

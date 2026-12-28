@@ -60,7 +60,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 | `network-deny` | list of hosts | Hosts that stay denied. A package's Agent cannot replace this set. |
 | `effort` | `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | See [Effort](#effort). |
 | `skills` | list, or `{load: [...], available: [...]}` | A bare list means `load`. |
-| `subagents` | list of names | The Agents this one may spawn. |
+| `subagents` | list of names | The Agents this one is offered to start. A spawned Agent with none can't start any. |
 | `tools` | map of capability to `allow`, `deny` or `ask` | See [Tool capabilities](#tool-capabilities). |
 | `harness-overrides` | map of harness or consumer name to a map of that consumer's keys | See [harness-overrides](#harness-overrides-and-the-consumer-namespaces). |
 | `models` | list of entries | The ordered list of models; the first is the default. See [Agent profiles](agent-profiles.md#models). |

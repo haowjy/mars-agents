@@ -303,9 +303,9 @@ fn yaml_str_list(val: &Value) -> Vec<String> {
         Value::Sequence(seq) => seq
             .iter()
             .filter_map(Value::as_str)
-            .map(str::to_owned)
+            .map(|name| name.trim().to_owned())
             .collect(),
-        Value::String(s) => vec![s.clone()],
+        Value::String(s) => vec![s.trim().to_owned()],
         _ => vec![],
     }
 }
@@ -336,7 +336,7 @@ fn rewrite_string_list_value(
     match value {
         Value::Sequence(seq) => {
             for item in seq {
-                let Some(name) = item.as_str() else {
+                let Some(name) = item.as_str().map(str::trim) else {
                     continue;
                 };
                 if let Some(new_name) = renames.get(name) {
@@ -346,8 +346,8 @@ fn rewrite_string_list_value(
             }
         }
         Value::String(name) => {
-            if let Some(new_name) = renames.get(name.as_str()) {
-                renamed.insert(name.clone());
+            if let Some(new_name) = renames.get(name.trim()) {
+                renamed.insert(name.trim().to_owned());
                 *name = new_name.clone();
             }
         }

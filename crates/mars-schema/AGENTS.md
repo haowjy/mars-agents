@@ -31,8 +31,8 @@ and rules, so never add a binary-side copy.
   MCP servers do. The names in those layers are the writing package's, because a rename can still change
   after selection (`set_rename`): a caller renames them, then applies them. `name_list.rs` is the one
   composition of a list of names a layer writes: `skills` in packages and config files, `subagents` in
-  config files. Never merge two lists elsewhere. `subagents` stays off `PackageAgentExtension`: what an
-  agent may start is its user's choice, so a package must not grant it to another package's agent.
+  config files. Never merge two lists elsewhere. `subagents` stays off `PackageAgentExtension`: whether an
+  agent may start others is its user's choice, so a package must not grant it to another package's agent.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its

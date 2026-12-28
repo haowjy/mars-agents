@@ -766,7 +766,8 @@ fn read_string_list(
             if let Value::String(text) = value
                 && !text.trim().is_empty()
             {
-                return Some(text.clone());
+                // Trimmed, as an overlay's names are, so the two lists' names match.
+                return Some(text.trim().to_owned());
             }
             let mut entry_path = path.clone();
             entry_path.push(PathSegment::Index(index));
@@ -1227,7 +1228,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::
             "subagents",
             Shape::string(true, false).list(),
             json!([]),
-            "Other agents this agent can call.",
+            "Other agents this agent is offered to start.",
             |key, value, profile, diags| {
                 profile.subagents = read_string_list(Some(value), key_path(key), diags);
             },

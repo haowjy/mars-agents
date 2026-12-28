@@ -427,7 +427,7 @@ it does not produce a lossiness warning. See
 | Required | no |
 | Default | empty |
 
-The agents this one may start. An agent with a list is offered those agents; a subagent with no list can't start any. A consumer can change the list with [`subagents` in an overlay](mars-toml.md#subagents-in-an-overlay). Mars puts the result in `mars agents show` and the launch bundle, and Meridian decides from it.
+The agents this one is offered when it hands off work. A list also lets a subagent start agents, and one with no list can't start any. It is not a limit on which: an agent that may start agents can start any installed one by name. A consumer can change the list with [`subagents` in an overlay](mars-toml.md#subagents-in-an-overlay). Mars puts the result in `mars agents show` and the launch bundle, and Meridian decides from it.
 
 No harness's agent file has a field for it, so a harness started by hand doesn't read it.
 

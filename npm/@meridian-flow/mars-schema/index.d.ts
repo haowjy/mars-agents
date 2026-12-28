@@ -154,7 +154,7 @@ export interface AgentSkillsOverlay {
   available?: SkillItem[];
 }
 
-/** An item of a config file's `subagents` list: an agent the Agent may start, `"..."` (once) for
+/** An item of a config file's `subagents` list: an agent the Agent is offered, `"..."` (once) for
  * the list of the layer below, or an agent dropped from what `"..."` brings in. */
 export type SubagentItem = string | "..." | { subagent: string; drop: true };
 
@@ -314,7 +314,7 @@ export interface AgentOverlay {
   /** For the agent on every model. */
   "append-instructions"?: AppendInstructions;
   skills?: AgentSkillsOverlay;
-  /** The agents this one is offered and may start. Without `"..."` it replaces the list below;
+  /** The agents this one is offered. Without `"..."` it replaces the list below;
    * `[]` clears it. No list names an agent twice. */
   subagents?: SubagentItem[];
   /** Replaces the default (the first entry) of the list below and keeps the rest; beside

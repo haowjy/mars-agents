@@ -356,6 +356,10 @@ fn install(
         adopted_paths: adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
+        skill_md: &|agent, skill, harness| {
+            let target = &synced.applied.planned.targeted.target;
+            native_agents::loaded_skill_md(target, &ctx.layout, agent, skill, harness)
+        },
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
             dry_run: request.options.dry_run,

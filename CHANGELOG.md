@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.14] - 2026-12-28
+
+### Added
+- `mars check --offline` checks a package's own files without fetching its `[dependencies]`, so a reviewer in a sandbox gets a real pass or fail. It warns `dependencies-unchecked`, in text and `--json`, that names from dependencies were not checked. `mars version` still runs the full check. See [Without network](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#without-network).
+
+### Changed
+- When `mars check` can't fetch a dependency, the hint names `mars check --offline`.
+
 ## [0.55.13] - 2026-12-28
 
 ### Added

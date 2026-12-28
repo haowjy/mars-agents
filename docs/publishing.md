@@ -88,7 +88,8 @@ the pipeline, so a commit that fails checks is never tagged. `mars version minor
 
 `mars check` needs network to fetch the package's `[dependencies]`. To review a package in a
 sandbox without it, run [`mars check --offline`](cli/commands.md#without-network): it passes or
-fails on the package's own files and warns that references into dependencies were not checked.
+fails on the package's own files and warns that skill, agent and model names from dependencies were
+not checked.
 `mars version` still runs the full check.
 
 ### What a checkout with `[package]` installs for itself

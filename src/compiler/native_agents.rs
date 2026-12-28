@@ -1273,10 +1273,8 @@ fn emit_lowered_native_agent(
 }
 
 pub(crate) fn model_aliases_for_native_agents(resolved: &crate::sync::ResolvedState) -> Aliases {
-    let dep_models =
-        crate::models::declaration_ordered_dep_models(&resolved.graph, &resolved.loaded.effective);
     Aliases::new(
-        crate::models::dependency_alias_snapshot(&dep_models),
+        crate::models::dependency_aliases(&resolved.graph, &resolved.loaded.effective),
         Some(&resolved.loaded.effective.project.models),
     )
 }

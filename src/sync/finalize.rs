@@ -49,11 +49,10 @@ pub(crate) fn finalize(
         }
     }
 
-    let dep_models = crate::models::declaration_ordered_dep_models(
+    let mut dep_model_aliases = crate::models::dependency_aliases(
         graph,
         &state.applied.planned.targeted.resolved.loaded.effective,
     );
-    let mut dep_model_aliases = crate::models::dependency_alias_snapshot(&dep_models);
     dep_model_aliases.sort_keys();
     let locked_dependencies_changed =
         crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases)

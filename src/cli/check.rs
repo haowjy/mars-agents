@@ -5,7 +5,8 @@
 //! it. What its files say is `mars_schema::check::check`'s, which `@meridian-flow/mars-schema`
 //! exports too: a rule about a package's files goes there, not here. This command adds what needs
 //! a machine: fetching `[dependencies]`, the `requires-mars` floor, hooks, plugin output, model
-//! aliases against `mars.lock` and the harness field-loss preview. No config or lock file needed.
+//! names and the harness field-loss preview. It needs no config and never reads `mars.lock`: what a
+//! consumer gets is decided by the manifests, not by what this checkout last synced.
 
 use std::path::{Path, PathBuf};
 
@@ -33,7 +34,7 @@ pub struct CheckArgs {
     #[arg(long)]
     pub verbose: bool,
 
-    /// Don't fetch `[dependencies]`: pass or fail on the package's own files, and warn that skill and agent names it doesn't ship were not checked. `mars version` always runs the full check.
+    /// Don't fetch `[dependencies]`: pass or fail on the package's own files, and warn that skill, agent and model names it doesn't define were not checked. `mars version` always runs the full check.
     #[arg(long)]
     pub offline: bool,
 }
@@ -117,24 +118,18 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     }
 
     let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
-    let (lens, prepared, portable_hooks, mut report) =
-        examine(&authored_base, args.offline, &mut publish_diag)?;
-    let lock =
-        crate::lock::load_for_runtime_aliases(&crate::layout::Layout::project(&authored_base))?;
+    let Examined {
+        lens,
+        prepared,
+        portable_hooks,
+        dependency_aliases,
+        mut report,
+    } = examine(&authored_base, args.offline, &mut publish_diag)?;
+    let dependencies_read = dependency_aliases.is_some();
     let known_aliases = crate::models::merged_runtime_aliases(
-        &lock.dependency_model_aliases,
+        &dependency_aliases.unwrap_or_default(),
         lens.manifest.as_ref().map(|config| &config.models),
     );
-    let unsynced = lock.dependencies.is_empty()
-        && lens
-            .manifest
-            .as_ref()
-            .is_some_and(|config| !config.dependencies.is_empty());
-    let unconsulted = if unsynced {
-        " (mars.lock records no dependencies, so their catalogs were not consulted; run `mars sync` first)"
-    } else {
-        ""
-    };
     let models_cache = crate::models::read_cache(
         crate::layout::Layout::project(&authored_base).store(),
         &crate::models::default_catalog_providers(),
@@ -156,14 +151,15 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             &known_aliases,
             &mut publish_diag,
         );
-        crate::compiler::warn_unknown_models(
-            &definition.slug,
-            &list,
-            &known_aliases,
-            &models_cache,
-            unconsulted,
-            &mut publish_diag,
-        );
+        if dependencies_read {
+            crate::compiler::warn_unknown_models(
+                &definition.slug,
+                &list,
+                &known_aliases,
+                &models_cache,
+                &mut publish_diag,
+            );
+        }
     }
     if let Some(manifest) = authored_manifest(&lens)?
         && let Some(floor) = package_floor(&manifest, &prepared, &portable_hooks)
@@ -509,34 +505,42 @@ fn lossiness_diagnostics_for_check(
     )
 }
 
+struct Examined {
+    lens: crate::resolve::PublishLens,
+    prepared: mars_schema::prepare::Prepared,
+    portable_hooks: Vec<String>,
+    /// The aliases `[dependencies]` define, as a sync would record them. `None` when a declared
+    /// dependency was not read, so a name the package doesn't define may still be one of theirs.
+    dependency_aliases: Option<indexmap::IndexMap<String, crate::models::ModelAlias>>,
+    report: CheckReport,
+}
+
 /// Prepare the package, fetch its dependencies when it has any and `offline` is not set, and ask
 /// `mars_schema::check::check` what is wrong with it.
 fn examine(
     base: &Path,
     offline: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
-) -> Result<
-    (
-        crate::resolve::PublishLens,
-        mars_schema::prepare::Prepared,
-        Vec<String>,
-        CheckReport,
-    ),
-    MarsError,
-> {
+) -> Result<Examined, MarsError> {
     let (lens, prepared) = crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)?;
     let mut errors = Vec::new();
 
     // Both are required to fetch: `[package]` makes this a publishable package, and
     // `[dependencies]` are the packages a skill could come from. Uses only `[dependencies]`: the
     // lens drops `[local-dependencies]` and `mars.local.toml`.
+    let is_package = lens
+        .manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.package.is_some());
     let has_dependencies = lens
         .manifest
         .as_ref()
-        .is_some_and(|manifest| manifest.package.is_some() && !manifest.dependencies.is_empty());
+        .is_some_and(|manifest| !manifest.dependencies.is_empty());
     let mut dependencies = std::collections::BTreeMap::new();
-    let mut fetched = false;
-    if has_dependencies && offline {
+    let mut dependency_aliases = None;
+    if !has_dependencies {
+        dependency_aliases = Some(indexmap::IndexMap::new());
+    } else if offline || !is_package {
         let names = lens
             .effective
             .dependencies
@@ -544,18 +548,33 @@ fn examine(
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        diag.warn(
-            "dependencies-unchecked",
-            format!(
-                "[dependencies-unchecked] not the full check: `--offline` did not fetch {names}, so whether the dependencies resolve, and any skill or agent name this package doesn't ship itself, were not checked\n  hint: run `mars check` with network access before publishing"
-            ),
-        );
-    } else if has_dependencies {
+        if is_package {
+            diag.warn(
+                "dependencies-unchecked",
+                format!(
+                    "[dependencies-unchecked] not the full check: `--offline` did not fetch {names}, so whether the dependencies resolve, and any skill, agent or model name not defined here, were not checked\n  hint: run `mars check` with network access before publishing"
+                ),
+            );
+        } else if prepared
+            .definitions
+            .iter()
+            .any(|definition| matches!(definition.reading, Reading::Agent(_)))
+        {
+            // Skill refs are judged: consumers of a tree with no `[package]` get no dependencies.
+            diag.warn(
+                "dependencies-unchecked",
+                format!(
+                    "[dependencies-unchecked] not the full check: mars.toml has no `[package]` section, so Mars did not fetch {names}, and model names not defined here were not checked\n  hint: add `[package]` to make this a publishable package; without it, consumers don't receive its `[dependencies]`"
+                ),
+            );
+        }
+    } else {
         let options = crate::resolve::ResolveOptions::default();
         match crate::resolve::resolve_publish_graph_from_config(&lens, &lens.effective, &options, diag)
         {
             Ok(graph) => {
-                fetched = true;
+                dependency_aliases =
+                    Some(crate::models::dependency_aliases(&graph, &lens.effective));
                 dependencies = graph
                     .nodes
                     .iter()
@@ -579,7 +598,7 @@ fn examine(
     }
     // The resolver fetched the whole graph, so a package the check lacks means the two disagree
     // about it, and `mars check` never passes with a ref unjudged.
-    if fetched {
+    if dependency_aliases.is_some() {
         errors.extend(result.missing_dependencies.iter().map(|missing| {
             format!(
                 "[dependency-incomplete] dependency `{}` was not in the resolved graph, so skill references were not checked",
@@ -592,6 +611,9 @@ fn examine(
                 unreadable.name
             )
         }));
+    }
+    if !result.missing_dependencies.is_empty() || !result.unreadable_dependencies.is_empty() {
+        dependency_aliases = None;
     }
     let package_manifest = lens
         .manifest
@@ -664,7 +686,13 @@ fn examine(
         findings: file_findings(&result, base, diag),
         errors,
     };
-    Ok((lens, prepared, portable_hooks, report))
+    Ok(Examined {
+        lens,
+        prepared,
+        portable_hooks,
+        dependency_aliases,
+        report,
+    })
 }
 
 /// The first component of `path` under `base` that is a symlink, as a path under `base`.
@@ -746,7 +774,7 @@ fn file_findings(
 
 pub(crate) fn check_dir(base: &Path) -> Result<CheckReport, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
-    let (_, _, _, mut report) = examine(base, false, &mut diag)?;
+    let Examined { mut report, .. } = examine(base, false, &mut diag)?;
     for diagnostic in diag.drain() {
         if diagnostic.level == crate::diagnostic::DiagnosticLevel::Error {
             report

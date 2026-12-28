@@ -220,17 +220,28 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
             vec![format!("rename of `{from}` to `{to}` in mars.toml")]
         }
         Some(ConfigMutation::LinkTargets { targets, local }) => {
-            let file = if *local {
-                "mars.local.toml"
+            let (file, saved): (&str, Vec<&str>) = if *local {
+                let in_project = crate::config::targets::project_targets(&loaded.config);
+                (
+                    "mars.local.toml",
+                    targets
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|target| !in_project.contains(*target))
+                        .collect(),
+                )
             } else {
-                "mars.toml"
+                ("mars.toml", targets.iter().map(String::as_str).collect())
             };
-            let noun = if targets.len() == 1 {
+            if saved.is_empty() {
+                return Vec::new();
+            }
+            let noun = if saved.len() == 1 {
                 "target"
             } else {
                 "targets"
             };
-            vec![format!("{noun} `{}` in {file}", targets.join("`, `"))]
+            vec![format!("{noun} `{}` in {file}", saved.join("`, `"))]
         }
         None if has_bump_version_changes(loaded, request) => loaded
             .dependency_changes

@@ -16,7 +16,7 @@ Dependency resolution is split cleanly across a pure graph solver in `crates/mar
 ::: stats "Resolution Architecture"
 - **Pure Core** mars_schema::resolve (zero I/O, Answers trait)
 - **3** Persistent restart maps (overrides, history, exclusions)
-- **2** Source cache backends (Git read-tree & GitHub tarballs)
+- **2** Source cache backends (git archive & GitHub tarballs)
 - **0** Disk mutations on resolution failure
 :::
 
@@ -33,7 +33,7 @@ group io "src/resolve & src/source (I/O)"
   outdated["mars outdated\nUnified Mode::Upgrade"]:::primary file="src/cli/outdated.rs:134"
   lsremote["ls_remote.rs\nTags & refs, some asked early"]:::teal file="src/source/ls_remote.rs:21"
   github["github.rs\nDirect HTTPS to GitHub"]:::teal file="src/source/github.rs:40"
-  gitcli["git_cli.rs\nClone + read-tree -u"]:::teal file="src/source/git_cli.rs:37"
+  gitcli["git_cli.rs\nClone + git archive"]:::teal file="src/source/git_cli.rs:37"
   archive["archive.rs\nExtract & Publish"]:::teal file="src/source/archive.rs:12"
   cache["~/.cache/mars/cache\ngit/ & archives/"]:::slate file="src/source/git.rs:38"
 end
@@ -80,7 +80,7 @@ What Mars asks GitHub without `git`, for a plain `https://github.com/<owner>/<re
 - File: src/cli/outdated.rs:134
 
 ## gitcli
-Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git read-tree -u --reset` using a private `GIT_INDEX_FILE` into a unique `.tmp-*` `TempDir` published atomically by `publish_archive_entry` (`src/source/archive.rs:12`). Serialized per repository by `entry_lock_path` (`src/source/git_cli.rs:10`), so concurrent clones on the same host never contend on a single `github.lock`.
+Clones repositories without checkout under `git/`, checks `git_has_commit` before hitting the network on warm caches, fetches tags (`--force --prune`) or specific SHAs with a shallow → unshallow → full-fetch fallback ladder, and exports each commit via `git archive`, unpacked into a unique `.tmp-*` `TempDir` published atomically by `publish_archive_entry` (`src/source/archive.rs:12`). Serialized per repository by `entry_lock_path` (`src/source/git_cli.rs:10`), so concurrent clones on the same host never contend on a single `github.lock`.
 - File: src/source/git_cli.rs:37
 
 ## archive
@@ -164,7 +164,7 @@ stateDiagram-v2
 Every resolved commit is materialized into an immutable directory under `~/.cache/mars/cache/archives/<sanitized-url>@<commit>`.
 
 ### Git Cache Entry (`git_cli.rs`)
-Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git read-tree -u --reset` with a private `TempDir` `GIT_INDEX_FILE` so `.gitattributes` and filters come strictly from the exported commit, and published via the shared `publish_archive_entry` helper.
+Clones live under `git/` as object stores (never read as working trees). Commits are exported into `archives/` using `git archive`, as GitHub does for its tarballs, so `.gitattributes` (`export-ignore` included) and filters come strictly from the exported commit, and published via the shared `publish_archive_entry` helper.
 
 ```mermaid
 stateDiagram-v2
@@ -183,7 +183,7 @@ stateDiagram-v2
   Unshallowed --> CommitAvailable
   Unshallowed --> FullFetch: unshallow failed, plain fetch
   FullFetch --> CommitAvailable
-  CommitAvailable --> Exporting: read-tree -u into unique .tmp-* TempDir
+  CommitAvailable --> Exporting: git archive into unique .tmp-* TempDir
   Exporting --> Published: atomic rename if absent (publish_archive_entry)
   Exporting --> CommitAvailable: export failed, TempDir dropped
   Published --> [*]

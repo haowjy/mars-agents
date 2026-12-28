@@ -31,7 +31,7 @@ stateDiagram-v2
   FullFetch --> CommitAvailable
   Cloned --> Fetched: a sha is wanted and the clone lacks it: same fetch-by-hash path as a warm cache
   Cloned --> CommitAvailable: no sha wanted, or the clone has it
-  CommitAvailable --> Exporting: a pinned commit the clone lacks is CommitUnreachable (rev-parse --verify exits 1); else read-tree -u with a private index into a unique .tmp-* TempDir
+  CommitAvailable --> Exporting: a pinned commit the clone lacks is CommitUnreachable (rev-parse --verify exits 1); else git archive, unpacked into a unique .tmp-* TempDir
   Exporting --> Published: rename into place if absent (publish_archive_entry)
   Exporting --> CommitAvailable: export failed, TempDir dropped; the error is returned as it is, never read as a missing commit
   Published --> [*]: the content directory is returned
@@ -52,9 +52,9 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
   processes or a fallback from `archive.rs` to `git_cli.rs` never collide on a shared `.tmp` path
   and need no `archives/<key>.lock`. On error, `TempDir`'s `Drop` cleans it up automatically; a
   hard kill between export and rename leaves a `.tmp-*` directory behind.
-- **The export reads the commit and nothing else in the clone.** It runs `read-tree -u --reset`
-  with a private `TempDir` holding `GIT_INDEX_FILE` and the scratch directory as the work tree, so
-  `.gitattributes` and filters come from the exported commit. A clone made by an older mars still
+- **The export reads the commit and nothing else in the clone.** It runs `git archive`, as GitHub
+  does for its tarballs, so `.gitattributes`, `export-ignore` included, and filters come from the exported commit, and a
+  package is the same files whichever way it was fetched. A clone made by an older mars still
   has a working tree at some other commit; `checkout-index` in the clone read its attributes and
   wrote CRLF or LFS pointers into a commit that has neither, and the directory is permanent. Reading
   files out of `git/<entry>` instead of the content directory brings back the bug where two

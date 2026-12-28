@@ -86,6 +86,11 @@ tagging, `mars version patch --push --no-tag` bumps and pushes the branch and le
 the pipeline, so a commit that fails checks is never tagged. `mars version minor`, `major` and
 `X.Y.Z` work the same way; `--force` skips the check and is for emergencies.
 
+`mars check` needs network to fetch the package's `[dependencies]`. To review a package in a
+sandbox without it, run [`mars check --offline`](cli/commands.md#without-network): it passes or
+fails on the package's own files and warns that references into dependencies were not checked.
+`mars version` still runs the full check.
+
 ### What a checkout with `[package]` installs for itself
 
 A checkout that declares `[package]` syncs its own agents and skills into `.mars/` under `_self`,

@@ -102,22 +102,23 @@ pub(crate) fn loaded_skill_md(
     let machine_agent = target.agents().any(|item| {
         item.dest_path.as_str() == agent_dest_path && is_machine_local(item.source_name.as_str())
     });
-    if !machine_agent {
-        let of_project = |item: &&crate::sync::target::TargetItem| {
-            item.id.kind == ItemKind::Skill
-                && item.id.name.as_str() == skill
-                && !is_machine_local(item.source_name.as_str())
-        };
-        if !target.items.values().any(|item| of_project(&item)) {
-            let displaced = target.displaced_items().iter().find(of_project)?;
-            return crate::compiler::variants::select_skill(
-                &displaced.source_path,
-                &displaced.content(),
-                harness.as_str(),
-            )
-            .ok()
-            .map(|selected| selected.content);
+    let allowed = |item: &&crate::sync::target::TargetItem| {
+        item.id.kind == ItemKind::Skill
+            && item.id.name.as_str() == skill
+            && (machine_agent || !is_machine_local(item.source_name.as_str()))
+    };
+    if !target.items.values().any(|item| allowed(&item)) {
+        if machine_agent {
+            return None;
         }
+        let displaced = target.displaced_items().iter().find(allowed)?;
+        return crate::compiler::variants::select_skill(
+            &displaced.source_path,
+            &displaced.content(),
+            harness.as_str(),
+        )
+        .ok()
+        .map(|selected| selected.content);
     }
     let installed = layout.in_target(&harness.target_dir(), format!("skills/{skill}/SKILL.md"));
     std::fs::read_to_string(installed).ok()

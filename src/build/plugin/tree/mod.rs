@@ -679,7 +679,15 @@ fn lower_agent(
                 .as_deref(),
             installed_skills: Some(InstalledSkills {
                 skill_md: &|skill| {
-                    std::fs::read_to_string(root.join("skills").join(skill).join("SKILL.md")).ok()
+                    installed_skills
+                        .contains_key(skill)
+                        .then(|| {
+                            std::fs::read_to_string(
+                                root.join("skills").join(skill).join("SKILL.md"),
+                            )
+                            .ok()
+                        })
+                        .flatten()
                 },
                 shown_dir: "skills",
                 root: &format!("the root of the `{}` plugin", input.metadata.name),

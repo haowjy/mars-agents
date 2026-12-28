@@ -1,14 +1,13 @@
 //! Archive extraction, and publishing a content directory into the cache.
 
 use std::fs;
-use std::io::{self, Cursor};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::platform::fs::{
     installed_mode_from, publish_cache_dir_if_absent, safe_remove, set_mode,
 };
-use flate2::read::GzDecoder;
 use tar::Archive;
 
 pub(crate) fn publish_archive_entry<F>(cache_path: &Path, populate: F) -> Result<PathBuf, MarsError>
@@ -39,20 +38,28 @@ where
     Ok(cache_path.to_path_buf())
 }
 
+/// A GitHub download drops a package's symlinks and a git source keeps them: see
+/// <https://github.com/haowjy/mars-agents/issues/691>.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Symlinks {
+    Drop,
+    Keep,
+}
+
+/// Unpack a tar that `git archive` made, here or at GitHub, without its top directory. A kept link
+/// is written as it is: whoever reads the package refuses one that leaves it.
 pub(crate) fn extract_and_strip_archive(
-    archive_bytes: &[u8],
+    tar: impl Read,
     dest: &Path,
+    symlinks: Symlinks,
 ) -> Result<(), MarsError> {
-    let decoder = GzDecoder::new(Cursor::new(archive_bytes));
-    let mut archive = Archive::new(decoder);
+    let mut archive = Archive::new(tar);
+    // Made last, so no file is written through one.
+    let mut links = Vec::new();
 
     for entry in archive.entries()? {
         let mut entry = entry?;
         let entry_type = entry.header().entry_type();
-
-        if entry_type.is_symlink() || entry_type.is_hard_link() {
-            continue;
-        }
 
         let entry_path = entry.path()?;
         if entry_path.is_absolute() {
@@ -103,7 +110,8 @@ pub(crate) fn extract_and_strip_archive(
             continue;
         }
 
-        if !entry_type.is_file() {
+        let kept_link = entry_type.is_symlink() && symlinks == Symlinks::Keep && cfg!(unix);
+        if !entry_type.is_file() && !kept_link {
             continue;
         }
 
@@ -112,10 +120,24 @@ pub(crate) fn extract_and_strip_archive(
                 .map_err(|error| MarsError::io("create directory", parent, error))?;
         }
 
+        if kept_link {
+            if let Some(points_at) = entry.link_name()? {
+                links.push((points_at.into_owned(), target_path));
+            }
+            continue;
+        }
+
         fs::File::create(&target_path)
             .and_then(|mut output| io::copy(&mut entry, &mut output))
             .map_err(|error| MarsError::io("unpack", &target_path, error))?;
         set_mode(&target_path, installed_mode_from(entry.header().mode()?))?;
+    }
+
+    // Windows needs a privilege to make links, so there they are left out.
+    #[cfg(unix)]
+    for (points_at, link) in links {
+        std::os::unix::fs::symlink(points_at, &link)
+            .map_err(|error| MarsError::io("create symlink", &link, error))?;
     }
 
     Ok(())
@@ -125,6 +147,7 @@ pub(crate) fn extract_and_strip_archive(
 mod tests {
     use super::*;
     use flate2::Compression;
+    use flate2::read::GzDecoder;
     use flate2::write::GzEncoder;
     use std::io::Cursor;
     use std::io::Write;
@@ -211,7 +234,9 @@ mod tests {
         let tarball = build_raw_tar_gz_single_file("repo-abc/../escape.txt", b"bad");
         let out = TempDir::new().unwrap();
 
-        let err = extract_and_strip_archive(&tarball, out.path()).unwrap_err();
+        let err =
+            extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path(), Symlinks::Drop)
+                .unwrap_err();
         assert!(matches!(err, MarsError::InvalidRequest { .. }));
         assert!(!out.path().join("escape.txt").exists());
     }
@@ -221,7 +246,8 @@ mod tests {
         let tarball = build_tar_gz_with_symlink();
         let out = TempDir::new().unwrap();
 
-        extract_and_strip_archive(&tarball, out.path()).unwrap();
+        extract_and_strip_archive(GzDecoder::new(&tarball[..]), out.path(), Symlinks::Drop)
+            .unwrap();
 
         assert!(out.path().join("agents/coder.md").exists());
         assert!(!out.path().join("agents/link.md").exists());

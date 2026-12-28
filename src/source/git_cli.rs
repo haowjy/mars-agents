@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::platform::cache::git_cache_component;
-use crate::platform::process::{git_has_commit, run_git, run_git_with_index};
+use crate::platform::process::{git_has_commit, run_git};
 use crate::source::GlobalCache;
 
 fn entry_lock_path(entry_path: &Path) -> PathBuf {
@@ -152,29 +152,33 @@ fn fetch_commit(cache_path: &Path, sha: &str) -> Result<(), MarsError> {
 }
 
 /// Write the files of `commit` into `content_path`, whole or not at all, via a unique staging
-/// `TempDir` published atomically if absent.
+/// `TempDir` published atomically if absent. `git archive` is what GitHub makes its downloads with,
+/// so both leave out what the commit's `.gitattributes` marks `export-ignore`. It reads nothing
+/// from the clone's working tree, and the user's `core.autocrlf` doesn't change the files.
 fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), MarsError> {
-    super::archive::publish_archive_entry(content_path, |scratch| {
-        // A private index directory so any `index.lock` git leaves is dropped with it.
-        let index_dir = crate::fs::temp_dir()?;
-        // A private index and the scratch directory as the work tree: git then takes `.gitattributes`
-        // and filters from `commit` alone. `checkout-index` in the clone would also read the clone's
-        // working tree, which a clone made by an older mars still has, at some other commit.
-        let scratch_arg = scratch.to_string_lossy().into_owned();
-        run_git_with_index(
+    super::archive::publish_archive_entry(content_path, |staging| {
+        let dir = crate::fs::temp_dir()?;
+        let tar = dir.path().join("commit.tar");
+        let output = format!("--output={}", tar.display());
+        run_git(
             &[
-                "--work-tree",
-                &scratch_arg,
-                "read-tree",
-                "-u",
-                "--reset",
+                "-c",
+                "core.autocrlf=false",
+                "archive",
+                "--format=tar",
+                "--prefix=commit/",
+                &output,
                 commit,
             ],
             clone,
             "export cached git commit",
-            Some(&index_dir.path().join("index")),
         )?;
-        Ok(())
+        let file = std::fs::File::open(&tar).map_err(|error| MarsError::io("open", &tar, error))?;
+        super::archive::extract_and_strip_archive(
+            std::io::BufReader::new(file),
+            staging,
+            super::archive::Symlinks::Keep,
+        )
     })?;
     Ok(())
 }

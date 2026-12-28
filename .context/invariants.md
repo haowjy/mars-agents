@@ -61,8 +61,8 @@ A project's own `.mars-src` follows the same rule. After staging, readers see on
 hold no links. A `.gitignore` that is a link is not read, as in git, because its rules are stored in
 `.mars/ignore-rules.json`. A subpath can't
 leave its checkout (`apply_subpath` in `src/resolve/answers.rs`). Destinations are `DestPath`s, which
-reject absolute and `..` paths (`src/types.rs`). Archive extraction rejects traversal
-and skips symlinks (`src/source/archive.rs`). Per-mechanism docs:
+reject absolute and `..` paths (`src/types.rs`). Archive extraction rejects traversal,
+and skips the symlinks of a GitHub download (`src/source/archive.rs`). Per-mechanism docs:
 `src/package_prepare/AGENTS.md`, `src/source/AGENTS.md`,
 `src/discover/.context/CONTEXT.md`.
 

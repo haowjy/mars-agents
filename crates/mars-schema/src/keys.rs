@@ -148,12 +148,12 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 30, 0),
         gate: Gate::Rules(denies_or_asks),
     },
-    // `defer` in a tool rule table. Mars before 0.55.17 refuses the value: the Agent is invalid, and
+    // `defer` in a tool rule table. Mars before 0.56.1 refuses the value: the Agent is invalid, and
     // a `mars.toml` that uses it fails to load.
     Gated {
         key: "tools",
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
-        since: Release(0, 55, 17),
+        since: Release(0, 56, 1),
         gate: Gate::Rules(defers),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the
@@ -616,7 +616,7 @@ mod tests {
         let floor_of = |toml: &str, kind| {
             floor(used(&toml.parse().unwrap(), kind)).map(|floor| (floor.since, floor.at))
         };
-        let defer = Release(0, 55, 17);
+        let defer = Release(0, 56, 1);
         assert_eq!(
             floor_of(
                 "[package.tools]\nbash = 'deny'\nedit = 'defer'\n",

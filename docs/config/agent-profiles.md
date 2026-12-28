@@ -491,7 +491,7 @@ Only Meridian Flow defers a tool this way. For Claude Code, Codex, OpenCode, Pi 
 `defer` as `allow`, so the agent has the same tools there and loads them as that app always does;
 `--verbose` lists it. `'*': defer` is not an allowlist: every tool stays available. A definition loads
 whole, so `defer` takes a whole tool: `bash(git push *): defer` and `mcp(github): defer` are errors. A
-package that uses it sets `requires-mars` to `>=0.55.17`; `mars check` says so.
+package that uses it sets `requires-mars` to `>=0.56.1`; `mars check` says so.
 
 `ask` asks before the call. Native agent files (`.claude/agents/`) have no field for it; Mars
 reports it as dropped lossiness, and Meridian enforces it from the launch bundle. An allowlist

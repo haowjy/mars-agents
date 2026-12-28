@@ -523,7 +523,7 @@ requires-mars = ">=0.30.0"
 - **Older Mars versions** (before 0.30.0) warn `unknown package field `tools` is preserved`
   and install the agents without the rules, exit code 0. Set `requires-mars = ">=0.30.0"`
   so they refuse the package instead; `mars check` fails when a package with a `deny` or `ask`
-  in `[package.tools]` does not, and `mars version` writes it. A `defer` needs `>=0.55.17`.
+  in `[package.tools]` does not, and `mars version` writes it. A `defer` needs `>=0.56.1`.
 - **Plugin builds** carry the rules in each agent. `[settings.tools]` stays out of a plugin:
   it belongs to the author's machine. A scoped rule that a plugin target cannot carry is
   reported by the usual lost-restriction lines.
@@ -668,7 +668,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   - `mars check`, `mars init` and the plugin build never apply these rules, since they preview
     or build a package for other projects.
 
-- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule. A `defer` needs `"0.55.17"`: an older Mars can't read the file.
+- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule. A `defer` needs `"0.56.1"`: an older Mars can't read the file.
 
 ### User config
 

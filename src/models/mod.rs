@@ -37,7 +37,7 @@ pub use catalog_cache::{
     ensure_fresh_with_catalog_providers, is_mars_offline, now_unix_secs, now_unix_secs_value,
     read_cache, refresh_diagnostic, run_background_refresh,
 };
-pub(crate) use dependencies::{declaration_ordered_dep_models, merged_model_aliases};
+pub(crate) use dependencies::{dependency_aliases, merged_model_aliases};
 pub(crate) use mars_schema::alias::builtin_floor;
 pub use mars_schema::alias::{
     ModelAlias, ModelSpec, alias_has_no_model, builtin_aliases, merged_runtime_aliases,
@@ -208,7 +208,7 @@ pub fn resolve_models_refresh_control(
     })
 }
 
-pub fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String, ModelAlias> {
+fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String, ModelAlias> {
     let mut merged = IndexMap::new();
     for dep in deps {
         for (name, alias) in &dep.models {

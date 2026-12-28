@@ -7,6 +7,12 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.16] - 2026-12-28
+
+### Fixed
+- `mars check` no longer warns that a dependency's model aliases don't exist when the package has no `mars.lock`, or an old one. It reads them from the `[dependencies]` it fetches and ignores `mars.lock`, so a fresh clone, CI and a synced checkout give the same answer. An alias that only a `[local-dependencies]` package defines is now reported as unknown, because people who install the package don't get it. (#688)
+- When `mars check` doesn't read the dependencies (`--offline`, a failed fetch, or a `mars.toml` with no `[package]`), it no longer warns about each model name they might define. With `--offline`, or for a source that has agents but no `[package]`, one `dependencies-unchecked` warning says model names were not checked.
+
 ## [0.55.15] - 2026-12-28
 
 ### Changed

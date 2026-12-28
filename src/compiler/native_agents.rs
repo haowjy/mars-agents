@@ -1029,7 +1029,7 @@ fn emit_lowered_native_agent(
     project_losses: &mut ProjectLosses,
     undescribed: &mut BTreeMap<mars_schema::HarnessId, BTreeSet<String>>,
 ) -> Option<Vec<RecordRef>> {
-    use crate::compiler::agents::lower::lower_for_harness_with_instructions;
+    use crate::compiler::agents::lower::{AgentSource, InstalledSkills, lower_for_harness};
     use crate::compiler::agents::stamp;
     use crate::compiler::lowering::AgentFormat;
     use crate::surface_ownership;
@@ -1056,13 +1056,20 @@ fn emit_lowered_native_agent(
         .old_lock
         .installed_checksum_for_output(target_dir, &dest_rel);
 
-    let mut lowered = lower_for_harness_with_instructions(
+    let mut lowered = lower_for_harness(
         *agent.harness,
-        agent.agent_name,
-        agent.profile,
-        agent.body,
-        agent.model,
-        agent.append_instructions,
+        AgentSource {
+            name: agent.agent_name,
+            profile: agent.profile,
+            body: agent.body,
+            model: agent.model,
+            append_instructions: agent.append_instructions,
+            installed_skills: Some(InstalledSkills {
+                dir: &harness_dir.join("skills"),
+                shown_dir: &format!("{target_dir}/skills"),
+                root: "the project root",
+            }),
+        },
     );
     let unstamped = std::mem::take(&mut lowered.bytes);
     lowered.bytes = if is_toml {

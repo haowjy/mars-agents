@@ -34,6 +34,43 @@ use mars_schema::ordered::OrderedValue;
 pub use mars_schema::tool_policy::EffectiveToolPolicy;
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{RuleKind, project};
+use std::path::Path;
+
+/// Where the target's copies of the skills are, for a file that holds the text of the ones its
+/// agent loads. The text is read from the copy the file names, so the two agree on a harness
+/// variant and on a local edit.
+#[derive(Debug, Clone, Copy)]
+pub struct InstalledSkills<'a> {
+    pub dir: &'a Path,
+    /// `dir` as the file names it: relative to `root`, because a file may be committed or shipped.
+    pub shown_dir: &'a str,
+    pub root: &'a str,
+}
+
+impl InstalledSkills<'_> {
+    /// `None` when there is no readable copy, which leaves the skill to the harness.
+    fn body(&self, skill: &str) -> Option<String> {
+        let content = std::fs::read_to_string(self.dir.join(skill).join("SKILL.md")).ok()?;
+        let document = mars_schema::frontmatter::parse(&content).ok()?;
+        Some(document.body().trim().to_string())
+    }
+}
+
+/// One agent to write as a native file.
+#[derive(Clone, Copy)]
+pub struct AgentSource<'a> {
+    /// The installed filename. The frontmatter `name` is not read: the file goes to
+    /// `agents/<name>`, and both must agree.
+    pub name: &'a str,
+    pub profile: &'a AgentProfile,
+    pub body: &'a str,
+    pub model: &'a NativeModel,
+    /// Added to the body, except on `.agy`.
+    pub append_instructions: Option<&'a str>,
+    /// Read only for a harness whose file holds the text of loaded skills; with `None` that file
+    /// names them instead.
+    pub installed_skills: Option<InstalledSkills<'a>>,
+}
 
 /// Effective field values read from top-level Mars semantics.
 struct Effective<'a> {
@@ -169,11 +206,14 @@ pub(crate) struct AgentLoweringPolicy {
 enum AgentSkillsPolicy {
     NativePreloadWithReminder,
     BodyGuidance,
+    /// The body holds the text of the skills in `load`: the harness has no preload field, and
+    /// text it reads on demand is gone after it compacts the conversation.
+    BodyText,
 }
 
 impl AgentSkillsPolicy {
     fn native_preload(self) -> bool {
-        !matches!(self, Self::BodyGuidance)
+        matches!(self, Self::NativePreloadWithReminder)
     }
 }
 
@@ -261,7 +301,7 @@ pub(crate) const PI_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolicy {
 
 pub(crate) const AGY_AGENT_POLICY: AgentLoweringPolicy = AgentLoweringPolicy {
     mode_note: None,
-    skills: AgentSkillsPolicy::BodyGuidance,
+    skills: AgentSkillsPolicy::BodyText,
     fields: &[LoweredField::Identity, LoweredField::AllowlistOrAll],
     lossiness: &[
         AgentLossinessStep::ModeDropped,
@@ -356,14 +396,19 @@ impl<'a> AgentLoweringCtx<'a> {
     fn new(
         harness: HarnessId,
         policy: &'static AgentLoweringPolicy,
-        name: &'a str,
-        profile: &'a AgentProfile,
-        body: &str,
-        model_field: &'a NativeModel,
-        append_instructions: Option<&str>,
+        source: AgentSource<'a>,
     ) -> Self {
+        let AgentSource {
+            name,
+            profile,
+            body,
+            model: model_field,
+            append_instructions,
+            installed_skills,
+        } = source;
         let eff = Effective::new(profile);
-        let lowered_skills = lower_agent_skills(eff.skills(), policy.skills, body);
+        let lowered_skills =
+            lower_agent_skills(eff.skills(), policy.skills, body, installed_skills);
         // `.agy` files name no model and headless agy loads them alongside Meridian's block,
         // so they receive no `append_instructions` text.
         let body = if harness == HarnessId::Agy {
@@ -653,6 +698,7 @@ fn lower_agent_skills(
     skills: &SkillsSpec,
     policy: AgentSkillsPolicy,
     body: &str,
+    installed: Option<InstalledSkills<'_>>,
 ) -> LoweredAgentSkills {
     let load = dedupe_skill_names(&skills.load);
     let native_preload = if policy.native_preload() {
@@ -666,15 +712,40 @@ fn lower_agent_skills(
         .into_iter()
         .filter(|skill| !load.contains(skill))
         .collect::<Vec<_>>();
+    let mut texts = Vec::new();
+    let mut to_load = load;
+    if let (AgentSkillsPolicy::BodyText, Some(installed)) = (policy, installed) {
+        to_load.retain(|skill| match installed.body(skill) {
+            Some(text) => {
+                texts.push(format!(
+                    "# Skill: /{skill} (loaded)\n\nFiles: `{}/{skill}/`\n\n{text}",
+                    installed.shown_dir
+                ));
+                false
+            }
+            None => true,
+        });
+        if !texts.is_empty() {
+            texts.insert(
+                0,
+                format!(
+                    "The full text of the skills below is already loaded. Relative paths in a \
+                     skill start from its `Files` folder, which is given from {}.",
+                    installed.root
+                ),
+            );
+        }
+    }
+
     // Each its own paragraph: a sentence about optional skills read beside the startup list
     // reads as part of it.
     let mut body = body.to_string();
-    if !load.is_empty() {
+    if !to_load.is_empty() {
         body = append_guidance(
             &body,
             &format!(
                 "Load these skills before starting, unless they are already in your context: {}.",
-                format_skill_references(load.iter().map(String::as_str))
+                format_skill_references(to_load.iter().map(String::as_str))
             ),
         );
     }
@@ -686,6 +757,12 @@ fn lower_agent_skills(
                 format_skill_references(available.iter().map(String::as_str))
             ),
         );
+    }
+    // Last, so the paragraphs above don't read as part of a skill.
+    let line_ending = body_line_ending(&body);
+    for text in &texts {
+        let lines = text.trim_end().lines().collect::<Vec<_>>();
+        body = append_guidance(&body, &lines.join(line_ending));
     }
 
     LoweredAgentSkills {
@@ -786,21 +863,9 @@ fn render_markdown(yaml: serde_yaml::Mapping, body: &str) -> Vec<u8> {
 fn lower_markdown_agent(
     harness: HarnessId,
     policy: &'static AgentLoweringPolicy,
-    name: &str,
-    profile: &AgentProfile,
-    body: &str,
-    model_field: &NativeModel,
-    append_instructions: Option<&str>,
+    source: AgentSource<'_>,
 ) -> LoweredOutput {
-    let mut ctx = AgentLoweringCtx::new(
-        harness,
-        policy,
-        name,
-        profile,
-        body,
-        model_field,
-        append_instructions,
-    );
+    let mut ctx = AgentLoweringCtx::new(harness, policy, source);
     for &field in policy.fields {
         ctx.apply_field(field);
     }
@@ -820,16 +885,19 @@ fn lower_markdown_agent(
 /// - Dropped: tools (no allowlist), disallowed-tools,
 ///   mcp (approximate), network, mode, model-policies, cross-family, fanout
 /// - harness-overrides.codex entries are added as TOML keys unless Mars lowers that key itself
-fn lower_to_codex(
-    name: &str,
-    profile: &AgentProfile,
-    body: &str,
-    model_field: &NativeModel,
-    append_instructions: Option<&str>,
-) -> LoweredOutput {
+fn lower_to_codex(source: AgentSource<'_>) -> LoweredOutput {
+    let AgentSource {
+        name,
+        profile,
+        body,
+        model: model_field,
+        append_instructions,
+        installed_skills: _,
+    } = source;
     let eff = Effective::new(profile);
     let target = "Codex";
-    let lowered_skills = lower_agent_skills(eff.skills(), AgentSkillsPolicy::BodyGuidance, body);
+    let lowered_skills =
+        lower_agent_skills(eff.skills(), AgentSkillsPolicy::BodyGuidance, body, None);
     let lowered_body = append_optional_instructions(&lowered_skills.body, append_instructions);
     let mut lossy = Vec::new();
 
@@ -992,41 +1060,32 @@ fn lower_to_codex(
     }
 }
 
-/// Lower the agent installed as `name` (its filename) to the native format of `harness`. The
-/// frontmatter `name` is not read: the file goes to `agents/<name>`, and both must agree.
+/// Lower an agent that gets no appended text and has no skills installed beside it.
 pub fn lower_for_harness_with_model(
     harness: HarnessId,
     name: &str,
     profile: &AgentProfile,
     body: &str,
-    model_field: &NativeModel,
+    model: &NativeModel,
 ) -> LoweredOutput {
-    lower_for_harness_with_instructions(harness, name, profile, body, model_field, None)
-}
-
-/// Lower an agent to the native format of `harness`, appending `append_instructions` to its body
-/// (skipped for `.agy`).
-pub fn lower_for_harness_with_instructions(
-    harness: HarnessId,
-    name: &str,
-    profile: &AgentProfile,
-    body: &str,
-    model_field: &NativeModel,
-    append_instructions: Option<&str>,
-) -> LoweredOutput {
-    match lowering(harness).agent {
-        AgentFormat::Markdown(policy) => lower_markdown_agent(
-            harness,
-            policy,
+    lower_for_harness(
+        harness,
+        AgentSource {
             name,
             profile,
             body,
-            model_field,
-            append_instructions,
-        ),
-        AgentFormat::CodexToml => {
-            lower_to_codex(name, profile, body, model_field, append_instructions)
-        }
+            model,
+            append_instructions: None,
+            installed_skills: None,
+        },
+    )
+}
+
+/// Lower an agent to the native format of `harness`.
+pub fn lower_for_harness(harness: HarnessId, source: AgentSource<'_>) -> LoweredOutput {
+    match lowering(harness).agent {
+        AgentFormat::Markdown(policy) => lower_markdown_agent(harness, policy, source),
+        AgentFormat::CodexToml => lower_to_codex(source),
     }
 }
 
@@ -1048,7 +1107,8 @@ mod tests {
             load: vec!["review".into()],
             available: vec!["diagnose".into()],
         };
-        let lowered = lower_agent_skills(&skills, AgentSkillsPolicy::BodyGuidance, "# body\r\n");
+        let lowered =
+            lower_agent_skills(&skills, AgentSkillsPolicy::BodyGuidance, "# body\r\n", None);
         assert_eq!(
             lowered.body,
             "# body\r\n\r\nLoad these skills before starting, unless they are already in your context: /review.\r\n\r\nAdditional skills are available if relevant to the task (check their descriptions before loading): /diagnose.\r\n"

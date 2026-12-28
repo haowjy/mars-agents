@@ -110,12 +110,14 @@ copying the raw field:
 - Claude subagents preload only `skills.load` through their native `skills:` field.
   `skills.available` is never put in that field.
 - Every available-only `skills.available` entry is named in a generated body instruction.
-  Harnesses without a per-agent preload field (Codex, OpenCode, Pi, and Agy) receive the same kind
+  Codex, OpenCode and Pi, which have no per-agent preload field, receive the same kind
   of instruction for `skills.load`. If a name occurs in both channels, `load` takes precedence just
   as it does in a launch bundle.
 - Claude also receives the load instruction because one file serves both native subagents, which
   preload `skills:`, and `claude --agent` sessions, which do not. The instruction says "unless
   they are already in your context" so the subagent path does not reload them.
+- Agy has no preload field either, and its file holds the text of each `skills.load` skill
+  ([below](#loaded-skills-in-an-agy-agent-file)) instead of the instruction to load it.
 
 Mars appends a paragraph for each list after a blank line at the end of the authored body:
 
@@ -129,13 +131,13 @@ The available skills get their own paragraph, worded as an offer, so a model doe
 as more skills to load at startup.
 
 Keeping the guidance last leaves the authored instructions intact and gives every harness a
-native `/name` reference to resolve. Mars does not inline skill bodies: doing so would duplicate
-content and break resources resolved relative to the skill directory. In Claude and OpenCode plugin
+native `/name` reference to resolve. Outside Agy, Mars does not inline skill bodies: the harness
+loads the skill itself, so its text would be there twice. In Claude and OpenCode plugin
 builds, the plugin passes qualified names into lowering so generated references are born qualified
 (for example, `/meridian-dev-workflow:review`), and the prose pass qualifies authored `/skill`
 references across lowered agent bodies and every `.md` file copied into each skill directory; Agy
 plugin builds keep bare `/skill` references.
-Native preload fields are exact. Body guidance preserves the requested names and intent, but the
+Native preload fields and the text in an Agy file are exact. Body guidance preserves the requested names and intent, but the
 harness may not act on a prose instruction, so the tables classify it as approximate rather than
 dropped. It is the designed per-target representation and does not emit a lossiness warning.
 Claude `skills.load` is exact for native subagents but approximate for the dual-use
@@ -498,7 +500,8 @@ Under Meridian with `MERIDIAN_DELIVERS_AGENTS=agy`, none is written ([Emission C
 | `mode` | not written: `agy` takes `mainAgent: false` to mean "not selectable by `--agent`" and runs the default agent instead, so Mars writes neither role key | meridian-only |
 | `tools` | `tools:` (see below) | exact for an allowlist, for no rules and for whole-tool denies; scoped denies and `ask` are dropped |
 | `model`, `effort` | not written: the model and effort come per session from `meridian agy -m`/`--effort` (or `agy --model` by hand), as one `--model` slug ([below](#agy-model-and-effort)) | meridian-only |
-| `skills` | a body line that names them (`agy` loads a skill by reading it) | approximate |
+| `skills.load` | the skill's text, at the end of the body ([below](#loaded-skills-in-an-agy-agent-file)) | exact |
+| `skills.available` | a body line that names them (`agy` loads a skill by reading it) | approximate |
 | `approval`, `sandbox`, `network`, `model-policies` | not written | meridian-only |
 
 `tools` is always written, because an `agy` agent with no `tools` key has no write and no shell.
@@ -536,6 +539,43 @@ everything under it. A permission string never reaches the agent file's `tools:`
 The agent file still lacks these rules, so sync reports each one as lost. Meridian passes
 the launch-time permissions for both headless spawns and `meridian agy`;
 `agy --agent <name>` run by hand reads only the file.
+
+#### Loaded skills in an `agy` agent file
+
+`agy` puts the agent file in its system prompt, which stays when it compacts a long conversation.
+Text the model read from a skill file does not. So Mars writes the text of every `skills.load` skill
+into the file, after the profile and the line that names the available skills. For an agent with
+`load: [review]` and `available: [diagnose]`:
+
+```text
+You review pull requests.
+
+Additional skills are available if relevant to the task (check their descriptions before loading): /diagnose.
+
+The full text of the skills below is already loaded. Relative paths in a skill start from its `Files` folder, which is given from the project root.
+
+# Skill: /review (loaded)
+
+Files: `.agy/skills/review/`
+
+Read the diff first, then [the checklist](resources/checklist.md).
+```
+
+- **What the text is.** The body of the installed `.agy/skills/<name>/SKILL.md`, without its
+  frontmatter, in the order `load` lists the skills. It is therefore the
+  [`agy` variant](skill-compilation.md#skill-variants) when the skill has one, and it is whole even where
+  `agy` stops reading a skill file (24,000 bytes).
+- **When it changes.** On `mars sync`. After you edit a skill, in `.mars-src/` or in place, the agent
+  file holds the old text until the next sync; a skill `agy` reads by itself is current at once. An
+  agent file you edited by hand keeps your version, old skill text included, until you run
+  `mars sync --force` or its package changes the agent.
+- **A skill with no readable copy** in `.agy/skills/` is named instead: `Load these skills before
+  starting, unless they are already in your context: /review.`
+- **Folders are relative**, so a committed file works in any checkout. In a plugin the folder is
+  `skills/<name>/`, from the plugin's root.
+- **Your own skills.** If you commit `.agy/`, a project agent that loads a skill from your
+  `~/.mars` puts that skill's text in the committed file, and its checksum in `mars.lock`. An edit
+  you made in `.agy/skills/` or `.mars/skills/` does the same.
 
 #### `agy` model and effort
 
@@ -734,7 +774,7 @@ Compact per-field, per-target classification:
 | `tools` `ask` rules | preserved | dropped | dropped | exact (`permission` map) | dropped | dropped |
 | `mcp(...)` in `tools` | preserved | exact (projected into tool lists) | approximate | approximate | approximate | allow exact (nothing to write); deny and `ask` dropped |
 | `effort` | preserved | exact (moved to a level the model takes, with a warning) | exact (same) | approximate | approximate | meridian-only (not written) |
-| `skills.load` | preserved | exact for subagents; approximate for `--agent` | approximate | approximate | approximate | approximate (body line) |
+| `skills.load` | preserved | exact for subagents; approximate for `--agent` | approximate | approximate | approximate | exact (text in the body) |
 | `skills.available` | preserved | approximate | approximate | approximate | approximate | approximate |
 | `model-policies` | preserved | meridian-only | meridian-only | meridian-only | meridian-only | meridian-only |
 | `cross-family` | preserved | meridian-only | meridian-only | meridian-only | meridian-only | meridian-only |

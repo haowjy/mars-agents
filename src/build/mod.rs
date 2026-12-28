@@ -154,7 +154,7 @@ pub fn build_launch_bundle(
         .as_ref()
         .map(|path| path.display().to_string());
     if let Some(agent) = request.agent.as_deref() {
-        profile.skills = effective_project_config.agent_skills(agent, &profile.skills);
+        effective_project_config.apply_agent_lists(agent, &mut profile);
     }
     let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
     let aliases = crate::models::Aliases::of(&lock, Some(&effective_project_config.models));
@@ -230,6 +230,7 @@ pub fn build_launch_bundle(
             available: prompt.available_skills,
             missing: prompt.missing_skills,
         },
+        subagents: profile.subagents,
         provenance: policy.provenance,
         diagnostics: Vec::new(),
         warnings: diagnostics

@@ -870,7 +870,8 @@ pub fn compose_skills(base: JsValue, layers: JsValue) -> Result<JsValue, JsValue
 }
 
 /// An Agent with the layers above it, lowest first: `composeAgent(fields | null, overlays)` to its
-/// models, effort, skills, `append-instructions`, description, invocability and tool rules. `fields`
+/// models, effort, skills, subagents, `append-instructions`, description, invocability and tool
+/// rules. `fields`
 /// is what `read` returns for the Agent; `overlays` are `[package.agents.<name>]` and
 /// `[agents.<name>]` tables as `read` and `selectItems` return them. A table with a key an overlay
 /// does not have, or a list that breaks its rules, throws `input.invalid`.

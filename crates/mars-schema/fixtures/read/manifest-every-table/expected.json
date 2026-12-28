@@ -216,6 +216,13 @@
           }
         ]
       },
+      "subagents": [
+        "...",
+        {
+          "subagent": "scribe",
+          "drop": true
+        }
+      ],
       "model": "sonnet",
       "models": [
         "...",

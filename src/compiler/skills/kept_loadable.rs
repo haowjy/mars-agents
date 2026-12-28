@@ -147,7 +147,10 @@ impl KeptLoadable {
                     let profile = mars_schema::agent::read(&content).fields?;
                     let agent = ListingAgent {
                         name: item.id.name.to_string(),
-                        skills: config.agent_skills(item.id.name.as_str(), &profile.skills),
+                        skills: (config.agents.get(item.id.name.as_str())).map_or_else(
+                            || profile.skills.clone(),
+                            |overlay| overlay.skills.apply(&profile.skills),
+                        ),
                         counts_for,
                     };
                     Some((agent, (item, content, profile)))

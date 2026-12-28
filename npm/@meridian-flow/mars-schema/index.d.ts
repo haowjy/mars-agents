@@ -154,6 +154,10 @@ export interface AgentSkillsOverlay {
   available?: SkillItem[];
 }
 
+/** An item of a config file's `subagents` list: an agent the Agent may start, `"..."` (once) for
+ * the list of the layer below, or an agent dropped from what `"..."` brings in. */
+export type SubagentItem = string | "..." | { subagent: string; drop: true };
+
 /** `[package.agents.<name>]`: what a package adds to an Agent of its own or of another package. */
 export interface PackageAgentExtension {
   skills?: AgentSkillsOverlay;
@@ -310,6 +314,9 @@ export interface AgentOverlay {
   /** For the agent on every model. */
   "append-instructions"?: AppendInstructions;
   skills?: AgentSkillsOverlay;
+  /** The agents this one is offered and may start. Without `"..."` it replaces the list below;
+   * `[]` clears it. No list names an agent twice. */
+  subagents?: SubagentItem[];
   /** Replaces the default (the first entry) of the list below and keeps the rest; beside
    * `models` it applies first, then `models` edits the list. */
   model?: string;
@@ -1449,6 +1456,7 @@ export interface ComposedAgent {
   /** The highest layer's `effort`; `"auto"` from a higher layer overrides a lower one's level. */
   effort: Effort | "auto" | null;
   skills: AgentFields["skills"];
+  subagents: AgentFields["subagents"];
   /** The texts the Agent gets on every model, in order, `"..."` and replacements applied. Join
    * them with a blank line. What a model's entry adds is `resolveAppendInstructions`'s. */
   "append-instructions": string[];

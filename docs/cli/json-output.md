@@ -87,7 +87,7 @@ for rule in &bundle.tools.rules {
 }
 ```
 
-`read` checks `version` before it reads the rest and refuses any version but `LAUNCH_BUNDLE_VERSION` (4), naming the version found and the one supported. A reader in any language should do the same. At a version it supports, it can ignore a field it does not know, but not a value it does not know in a field it acts on.
+`read` checks `version` before it reads the rest and refuses any version but `LAUNCH_BUNDLE_VERSION` (5), naming the version found and the one supported. A reader in any language should do the same. At a version it supports, it can ignore a field it does not know, but not a value it does not know in a field it acts on.
 
 The version goes up when an older reader would get the launch wrong or could not read the bundle: a field a launcher must act on (a restriction, instructions, a setting) is added; any field is removed, renamed or changes type or meaning, `route_trace` included; or a field `mars_schema` types as an enum (`native_status`, `outcome`, `origin` and so on) gains a value, even an informative one. A new field that is only informative does not raise it.
 
@@ -95,7 +95,7 @@ The version goes up when an older reader would get the launch wrong or could not
 
 ```jsonc
 {
-  "version": 4,
+  "version": 5,
   "root": { "kind": "project|user", "path": "/abs/path" },
   "agent": "agent-name-or-null",
   "agent_source_path": "...",
@@ -154,6 +154,7 @@ The version goes up when an older reader would get the launch wrong or could not
     "available": [{ "name": "...", "skill_type": "...", "description": "...", "source_path": "..." }],
     "missing": ["..."]
   },
+  "subagents": ["..."],
   "provenance": {
     "model_source": "cli|overlay|overlay-model-policy|profile|profile-model-policy|inherited|project|unset",
     "harness_source": "...",
@@ -184,6 +185,7 @@ The version goes up when an older reader would get the launch wrong or could not
 - `diagnostics` is a list of `{level, code, message}` about the user's setup rather than this launch, such as an environment variable Mars has renamed. It is omitted when empty. `warnings` holds what concerns the launch. Show both to the person launching.
 - `agent_body` is omitted in ad-hoc mode (no `--agent`).
 - `append_instructions` (top-level array of `{source, name, file, text}`, omitted when empty) holds the ordered pieces from `[settings] append_instructions` (`source: "settings"`, no `name`), every resolving model alias (`source: "alias"`, `name: "<alias>"`), the agent overlay (`source: "overlay"`, `name: "<agent>"`), and the matching `models` entry or `model-policies` rule (`source: "overlay-model-policy" | "profile-model-policy" | "settings-model-policy"`, `name: "<model-or-pattern>"`). `file` names the config file, `mars.lock`, or agent profile path that contributed the piece (omitted when unavailable). `prompt_surface.system_instruction` also includes the pieces joined by `\n\n`. `settings-model-policy` is a `[[settings.model-policies]]` rule, not `[settings] append_instructions`. `provenance.append_instructions_sources` lists each contributing piece's `source:name` (`settings` alone for `[settings]`) in order, comma-separated, and is omitted when empty. `mars agents show --json` exposes the same array on `selected.append_instructions` along with `selected.replaced_append_instructions` (`{source, name, file, replaced_by, text}`) for pieces replaced by a higher layer; `mars models resolve --json` exposes both for a launch on the model with no agent, and `mars models aliases --json` for each alias's own text, omitted for an alias of a disabled model.
+- `subagents` is the agents this one is offered and may start: its profile's list with the config's [`[agents.<name>] subagents`](../config/mars-toml.md#subagents-in-an-overlay) applied, `[]` when there are none. Decide from it, not from the profile file. A name in it need not be installed. Version 5 added it.
 - `skills.*.skill_type` is the skill's `metadata.type`, or `reference` when it sets none.
 - `execution_policy` holds `effort`, `approval`, `sandbox`, `network`, `autocompact`, `autocompact_pct` and `timeout`. Compaction comes only from the model's alias, also when the launch names the model by its ID (`model_token` is then the ID, and the source is still `alias`); an Agent has no compaction setting. `effort` is the resolved level, or `null` when none is sent (`auto`, a model that does not reason, or Antigravity, which folds the level into `harness_model`); a request the model or harness does not take moves to the nearest level they share, with a `launch.warning`. `routing.catalog_row` is the models.dev row of the model the harness runs, `{provider_key, id, cost_input, cost_output, cost_cache_read, cost_cache_write}`, or `null` when there is none; read prices from it instead of joining the catalog yourself.
 - `execution_policy.network` is one resolved `{mode, allow, deny}` object. `mode` is

@@ -93,7 +93,8 @@ subagents:        explorer
 The named skills and agents are items of this project or a dependency. A skill nothing ships is a
 `missing-skill` warning from the sync that installs or changes the agent, and from `mars validate`
 every time. `subagents` lists the agents this one
-may spawn; [Meridian](with-meridian.md) reads it, and a harness run by hand doesn't.
+may spawn; [Meridian](with-meridian.md) reads it, and a harness run by hand doesn't. To change the list
+of an agent you installed, use [`subagents` in an overlay](config/mars-toml.md#subagents-in-an-overlay).
 
 How each harness's file carries the two lists is in
 [Skill references in native agents](config/agent-compilation.md#skill-references-in-native-agents).

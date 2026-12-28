@@ -59,7 +59,10 @@ Review code changes.
 
     let bundle: Value = serde_json::from_str(&stdout).expect("launch-bundle should emit JSON");
 
-    assert_eq!(bundle["version"].as_u64(), Some(4));
+    assert_eq!(
+        bundle["version"],
+        mars_schema::launch_bundle::LAUNCH_BUNDLE_VERSION
+    );
     assert_eq!(bundle["agent"].as_str(), Some("reviewer"));
     assert_eq!(
         bundle["agent_body"].as_str(),
@@ -173,7 +176,10 @@ Review code changes."#;
     let output = cmd.assert().success().get_output().clone();
     let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
 
-    assert_eq!(bundle["version"].as_u64(), Some(4));
+    assert_eq!(
+        bundle["version"],
+        mars_schema::launch_bundle::LAUNCH_BUNDLE_VERSION
+    );
     assert!(bundle["agent"].is_null());
     assert_field_absent_or_null(&bundle, "agent_body");
     assert_eq!(bundle["routing"]["model_token"].as_str(), Some("gpt-5"));
@@ -539,16 +545,16 @@ Review code changes."#;
 
 #[test]
 fn launch_bundle_reader_refuses_another_version_before_reading_fields() {
-    let error = mars_schema::launch_bundle::read(r#"{"version": 5}"#).unwrap_err();
+    let error = mars_schema::launch_bundle::read(r#"{"version": 6}"#).unwrap_err();
     assert!(matches!(
         error,
         mars_schema::launch_bundle::LaunchBundleError::UnsupportedVersion {
-            found: 5,
-            supported: 4,
+            found: 6,
+            supported: 5,
         }
     ));
     assert_eq!(
         error.to_string(),
-        "unsupported launch bundle version 5; this reader supports version 4"
+        "unsupported launch bundle version 6; this reader supports version 5"
     );
 }

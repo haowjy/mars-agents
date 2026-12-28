@@ -1,0 +1,7 @@
+{
+  "overlays": [
+    "[agents.agent]\nsubagents = [\"...\", \"reviewer\"]",
+    "[agents.agent]\ndescription = \"a layer that says nothing about them\"",
+    "[agents.agent]\nsubagents = [{ subagent = \"explorer\", drop = true }, \"tester\", \"...\"]"
+  ]
+}

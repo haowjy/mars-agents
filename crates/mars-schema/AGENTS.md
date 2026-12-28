@@ -29,8 +29,10 @@ and rules, so never add a binary-side copy.
   the skills it adds from the package that wrote it, by the steps an Agent's own refs take, and returns
   the layers in order (`extended_agents`). It applies however the package is reached, as its aliases and
   MCP servers do. The names in those layers are the writing package's, because a rename can still change
-  after selection (`set_rename`): a caller renames them, then applies them. `skill_overlay.rs` is the one
-  composition of a `skills` list, for packages and config files alike; never merge two lists elsewhere.
+  after selection (`set_rename`): a caller renames them, then applies them. `name_list.rs` is the one
+  composition of a list of names a layer writes: `skills` in packages and config files, `subagents` in
+  config files. Never merge two lists elsewhere. `subagents` stays off `PackageAgentExtension`: what an
+  agent may start is its user's choice, so a package must not grant it to another package's agent.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its
@@ -103,7 +105,7 @@ with a match (approval, sandbox, effort, network precedence) and the model list.
 `model_list.rs` is an agent's one ordered list of models (`ModelList`: the profile's, each config file's
 `model` then `models` applied lowest first, the default and roles), and `agent_overlay.rs` is the one fold
 of an agent's `[agents.<name>]` layers (`ComposedOverlay`). The CLI builds every list and overlay with
-them, and `compose_agent` (the WASM `composeAgent`) runs the same list, fold, `skill_overlay`,
+them, and `compose_agent` (the WASM `composeAgent`) runs the same list, fold, `name_list`,
 `append_instructions` and `effective_tools` over an Agent's `read` fields and the overlays a JavaScript
 caller holds, so no caller composes a layer itself. `composeAgent` has no alias table: an entry's
 `effort` comes from `ConfigLayers::match_policies` with the entry's name standing for itself, ranked

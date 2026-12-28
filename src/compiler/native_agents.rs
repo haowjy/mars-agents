@@ -802,7 +802,7 @@ pub(crate) fn effective_native_profile(
     if let Some(description) = &overlay.description {
         effective.description = Some(description.clone());
     }
-    effective.skills = overlay.skills.apply(&profile.skills);
+    overlay.apply_lists(&mut effective);
 
     // Overlay-provided invocation axes must flip the profile presence bits: lowering
     // keys off `had_*_invocable_field` to decide explicit false is warn-dropped vs

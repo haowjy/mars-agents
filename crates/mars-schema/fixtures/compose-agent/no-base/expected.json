@@ -11,6 +11,7 @@
     "load": [],
     "available": []
   },
+  "subagents": [],
   "append-instructions": [],
   "description": "only",
   "model-invocable": true,

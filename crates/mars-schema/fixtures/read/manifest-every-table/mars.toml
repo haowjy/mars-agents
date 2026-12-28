@@ -90,6 +90,7 @@ network = "allow"
 network-allow = ["docs.example.com"]
 model-invocable = true
 user-invocable = false
+subagents = ["...", { subagent = "scribe", drop = true }]
 
 [agents.coder.skills]
 load = ["...", { skill = "notes", drop = true }]

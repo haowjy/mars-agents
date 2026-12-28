@@ -155,12 +155,12 @@ fn find_referencing_agents(
         let agent_path = dest_path.resolve(root);
         let name = dest_path.item_name(ItemKind::Agent);
         if let Ok(content) = std::fs::read_to_string(&agent_path)
-            && let Some(profile) = mars_schema::agent::read(&content).fields
-            && (config.agent_skills(&name, &profile.skills).all())
-                .iter()
-                .any(|skill| skill == skill_name)
+            && let Some(mut profile) = mars_schema::agent::read(&content).fields
         {
-            refs.push(dest_path.to_string());
+            config.apply_agent_lists(&name, &mut profile);
+            if profile.skills.all().iter().any(|skill| skill == skill_name) {
+                refs.push(dest_path.to_string());
+            }
         }
     }
 

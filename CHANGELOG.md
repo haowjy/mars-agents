@@ -7,6 +7,25 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-28
+
+### Upgrade notes
+- A script that links a directory of its own has to write the dot: `mars link .mytool`, not `mars link mytool`. Directories a project already links keep working. See [`mars link`](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#mars-link).
+
+### Breaking
+- `mars link` refuses a name without a dot that it doesn't know, such as `mars link cluade`, lists the names it does know, and writes nothing. It used to create a `.cluade/` folder.
+- `mars link mars` is refused like `mars link .mars`; it made Mars's own store a target.
+- A comma separates names in `mars link`, `mars unlink` and `mars init --link`, so a directory with a comma in its name can't be linked.
+- `mars init --link --json` prints one JSON document instead of one per link, and its `links` holds directories (`.claude`) however you typed them.
+
+### Added
+- `mars link claude codex pi` (or `mars link claude,codex,pi`) links several harnesses in one sync. `mars unlink` and `mars init --link` take several the same way.
+- `mars link --json` lists the directories it linked in `links`. `target` is there only when you name one.
+
+### Fixed
+- `mars init --link` exits 3 when a file could not be written; it exited 0.
+- `mars init claude` creates and links `.claude/`; it left an empty `claude/` behind. A bad target name no longer leaves a new project behind.
+
 ## [0.55.17] - 2026-12-28
 
 ### Added

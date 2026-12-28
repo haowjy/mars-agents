@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.13] - 2026-12-28
+
+### Added
+- A package can name the agent people should start in, with `primary-agent = "lead"` under `[package]`. `mars add --json` reports it as `declared_primary_agent`, under the name it was installed as, so `meridian init --add` can make it the project's default. `mars check` fails if the package doesn't ship that agent.
+- `mars link grok` no longer warns that `.grok` is unknown: Grok reads the skills in `.grok/skills/`.
+
+### Fixed
+- `mars link --json` now carries the warning about a directory Mars doesn't know, such as a mistyped `mars link codx`, and the warning says how to undo it.
+
 ## [0.55.12] - 2026-12-28
 
 ### Added

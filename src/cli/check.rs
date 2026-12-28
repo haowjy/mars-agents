@@ -32,6 +32,10 @@ pub struct CheckArgs {
     /// Show per-item detail for every lossy field: dropped restrictions, approximate mappings, quiet ones, and launch-time fields handled by meridian at spawn.
     #[arg(long)]
     pub verbose: bool,
+
+    /// Don't fetch `[dependencies]`: pass or fail on the package's own files, and warn that skill and agent names it doesn't ship were not checked. `mars version` always runs the full check.
+    #[arg(long)]
+    pub offline: bool,
 }
 
 /// A finding in a file of the package, as `--json` lists it under `diagnostics`.
@@ -113,7 +117,8 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     }
 
     let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
-    let (lens, prepared, portable_hooks, mut report) = examine(&authored_base, &mut publish_diag)?;
+    let (lens, prepared, portable_hooks, mut report) =
+        examine(&authored_base, args.offline, &mut publish_diag)?;
     let lock =
         crate::lock::load_for_runtime_aliases(&crate::layout::Layout::project(&authored_base))?;
     let known_aliases = crate::models::merged_runtime_aliases(
@@ -219,9 +224,12 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         }
         println!("  {}", summary.join(", "));
         if clean {
-            println!(
-                "  source package validates for .mars/ canonical store and native harness targets"
-            );
+            let validated = if args.offline {
+                "the package's own files validate"
+            } else {
+                "source package validates"
+            };
+            println!("  {validated} for .mars/ canonical store and native harness targets");
         }
         println!();
 
@@ -501,10 +509,11 @@ fn lossiness_diagnostics_for_check(
     )
 }
 
-/// Prepare the package, fetch its dependencies when it has any, and ask
+/// Prepare the package, fetch its dependencies when it has any and `offline` is not set, and ask
 /// `mars_schema::check::check` what is wrong with it.
 fn examine(
     base: &Path,
+    offline: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<
     (
@@ -527,7 +536,21 @@ fn examine(
         .is_some_and(|manifest| manifest.package.is_some() && !manifest.dependencies.is_empty());
     let mut dependencies = std::collections::BTreeMap::new();
     let mut fetched = false;
-    if has_dependencies {
+    if has_dependencies && offline {
+        let names = lens
+            .effective
+            .dependencies
+            .keys()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diag.warn(
+            "dependencies-unchecked",
+            format!(
+                "[dependencies-unchecked] not the full check: `--offline` did not fetch {names}, so whether the dependencies resolve, and any skill or agent name this package doesn't ship itself, were not checked\n  hint: run `mars check` with network access before publishing"
+            ),
+        );
+    } else if has_dependencies {
         let options = crate::resolve::ResolveOptions::default();
         match crate::resolve::resolve_publish_graph_from_config(&lens, &lens.effective, &options, diag)
         {
@@ -542,7 +565,7 @@ fn examine(
                     .collect();
             }
             Err(error) => errors.push(format!(
-                "[dependency-resolution] dependency graph resolution failed: {error}\n  hint: check network access, or use `mars version --force` to bypass the publish gate"
+                "[dependency-resolution] dependency graph resolution failed: {error}\n  hint: check network access; `mars check --offline` checks only this package's own files, and `mars version --force` bypasses the publish gate"
             )),
         }
     }
@@ -723,7 +746,7 @@ fn file_findings(
 
 pub(crate) fn check_dir(base: &Path) -> Result<CheckReport, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
-    let (_, _, _, mut report) = examine(base, &mut diag)?;
+    let (_, _, _, mut report) = examine(base, false, &mut diag)?;
     for diagnostic in diag.drain() {
         if diagnostic.level == crate::diagnostic::DiagnosticLevel::Error {
             report
@@ -801,6 +824,7 @@ mod tests {
         let args = super::CheckArgs {
             path: Some(dir.path().to_path_buf()),
             verbose: false,
+            offline: false,
         };
         let code = super::run(&args, None, true).unwrap();
         assert_eq!(code, 0);

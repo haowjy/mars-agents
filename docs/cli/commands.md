@@ -534,7 +534,7 @@ $ mars export
 Validate a source package before publishing.
 
 ```bash
-mars check [path] [--verbose]
+mars check [path] [--verbose] [--offline]
 mars check --root PATH
 ```
 
@@ -542,6 +542,7 @@ mars check --root PATH
 |---|---|
 | `path` | Directory to validate (default: current directory) |
 | `--verbose` | Also list each dropped field per item and target, and `Approximate` mappings |
+| `--offline` | Don't fetch `[dependencies]`; pass or fail on the package's own files. See [Without network](#without-network) |
 | `--root PATH` | The same directory, named as every other command names its root; `path` wins when both are given, so `meridian mars check <path>` (which appends `--root`) checks `<path>` |
 
 Does not require a mars project (no `mars.toml` needed). It prints the findings in the package's files, one group per file in the order `mars.toml` first and then by path, each with its code and file and each group sorted errors first. What only the binary checks (the `requires-mars` floor, hooks, plugin output, model aliases, dependency resolution) prints after the groups, without a file. Errors exit 1; warnings and info do not. Info prints here and not in a default `mars sync`.
@@ -598,7 +599,32 @@ agents and skills.
 ```bash
 mars check                   # Check current directory
 mars check ../my-agents      # Check another directory
+mars check --offline         # Check only the package's own files, without network
 ```
+
+### Without network
+
+`mars check` fetches `[dependencies]` to judge skill refs, so without network it fails with
+`[dependency-resolution]` whatever the package's files say. In a sandbox, a reviewer runs
+`mars check --offline` to learn whether the package's own files are right:
+
+```text
+$ mars check --offline
+  1 agents, 1 skills, 1 dependencies
+  the package's own files validate for .mars/ canonical store and native harness targets
+
+  warning: [dependencies-unchecked] not the full check: `--offline` did not fetch `base`, so whether the dependencies resolve, and any skill or agent name this package doesn't ship itself, were not checked
+  hint: run `mars check` with network access before publishing
+```
+
+It exits 1 when the package's own files have an error and 0 when they don't. The
+`dependencies-unchecked` warning is in the `warnings` of `--json` too. It covers everything that
+needs a dependency's contents: `skill-ref.missing`, `skill-ref.provider`, `skill-ref.dependency`,
+`package-agent.missing` and a `selection.duplicate-slug` with a dependency. No dependency is read,
+even one at a local `path` or already in the cache. A package with no `[dependencies]` has nothing
+to fetch, so it gets the full check and no warning.
+
+[`mars version`](#mars-version) always runs the full check, so an offline pass never publishes.
 
 ---
 

@@ -83,14 +83,14 @@ pub(crate) fn report(
                     ),
                     diag,
                 );
-            } else if let Some(what) = filter.and_then(|filter| items_lost(path, filter)) {
+            } else if let Some((what, are)) = filter.and_then(|filter| items_lost(path, filter)) {
                 say(
                     vec![
                         RecordRef::Source(source_name.to_string()),
                         RecordRef::Dependency(source_name.to_string()),
                     ],
                     format!(
-                        "{what} from `{source}` is not installed: its link `{path}` {why}; {remedy}"
+                        "{what} from `{source}` {are} not installed: its link `{path}` {why}; {remedy}"
                     ),
                     diag,
                 );
@@ -157,10 +157,10 @@ fn package_left_out(
 }
 
 /// What a left-out link at `path` would have installed when it is itself an item or a folder of
-/// items, if `filter` takes it. Only a direct dependency has a filter: a package reached through
-/// another is installed for what is asked of it, and an item asked of it that is missing is
-/// reported as missing.
-fn items_lost(path: &str, filter: &FilterMode) -> Option<String> {
+/// items, if `filter` takes it, with its verb. Only a direct dependency has
+/// a filter: a package reached through another is installed for what is asked of it, and an item
+/// asked of it that is missing is reported as missing.
+fn items_lost(path: &str, filter: &FilterMode) -> Option<(String, &'static str)> {
     let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
     let container = parent.rsplit('/').next().unwrap_or(parent);
     let (kind, item) = match (container, name) {
@@ -193,8 +193,8 @@ fn items_lost(path: &str, filter: &FilterMode) -> Option<String> {
     };
     let noun = kind_noun(kind);
     taken.then(|| match item {
-        Some(item) => format!("{noun} `{item}`"),
-        None => format!("the {noun}s in `{path}`"),
+        Some(item) => (format!("{noun} `{item}`"), "is"),
+        None => (format!("the {noun}s in `{path}`"), "are"),
     })
 }
 

@@ -714,28 +714,29 @@ fn examine(
 
 /// Each link in the package that a consumer would not get, read as a download of it holds it
 /// (`source::package_tree`), with the package folder as the root a link may not leave: a path
-/// install refuses one that leaves it. A link below a hidden folder is not judged, because no item
-/// is found there.
+/// install refuses one that leaves it. Every link is judged, wherever it is: discovery looks for
+/// items in any folder, and a hidden folder inside an item ships with it.
 fn bad_links(base: &Path) -> Result<Vec<String>, MarsError> {
     let tree = crate::source::package_tree::package_tree(base)?;
-    let hidden_folder = |path: &str| {
-        let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
-        folders.split('/').any(|folder| folder.starts_with('.'))
-    };
-    Ok(tree
+    let mut errors: Vec<String> = tree
         .copies()
         .left_out
         .into_iter()
-        .filter(|link| !hidden_folder(&link.path))
         .map(|link| {
             format!(
-                "[link-left-out] `{}`: its link {}, so consumers would not get it\n  hint: point it at a file or folder inside the package, or delete it; see {}",
+                "[link-left-out] `{}`: its link {}",
                 link.path,
                 link.reason.describe("the package folder"),
-                mars_schema::diagnostic::doc_ref("publishing.md", "Links inside a package"),
             )
         })
-        .collect())
+        .collect();
+    if let Some(last) = errors.last_mut() {
+        last.push_str(&format!(
+            "\n  hint: a link must reach a file or folder inside the package folder, the only one a path install reads; point each one there or delete it; see {}",
+            mars_schema::diagnostic::doc_ref("publishing.md", "Links inside a package"),
+        ));
+    }
+    Ok(errors)
 }
 
 /// The first component of `path` under `base` that is a symlink, as a path under `base`.

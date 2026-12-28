@@ -7,6 +7,17 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.12] - 2026-12-28
+
+### Added
+- `[agents.<name>] subagents` in `~/.mars/config.toml`, `mars.toml` or `mars.local.toml` sets which agents an agent is offered, and so whether a subagent may start any. `"..."` keeps the list below, `{ subagent = "x", drop = true }` removes one, and `[]` clears it. A package can't set it for another package's agent.
+
+### Changed
+- Launch bundles are now version 5 and carry `subagents`. A Meridian that reads only version 4 refuses them and says so.
+
+### Fixed
+- Spaces around a name in an agent's `skills` or `subagents` no longer stop a config drop or a package `rename` from matching it.
+
 ## [0.55.11] - 2026-12-28
 
 ### Added

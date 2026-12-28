@@ -7,6 +7,19 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.15] - 2026-12-28
+
+### Changed
+- An Antigravity (`agy`) agent file now holds the full text of the skills its profile loads (`skills.load`), so the agent has them from the start and keeps them when `agy` compacts a long conversation. Before, the file only told the model to load them. Each skill names its folder, so its links still work. Run `mars sync` to update your files, and again after you edit a skill. `mars build plugin` does the same. A project agent's file never holds the text of a skill from your `~/.mars`: it names that skill for the model to load. See [loaded skills in an `agy` agent file](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-compilation.md#loaded-skills-in-an-agy-agent-file).
+
+## [0.55.14] - 2026-12-28
+
+### Added
+- `mars check --offline` checks a package's own files without fetching its `[dependencies]`, so a reviewer in a sandbox gets a real pass or fail. It warns `dependencies-unchecked`, in text and `--json`, that names from dependencies were not checked. `mars version` still runs the full check. See [Without network](https://github.com/haowjy/mars-agents/blob/main/docs/cli/commands.md#without-network).
+
+### Changed
+- When `mars check` can't fetch a dependency, the hint names `mars check --offline`.
+
 ## [0.55.13] - 2026-12-28
 
 ### Added

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
-use crate::compiler::agents::lower::lower_for_harness_with_instructions;
+use crate::compiler::agents::lower::{AgentSource, InstalledSkills, lower_for_harness};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, MarsError};
 use crate::resolve::ResolvedGraph;
@@ -17,7 +17,7 @@ use mars_schema::mcp_server::McpTransport;
 use super::PluginComponents;
 use super::metadata::PackageMetadata;
 use super::model::{ModelFallbackReason, ResolvedModel, resolve_model};
-use super::references::{qualify_body_references, qualify_document};
+use super::references::{qualify_body_references, qualify_prose};
 use super::spec::{Finish, TreeProfile};
 
 pub(in crate::build::plugin) mod agy;
@@ -349,22 +349,25 @@ pub(super) fn write_tree(
 
     let mut summary = PluginComponents::default();
     let mut model_fallbacks = ModelFallbackCounts::default();
+    // Skills first: an agent file can hold the text of its tree's skills.
+    for item in input.target.items.values() {
+        if item.id.kind == ItemKind::Skill {
+            write_skill(root, item, input, profile, &installed_skills, diag)?;
+        }
+    }
     let mut agents = Vec::new();
     for item in input.target.items.values() {
         match item.id.kind {
             ItemKind::Agent => {
-                let (agent, model) = lower_agent(item, input, profile, &installed_skills, diag)?;
+                let (agent, model) =
+                    lower_agent(root, item, input, profile, &installed_skills, diag)?;
                 if let Some(model) = model {
                     model_fallbacks.record(&agent.name, &model);
                 }
                 agents.push(agent);
                 summary.agents += 1;
             }
-            ItemKind::Skill => {
-                write_skill(root, item, input, profile, &installed_skills, diag)?;
-            }
-            ItemKind::BootstrapDoc => {}
-            ItemKind::Hook | ItemKind::McpServer => {}
+            ItemKind::Skill | ItemKind::BootstrapDoc | ItemKind::Hook | ItemKind::McpServer => {}
         }
     }
     model_fallbacks.emit(profile, diag);
@@ -541,6 +544,7 @@ impl ModelFallbackCounts {
 }
 
 fn lower_agent(
+    root: &Path,
     item: &TargetItem,
     input: &TreeInput<'_>,
     tree_profile: &TreeProfile,
@@ -663,13 +667,32 @@ fn lower_agent(
         .map_or(&crate::compiler::agents::lower::NativeModel::Clear, |m| {
             &m.native
         });
-    let lowered = lower_for_harness_with_instructions(
+    let lowered = lower_for_harness(
         tree_profile.harness,
-        item.id.name.as_str(),
-        &effective,
-        &body,
-        native_model,
-        append_instructions.as_deref(),
+        AgentSource {
+            name: item.id.name.as_str(),
+            profile: &effective,
+            body: &qualify_prose(&body, &body_refs),
+            model: native_model,
+            append_instructions: append_instructions
+                .map(|text| qualify_prose(&text, &body_refs))
+                .as_deref(),
+            installed_skills: Some(InstalledSkills {
+                skill_md: &|skill| {
+                    installed_skills
+                        .contains_key(skill)
+                        .then(|| {
+                            std::fs::read_to_string(
+                                root.join("skills").join(skill).join("SKILL.md"),
+                            )
+                            .ok()
+                        })
+                        .flatten()
+                },
+                shown_dir: "skills",
+                root: &format!("the root of the `{}` plugin", input.metadata.name),
+            }),
+        },
     );
     diag.record_lossy_fields("agent", item.id.name.as_str(), &lowered.lossy_fields, &[]);
 
@@ -688,7 +711,6 @@ fn lower_agent(
     if let Some(agent_policy) = tree_profile.agents {
         agent_policy(&mut doc, &source, item, diag);
     }
-    qualify_document(&mut doc, &body_refs);
 
     let agent = LoweredAgent {
         name: item.id.name.to_string(),

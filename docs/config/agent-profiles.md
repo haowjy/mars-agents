@@ -410,8 +410,9 @@ skills:
 Harness-native agent compilation preserves this split. Claude puts only `load` in
 their native `skills:` preload field; available-only entries become an end-of-body `/name`
 instruction.
-Codex, OpenCode, Pi, and Agy have no per-agent preload field, so both channels become body guidance
-without inlining skill text. Claude also repeats `load` as guidance because `claude --agent`
+Codex, OpenCode and Pi have no per-agent preload field, so both channels become body guidance
+without inlining skill text. The Agy file holds the full text of each `load` skill the project
+supplies, as of the last `mars sync`, and names the `available` ones. Claude also repeats `load` as guidance because `claude --agent`
 does not honor the subagent-only `skills:` preload. Body guidance preserves references but is an
 approximation because the harness might not act on prose; as the designed target representation,
 it does not produce a lossiness warning. See

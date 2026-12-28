@@ -566,6 +566,11 @@ pub(crate) struct PackagesAdd {
 }
 
 impl TargetItem {
+    /// The name its package ships it under, before any `rename`.
+    pub(crate) fn slug(&self) -> &str {
+        (self.renamed.as_ref()).map_or(self.id.name.as_str(), |rename| &rename.slug)
+    }
+
     /// The text of an Agent, or of a skill's `SKILL.md`, as the sync installs it. An unreadable
     /// file fails or warns where the item is installed.
     pub(crate) fn content(&self) -> String {

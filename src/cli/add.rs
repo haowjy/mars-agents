@@ -148,7 +148,17 @@ pub fn run(
         print_dependency_messages(&report.dependency_changes);
     }
 
-    output::print_sync_report(&report, json, false);
+    if json {
+        let mut value = output::sync_report_json(&report);
+        let primary = (report.dependency_changes.iter())
+            .find_map(|change| report.primary_agents.get(&change.name));
+        if let (Some(object), Some(agent)) = (value.as_object_mut(), primary) {
+            object.insert("declared_primary_agent".to_string(), agent.as_str().into());
+        }
+        output::print_json(&value);
+    } else {
+        output::print_sync_report(&report, false, false);
+    }
     Ok(report.exit_code())
 }
 

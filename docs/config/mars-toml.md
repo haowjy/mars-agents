@@ -114,6 +114,7 @@ repository = "https://github.com/example/meridian-base" # optional
 license = "Apache-2.0"                                # optional
 requires-mars = ">=0.20.0"                           # optional
 requires-meridian = ">=0.15.0"                       # optional
+primary-agent = "lead"                                # optional
 ```
 
 | Field | Type | Required | Description |
@@ -126,8 +127,9 @@ requires-meridian = ">=0.15.0"                       # optional
 | `homepage` | string | no | Package or project homepage used in generated plugin manifests |
 | `repository` | string | no | Source repository, as an `https://` URL. Generated plugin manifests carry it as written, and `.mars-provenance.json` as a web address, so someone who installed the plugin can find where to report or fix a problem. See [Trace an item to its repository](../publishing.md#trace-an-item-to-its-repository) |
 | `license` | string | no | Package license identifier used in generated plugin manifests |
-| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), a `deny` or `ask` in `[package.tools]` `>=0.30.0`, and `[package.agents]` `>=0.55.9`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
+| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), a `deny` or `ask` in `[package.tools]` `>=0.30.0`, `[package.agents]` `>=0.55.9`, and `primary-agent` `>=0.55.13`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
 | `requires-meridian` | semver requirement | no | Meridian versions that can consume this package; skipped when Mars runs standalone |
+| `primary-agent` | string | no | The agent of this package that people should start in, by its file name without `.md`. `meridian init --add` makes it a new project's default. It must be an agent the package ships itself, not a dependency's: any other name fails `mars check`, `mars validate` and the package's own sync. A project that installs the package still syncs, and gets no default. See [Name the agent people start with](../publishing.md#name-the-agent-people-start-with) |
 | `tools` | table | no | Tool rules applied to each agent this package ships. See [Package tool rules](#package-tool-rules-packagetools) |
 | `agents` | table | no | Skills and instructions this package adds to its own or a dependency's agents. See [Extend a dependency's agent](#extend-a-dependencys-agent-packageagentsname) |
 | `uses-providers` | string[] | no | The hosts the package expects to supply skills at sync time, such as `["meridian"]`; each is a provider name (`[a-z0-9][a-z0-9-]*`). See [Provided skills and `uses-providers`](#provided-skills-and-uses-providers) |

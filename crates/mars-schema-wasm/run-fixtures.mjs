@@ -113,7 +113,7 @@ assert.throws(() => wasm.prepare({ files: new Map(), context: "nonsense" }), (e)
 // key order at every depth). Each dependency is prepared first and passed as `prepare` returned it.
 const severity = { error: 0, warning: 1, info: 2 };
 const checkCodes = new Set([
-  "package.requirement", "agent.description-missing", "agent.name-missing", "definition.name-mismatch",
+  "package.requirement", "package.primary-agent", "agent.description-missing", "agent.name-missing", "definition.name-mismatch",
   "definition.duplicate-name", "selection.duplicate-slug", "skill-ref.missing",
   "skill-ref.provider", "package-agent.missing", "skill.no-definition", "skill.variant-invalid", "field.restriction-lost",
   "field.execution-ignored", "frontmatter.repaired",

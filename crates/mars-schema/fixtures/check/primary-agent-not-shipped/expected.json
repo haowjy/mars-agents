@@ -1,0 +1,28 @@
+{
+  "diagnostics": {
+    "mars.toml": [
+      {
+        "code": "package.primary-agent",
+        "severity": "error",
+        "path": [
+          "package",
+          "primary-agent"
+        ],
+        "message": "`[package] primary-agent = \"Coder\"` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
+      }
+    ],
+    "agents/coder.md": [
+      {
+        "code": "definition.name-mismatch",
+        "severity": "warning",
+        "path": [
+          "name"
+        ],
+        "message": "agent file `coder.md` doesn't match its `name` `Coder`; the file name is the agent's name everywhere, so `name` has no effect"
+      }
+    ]
+  },
+  "dependency_diagnostics": {},
+  "missing_dependencies": [],
+  "unreadable_dependencies": []
+}

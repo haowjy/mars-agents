@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 use mars_schema::item::ItemKind;
+use mars_schema::names::ItemName;
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
@@ -57,6 +58,8 @@ pub(crate) fn finalize(
     let locked_dependencies_changed =
         crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases)
             || agent_instructions_change(old_lock, &state.applied.planned.targeted.target);
+
+    let primary_agents = primary_agents(&state.applied.planned.targeted.target, graph);
 
     // Write lock file (regardless of target sync outcome).
     if !request.options.dry_run {
@@ -200,8 +203,27 @@ pub(crate) fn finalize(
         recovery_halt: None,
         config_saved: Vec::new(),
         engine_fallbacks: diag.take_engine_fallbacks(),
+        primary_agents,
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })
+}
+
+/// The installed name of each package's `[package] primary-agent`.
+fn primary_agents(
+    target: &crate::sync::target::TargetState,
+    graph: &crate::resolve::ResolvedGraph,
+) -> BTreeMap<SourceName, ItemName> {
+    target
+        .agents()
+        .filter(|item| {
+            graph
+                .nodes
+                .get(&item.source_name)
+                .and_then(|node| node.manifest.as_ref()?.package.primary_agent.as_deref())
+                == Some(item.slug())
+        })
+        .map(|item| (item.source_name.clone(), item.id.name.clone()))
+        .collect()
 }
 
 /// Build the committed `mars.lock` records for project-package items displaced on this machine

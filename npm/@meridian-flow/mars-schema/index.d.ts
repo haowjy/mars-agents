@@ -250,6 +250,9 @@ export interface ManifestFields {
   "uses-providers"?: string[];
   "requires-mars"?: string;
   "requires-meridian"?: string;
+  /** The package's own Agent to start by default, by its file name; `check` reports a name the
+   * package doesn't ship. */
+  "primary-agent"?: string;
   /** Rules added to every agent the package ships; omitted when empty. */
   tools?: Record<string, "allow" | "deny" | "ask">;
   /** By the name the package's own Agents would call each Agent; omitted when empty. `selectItems`

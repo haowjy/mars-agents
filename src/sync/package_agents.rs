@@ -26,10 +26,9 @@ pub(crate) fn fold(target: &mut TargetState, graph: &ResolvedGraph, renames: &Re
         None => SourceName::from(SourceOrigin::LocalPackage.to_string()),
     };
     for item in target.with_left_out_mut() {
-        let slug = (item.renamed.as_ref()).map_or(item.id.name.as_str(), |rename| &rename.slug);
         let Some(extension) = extended.iter().find(|agent| {
             item.id.kind == ItemKind::Agent
-                && agent.slug == slug
+                && agent.slug == item.slug()
                 && source(&agent.package) == item.source_name
         }) else {
             continue;

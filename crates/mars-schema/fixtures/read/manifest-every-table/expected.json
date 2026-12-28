@@ -27,6 +27,10 @@
       ]
     ],
     [
+      "primary-agent",
+      "scribe"
+    ],
+    [
       "tools",
       {
         "bash(git push *)": "ask"
@@ -56,6 +60,7 @@
       "anthropic"
     ],
     "requires-mars": ">=0.34.0",
+    "primary-agent": "scribe",
     "tools": {
       "bash(git push *)": "ask"
     },

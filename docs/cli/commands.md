@@ -111,6 +111,9 @@ mars add <source...> [filter flags]
 - A dependency whose definitions break schema v1 is rejected before any content is written: the command exits 2 and `mars.toml` does not gain the dependency (see [sync](#mars-sync)).
 - Archive-download and direct file-download URLs are rejected in v1.
 
+With `--json`, the sync's report also has `declared_primary_agent` when an added package names the
+agent to start with ([JSON output](json-output.md#the-agent-a-package-starts-with)).
+
 Dependency naming model:
 - `mars add` uses the source specifier to derive a dependency name (for example, `haowjy/meridian-base` -> `meridian-base`).
 - That dependency name is the key stored in `mars.toml` under `[dependencies.<NAME>]`.
@@ -545,6 +548,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | Code | Level | When |
 |---|---|---|
 | `package.requirement` | error | `requires-mars` or `requires-meridian` is not a version requirement (both are reported) |
+| `package.primary-agent` | error | `[package] primary-agent` names no agent this package ships. `mars validate` and `mars sync` in the package's repository fail on it too. For a project that installs the package it is `info` for a git source and a warning for a local folder |
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `package-agent.missing` | warning | a `[package.agents.<name>]` names an Agent that is in neither the package nor its dependencies, so it changes nothing |
 | `skill-ref.missing` | error | an Agent, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
@@ -573,7 +577,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), and `[package.agents]` (0.55.9). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), `[package.agents]` (0.55.9), and `primary-agent` (0.55.13). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values

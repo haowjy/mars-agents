@@ -260,6 +260,7 @@ fn read_package(
         "repository",
         "license",
         "uses-providers",
+        "primary-agent",
         "tools",
         "agents",
     ];

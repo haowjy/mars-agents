@@ -191,6 +191,14 @@ pub struct PackageMetadata {
         skip_serializing_if = "Option::is_none"
     )]
     pub requires_meridian: Option<String>,
+    /// The agent of this package that a program starts by default, by the name the package ships
+    /// it under. Mars reports it (`mars add --json`) and starts nothing itself.
+    #[serde(
+        default,
+        rename = "primary-agent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub primary_agent: Option<String>,
     /// Rules that act as if each entry were written in the `tools:` map of every agent this
     /// package ships; a key the profile already has keeps the profile's action.
     #[serde(default, skip_serializing_if = "ToolRuleMap::is_empty")]

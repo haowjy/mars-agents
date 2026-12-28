@@ -79,6 +79,9 @@ pub fn check(
     ) {
         found.changes(prepared);
         found.requirement(prepared);
+        if let Some(diagnostic) = primary_agent(prepared) {
+            found.rule(MANIFEST, diagnostic);
+        }
         found.definition_names(prepared);
         for (path, diagnostic) in skill_variants(source, prepared) {
             found.rule(&path, diagnostic);
@@ -102,6 +105,36 @@ pub fn check(
         missing_dependencies,
         unreadable_dependencies,
     }
+}
+
+/// `package.primary-agent`: a `[package] primary-agent` that is not an Agent of `prepared`. Like
+/// [`skill_variants`], for callers that read a package without running [`check`].
+pub fn primary_agent(prepared: &Prepared) -> Option<SchemaDiagnostic> {
+    let package = prepared
+        .manifest
+        .as_ref()?
+        .reading
+        .package
+        .fields
+        .as_ref()?;
+    let name = package.primary_agent.as_deref()?;
+    let shipped = prepared
+        .definitions
+        .iter()
+        .any(|definition| definition.kind == DefinitionKind::Agent && definition.slug == name);
+    (!shipped).then(|| {
+        SchemaDiagnostic::new(
+            "package.primary-agent",
+            Severity::Error,
+            vec![
+                PathSegment::Key("package".into()),
+                PathSegment::Key("primary-agent".into()),
+            ],
+            format!(
+                "`[package] primary-agent = \"{name}\"` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
+            ),
+        )
+    })
 }
 
 /// `skill.variant-invalid`: each harness variant of `prepared`'s skills that cannot be read, by

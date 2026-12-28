@@ -833,6 +833,7 @@ mod tests {
             recovery_halt: None,
             config_saved: Vec::new(),
             engine_fallbacks,
+            primary_agents: Default::default(),
             user_level: false,
         }
     }

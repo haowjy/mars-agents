@@ -264,6 +264,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 9),
         gate: Gate::Present,
     },
+    // `[package] primary-agent`. Mars before 0.55.13 ignores the key, so `mars add --json` names no
+    // primary agent and the user gets no default.
+    Gated {
+        key: "primary-agent",
+        surfaces: &[Package],
+        since: Release(0, 55, 13),
+        gate: Gate::Present,
+    },
     // `[agents.<name>.skills]`. Mars before 0.55.9 ignores the table, so the agent keeps its
     // profile's skills.
     Gated {

@@ -573,9 +573,14 @@ Read the diff first, then [the checklist](resources/checklist.md).
   starting, unless they are already in your context: /review.`
 - **Folders are relative**, so a committed file works in any checkout. In a plugin the folder is
   `skills/<name>/`, from the plugin's root.
-- **Your own skills.** If you commit `.agy/`, a project agent that loads a skill from your
-  `~/.mars` puts that skill's text in the committed file, and its checksum in `mars.lock`. An edit
-  you made in `.agy/skills/` or `.mars/skills/` does the same.
+- **Your own skills stay yours.** You may commit a project agent's file, so it holds only the text
+  of skills the project supplies, and every teammate gets the same file and `mars.lock`. A skill only
+  your [user level](../cli/user-level.md) or a host supplies is named, as above, and `agy` loads your
+  copy when the model asks for it. If your copy replaces one of the project's, the file still holds
+  the project's text, while `.agy/skills/<name>/` holds yours. Your own agents get the text of
+  your copies.
+- **Edits you make in place** in `.agy/skills/` or `.mars/skills/` do reach the agent file at the next
+  sync, and change its checksum in `mars.lock`. Put a change meant to last in `.mars-src/`.
 
 #### `agy` model and effort
 

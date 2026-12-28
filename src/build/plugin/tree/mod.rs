@@ -678,7 +678,9 @@ fn lower_agent(
                 .map(|text| qualify_prose(&text, &body_refs))
                 .as_deref(),
             installed_skills: Some(InstalledSkills {
-                dir: &root.join("skills"),
+                skill_md: &|skill| {
+                    std::fs::read_to_string(root.join("skills").join(skill).join("SKILL.md")).ok()
+                },
                 shown_dir: "skills",
                 root: &format!("the root of the `{}` plugin", input.metadata.name),
             }),

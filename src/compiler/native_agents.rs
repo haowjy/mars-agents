@@ -77,7 +77,50 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
     pub facts: &'a crate::sync::machine_local::Facts,
     /// Where an edited file is saved before it is replaced.
     pub saves: &'a crate::conflict_saves::ConflictSaves,
+    /// [`loaded_skill_md`] for an agent's canonical path, a skill and a harness.
+    pub skill_md: &'a dyn Fn(&str, &str, HarnessId) -> Option<String>,
     pub options: NativeAgentSurfaceCompileOptions,
+}
+
+/// The `SKILL.md` that goes into an agent's file on a harness whose files hold the text of loaded
+/// skills, or `None` when the file only names the skill.
+///
+/// It is the copy installed in the target, so it agrees with the folder the file names, on the
+/// harness variant and on a local edit. An agent of the project takes only what the project
+/// supplies, as in [`crate::sync::rewrite::RenameIndex`]: its checksum is in `mars.lock`, so the
+/// file must come out the same whatever this machine's user level or host adds or displaces.
+pub(crate) fn loaded_skill_md(
+    target: &crate::sync::target::TargetState,
+    layout: &Layout,
+    agent_dest_path: &str,
+    skill: &str,
+    harness: HarnessId,
+) -> Option<String> {
+    use crate::layer::is_machine_local;
+    use mars_schema::item::ItemKind;
+
+    let machine_agent = target.agents().any(|item| {
+        item.dest_path.as_str() == agent_dest_path && is_machine_local(item.source_name.as_str())
+    });
+    if !machine_agent {
+        let of_project = |item: &&crate::sync::target::TargetItem| {
+            item.id.kind == ItemKind::Skill
+                && item.id.name.as_str() == skill
+                && !is_machine_local(item.source_name.as_str())
+        };
+        if !target.items.values().any(|item| of_project(&item)) {
+            let displaced = target.displaced_items().iter().find(of_project)?;
+            return crate::compiler::variants::select_skill(
+                &displaced.source_path,
+                &displaced.content(),
+                harness.as_str(),
+            )
+            .ok()
+            .map(|selected| selected.content);
+        }
+    }
+    let installed = layout.in_target(&harness.target_dir(), format!("skills/{skill}/SKILL.md"));
+    std::fs::read_to_string(installed).ok()
 }
 
 struct NativeAgentEmit<'a> {
@@ -99,6 +142,7 @@ struct NativeAgentEmitCtx<'a> {
     adopted_paths: &'a HashSet<(String, String)>,
     facts: &'a crate::sync::machine_local::Facts,
     saves: &'a crate::conflict_saves::ConflictSaves,
+    skill_md: &'a dyn Fn(&str, &str, HarnessId) -> Option<String>,
     options: &'a NativeAgentSurfaceCompileOptions,
 }
 
@@ -657,6 +701,7 @@ pub(crate) fn compile_native_agents(
         adopted_paths: ctx.adopted_paths,
         facts: ctx.facts,
         saves: ctx.saves,
+        skill_md: ctx.skill_md,
         options: &ctx.options,
     };
     let mut records = Vec::new();
@@ -1065,7 +1110,7 @@ fn emit_lowered_native_agent(
             model: agent.model,
             append_instructions: agent.append_instructions,
             installed_skills: Some(InstalledSkills {
-                dir: &harness_dir.join("skills"),
+                skill_md: &|skill| (ctx.skill_md)(agent.canonical_dest_path, skill, *agent.harness),
                 shown_dir: &format!("{target_dir}/skills"),
                 root: "the project root",
             }),

@@ -121,6 +121,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 &crate::layout::Layout::project(dir.path()),
                 false,
             ),
+            skill_md: &|_, _, _| None,
             options: NativeAgentSurfaceCompileOptions {
                 force: false,
                 dry_run: false,
@@ -217,6 +218,7 @@ fn compile_with_policy(
         adopted_paths: &adopted_paths,
         facts: &crate::sync::machine_local::Facts::default(),
         saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),
+        skill_md: &|_, _, _| None,
         options: NativeAgentSurfaceCompileOptions {
             force: false,
             dry_run: false,

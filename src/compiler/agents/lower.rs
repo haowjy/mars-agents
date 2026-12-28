@@ -34,24 +34,22 @@ use mars_schema::ordered::OrderedValue;
 pub use mars_schema::tool_policy::EffectiveToolPolicy;
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{RuleKind, project};
-use std::path::Path;
 
-/// Where the target's copies of the skills are, for a file that holds the text of the ones its
-/// agent loads. The text is read from the copy the file names, so the two agree on a harness
-/// variant and on a local edit.
-#[derive(Debug, Clone, Copy)]
+/// The skills installed beside an agent file, for a file that holds the text of the ones its agent
+/// loads.
+#[derive(Clone, Copy)]
 pub struct InstalledSkills<'a> {
-    pub dir: &'a Path,
-    /// `dir` as the file names it: relative to `root`, because a file may be committed or shipped.
+    /// The `SKILL.md` to put in the file; `None` leaves the skill to the harness.
+    pub skill_md: &'a dyn Fn(&str) -> Option<String>,
+    /// The skills' folder as the file names it: relative to `root`, because a file may be
+    /// committed or shipped.
     pub shown_dir: &'a str,
     pub root: &'a str,
 }
 
 impl InstalledSkills<'_> {
-    /// `None` when there is no readable copy, which leaves the skill to the harness.
     fn body(&self, skill: &str) -> Option<String> {
-        let content = std::fs::read_to_string(self.dir.join(skill).join("SKILL.md")).ok()?;
-        let document = mars_schema::frontmatter::parse(&content).ok()?;
+        let document = mars_schema::frontmatter::parse(&(self.skill_md)(skill)?).ok()?;
         Some(document.body().trim().to_string())
     }
 }

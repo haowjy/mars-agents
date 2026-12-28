@@ -755,7 +755,7 @@ agent = "deny"
 |---|---|---|
 | `description` | string | Override the description written to native agent files |
 | `skills` | table | Edits the agent's `load` and `available` skills. Needs Mars 0.55.9 (an older one ignores it). See [`skills` in an overlay](#skills-in-an-overlay) |
-| `subagents` | (string \| table)[] | The agents this one is offered; a subagent with none can't start any. `"..."` stands for the list so far, `{ subagent = "x", drop = true }` takes `x` out of it, a list without `"..."` replaces it and `[]` clears it. Needs Mars 0.55.11 (an older one ignores it). See [`subagents` in an overlay](#subagents-in-an-overlay) |
+| `subagents` | (string \| table)[] | The agents this one is offered; a subagent with none can't start any. `"..."` stands for the list so far, `{ subagent = "x", drop = true }` takes `x` out of it, a list without `"..."` replaces it and `[]` clears it. Needs Mars 0.55.12 (an older one ignores it). See [`subagents` in an overlay](#subagents-in-an-overlay) |
 | `append-instructions` | string \| string[] | Extra instructions appended to this agent's prompt on every model (also accepts `append_instructions`). A string or list without `"..."` replaces a lower layer's text (`""` or `[]` clears); `"..."` stands for the lower layer's text. Needs Mars 0.52.0 (an older one ignores it). See [Append instructions to a model or agent](choosing-models.md#append-instructions-to-a-model-or-agent) |
 | `model` | string | Model token or alias for this agent: puts it first as the default and keeps the list below (demoting any previous default to a backup, the same list as `models = ["x", "..."]`). Beside `models` in one table, `model` applies first and `models` then edits the list |
 | `models` | (string \| table)[] | The agent's ordered list of models; see [below](#models-in-an-overlay) |
@@ -870,7 +870,7 @@ file has a field for the list, a profile's or yours, so a harness you start by h
   `subagents` under `[package.agents.<name>]` is not read. A package sets it in the frontmatter of its
   own agents.
 
-A file with this key needs `min_mars_version = "0.55.11"` under `[settings]`. An older Mars ignores the
+A file with this key needs `min_mars_version = "0.55.12"` under `[settings]`. An older Mars ignores the
 key, so an agent whose list you emptied would still start agents.
 
 #### `models` in an overlay

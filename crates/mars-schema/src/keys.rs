@@ -272,12 +272,12 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 9),
         gate: Gate::Present,
     },
-    // `[agents.<name>] subagents`. Mars before 0.55.11 ignores the key, so the agent keeps its
+    // `[agents.<name>] subagents`. Mars before 0.55.12 ignores the key, so the agent keeps its
     // profile's list: one `[]` takes away stays, and one the file adds is missing.
     Gated {
         key: "subagents",
         surfaces: &[AgentOverlay],
-        since: Release(0, 55, 11),
+        since: Release(0, 55, 12),
         gate: Gate::Present,
     },
     // `append_instructions` / `append-instructions` in `[settings]`, on a model alias, an agent

@@ -139,7 +139,8 @@ stateDiagram-v2
   `targets`). An unmanaged target is not touched at all, even if files exist
   there: it prints and exits 0.
 - **Several targets are removed one after another, then the config and the lock are written once.** A
-  kill between two targets is the kill before the config save: the next `unlink` or sync finishes.
+  kill between two targets is a kill before the config save: `mars.toml` still names them, so the next
+  `unlink` finishes (a `sync` would reinstall what was removed).
 - `was_managed` and the two `*_updated` flags (`Unlinked`) can disagree: `--local` on a target
   `mars.toml` also names edits `mars.local.toml` and removes nothing.
 

@@ -12,7 +12,7 @@ use crate::lift::{ClaudeTool, claude_tool, lift_foreign_tools};
 use crate::mcp::{ForeignMcpDialect, parse_foreign_mcp_token};
 use crate::tool_names::{Capability, parse_mars_tool_name};
 use crate::tool_natives;
-use crate::tool_policy;
+use crate::tool_policy::{self, ToolAction};
 
 /// Skill keys Claude reads and schema v1 does not define. They move to
 /// `harness-overrides.claude`, which only `.claude/` output receives. (`model` and `effort`
@@ -279,12 +279,13 @@ fn rename_claude_tools(
         };
         changed = true;
         // Two entries meeting under one name keep the stricter action.
-        let stricter = |kept: &Value, new: &Value| match (kept.as_str(), new.as_str()) {
-            (Some("deny"), _) => kept.clone(),
-            (_, Some("deny")) => new.clone(),
-            (Some("ask"), _) => kept.clone(),
-            (_, Some("ask")) => new.clone(),
-            _ => kept.clone(),
+        let strictness = |value: &Value| {
+            let action = value.as_str().and_then(ToolAction::parse);
+            action.map_or(0, ToolAction::strictness)
+        };
+        let stricter = |kept: &Value, new: &Value| {
+            let new_wins = strictness(new) > strictness(kept);
+            if new_wins { new } else { kept }.clone()
         };
         let key = Value::String(name);
         let action = match renamed.get(&key) {
@@ -321,7 +322,10 @@ fn widened(tools: &Mapping, findings: &mut Vec<SchemaDiagnostic>) {
     }
     let granted: Vec<&str> = tools
         .iter()
-        .filter(|(_, action)| action.as_str() == Some("allow"))
+        .filter(|(_, action)| {
+            let action = action.as_str().and_then(ToolAction::parse);
+            action.is_some_and(ToolAction::is_grant)
+        })
         .filter_map(|(key, _)| key.as_str())
         .collect();
     let mut extra = Vec::new();

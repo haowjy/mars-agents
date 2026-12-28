@@ -265,6 +265,7 @@ for (const name of cases("project")) {
 }
 assert.equal(attempt(() => wasm.project([], "gemini")).error?.code, "input.invalid", "unknown host");
 assert.equal(attempt(() => wasm.project([{ capability: "mcp", pattern: null, action: "deny" }], "claude")).error?.code, "input.invalid", "bare mcp");
+assert.equal(attempt(() => wasm.project([{ capability: "bash", pattern: "git *", action: "defer" }], "claude")).error?.code, "input.invalid", "scoped defer");
 
 // emit: byte-exact, then spliced into a real frontmatter and read back by Mars and by `yaml`
 const splice = (emitted, indent) => {

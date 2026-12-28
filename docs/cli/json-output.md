@@ -1,7 +1,7 @@
 # JSON output for launchers and scripts
 
 Meridian and scripts read `--json` output instead of the text. This page describes the shapes that
-are more than a list of counts: how a sync reports failure, the routes `mars agents` reports, the launch bundle
+are more than a list of counts: how a sync reports failure, which directories a link linked, the routes `mars agents` reports, the launch bundle
 `mars build launch-bundle` builds, and how lookups find a host's agents and skills. Flags and exit
 codes are in the [CLI reference](commands.md).
 
@@ -35,6 +35,33 @@ mars add acme/team-agents --json | jq -r '.declared_primary_agent // empty'
 - The key is absent when no named source declares one, or when the agent isn't installed from that source: a filter left it out, or the project's own agent or another package's has the name.
 - With several sources, it is the first one's, in command order, that has one to report. An added package's dependencies are never asked.
 - Adding a source again reports it again, so a script can be re-run.
+
+## Which directories were linked
+
+`mars link --json` prints a sync's report and adds what it linked. A launcher that sets up a project
+passes its whole list in one call, then reads `links`, because a name can be written in more than one
+way (`claude`, `.claude`, `Claude`):
+
+```bash
+mars link claude,codex,claude --json | jq -c '.links'
+# [".claude",".codex"]
+```
+
+| Field | Meaning |
+|---|---|
+| `links` | Each directory the command named, in the order named, once. It includes one that was linked already, and is there for a single name too |
+| `target` | The directory, when the command named one. Absent when it named several, so a script that may pass several reads `links` |
+| `settings_updated` | The command changed `mars.toml` or `mars.local.toml` |
+| `local` | `--local` was given. A directory `mars.toml` already links stays there |
+| `synced`, `removed` | Files copied into and removed from the directories in `links`, added up. In other syncs' reports `removed` counts items |
+| `targets[]` | Each target the sync managed, with its own `synced`, `removed` and `errors`. It includes targets linked before, so use `links` to tell which this command named |
+
+`links` says what the project now links, not that every file was written: check `ok` for that. When a
+name is refused, nothing is linked and the output is the `error` object.
+
+`mars init --json` prints `project_root`, `already_initialized` and `links` (`[]` with no `--link`).
+With `--link` it is one document that also has every field above, and `ok` and the exit code are the
+link's.
 
 ## What an agent runs on
 
@@ -227,8 +254,8 @@ profile order, for the resolved harness. Read meaning from `capability` and emis
 |---|---|
 | `capability` | Canonical capability (`bash`, `edit`, `web`, …), `*` for "every other tool" (an allowlist; it names no tool, so `native` and `native_tools` are empty and `native_status` is omitted), `mcp` for MCP refs, or the author's spelling when Mars does not recognize the name |
 | `pattern` | Scope inside `capability(...)`, or `null`. A `bash` prefix `X:*` is normalized to `X *`. For `mcp`, the `server/tool` reference |
-| `action` | `allow`, `deny` or `ask` |
-| `origin` | Where the rule came from: `profile` (the agent's own), `overlay` (a rule entry in `[agents.<name>.tools]`), `package` (the package's `[package.tools]`, added to an Agent that does not name the key) or `project` (`[settings.tools]`; also an `ask` cut down to an agent's own allow, when the agent closes `*`). Not part of a rule's identity: a profile rule and a project rule with the same key and action are one rule, and it keeps the profile's origin |
+| `action` | `allow`, `deny` or `ask`. A `defer` rule is `allow` here, with a `note`: no harness Mars launches defers a tool per agent |
+| `origin` | Where the rule came from: `profile` (the agent's own), `overlay` (a rule entry in `[agents.<name>.tools]`), `package` (the package's `[package.tools]`, added to an Agent that does not name the key) or `project` (`[settings.tools]`; also an `ask` or `defer` cut down to an agent's own allow, when the agent closes `*`). Not part of a rule's identity: a profile rule and a project rule with the same key and action are one rule, and it keeps the profile's origin |
 | `native` | The harness's permission names for the rule, after scoped-name and conflict resolution. Empty unless `native_status` is `known`; a known rule is also empty when a stricter rule covers it or owns the shared permission. Already resolved: `edit: deny` + `write: allow` on Claude gives the `edit` deny `Edit`, `Write`, `NotebookEdit` and the `write` allow none, so emit `native` as given |
 | `native_tools` | The unscoped harness tool names concerned by the surviving `native` permissions. Never strip patterns or otherwise derive this field from `native`. For a `*: deny` allowlist, the availability set (such as Claude `--tools`) is the union from known `allow` and `ask` rules; a `deny` rule never grants availability. Empty whenever `native` is empty |
 | `native_permission` | `agy` only: the permission strings (`command(git reset --hard)`) Mars carries for this rule's action, for a launcher to pass in `--settings` `permissions.deny` or `permissions.ask`. Omitted on every other entry and harness. Read it only from entries with no `covered_by`; it does not change `native`, `native_tools` or `native_status` |

@@ -12,7 +12,7 @@
       "status": "known",
       "native": [],
       "native_tools": [],
-      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then allow); this rule is left out",
+      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then allow); this rule is left out",
       "covered_by": {
         "action": "ask",
         "key": "edit(src/**)"
@@ -56,6 +56,7 @@
     }
   ],
   "allow": [],
+  "defer": [],
   "deny": [
     "Read(src/**)"
   ],

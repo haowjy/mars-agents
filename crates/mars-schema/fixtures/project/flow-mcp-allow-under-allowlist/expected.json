@@ -49,6 +49,7 @@
   "allow": [
     "read"
   ],
+  "defer": [],
   "deny": [],
   "ask": [],
   "available": [

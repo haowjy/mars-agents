@@ -1,6 +1,5 @@
 //! Tool rules a caller supplies in place of the agent's own (`--agent-tool-rules`).
 
-use mars_schema::tool_names::{parse_mars_tool_name, render_scoped};
 use mars_schema::tool_policy::{RuleOrigin, ToolAction, ToolRule};
 use serde::Deserialize;
 
@@ -38,14 +37,19 @@ pub(crate) fn parse_agent_tool_rules(json: &str) -> Result<Vec<ToolRule>, MarsEr
             None => return Err(fail("`origin` must be a string".to_string())),
         };
         let entry = Entry::deserialize(value).map_err(|err| fail(err.to_string()))?;
-        // The wire form: `*` and `mcp` carry their scope in `capability` / `pattern`.
-        let raw = match entry.capability.as_str() {
-            "mcp" => format!("mcp({})", entry.pattern.as_deref().unwrap_or("")),
-            name => render_scoped(name, entry.pattern.as_deref()),
-        };
-        let parsed = parse_mars_tool_name(&raw)
-            .map_err(|_| fail(format!("`{raw}` is not a tool name Mars accepts")))?;
-        rules.push(ToolRule::from_parsed(parsed, entry.action).with_origin(origin));
+        let rule = ToolRule::from_wire(&entry.capability, entry.pattern.as_deref(), entry.action)
+            .map_err(|err| {
+            let pattern = entry
+                .pattern
+                .as_deref()
+                .map_or(String::new(), |p| format!("({p})"));
+            fail(format!(
+                "`{}{pattern}` is not a rule Mars accepts; allowed: {}",
+                entry.capability,
+                err.allowed()
+            ))
+        })?;
+        rules.push(rule.with_origin(origin));
     }
     Ok(rules)
 }

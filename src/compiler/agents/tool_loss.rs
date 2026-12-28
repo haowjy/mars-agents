@@ -66,8 +66,8 @@ pub(super) struct ToolLosses {
     pub project: Vec<ProjectLoss>,
 }
 
-/// Every restriction `tools` places on the agent that `carries` cannot write. A plain grant
-/// loses nothing and records nothing.
+/// Every restriction `tools` places on the agent that `carries` cannot write, and each `defer`,
+/// quietly. A plain grant loses nothing and records nothing.
 pub(super) fn losses(
     tools: &EffectiveToolPolicy,
     harness: HarnessId,
@@ -77,6 +77,7 @@ pub(super) fn losses(
     let projection = project(tools, harness);
     let mut lost: Vec<(Lost, String)> = Vec::new();
     let mut covered: Vec<String> = Vec::new();
+    let mut deferred: Vec<String> = Vec::new();
     let mut project: Vec<ProjectLoss> = Vec::new();
 
     for (rule, projected) in projection.rules() {
@@ -112,7 +113,14 @@ pub(super) fn losses(
                     continue;
                 }
                 if carries.writes_covered && is_file_write(rule) {
-                    covered_by_sandbox(rule, label(), target, &mut covered, &mut project);
+                    lose_quietly(
+                        rule,
+                        label(),
+                        target,
+                        SANDBOX_COVERS_WRITES,
+                        &mut covered,
+                        &mut project,
+                    );
                 } else {
                     lose(rule, label(), target, &mut lost, &mut project);
                 }
@@ -138,6 +146,23 @@ pub(super) fn losses(
             }
             _ => {}
         }
+    }
+
+    // The projection already says `allow` for these; the profile's own rules say `defer`.
+    for rule in tools
+        .rules
+        .iter()
+        .filter(|rule| rule.action == ToolAction::Defer)
+    {
+        let label = format!("defer {}", rule.render());
+        lose_quietly(
+            rule,
+            label,
+            target,
+            DEFER_LOADS,
+            &mut deferred,
+            &mut project,
+        );
     }
 
     if tools.is_allowlist() && !carries.allowlist {
@@ -166,14 +191,14 @@ pub(super) fn losses(
         })
         .collect();
 
-    if !covered.is_empty() {
-        fields.push(LossyField {
-            field: format!("tools ({})", covered.join(", ")),
-            target: target.into(),
-            classification: Lossiness::Quiet {
-                why: SANDBOX_COVERS_WRITES,
-            },
-        });
+    for (quiet, why) in [(covered, SANDBOX_COVERS_WRITES), (deferred, DEFER_LOADS)] {
+        if !quiet.is_empty() {
+            fields.push(LossyField {
+                field: format!("tools ({})", quiet.join(", ")),
+                target: target.into(),
+                classification: Lossiness::Quiet { why },
+            });
+        }
     }
     if let Some(remainder) = carries.mcp_remainder
         && tools.rules.iter().any(ToolRule::is_mcp)
@@ -232,27 +257,33 @@ fn lose(
     }
 }
 
-fn covered_by_sandbox(
+fn lose_quietly(
     rule: &ToolRule,
     label: String,
     target: &str,
-    covered: &mut Vec<String>,
+    why: &'static str,
+    quiet: &mut Vec<String>,
     project: &mut Vec<ProjectLoss>,
 ) {
-    let quiet = Lossiness::Quiet {
-        why: SANDBOX_COVERS_WRITES,
-    };
-    covered.extend(agent_label(rule, label, target, quiet, project));
+    quiet.extend(agent_label(
+        rule,
+        label,
+        target,
+        Lossiness::Quiet { why },
+        project,
+    ));
 }
 
 const SANDBOX_COVERS_WRITES: &str =
     "the read-only sandbox written to this file already blocks file writes";
 
+const DEFER_LOADS: &str = "the tool is allowed, and its definition is not deferred";
+
 /// An allow list the file cannot hold withholds every tool it does not name; the shell too,
 /// unless the list grants it plainly.
 fn record_allowlist_loss(tools: &EffectiveToolPolicy, lost: &mut Vec<(Lost, String)>) {
     let withholds_shell = !tools.rules.iter().any(|rule| {
-        rule.action == ToolAction::Allow
+        rule.action.is_grant()
             && rule.pattern.is_none()
             && rule.capability == Capability::Builtin("bash")
     });
@@ -260,7 +291,7 @@ fn record_allowlist_loss(tools: &EffectiveToolPolicy, lost: &mut Vec<(Lost, Stri
         .rules
         .iter()
         .filter(|rule| !rule.is_mcp())
-        .filter(|rule| rule.is_wildcard() || rule.action == ToolAction::Allow)
+        .filter(|rule| rule.is_wildcard() || rule.action.is_grant())
         .map(|rule| format!("{} {}", rule.action.as_str(), rule.render()))
         .collect();
     lost.push((Lost::Tool, rules.join(", ")));

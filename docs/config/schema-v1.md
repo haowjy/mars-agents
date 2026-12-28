@@ -61,7 +61,7 @@ An installed `.mars/` tree is read by the same readers, with one exception: an A
 | `effort` | `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | See [Effort](#effort). |
 | `skills` | list, or `{load: [...], available: [...]}` | A bare list means `load`. |
 | `subagents` | list of names | The Agents this one is offered to start. A spawned Agent with none can't start any. |
-| `tools` | map of capability to `allow`, `deny` or `ask` | See [Tool capabilities](#tool-capabilities). |
+| `tools` | map of capability to `allow`, `defer`, `deny` or `ask` | See [Tool capabilities](#tool-capabilities). |
 | `harness-overrides` | map of harness or consumer name to a map of that consumer's keys | See [harness-overrides](#harness-overrides-and-the-consumer-namespaces). |
 | `models` | list of entries | The ordered list of models; the first is the default. See [Agent profiles](agent-profiles.md#models). |
 | `model-policies` | list of rules | See [Model policies](#model-policies). |
@@ -106,7 +106,7 @@ The reader covers the `[package]` table of `mars.toml`. The other tables (`[depe
 | `requires-mars`, `requires-meridian` | version requirement | Tool-version requirements; see [mars.toml](mars-toml.md#package-optional). A dependency's `requires-mars` that the running Mars does not meet fails `mars sync` when no release of it is compatible. A project's own floor is `[settings].min_mars_version`, which `mars sync` and `mars build launch-bundle` enforce. |
 | `uses-providers` | list of provider names | The hosts the package expects to supply skills at sync time, such as `["meridian"]`. Each entry matches `[a-z0-9][a-z0-9-]*` (a `field.value` error otherwise). Mars never fetches or requires a provider; the list only lets the package's agents name that provider's skills. See [mars.toml](mars-toml.md#provided-skills-and-uses-providers). |
 | `agents` | table of Agent name to a table with `skills` (`load`, `available`) and `append-instructions` | What the package adds to its own or a dependency's Agents; needs Mars `>=0.55.9`. In a list, `"..."` stands for the list below and `{ skill = "x", drop = true }` removes one. See [Extend a dependency's agent](mars-toml.md#extend-a-dependencys-agent-packageagentsname) |
-| `tools` | table of tool key to `allow`, `deny` or `ask` | Rules added to the `tools:` map of every agent the package ships, unless the profile already has the key. Keys follow a profile's `tools:` keys; `*` is refused, and so are two spellings of one key. Needs `schema = 1`. `@meridian-flow/mars-schema`'s `prepare` adds them to each Agent's `tools` reading the same way, with `origin: "package"`. See [mars.toml](mars-toml.md#package-tool-rules-packagetools). |
+| `tools` | table of tool key to `allow`, `defer`, `deny` or `ask` | Rules added to the `tools:` map of every agent the package ships, unless the profile already has the key. Keys follow a profile's `tools:` keys; `*` is refused, and so are two spellings of one key. Needs `schema = 1`. `@meridian-flow/mars-schema`'s `prepare` adds them to each Agent's `tools` reading the same way, with `origin: "package"`. See [mars.toml](mars-toml.md#package-tool-rules-packagetools). |
 
 Removed: `package.visibility`, with nothing to replace it.
 
@@ -286,4 +286,4 @@ The vocabulary also records, per host, which native tools a capability becomes. 
 - *absent*: the host has no such tool, so a deny is already met (`ls` on Claude and Codex; `work` everywhere but Meridian Flow);
 - *no switch*: the host can do it but has no tool to turn off (Codex reads files through its shell).
 
-The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list grants none (`known`, with a `note` saying so) (the npm package's `project`).
+The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens lower onto its connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which cannot be scoped to one server: a deny or ask covers all of them, and an allow or ask under an allow-list (`*` is `deny` or `ask`) grants none (`known`, with a `note` saying so) (the npm package's `project`).

@@ -25,6 +25,7 @@
     }
   ],
   "allow": [],
+  "defer": [],
   "deny": [],
   "ask": [
     "mcp_describe",

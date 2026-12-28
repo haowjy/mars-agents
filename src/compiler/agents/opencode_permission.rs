@@ -102,12 +102,9 @@ pub(super) struct PolicyRules {
 
 pub(super) fn policy_rules(tools: &EffectiveToolPolicy) -> PolicyRules {
     let projection = project(tools, HarnessId::OpenCode);
-    let star = tools
-        .rules
-        .iter()
-        .filter(|rule| rule.is_wildcard() && rule.action != ToolAction::Allow)
-        .map(|rule| rule.action)
-        .max_by_key(|action| action.strictness());
+    let star = projection
+        .default_action()
+        .filter(|action| *action != ToolAction::Allow);
     let mut keys = native_keys(&projection);
     let shell_restricted = keys.iter().any(|(name, rules)| {
         name == "bash" && rules.iter().any(|(_, effect)| *effect != ToolAction::Allow)
@@ -118,7 +115,7 @@ pub(super) fn policy_rules(tools: &EffectiveToolPolicy) -> PolicyRules {
     PolicyRules { star, keys }
 }
 
-fn native_keys(projection: &PolicyProjection<'_>) -> Vec<(String, Vec<(String, ToolAction)>)> {
+fn native_keys(projection: &PolicyProjection) -> Vec<(String, Vec<(String, ToolAction)>)> {
     let mut keys = Vec::new();
     // Built-in tools before MCP refs, as the flat deny list always was.
     let mut rules: Vec<_> = projection
@@ -509,9 +506,12 @@ fn read_author(value: &OrderedValue, notes: &mut Notes<'_>) -> (Option<ToolActio
     (star, keys)
 }
 
+/// An effect in OpenCode's own words, which have no `defer`.
 fn read_effect(value: &OrderedValue) -> Option<ToolAction> {
     match value {
-        OrderedValue::String(effect) => ToolAction::parse(effect),
+        OrderedValue::String(effect) => {
+            ToolAction::parse(effect).filter(|action| *action != ToolAction::Defer)
+        }
         _ => None,
     }
 }

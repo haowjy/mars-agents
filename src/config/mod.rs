@@ -30,7 +30,6 @@ use mars_schema::tool_rule_map::ToolRuleMap;
 
 pub use overlay_file::OverlayFile;
 pub mod layering;
-pub mod migrations;
 mod overlay_file;
 pub mod routing_settings;
 mod save;

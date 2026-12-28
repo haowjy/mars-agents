@@ -341,6 +341,7 @@ fn open_root(cli: &Cli, opens: &Opens) -> Result<MarsContext, MarsError> {
                             &args.targets,
                             &crate::layout::Layout::project(start),
                         )?;
+                        args.host.host()?;
                     }
                     let initialized = init::initialize_project(cli.root.as_deref(), None)?;
                     if !cli.json {

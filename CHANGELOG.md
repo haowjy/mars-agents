@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.17] - 2026-12-28
+
+### Added
+- A package can keep files, such as a skill's tests, in its repository and out of what people install: mark them `export-ignore` in a committed `.gitattributes`. See [what a skill folder ships](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#what-a-skill-folder-ships).
+
+### Fixed
+- A release reaches npm, PyPI, crates.io and GitHub only after every build has succeeded, so a build lost on GitHub's side no longer leaves a version on some channels and missing from others.
+- A package fetched with git now leaves out the files its `.gitattributes` marks `export-ignore`, as the GitHub download already did. Mars fetches every package again once after this update. If a package's files change, `mars sync --frozen` fails until you run `mars sync` and commit the lock.
+- Your git `core.autocrlf` setting no longer changes the line endings of a package fetched with git.
+
 ## [0.55.16] - 2026-12-28
 
 ### Fixed

@@ -14,6 +14,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # crates.io downloads have intermittently failed with HTTP/2 framing
+  # errors ("[16] Error in the HTTP2 framing layer"). Force HTTP/1.1 and raise
+  # the retry count. maturin-action forwards CARGO_* into the manylinux
+  # build container automatically.
+  CARGO_HTTP_MULTIPLEXING: "false"
+  CARGO_NET_RETRY: "10"
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 # One run per tag: a dispatch and a tag push for the same tag queue instead of
@@ -142,14 +148,6 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
             artifact: mars-linux-arm64
-          # Cross-built: ARM macOS runners are often unavailable, and one missing leg blocks
-          # the release.
-          - target: aarch64-apple-darwin
-            runner: macos-15-intel
-            artifact: mars-darwin-arm64
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            artifact: mars-darwin-x64
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             artifact: mars-windows-x64.exe
@@ -214,24 +212,65 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
+  # Both Mac targets, binaries and wheels, in one job: GitHub drops a job that gets no Mac
+  # within about 15 minutes, so each Mac a release asks for is another chance to lose it.
+  build-macos:
+    name: Build macOS
+    # ARM is cross-built: ARM macOS runners are unavailable far more often than Intel ones.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Stage the user docs for the wheels
+        run: scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs
+
+      - name: Install maturin
+        run: pipx install 'maturin>=1.0,<2.0'
+
+      # Side by side because nearly all of a build is the final link-time optimization, which
+      # leaves most of the cores idle. Builds that share a target directory wait for each other.
+      - name: Build wheels
+        run: |
+          maturin build --release --out dist --target aarch64-apple-darwin --target-dir target/arm64 &
+          arm64=$!
+          maturin build --release --out dist --target x86_64-apple-darwin --target-dir target/x64 &
+          x64=$!
+          wait "$arm64"
+          wait "$x64"
+
+      # The binary npm and the GitHub Release ship is the one in the wheel. Building it with
+      # `cargo build` would compile everything again: maturin sets MACOSX_DEPLOYMENT_TARGET.
+      - name: Take the binaries out of the wheels
+        run: |
+          unzip -p dist/*_arm64.whl '*.data/scripts/mars' > mars-darwin-arm64
+          unzip -p dist/*_x86_64.whl '*.data/scripts/mars' > mars-darwin-x64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mars-darwin
+          path: mars-darwin-*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-darwin
+          path: dist/*.whl
+
   pypi-wheels:
     name: Build PyPI wheels (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    env:
-      # crates.io downloads have intermittently failed with HTTP/2 framing
-      # errors ("[16] Error in the HTTP2 framing layer") during maturin's
-      # `cargo metadata`. Force HTTP/1.1 and raise the retry count. These are
-      # CARGO_*-prefixed, which maturin-action forwards into the manylinux
-      # build container automatically.
-      CARGO_HTTP_MULTIPLEXING: "false"
-      CARGO_NET_RETRY: "10"
     strategy:
       # Releases are infrequent and gated on full preflight (fmt/clippy/test/
       # build) before the tag exists, so a wheel-leg failure here is an
       # infra/network flake, never broken code. Don't cancel the sibling legs:
       # cancellation buries the one real failure under "cancelled" noise and
       # balloons the `gh run rerun --failed` surface (which re-runs cancelled
-      # jobs too). PyPI publish is gated on all legs regardless, so letting
+      # jobs too). Publishing is gated on all legs regardless, so letting
       # them finish costs only cheap CI minutes.
       fail-fast: false
       matrix:
@@ -242,12 +281,6 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             artifact: wheels-linux-arm64
-          - target: aarch64-apple-darwin
-            runner: macos-15-intel
-            artifact: wheels-darwin-arm64
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            artifact: wheels-darwin-x64
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             artifact: wheels-windows-x64
@@ -276,10 +309,6 @@ jobs:
   pypi-sdist:
     name: Build PyPI sdist
     runs-on: ubuntu-latest
-    env:
-      # Same crates.io HTTP/2 flake mitigation as pypi-wheels.
-      CARGO_HTTP_MULTIPLEXING: "false"
-      CARGO_NET_RETRY: "10"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -303,7 +332,9 @@ jobs:
 
   pypi-publish:
     name: Publish PyPI
-    needs: [pypi-wheels, pypi-sdist, verify-provenance]
+    # Every channel waits for every build, so a lost build publishes nothing rather than
+    # a version that some channels have and others don't.
+    needs: &every-build [verify-provenance, build, build-macos, pypi-wheels, pypi-sdist]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -333,7 +364,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [build, verify-provenance]
+    needs: *every-build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -376,7 +407,7 @@ jobs:
 
   npm-publish:
     name: Publish npm packages
-    needs: [build, verify-provenance]
+    needs: *every-build
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -510,7 +541,7 @@ jobs:
 
   cargo-publish:
     name: Publish crate
-    needs: [build, verify-provenance]
+    needs: *every-build
     runs-on: ubuntu-latest
     permissions:
       contents: read

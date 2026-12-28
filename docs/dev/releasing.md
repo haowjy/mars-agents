@@ -28,12 +28,12 @@ PR to `main` carries the label. Patch-level changes merge to `main` on their own
 meridian-cli's [release-branch procedure](https://github.com/haowjy/meridian-cli/blob/main/docs/releasing.md#minor-and-major-releases-collect-on-a-release-branch)
 for the steps: part PRs, the combined changelog, and who merges what.
 
-Leave the release PR as a draft until Jimmy says the release is complete: other minor or
-major changes may still be in flight toward the branch, so never decide on your own that
-the part you landed is the last. Once he has, the agent leading the release marks it ready
-and merges it to `main` itself, once its whole-change review is resolved and CI is green.
-Jimmy already approved each change that crosses a boundary before it started, so the merge
-needs no second approval.
+A draft release PR isn't ready to review. Mark it ready once every change on it has landed, its
+whole-change review is resolved and CI is green. Then ask Jimmy whether to release: other minor
+or major changes may still be headed for the branch, so never decide on your own that yours is
+the last. Once he says so, the agent leading the release merges it to `main` itself. Jimmy
+already approved each change that crosses a boundary before it started, so the merge needs no
+second approval.
 
 ## Releasing
 
@@ -45,6 +45,12 @@ is green, the regressions the change could cause are exercised on the real syste
 against the final diff, with evidence from the commit being merged. A big fix or refactor
 also needs an independent review. A merge can release, so take the label with care:
 `release:patch` publishes to users, and a change with no user effect takes `release:skip`.
+
+**A release run that lost a job.** Nothing is published until every build has succeeded. When
+GitHub drops a build ("The job was not acquired by Runner of type hosted"), run
+`gh run rerun <run-id> --failed`: it repeats that build, then publishes everywhere. The same
+command finishes a run whose publish job failed; the channels that already have the version
+are left as they are.
 
 **A release run GitHub will not finish.** When `release.yml` fails on GitHub's side (artifact
 upload errors during an incident) and the run then stays `in_progress`, it can be neither

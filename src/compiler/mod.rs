@@ -237,7 +237,7 @@ fn install(
     });
     let agent_lists = agent_lists(&mars_agent_scan, &native_model_router);
     for (agent, list) in &agent_lists {
-        warn_unknown_models(agent, list, &aliases.merged, &models_cache, "", diag);
+        warn_unknown_models(agent, list, &aliases.merged, &models_cache, diag);
     }
     warn_lists_left_without_default(&agent_lists, diag);
     // Nothing is lost: the stale-cache line already says the catalog is refreshing, so this
@@ -589,13 +589,12 @@ fn agent_lists<'a>(
 
 /// Warns of each name in `agent`'s list, or dropped from it, that is neither an alias nor a model
 /// the catalog lists: a typo that the walk would otherwise pass over without a word, or a drop
-/// that misses the model it meant. `suffix` ends each line.
+/// that misses the model it meant.
 pub(crate) fn warn_unknown_models(
     agent: &str,
     list: &crate::build::policy::ModelList,
     aliases: &indexmap::IndexMap<String, crate::models::ModelAlias>,
     cache: &crate::models::ModelsCache,
-    suffix: &str,
     diag: &mut DiagnosticCollector,
 ) {
     for entry in list.entries() {
@@ -603,7 +602,7 @@ pub(crate) fn warn_unknown_models(
             diag.warn(
                 "unknown-model",
                 format!(
-                    "agent `{agent}` lists `{}`: {}{suffix}",
+                    "agent `{agent}` lists `{}`: {}",
                     entry.token,
                     crate::models::no_such_model(&entry.token)
                 ),
@@ -615,7 +614,7 @@ pub(crate) fn warn_unknown_models(
             diag.warn(
                 "unknown-model",
                 format!(
-                    "agent `{agent}` drops `{model}`, but no alias or model is named that: check the spelling of its `drop` entry{suffix}"
+                    "agent `{agent}` drops `{model}`, but no alias or model is named that: check the spelling of its `drop` entry"
                 ),
             );
         }

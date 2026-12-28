@@ -596,7 +596,14 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values
 - Hooks (`hooks/<name>/hook.toml`) that use `[hooks]`: warns when an `if` sits on an event that is not a tool event (it never matches), and for each event, handler type or matcher a managed target cannot render. See [Declaring Hooks in a Package](../config/mcp-and-hooks.md#declaring-hooks-in-a-package)
-- A model policy whose `alias` is not in the catalog, read from `mars.lock`
+- Model names in the package's own Agents (`model`, `models`, `model-policies`): a warning for each
+  that is neither an alias nor a model in the models catalog, and for an alias pinned to another
+  harness than the Agent's `harness:`, which can never run there. Aliases come from the package's
+  `[models]` and from the `[dependencies]` it just fetched, as a consumer would get them.
+  `mars.lock` is not read, so a fresh clone and a checkout with an old lock give the same answer,
+  and an alias only a `[local-dependencies]` package defines is unknown. The catalog is the
+  machine's cached one, which `mars models refresh` fetches. With no cached catalog (a new CI
+  machine), Mars can't tell a typo from a real model ID, so it reports no unknown names
 - The `source package validates` line, printed only when there are no errors
 
 If a `mars.toml` is present in the target directory, also runs a **field-loss
@@ -623,16 +630,22 @@ $ mars check --offline
   1 agents, 1 skills, 1 dependencies
   the package's own files validate for .mars/ canonical store and native harness targets
 
-  warning: [dependencies-unchecked] not the full check: `--offline` did not fetch `base`, so whether the dependencies resolve, and any skill or agent name this package doesn't ship itself, were not checked
+  warning: [dependencies-unchecked] not the full check: `--offline` did not fetch `base`, so whether the dependencies resolve, and any skill, agent or model name not defined here, were not checked
   hint: run `mars check` with network access before publishing
 ```
 
 It exits 1 when the package's own files have an error and 0 when they don't. The
 `dependencies-unchecked` warning is in the `warnings` of `--json` too. It covers everything that
 needs a dependency's contents: `skill-ref.missing`, `skill-ref.provider`, `skill-ref.dependency`,
-`package-agent.missing` and a `selection.duplicate-slug` with a dependency. No dependency is read,
+`package-agent.missing`, a `selection.duplicate-slug` with a dependency, and model names the package
+doesn't define. No dependency is read,
 even one at a local `path` or already in the cache. A package with no `[dependencies]` has nothing
 to fetch, so it gets the full check and no warning.
+
+Someone who installs a source with no `[package]` doesn't receive its `[dependencies]`, so
+`mars check` never fetches them there, with or without network. A skill only a dependency ships is
+then a `skill-ref.missing` error, and `dependencies-unchecked` says once that model names the source
+doesn't define were not checked. Add `[package]` to publish it with its dependencies.
 
 [`mars version`](#mars-version) always runs the full check, so an offline pass never publishes.
 

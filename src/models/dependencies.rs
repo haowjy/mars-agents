@@ -10,7 +10,7 @@ use crate::types::SourceName;
 
 use super::{ModelAlias, ResolvedDepModels};
 
-pub(crate) fn declaration_ordered_dep_models(
+fn declaration_ordered_dep_models(
     graph: &ResolvedGraph,
     config: &EffectiveConfig,
 ) -> Vec<ResolvedDepModels> {
@@ -111,6 +111,15 @@ pub(crate) fn declaration_ordered_dep_models(
             })
         })
         .collect()
+}
+
+/// The aliases the packages of `graph` define, before any config file's: what a sync records in
+/// `mars.lock`. The package declared first wins a name two define.
+pub(crate) fn dependency_aliases(
+    graph: &ResolvedGraph,
+    config: &EffectiveConfig,
+) -> IndexMap<String, ModelAlias> {
+    super::dependency_alias_snapshot(&declaration_ordered_dep_models(graph, config))
 }
 
 pub(crate) fn merged_model_aliases(

@@ -337,7 +337,9 @@ fn release_workflow_pins_known_good_npm_for_provenance() {
 fn release_workflow_pypi_publish_uses_trusted_publisher_with_required_inputs() {
     let workflow = read(".github/workflows/release.yml");
 
-    assert!(workflow.contains("needs: [pypi-wheels, pypi-sdist, verify-provenance]"));
+    assert!(workflow.contains(
+        "needs: &every-build [verify-provenance, build, build-macos, pypi-wheels, pypi-sdist]"
+    ));
     assert!(workflow.contains("uses: pypa/gh-action-pypi-publish@release/v1"));
     assert!(workflow.contains("packages-dir: dist"));
 }

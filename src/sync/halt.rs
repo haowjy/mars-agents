@@ -162,7 +162,7 @@ pub(crate) fn persist_pending_config_mutation(
         Some(ConfigMutation::SetOverride { .. }) => {
             crate::config::save_local(&ctx.layout, &loaded.local)?;
         }
-        Some(ConfigMutation::LinkTarget { local: true, .. }) => {
+        Some(ConfigMutation::LinkTargets { local: true, .. }) => {
             if !loaded.local_changed {
                 return Ok(Vec::new());
             }
@@ -175,7 +175,7 @@ pub(crate) fn persist_pending_config_mutation(
         ) => {
             crate::config::save(&ctx.layout, &loaded.config)?;
         }
-        Some(ConfigMutation::LinkTarget { local: false, .. }) => {
+        Some(ConfigMutation::LinkTargets { local: false, .. }) => {
             crate::config::save(&ctx.layout, &loaded.config)?;
             if loaded.local_changed {
                 crate::config::save_local(&ctx.layout, &loaded.local)?;
@@ -219,13 +219,18 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
         Some(ConfigMutation::SetRename { from, to, .. }) => {
             vec![format!("rename of `{from}` to `{to}` in mars.toml")]
         }
-        Some(ConfigMutation::LinkTarget { target, local }) => {
+        Some(ConfigMutation::LinkTargets { targets, local }) => {
             let file = if *local {
                 "mars.local.toml"
             } else {
                 "mars.toml"
             };
-            vec![format!("target `{target}` in {file}")]
+            let noun = if targets.len() == 1 {
+                "target"
+            } else {
+                "targets"
+            };
+            vec![format!("{noun} `{}` in {file}", targets.join("`, `"))]
         }
         None if has_bump_version_changes(loaded, request) => loaded
             .dependency_changes

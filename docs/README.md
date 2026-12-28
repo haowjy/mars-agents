@@ -33,6 +33,8 @@ and `mars link .claude` adds the harness copies:
   + .claude/agents/reviewer.md (native agent)
 ```
 
+If you use several harnesses, name them all in one command: `mars link claude codex`.
+
 Check the result:
 
 ```bash

@@ -29,9 +29,9 @@ pub enum ConfigMutation {
         source_name: SourceName,
         local_path: PathBuf,
     },
-    /// Name a target in `settings.targets` of mars.toml, or of mars.local.toml when `local`, so
-    /// the sync that follows installs into it.
-    LinkTarget { target: String, local: bool },
+    /// Name targets in `settings.targets` of mars.toml, or of mars.local.toml when `local`, so
+    /// the sync that follows installs into them.
+    LinkTargets { targets: Vec<String>, local: bool },
     /// Rename the item the lock records at `from`, so it installs at `to`. The mapping names the
     /// item by its path in the package, which only the resolved graph knows: [`set_rename`]
     /// writes it, and [`check_rename`] refuses unless it is that item.
@@ -104,20 +104,22 @@ pub(crate) fn apply_mutation(
             Ok(Vec::new())
         }
         ConfigMutation::SetOverride { .. } => Ok(Vec::new()),
-        ConfigMutation::LinkTarget {
-            target,
+        ConfigMutation::LinkTargets {
+            targets: linked,
             local: false,
         } => {
             let mut targets = crate::config::targets::managed_targets(&config.settings);
-            if !targets.contains(target) {
-                targets.push(target.clone());
+            for target in linked {
+                if !targets.contains(target) {
+                    targets.push(target.clone());
+                }
             }
             // The key is retired; leaving it beside the `targets` just written would only warn.
             config.settings.managed_root = None;
             config.settings.targets = Some(targets);
             Ok(Vec::new())
         }
-        ConfigMutation::LinkTarget { local: true, .. } => Ok(Vec::new()),
+        ConfigMutation::LinkTargets { local: true, .. } => Ok(Vec::new()),
         // Written once the graph is known: [`set_rename`].
         ConfigMutation::SetRename { .. } => Ok(Vec::new()),
     }
@@ -334,7 +336,7 @@ fn adding_targets_floor() -> semver::Version {
     running.min(semver::Version::new(0, 39, 0))
 }
 
-/// Which files `mars link` changes: `(mars.toml, mars.local.toml)`. The project file is the
+/// Which files linking `target` changes: `(mars.toml, mars.local.toml)`. The project file is the
 /// target's home unless `--local` asked for this machine only; a target `mars.toml` already
 /// names stays there, and a copy in `mars.local.toml` goes.
 pub(crate) fn link_changes(
@@ -375,17 +377,24 @@ pub(crate) fn apply_local_mutation(
                 },
             );
         }
-        ConfigMutation::LinkTarget {
-            target,
+        ConfigMutation::LinkTargets {
+            targets,
             local: false,
         } => {
-            crate::config::targets::unset_target(&mut local.settings.targets, target);
+            for target in targets {
+                crate::config::targets::unset_target(&mut local.settings.targets, target);
+            }
         }
-        ConfigMutation::LinkTarget {
-            target,
+        ConfigMutation::LinkTargets {
+            targets,
             local: true,
         } => {
-            if link_changes(config, local, target, true).1 {
+            let added: Vec<String> = targets
+                .iter()
+                .filter(|target| link_changes(config, local, target, true).1)
+                .cloned()
+                .collect();
+            if !added.is_empty() {
                 let floor = adding_targets_floor();
                 let (effective, _) = crate::config::merge_with_root(
                     config.clone(),
@@ -403,7 +412,7 @@ pub(crate) fn apply_local_mutation(
                     .settings
                     .targets
                     .get_or_insert_with(Vec::new)
-                    .push(target.clone());
+                    .extend(added);
             }
         }
         ConfigMutation::UpsertDependencies(..)

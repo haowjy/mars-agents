@@ -121,6 +121,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
                 &crate::layout::Layout::project(dir.path()),
                 false,
             ),
+            skill_md: &|_, _, _| None,
             options: NativeAgentSurfaceCompileOptions {
                 force: false,
                 dry_run: false,
@@ -217,6 +218,7 @@ fn compile_with_policy(
         adopted_paths: &adopted_paths,
         facts: &crate::sync::machine_local::Facts::default(),
         saves: &crate::conflict_saves::ConflictSaves::new(&layout, false),
+        skill_md: &|_, _, _| None,
         options: NativeAgentSurfaceCompileOptions {
             force: false,
             dry_run: false,
@@ -361,7 +363,7 @@ fn an_agent_with_no_default_names_no_model_in_every_native_copy() {
 #[test]
 fn native_files_carry_append_instructions_except_agy() {
     use crate::build::policy::agent_rules;
-    use crate::compiler::agents::lower::{NativeModel, lower_for_harness_with_instructions};
+    use crate::compiler::agents::lower::{AgentSource, NativeModel, lower_for_harness};
     use mars_schema::config_layers::{AliasView, ConfigLayers};
 
     let p = mars_schema::agent::read(
@@ -409,13 +411,16 @@ fn native_files_carry_append_instructions_except_agy() {
     );
 
     let codex = String::from_utf8(
-        lower_for_harness_with_instructions(
+        lower_for_harness(
             HarnessId::Codex,
-            "a",
-            &resolved_native.profile,
-            "# Body",
-            &NativeModel::Set("gpt-6.1-terra".into()),
-            resolved_native.append_instructions.as_deref(),
+            AgentSource {
+                name: "a",
+                profile: &resolved_native.profile,
+                body: "# Body",
+                model: &NativeModel::Set("gpt-6.1-terra".into()),
+                append_instructions: resolved_native.append_instructions.as_deref(),
+                installed_skills: None,
+            },
         )
         .bytes,
     )
@@ -423,13 +428,16 @@ fn native_files_carry_append_instructions_except_agy() {
     assert!(codex.contains("EARTH-SECOND\n\nTERRA-FIRST\n\nENTRY"));
 
     let agy = String::from_utf8(
-        lower_for_harness_with_instructions(
+        lower_for_harness(
             HarnessId::Agy,
-            "a",
-            &resolved_native.profile,
-            "# Body",
-            &NativeModel::Clear,
-            resolved_native.append_instructions.as_deref(),
+            AgentSource {
+                name: "a",
+                profile: &resolved_native.profile,
+                body: "# Body",
+                model: &NativeModel::Clear,
+                append_instructions: resolved_native.append_instructions.as_deref(),
+                installed_skills: None,
+            },
         )
         .bytes,
     )

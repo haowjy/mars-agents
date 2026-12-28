@@ -6,7 +6,7 @@
 
 use serde_yaml::Value;
 
-fn value_label(val: &Value) -> String {
+pub(crate) fn value_label(val: &Value) -> String {
     val.as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| crate::ordered::plain(val))

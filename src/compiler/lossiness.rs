@@ -12,7 +12,9 @@
 //! was has no news (`LossinessMode::Written`; `--verbose` and `mars check` cover every item). A site
 //! goes quiet only as `Quiet { why }` (a lost field that restricts nothing, or something else
 //! already covers it), `Approximate`, or `MeridianOnly` (a launch-time field); those print per
-//! item under `--verbose`. Quiet needs a reason, so an unclassified site is loud.
+//! item under `--verbose`. Quiet needs a reason, so an unclassified site is loud. An Agent's
+//! `standing-context` has no record: only the Meridian hosts read it, from the installed profile,
+//! and no harness output needs it.
 
 use std::collections::{BTreeMap, BTreeSet};
 

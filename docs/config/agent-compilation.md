@@ -684,7 +684,7 @@ Quiet by default, listed with its reason under `--verbose`:
 
 | Quiet class | Why |
 |---|---|
-| Launch-time fields: `model-policies`, `sandbox`, `approval`, `mode`, `fanout`, and the network fields on targets that do not lower them | Meridian applies them at spawn |
+| Launch-time fields: `model-policies`, `sandbox`, `approval`, `mode`, `fanout`, `cross-family`, and the network fields on targets that do not lower them | Meridian applies them at spawn |
 | `network: allow` on Codex | A grant, not a restriction |
 | A deny of `edit`, `write` or `notebook` on a Codex agent with `sandbox: read-only` | The Codex file carries that sandbox, which already blocks file writes. Mars checks the agent's sandbox; any other sandbox, and every other target (whose files carry none), keep the line |
 | `network: allow` or `default_network = "allow"`, a plain grant, `user-invocable: false`, `model-invocable: false`, an OpenCode `permission` entry that Mars's rules for the same tool replace, an MCP grant on Pi, every skill field | Nothing the author withheld is lost, or the field restricts nothing |
@@ -736,6 +736,8 @@ Compact per-field, per-target classification:
 | `skills.load` | preserved | exact for subagents; approximate for `--agent` | approximate | approximate | approximate | approximate (body line) |
 | `skills.available` | preserved | approximate | approximate | approximate | approximate | approximate |
 | `model-policies` | preserved | meridian-only | meridian-only | meridian-only | meridian-only | meridian-only |
+| `cross-family` | preserved | meridian-only | meridian-only | meridian-only | meridian-only | meridian-only |
+| `standing-context` | preserved | not written, no note | not written, no note | not written, no note | not written, no note | not written, no note |
 | `harness-overrides.<target>` | preserved | extra keys | extra keys | extra keys | extra keys | extra keys |
 | body | preserved | exact | approximate | exact | exact | exact |
 

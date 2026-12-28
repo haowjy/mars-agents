@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.55.11] - 2026-12-28
+
+### Added
+- Agent profiles take `standing-context` (boolean, default `true`). With `standing-context: false`, the Meridian hosts (the `meridian` CLI and Meridian Flow) do not give the agent the project's standing orders and instructions or the current work's name, goal and status. Mars validates the key, keeps it in the installed `.mars/agents/` profile, exposes it in the `@meridian-flow/mars-schema` reading (`fields["standing-context"]`) and the field catalog, and writes it to no native agent file or plugin. See [`standing-context`](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#standing-context).
+
 ## [0.55.10] - 2026-12-27
 
 ### Added

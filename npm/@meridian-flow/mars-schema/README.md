@@ -184,7 +184,7 @@ natives["meridian-flow"].work;                 // { kind: "tools", tools: ["work
 ```ts
 const { tools } = read("agents/a.md", text).fields;      // [{ capability, pattern, action }, ...]
 const p = project(tools, "meridian-flow");
-p.allow; p.deny; p.ask;     // native tool names after stricter rules win shared names
+p.allow; p.defer; p.deny; p.ask;  // native tool names after stricter rules win shared names
 p.default;                  // "deny" for `{"*": deny}`: what a tool no rule names gets; null without a `*` rule
 p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | null (for `*`)
 ```
@@ -193,7 +193,9 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `skill(name): deny` is `known` and projects as `skill(name)`. Flow removes only the named skill from the Agent’s catalog, including from the profile’s preloads, using the same literal, case-sensitive name matching as `matchToolPattern`. Flow interprets the native `skill` deny as profile-only: explicitly listed skills are still preloaded or available as declared. A nonliteral skill deny has no native names and a note. A scoped allow or ask is `known` but does not grant access under an allow-list that omits `skill`; use the unscoped `skill: allow` to grant the tool. A scoped allow changes nothing if the tool is already available. Flow does not ask before loading a skill.
 
-On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`) lower onto Flow's connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which take the server as an argument and cannot be scoped to one. An `mcp(...)` deny, whatever it names, is `known` and disallows all of them, which can be broader than written, the safe direction (the rule's `note` says it covers every server). An `ask` lands on all of them the same way. An `allow` or `ask` under an allow-list (a `*` rule that is not `allow`) is `known` with no native names and a `note` saying none is granted, because granting them would give every connection and not the one named; show the note as a warning. With no allow-list the tools are available anyway, so an `allow` is `known` and loses nothing.
+On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`) lower onto Flow's connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which take the server as an argument and cannot be scoped to one. An `mcp(...)` deny, whatever it names, is `known` and disallows all of them, which can be broader than written, the safe direction (the rule's `note` says it covers every server). An `ask` lands on all of them the same way. An `allow` or `ask` under an allow-list (a `*` rule that is `deny` or `ask`) is `known` with no native names and a `note` saying none is granted, because granting them would give every connection and not the one named; show the note as a warning. With no allow-list the tools are available anyway, so an `allow` is `known` and loses nothing.
+
+`defer` permits a tool and leaves its definition out until the Agent asks for it. Only `meridian-flow` keeps it: the deferred names are in `defer` (never also in `allow`), and `default` is `"defer"` for `{"*": defer}`, which is not an allow-list. Every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
 
 ### `matchToolPattern`
 

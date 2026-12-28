@@ -47,6 +47,7 @@
     "mcp_call",
     "mcp_run"
   ],
+  "defer": [],
   "deny": [],
   "ask": [],
   "available": [

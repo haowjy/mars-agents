@@ -1,0 +1,40 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    {
+      "capability": "*",
+      "pattern": null,
+      "action": "defer"
+    },
+    {
+      "capability": "read",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "web",
+      "pattern": null,
+      "action": "defer"
+    },
+    {
+      "capability": "web_search",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "work_save",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "github/*",
+      "action": "allow"
+    },
+    {
+      "capability": "agent",
+      "pattern": null,
+      "action": "deny"
+    }
+  ]
+}

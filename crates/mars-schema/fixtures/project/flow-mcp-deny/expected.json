@@ -33,7 +33,7 @@
       "status": "known",
       "native": [],
       "native_tools": [],
-      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then allow); this rule is left out",
+      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then allow); this rule is left out",
       "covered_by": {
         "action": "deny",
         "key": "mcp(github/*)"
@@ -60,6 +60,7 @@
   "allow": [
     "read"
   ],
+  "defer": [],
   "deny": [
     "mcp_describe",
     "mcp_call",

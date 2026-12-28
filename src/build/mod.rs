@@ -304,13 +304,13 @@ pub(crate) fn resolve_bundle_tools(
                     .covered_by
                     .as_ref()
                     .map(|by| format!("never applies: `{by}` covers it"))
-                    .or_else(|| projected.note().map(str::to_string))
+                    .or_else(|| projected.note())
                     .into_iter()
                     .chain(not_carried)
                     .reduce(|note, reason| format!("{note}; {reason}")),
             };
             ToolRuleSpec {
-                rule: (*rule).clone(),
+                rule: rule.clone(),
                 native,
                 native_tools: projected.native_tools(),
                 native_status: projected.status.map(bundle_native_status),

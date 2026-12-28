@@ -2,7 +2,7 @@
 //! cannot name, and which stricter rule wins a shared name.
 //!
 //! Canonical Mars profiles express tool gating with a `tools:` action map (`rule: allow`,
-//! `deny` or `ask`), whole-server or per-tool MCP grants being `mcp(...)` keys in it.
+//! `defer`, `deny` or `ask`), whole-server or per-tool MCP grants being `mcp(...)` keys in it.
 //! [`project`] spells a policy for one [`Host`]: a harness the binary writes files for, or
 //! Meridian Flow, which only consumes the result. Native agent lowering, skill lowering, the
 //! launch bundle and the WASM export all read that projection; nothing else turns a rule into
@@ -86,6 +86,8 @@ const FLOW_MCP_DENY_NOTE: &str = "Flow's connection tools are not scoped to one 
 const FLOW_MCP_ASK_NOTE: &str = "Flow's connection tools are not scoped to one server or tool, so this rule asks before every connection tool, for every server";
 const FLOW_MCP_GRANT_NOTE: &str = "Flow cannot scope a connection tool to one server or tool, so granting them would give every connection; none is given";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
+/// Joined to the note of a `defer` rule on a host that is given `allow` for it.
+const DEFER_AS_ALLOW_NOTE: &str = "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other";
 const NO_NATIVE_NAME: &str = "no native name known for this tool on this harness; left out";
 
 /// The stricter rule that wins a covered rule's calls, as its author wrote it.
@@ -159,6 +161,8 @@ pub struct ProjectedRule {
     /// A harness-specific consequence of this projection that callers must surface even when
     /// the native name is known.
     note: Option<&'static str>,
+    /// The author wrote `defer`, which this host is given as `allow`.
+    defer_as_allow: bool,
     /// The stricter rule (`deny bash`) that covers this one, so that it never applies: another
     /// rule wins every call it would match, or every name it has on this harness.
     pub covered_by: Option<CoveredBy>,
@@ -170,6 +174,7 @@ impl ProjectedRule {
             bindings,
             status: Some(NativeStatus::Known),
             note,
+            defer_as_allow: false,
             covered_by: None,
         }
     }
@@ -179,6 +184,7 @@ impl ProjectedRule {
             bindings: Vec::new(),
             status: Some(status),
             note: None,
+            defer_as_allow: false,
             covered_by: None,
         }
     }
@@ -235,16 +241,22 @@ impl ProjectedRule {
         self.status.and_then(NativeStatus::note)
     }
 
-    /// A known projection's semantic note, or an unknown projection's gap reason.
-    pub fn note(&self) -> Option<&'static str> {
-        self.note.or_else(|| self.gap())
+    /// A known projection's semantic note or an unknown projection's gap reason, then what became
+    /// of a `defer`, joined with `; `.
+    pub fn note(&self) -> Option<String> {
+        self.note
+            .or_else(|| self.gap())
+            .into_iter()
+            .chain(self.defer_as_allow.then_some(DEFER_AS_ALLOW_NOTE))
+            .map(str::to_owned)
+            .reduce(|note, next| format!("{note}; {next}"))
     }
 }
 
 /// Project `rule` onto `harness`. The one place a capability becomes native permission names
 /// and unscoped harness tool names.
 ///
-/// `restricted` is whether the policy has a `*` rule that is not `allow`: the Agent lists the
+/// `restricted` is whether the policy has a `*` rule that is `deny` or `ask`: the Agent lists the
 /// tools it has, so an `allow` or `ask` is what would grant a tool.
 fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule {
     let mcp = host.spec().mcp;
@@ -253,6 +265,7 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
             bindings: Vec::new(),
             status: None,
             note: None,
+            defer_as_allow: false,
             covered_by: None,
         },
         capability if capability.names_mcp() && matches!(mcp, McpNaming::ConnectionTools) => {
@@ -287,7 +300,7 @@ fn project_flow_skill(rule: &ToolRule) -> ProjectedRule {
         }
         ToolAction::Deny => Some("Flow can only deny skills by literal name; this rule is ignored"),
         ToolAction::Ask => Some("Flow doesn't ask before loading a skill; this rule is ignored"),
-        ToolAction::Allow => None,
+        ToolAction::Allow | ToolAction::Defer => None,
     };
     ProjectedRule::known(Vec::new(), note)
 }
@@ -305,7 +318,7 @@ fn project_flow_connection_tools(action: ToolAction, restricted: bool) -> Projec
     let note = match action {
         ToolAction::Deny => Some(FLOW_MCP_DENY_NOTE),
         ToolAction::Ask => Some(FLOW_MCP_ASK_NOTE),
-        ToolAction::Allow => None,
+        ToolAction::Allow | ToolAction::Defer => None,
     };
     let bindings = tool_natives::FLOW_CONNECTION_TOOLS
         .iter()
@@ -318,7 +331,7 @@ fn project_flow_connection_tools(action: ToolAction, restricted: bool) -> Projec
 /// nothing and a deny or an ask cannot be applied.
 fn project_agy_mcp(action: ToolAction) -> ProjectedRule {
     match action {
-        ToolAction::Allow => ProjectedRule::known(Vec::new(), None),
+        ToolAction::Allow | ToolAction::Defer => ProjectedRule::known(Vec::new(), None),
         ToolAction::Deny | ToolAction::Ask => {
             ProjectedRule::with_status(NativeStatus::Unknown(AGY_MCP_RESTRICTION))
         }
@@ -385,19 +398,37 @@ fn project_builtin_capability(
 
 /// Lower `policy` onto `host`. The one place a rule list becomes native names, gaps and
 /// coverage; pure over the rules, the host and the published native tables.
-pub fn project(policy: &EffectiveToolPolicy, host: impl Into<Host>) -> PolicyProjection<'_> {
+///
+/// `defer` becomes `allow` here, for every host but Meridian Flow, before any rule is compared with
+/// another. What reads the projection (native files, the launch bundle) therefore never meets one.
+pub fn project(policy: &EffectiveToolPolicy, host: impl Into<Host>) -> PolicyProjection {
     let host = host.into();
+    let mut policy = policy.clone();
+    let mut deferred = vec![false; policy.rules.len()];
+    if host != Host::MeridianFlow {
+        for (rule, deferred) in policy.rules.iter_mut().zip(&mut deferred) {
+            if rule.action == ToolAction::Defer {
+                rule.action = ToolAction::Allow;
+                *deferred = true;
+            }
+        }
+    }
     let restricted = policy
         .rules
         .iter()
-        .any(|rule| rule.is_wildcard() && rule.action != ToolAction::Allow);
+        .any(|rule| rule.is_wildcard() && !rule.action.is_grant());
     let mut rules: Vec<(&ToolRule, ProjectedRule)> = policy
         .rules
         .iter()
-        .map(|rule| (rule, project_rule(rule, host, restricted)))
+        .zip(deferred)
+        .map(|(rule, defer_as_allow)| {
+            let mut projected = project_rule(rule, host, restricted);
+            projected.defer_as_allow = defer_as_allow;
+            (rule, projected)
+        })
         .collect();
     keep_strictest_per_native(&mut rules);
-    for (index, by) in covered(policy) {
+    for (index, by) in covered(&policy) {
         rules[index].1.beat(CoveredBy::new(by));
     }
     if host == Host::MeridianFlow
@@ -416,7 +447,11 @@ pub fn project(policy: &EffectiveToolPolicy, host: impl Into<Host>) -> PolicyPro
             }
         }
     }
-    PolicyProjection { host, rules }
+    let projected: Vec<ProjectedRule> = rules.into_iter().map(|(_, projected)| projected).collect();
+    PolicyProjection {
+        host,
+        rules: policy.rules.into_iter().zip(projected).collect(),
+    }
 }
 
 /// Which rules that name tools a query covers. `*` names none, so no kind covers it.
@@ -439,16 +474,17 @@ impl RuleKind {
 }
 
 /// The `note` on a rule that lost a native name to a stricter rule on the same name.
-const STRICTER_RULE_NOTE: &str = "a stricter rule controls the same native tool and wins (deny, then ask, then allow); this rule is left out";
+const STRICTER_RULE_NOTE: &str = "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then allow); this rule is left out";
 
 /// A policy's rules spelled for one harness, in profile order.
-pub struct PolicyProjection<'a> {
+pub struct PolicyProjection {
     host: Host,
-    rules: Vec<(&'a ToolRule, ProjectedRule)>,
+    rules: Vec<(ToolRule, ProjectedRule)>,
 }
 
-impl<'a> PolicyProjection<'a> {
-    pub fn rules(&self) -> &[(&'a ToolRule, ProjectedRule)] {
+impl PolicyProjection {
+    /// Each rule with its lowering. A `defer` this host is given as `allow` is an `allow` here.
+    pub fn rules(&self) -> &[(ToolRule, ProjectedRule)] {
         &self.rules
     }
 
@@ -485,7 +521,7 @@ impl<'a> PolicyProjection<'a> {
         names
     }
 
-    /// Names of every allow and ask rule, taken before coverage and conflict resolution cleared
+    /// Names of every allow, defer and ask rule, taken before coverage and conflict resolution cleared
     /// any: the tools an allowlist must keep available. A deny that beats one of them is
     /// written beside the list, never by emptying it.
     pub fn available(&self) -> Vec<String> {
@@ -520,7 +556,7 @@ impl<'a> PolicyProjection<'a> {
 /// native names each action ends with. A consumer decides from these what to warn about: a
 /// `status` other than `known`, a `covered_by` or a `note` is something the author may not
 /// have meant.
-impl Serialize for PolicyProjection<'_> {
+impl Serialize for PolicyProjection {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         struct Rule<'r>(&'r ToolRule, &'r ProjectedRule);
         impl Serialize for Rule<'_> {
@@ -537,11 +573,12 @@ impl Serialize for PolicyProjection<'_> {
             }
         }
         let rules: Vec<Rule> = self.rules.iter().map(|(r, p)| Rule(r, p)).collect();
-        let mut out = serializer.serialize_struct("ToolProjection", 7)?;
+        let mut out = serializer.serialize_struct("ToolProjection", 8)?;
         out.serialize_field("host", &self.host)?;
         out.serialize_field("default", &self.default_action().map(ToolAction::as_str))?;
         out.serialize_field("rules", &rules)?;
         out.serialize_field("allow", &self.natives(ToolAction::Allow, RuleKind::All))?;
+        out.serialize_field("defer", &self.natives(ToolAction::Defer, RuleKind::All))?;
         out.serialize_field("deny", &self.natives(ToolAction::Deny, RuleKind::All))?;
         out.serialize_field("ask", &self.natives(ToolAction::Ask, RuleKind::All))?;
         out.serialize_field("available", &self.available())?;
@@ -550,7 +587,7 @@ impl Serialize for PolicyProjection<'_> {
 }
 
 /// Of the rules that name one native permission, the strictest action keeps it (deny, then ask,
-/// then allow), as Claude's own lists do. `edit: deny` beside `write: allow` leaves the allow
+/// then defer, then allow), as Claude's own lists do. `edit: deny` beside `write: allow` leaves the allow
 /// no `Write` on Claude and no `write` on Pi; capabilities a harness cannot tell apart
 /// (`write` and `edit` on Codex) resolve the same way. A rule that loses a name gets a note.
 fn keep_strictest_per_native(rules: &mut [(&ToolRule, ProjectedRule)]) {
@@ -633,6 +670,38 @@ mod tests {
             projection.available(),
             ["Write", "Bash(git status *)", "Bash"]
         );
+    }
+
+    #[test]
+    fn defer_is_allow_with_a_note_on_every_harness() {
+        let policy = agent_policy(
+            "---\nname: a\ndescription: d\ntools:\n  '*': defer\n  bash: defer\n  write: allow\n  edit: defer\n---\n",
+        );
+        for harness in [
+            HarnessId::Claude,
+            HarnessId::Codex,
+            HarnessId::OpenCode,
+            HarnessId::Pi,
+            HarnessId::Agy,
+        ] {
+            let projection = project(&policy, harness);
+            assert_eq!(projection.default_action(), Some(ToolAction::Allow));
+            for (index, (rule, projected)) in projection.rules().iter().enumerate() {
+                assert_eq!(rule.action, ToolAction::Allow, "{harness:?}");
+                assert_eq!(projected.covered_by, None, "{harness:?}");
+                assert_eq!(
+                    projected.note().as_deref(),
+                    (index != 2).then_some(DEFER_AS_ALLOW_NOTE),
+                    "{harness:?} {}",
+                    rule.render()
+                );
+            }
+            assert!(
+                !projection
+                    .natives(ToolAction::Allow, RuleKind::All)
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
@@ -863,7 +932,7 @@ mod tests {
             projection.rules()[0]
                 .1
                 .note()
-                .is_some_and(|note| note.contains("deny, then ask, then allow"))
+                .is_some_and(|note| note.contains("deny, then ask, then defer, then allow"))
         );
     }
 

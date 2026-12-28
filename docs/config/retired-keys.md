@@ -42,7 +42,7 @@ tools:
   bash: deny
 ```
 
-A `tools` list (`tools: [read, grep]`) is an error (`tools.list-form`): schema 1 `tools` is a map of capability to `allow`, `deny` or `ask`. To restrict an Agent to a list, write an allowlist: `"*": deny` plus an `allow` per capability.
+A `tools` list (`tools: [read, grep]`) is an error (`tools.list-form`): schema 1 `tools` is a map of capability to `allow`, `defer`, `deny` or `ask`. To restrict an Agent to a list, write an allowlist: `"*": deny` plus an `allow` per capability.
 
 ## Agent MCP tools
 

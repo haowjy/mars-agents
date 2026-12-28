@@ -1,0 +1,35 @@
+{
+  "host": "claude",
+  "rules": [
+    {
+      "capability": "*",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "read",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "edit",
+      "pattern": null,
+      "action": "defer"
+    },
+    {
+      "capability": "write",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "workflow",
+      "pattern": null,
+      "action": "defer"
+    },
+    {
+      "capability": "made_up",
+      "pattern": null,
+      "action": "defer"
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "host": "claude",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "read",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "Read"
+      ],
+      "native_tools": [
+        "Read"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "edit",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "Edit",
+        "Write",
+        "NotebookEdit"
+      ],
+      "native_tools": [
+        "Edit",
+        "Write",
+        "NotebookEdit"
+      ],
+      "note": "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "write",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "Write"
+      ],
+      "native_tools": [
+        "Write"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "workflow",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "Workflow"
+      ],
+      "native_tools": [
+        "Workflow"
+      ],
+      "note": "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "made_up",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "no native name known for this tool on this harness; left out; written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "Read",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "Workflow"
+  ],
+  "defer": [],
+  "deny": [],
+  "ask": [],
+  "available": [
+    "Read",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "Workflow"
+  ]
+}

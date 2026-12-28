@@ -83,7 +83,7 @@ impl<'de> Deserialize<'de> for ToolRuleMap {
             type Value = ToolRuleMap;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a table of tool name to allow, deny or ask")
+                f.write_str("a table of tool name to allow, defer, deny or ask")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
@@ -91,6 +91,14 @@ impl<'de> Deserialize<'de> for ToolRuleMap {
                 while let Some(raw) = map.next_key::<String>()? {
                     let action = map.next_value::<ToolAction>()?;
                     let name = OverlayToolName::try_from(raw).map_err(A::Error::custom)?;
+                    action.accepts(name.parsed()).map_err(|err| {
+                        A::Error::custom(format!(
+                            "`{}` = \"{}\"; allowed: {}",
+                            String::from(name.clone()),
+                            action.as_str(),
+                            err.allowed()
+                        ))
+                    })?;
                     if let Some((earlier, _)) = entries
                         .iter()
                         .find(|(earlier, _)| earlier.parsed() == name.parsed())
@@ -163,6 +171,19 @@ mod tests {
         assert!(parse("mcp = \"deny\"\n").is_err());
         assert!(parse("bash = \"block\"\n").is_err());
         assert!(parse("bash = 1\n").is_err());
+        for key in [
+            "bash(git push:*)",
+            "mcp(github)",
+            "mcp(github/x)",
+            "mcp__github__x",
+        ] {
+            let error = parse(&format!("\"{key}\" = \"defer\"\n")).unwrap_err();
+            assert!(
+                error.to_string().contains("`defer` on a whole tool"),
+                "{key}: {error}"
+            );
+        }
+        assert!(parse("bash = \"defer\"\n").is_ok());
     }
 
     #[test]

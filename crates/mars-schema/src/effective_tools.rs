@@ -18,14 +18,15 @@ use crate::tool_rule_map::ToolRuleMap;
 ///    what two answers (the agent's, the project's; the stricter decides) would. A project-wide
 ///    rule restricts every agent and widens none:
 ///
-///    | project rule | no `'*'` | `'*': allow` or `ask` | `'*': deny` |
-///    |---|---|---|---|
-///    | `deny` | joins | joins | joins |
-///    | `ask` | joins | joins | cut down by [`cut_down_ask`] |
-///    | `allow` | joins | dropped | dropped |
+///    | project rule | no `'*'` | `'*': allow` or `defer` | `'*': ask` | `'*': deny` |
+///    |---|---|---|---|---|
+///    | `deny` | joins | joins | joins | joins |
+///    | `ask` | joins | joins | joins | cut down by [`cut_down`] |
+///    | `defer` | joins | joins | cut down | cut down |
+///    | `allow` | joins | dropped | dropped | dropped |
 ///
 ///    A project-wide rule the agent already states adds nothing: the agent's rule stays, with its
-///    own origin. A cut-down `ask` is a new rule of origin `Project`.
+///    own origin. A cut-down rule is a new rule of origin `Project`.
 ///
 /// The result is the agent's side followed by the project-wide rules it did not already hold.
 /// Nothing the agent wrote is dropped: a rule a stricter one covers stays, and [`covered`]
@@ -59,7 +60,7 @@ pub fn effective_tools(
 /// [`effective_tools`] for an agent side the caller already holds: `agent_rules` stand in for
 /// the profile's and the overlay's rules, with their origins kept. The current `overlay` lifts the
 /// project-wide rule for a key only when `agent_rules` hold an `Overlay` rule with the same key
-/// and action as the overlay's entry. An exemption added or changed since the caller stored its
+/// and permission as the overlay's entry. An exemption added or changed since the caller stored its
 /// rules would otherwise drop the project rule without the rule that replaces it; the project
 /// rule then joins and the strictest decides.
 pub fn effective_tools_for_rules(
@@ -72,8 +73,9 @@ pub fn effective_tools_for_rules(
         .flat_map(|overlay| overlay.iter())
         .filter(|(name, action)| {
             agent_rules.iter().any(|held| {
+                // A launch bundle writes the overlay's `defer` as `allow`: the same permission.
                 held.origin == RuleOrigin::Overlay
-                    && held.action == *action
+                    && (held.action == *action || held.action.is_grant() && action.is_grant())
                     && parsed_key(held) == *name.parsed()
             })
         })
@@ -109,45 +111,48 @@ fn join_project(
         .filter(|rule| rule.is_wildcard())
         .map(|rule| rule.action)
         .max_by_key(|action| action.strictness());
-    let agent_allows: Vec<ToolRule> = policy
-        .with_action(ToolAction::Allow)
-        .filter(|rule| !rule.is_wildcard())
+    let agent_grants: Vec<ToolRule> = policy
+        .rules
+        .iter()
+        .filter(|rule| rule.action.is_grant() && !rule.is_wildcard())
         .cloned()
         .collect();
     for rule in project_rules {
-        match (rule.action, agent_star) {
-            (ToolAction::Deny, _)
-            | (ToolAction::Ask, None | Some(ToolAction::Allow | ToolAction::Ask))
-            | (ToolAction::Allow, None) => {
-                policy.push_unique(rule);
-            }
-            (ToolAction::Ask, Some(ToolAction::Deny)) => {
-                for ask in cut_down_ask(&rule, &agent_allows) {
-                    policy.push_unique(ask);
+        match agent_star {
+            // The agent's own default already answers, and an allow is never stricter.
+            Some(_) if rule.action == ToolAction::Allow => {}
+            // Looser than the default: joined as written, it would open what the default closes.
+            Some(star) if rule.action.strictness() < star.strictness() => {
+                for cut in cut_down(&rule, &agent_grants) {
+                    policy.push_unique(cut);
                 }
             }
-            (ToolAction::Allow, Some(_)) => {}
+            _ => policy.push_unique(rule),
         }
     }
     policy
 }
 
-/// A project-wide `ask` on an agent whose `'*': deny` closes every tool it does not allow: it may
-/// only ask where the agent allows, never open a call the agent's answer refuses. For each
-/// agent allow `A`:
-/// - `A` covers or equals the ask: the ask joins as written.
-/// - the ask covers `A`, or [`relation`] cannot tell: an ask with `A`'s key joins, which only
-///   asks more than the pair needs.
+/// A project-wide `ask` or `defer` looser than the agent's `'*'`, which refuses or asks about every
+/// tool the agent does not grant: it may only apply where the agent grants, never loosen the
+/// agent's answer. For each agent grant `G`:
+/// - `G` covers or equals the rule: the rule joins as written.
+/// - the rule covers `G`, or [`relation`] cannot tell: a rule with `G`'s key joins, which only
+///   restricts more than the pair needs. A `defer` has no such rule for a scoped `G`, and is left
+///   out: it changes what is loaded, so nothing is let through.
 /// - the two are disjoint: nothing.
-fn cut_down_ask(ask: &ToolRule, agent_allows: &[ToolRule]) -> Vec<ToolRule> {
+fn cut_down(rule: &ToolRule, agent_grants: &[ToolRule]) -> Vec<ToolRule> {
     let mut rules = Vec::new();
-    for allow in agent_allows {
-        match relation(ToolKey::from(allow), ToolKey::from(ask)) {
-            Relation::Equal | Relation::Covers => rules.push(ask.clone()),
+    for grant in agent_grants {
+        match relation(ToolKey::from(grant), ToolKey::from(rule)) {
+            Relation::Equal | Relation::Covers => rules.push(rule.clone()),
             Relation::CoveredBy | Relation::Unknown => {
-                let mut cut = allow.clone();
-                cut.action = ToolAction::Ask;
-                rules.push(cut.with_origin(RuleOrigin::Project));
+                let key = parsed_key(grant);
+                if rule.action.accepts(&key).is_ok() {
+                    rules.push(
+                        ToolRule::from_parsed(key, rule.action).with_origin(RuleOrigin::Project),
+                    );
+                }
             }
             Relation::Disjoint => {}
         }
@@ -234,6 +239,13 @@ mod tests {
             run(vec![rule(ToolAction::Allow, RuleOrigin::Overlay)]),
             ["allow:bash(rm *)@overlay", "ask:bash(rm *)@project"]
         );
+        // A launch bundle holds the overlay's `defer` as `allow`: still the same permission.
+        let deferring: ToolRuleMap = toml::from_str("bash = 'defer'").unwrap();
+        let bash: ToolRuleMap = toml::from_str("bash = 'deny'").unwrap();
+        let stored = ToolRule::parse("bash", ToolAction::Allow).unwrap();
+        let stored = vec![stored.with_origin(RuleOrigin::Overlay)];
+        let policy = effective_tools_for_rules(&bash, stored, Some(&deferring));
+        assert_eq!(show(&policy), ["allow:bash@overlay"]);
         // Stored with the same overlay rule: the project rule is lifted.
         assert_eq!(
             run(vec![rule(ToolAction::Deny, RuleOrigin::Overlay)]),
@@ -442,7 +454,7 @@ mod tests {
             })
     }
 
-    /// Deny, then ask, then allow among the rules that match; `fallback` when none does.
+    /// Deny, then ask, then defer, then allow among the rules that match; `fallback` when none does.
     fn answer(rules: &[ToolRule], call: Call, fallback: Option<ToolAction>) -> Option<ToolAction> {
         rules
             .iter()
@@ -476,6 +488,9 @@ mod tests {
             "tools:\n  '*': deny\n  'bash(*status)': allow\n",
             "tools:\n  '*': deny\n  'bash(git *)': allow\n  edit: allow\n",
             "tools:\n  '*': deny\n  bash: ask\n  web: allow\n",
+            "tools:\n  '*': defer\n  read: allow\n  bash: ask\n  edit: deny\n",
+            "tools:\n  '*': deny\n  bash: defer\n  write: defer\n",
+            "tools:\n  '*': ask\n  bash: defer\n  web: allow\n  edit: deny\n",
         ];
         // `relation` cannot compare a pattern that is not a literal and one trailing `*` (the last
         // two projects and the agent with `bash(*status)`): the cut-down asks more there, never less.
@@ -491,6 +506,9 @@ mod tests {
             "write = 'allow'",
             "web_fetch = 'ask'",
             "bash = 'allow'\nread = 'ask'",
+            "bash = 'defer'",
+            "edit = 'defer'\nweb = 'defer'",
+            "write = 'defer'\nread = 'defer'",
             "'bash(*--force*)' = 'ask'",
             "'bash(*status)' = 'ask'",
         ];
@@ -533,6 +551,18 @@ mod tests {
                     };
                     let got = answer(&flat.rules, call, star(&flat.rules));
                     let context = format!("agent `{agent}` project `{project}` call {call:?}");
+                    // Where the agent's answer grants nothing, no project rule grants it.
+                    let granted =
+                        |action: Option<ToolAction>| action.is_none_or(|action| action.is_grant());
+                    assert!(!granted(got) || granted(agent_answer), "widened: {context}");
+                    // No `defer` can be cut down to a scoped grant, so that grant stays loaded.
+                    if (got, two_sided) == (Some(ToolAction::Allow), Some(ToolAction::Defer)) {
+                        assert!(
+                            agent.contains("': deny") && agent.contains('('),
+                            "{context}"
+                        );
+                        continue;
+                    }
                     assert!(
                         strictness(got) >= strictness(two_sided),
                         "weaker: {context}"
@@ -542,6 +572,45 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_project_defer_opens_nothing_the_agent_closes() {
+        // (project, profile, the rules, in order)
+        let rows: &[(&str, &str, &[&str])] = &[
+            (
+                "bash = 'defer'\nread = 'defer'",
+                "  '*': deny\n  read: allow\n",
+                &["deny:*", "allow:read", "defer:read@project"],
+            ),
+            (
+                "bash = 'defer'",
+                "  '*': deny\n  'bash(git *)': allow\n",
+                &["deny:*", "allow:bash(git *)"],
+            ),
+            (
+                "bash = 'defer'\nedit = 'defer'",
+                "  '*': ask\n  write: allow\n",
+                &["ask:*", "allow:write", "defer:write@project"],
+            ),
+            (
+                "read = 'ask'",
+                "  '*': deny\n  read: defer\n",
+                &["deny:*", "defer:read", "ask:read@project"],
+            ),
+            (
+                "bash = 'defer'",
+                "  '*': allow\n  bash: deny\n",
+                &["allow:*", "deny:bash", "defer:bash@project"],
+            ),
+        ];
+        for (project, profile, rules) in rows {
+            assert_eq!(
+                join(project, profile, "").0,
+                *rules,
+                "{project} / {profile}"
+            );
         }
     }
 

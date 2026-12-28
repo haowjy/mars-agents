@@ -81,7 +81,20 @@ pub fn named_directories(args: &[String]) -> Result<Vec<String>, MarsError> {
 /// A name without its dot must be one Mars knows or one the project already links: anything else
 /// is more likely a typo than a directory.
 pub fn linkable_directories(args: &[String], layout: &Layout) -> Result<Vec<String>, MarsError> {
-    let directories = named_directories(args)?;
+    let mut directories = Vec::new();
+    let mut unknown: Vec<(&str, String)> = Vec::new();
+    for name in split_names(args)? {
+        let directory = normalize_target_name(name)?;
+        if !directories.contains(&directory) {
+            directories.push(directory.clone());
+        }
+        if !name.starts_with('.')
+            && !super::is_recognized_target(&directory)
+            && !unknown.iter().any(|(_, dir)| dir == &directory)
+        {
+            unknown.push((name, directory));
+        }
+    }
     if let Some(retired) = directories
         .iter()
         .find_map(|directory| mars_schema::retired::retired_target(directory))
@@ -94,23 +107,19 @@ pub fn linkable_directories(args: &[String], layout: &Layout) -> Result<Vec<Stri
             ))),
         });
     }
-    let mut unknown: Vec<&str> = split_names(args)?
-        .into_iter()
-        .filter(|name| !name.starts_with('.'))
-        .filter(|name| !super::is_recognized_target(&normalize_link(name).target))
-        .collect();
     if !unknown.is_empty() && layout.manifest().exists() {
         let (config, local) = crate::config::load_config_with_local(layout)?;
         let linked = named_targets(&config, &local);
-        unknown.retain(|name| !linked.contains(&normalize_link(name).target));
+        unknown.retain(|(_, directory)| !linked.contains(directory));
     }
-    let Some(first) = unknown.first() else {
+    let Some((_, first_dir)) = unknown.first() else {
         return Ok(directories);
     };
+    let names: Vec<&str> = unknown.iter().map(|(name, _)| *name).collect();
     Err(MarsError::Link {
-        target: unknown.join(", "),
+        target: names.join(", "),
         message: format!(
-            "not a name Mars knows, so nothing was linked. Known names: {}. To link a directory of your own, write its dot: `.{first}`",
+            "not a name Mars knows, so nothing was linked. Known names: {}. To link a directory of your own, write its dot: `{first_dir}`",
             super::recognized_names().join(", ")
         ),
     })

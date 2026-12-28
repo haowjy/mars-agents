@@ -82,7 +82,8 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         saved.push(removal);
     }
     if let Some(removal) = removal_from("mars.local.toml", &unlinked, |one| one.local_updated) {
-        crate::config::save_local(&ctx.layout, &local)?;
+        crate::config::save_local(&ctx.layout, &local)
+            .map_err(|error| error.after_saving(saved.clone()))?;
         saved.push(removal);
     }
     if unlinked.iter().any(|one| one.was_managed) {

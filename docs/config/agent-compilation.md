@@ -110,8 +110,8 @@ copying the raw field:
 - Claude subagents preload only `skills.load` through their native `skills:` field.
   `skills.available` is never put in that field.
 - Every available-only `skills.available` entry is named in a generated body instruction.
-  Harnesses without a per-agent preload field (Codex, OpenCode, and Pi) receive the same kind of
-  instruction for `skills.load`. If a name occurs in both channels, `load` takes precedence just
+  Harnesses without a per-agent preload field (Codex, OpenCode, Pi, and Agy) receive the same kind
+  of instruction for `skills.load`. If a name occurs in both channels, `load` takes precedence just
   as it does in a launch bundle.
 - Claude also receives the load instruction because one file serves both native subagents, which
   preload `skills:`, and `claude --agent` sessions, which do not. The instruction says "unless
@@ -130,10 +130,11 @@ as more skills to load at startup.
 
 Keeping the guidance last leaves the authored instructions intact and gives every harness a
 native `/name` reference to resolve. Mars does not inline skill bodies: doing so would duplicate
-content and break resources resolved relative to the skill directory. In plugin builds, the
-plugin passes qualified names into lowering so generated references are born qualified (for
-example, `/meridian-dev-workflow:review`); the normal prose pass separately qualifies authored
-references.
+content and break resources resolved relative to the skill directory. In Claude and OpenCode plugin
+builds, the plugin passes qualified names into lowering so generated references are born qualified
+(for example, `/meridian-dev-workflow:review`), and the prose pass qualifies authored `/skill`
+references across lowered agent bodies and every `.md` file copied into each skill directory; Agy
+plugin builds keep bare `/skill` references.
 Native preload fields are exact. Body guidance preserves the requested names and intent, but the
 harness may not act on a prose instruction, so the tables classify it as approximate rather than
 dropped. It is the designed per-target representation and does not emit a lossiness warning.

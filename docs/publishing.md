@@ -463,7 +463,8 @@ rule covers the agents and skills of the package and of the dependencies built i
 
 The OpenCode tree registers each published agent through the plugin `ctx.agent` API as
 `<plugin>:<agent>`, lowered the way `mars sync` lowers `.opencode/agents/<name>.md`. OpenCode's
-agent record has no skills field, so an agent's `skills.load` list reaches it as body guidance; the plugin's skills are available to it by
+agent record has no skills field, so both `skills.load` and `skills.available` reach it as
+`<plugin>:<skill>`-prefixed body guidance; the plugin's skills are available to it by
 OpenCode's default allow, unless the agent's own `permission` denies them. Permission keys are
 translated to the plugin API's spellings (`bash` → `shell`, `task` → `subagent`, `write` and
 `patch` → `edit`). The agent's `mode` defaults to `all` so the `subagent` tool can spawn it.
@@ -500,7 +501,9 @@ A Claude tree takes `model:` when it names a package alias that resolves in one 
   defines `[models]` replaces the builtins, so define the alias yourself in that case.
 - The alias targets Claude and is pinned to a fixed `model`. The tree then writes that id.
 
-Codex plugins don't load agents (the build says so), so nothing here reaches Codex.
+Grok shares the Claude tree and loads its `agents/*.md` files. Codex plugins don't load agents
+(the build warns `plugin-agents-impossible`), though a Codex-only build still writes
+`plugin/claude/agents/*.md` in the shared tree.
 
 #### Fallback models
 

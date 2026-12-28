@@ -193,7 +193,7 @@ metadata:
   owner: platform-team
 ```
 
-**`metadata.type`** is a free-form string that classifies the skill. A value that is not a string is an error. It is **not** a restricted enum — any string is accepted and preserved. Mars uses it for exactly two things:
+**`metadata.type`** is a free-form string that classifies the skill. A value that is not a string is an error. It is **not** a restricted enum — any string is accepted and preserved. Mars uses it for:
 
 1. **Sort priority during prompt assembly.** Loaded skills are ordered by tier so higher-priority guidance lands first:
 
@@ -203,9 +203,11 @@ metadata:
    | `guardrail` | 1 |
    | `reference`, any other value, or unset | 2 (last) |
 
-2. **Filtering.** `mars skills list --type <value>` matches `metadata.type` by exact string.
+2. **Available-skill grouping in launch bundles.** Under `# Available Skills`, `mode-shift` and `checkpoint` get dedicated sections alongside `principle`, `guardrail`, and `reference`.
 
-In the launch bundle, a skill with no `metadata.type` has `skill_type` `reference`. Custom values (such as `workflow`) sort at priority 2 and stay filterable by their exact string, but gain no behavior beyond `reference`.
+3. **Filtering.** `mars skills list --type <value>` matches `metadata.type` by exact string.
+
+In the launch bundle, a skill with no `metadata.type` has `skill_type` `reference`. Other custom values (such as `workflow`) sort at priority 2 and stay filterable by their exact string, with no special heading.
 
 ---
 
@@ -250,7 +252,7 @@ Mars compiles universal frontmatter fields to each target's native field names d
 | unknown fields | preserved | dropped | dropped | dropped | dropped | dropped |
 | `harness-overrides.<target>` | preserved | extra keys | extra keys | extra keys | extra keys | extra keys |
 
-¹ Codex reads the policy from `agents/openai.yaml` in the skill's folder, never from `SKILL.md`. Mars creates that file only to turn implicit invocation off, because Codex allows it by default. When the skill ships its own `agents/openai.yaml` (for `interface` or `dependencies`), Mars keeps its other keys and sets only `policy.allow_implicit_invocation`, to match a `model-invocable` the skill states; a skill that leaves `model-invocable` out keeps its file as shipped. Mars 0.50 and older wrote `openai.yaml` beside `SKILL.md`, which Codex does not read; the next sync removes it.
+¹ Codex reads the policy from `agents/openai.yaml` in the skill's folder, never from `SKILL.md`. Mars creates that file only to turn implicit invocation off, because Codex allows it by default. When the skill ships its own `agents/openai.yaml` (for `interface` or `dependencies`), Mars keeps its other keys and sets only `policy.allow_implicit_invocation` to the effective invocation state (including `true` when an Agent keeps a `model-invocable: false` skill loadable there); a skill that leaves `model-invocable` out keeps its file as shipped. Mars 0.50 and older wrote `openai.yaml` beside `SKILL.md`, which Codex does not read; the next sync removes it.
 
 ² `agy` has no switch that keeps a skill away from the model: `description` stays and the model can still pick the skill. A `model-invocable: false` that OpenCode or Antigravity cannot express is a lost restriction, so sync warns about it (an `invocation` loss) when it installs the skill or its copy changes; `mars sync --verbose` lists it every time. While an Agent keeps the skill loadable there³, nothing is lost and there is no warning. `user-invocable: false` is `disable-slash-command: true` on Antigravity: it leaves the slash-command list, and the model still uses the skill, which is what the field means.
 

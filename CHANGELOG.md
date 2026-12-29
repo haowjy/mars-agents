@@ -7,6 +7,18 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.14] - 2026-12-29
+
+### Added
+- **A skill can name the skills and agents it needs.** Write `skills` (`load`, `available`, or a plain list) and `subagents` in a `SKILL.md`, as in an agent. Every agent that loads the skill, and every launch with `--skill`, then gets them too, and installing the skill installs the skills it names. In a harness you start by hand, the skill's copy opens with a line that asks for the ones it loads. Your `[agents.<name>]` still has the last word: `subagents = []` and a dropped skill hold. A package that uses either key needs `requires-mars = ">=0.56.14"`. See [`skills` and `subagents`](https://github.com/haowjy/mars-agents/blob/main/docs/config/skill-compilation.md#skills-and-subagents).
+- **`mars check` checks what skills name:** a skill no package ships (`skill-ref.missing`) and skills that load each other in a circle (`skill-ref.load-cycle`) are errors, and a skill that names itself (`skill-ref.self`) is a warning. `mars sync` and `mars validate` warn about all three.
+- **`mars skills show`** prints the skill's `skills` and `subagents`, and `mars why` lists the skills that name a skill.
+- **`@meridian-flow/mars-schema`:** a skill's fields have `skills` and `subagents`, and a missing skill has `requesterKind` (`agent` or `skill`).
+
+### Changed
+- An unknown key inside `skills:` is now a `field.unknown` note.
+- A skill that your `exclude` leaves out is reported as that, not as one its author has to ship.
+
 ## [0.56.13] - 2026-12-29
 
 ### Added

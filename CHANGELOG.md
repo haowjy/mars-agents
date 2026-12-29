@@ -7,6 +7,20 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.13] - 2026-12-29
+
+### Added
+- `mcp(server/tool(parameter:value))` with `deny` or `ask` blocks, or asks about, only the calls of an MCP tool that have that value: `"mcp(github/create_pull_request(repo:acme-private*))": deny`. Claude Code 2.1.352 or later launched by Meridian applies it. Meridian Flow gets it through the package below. No other app can, and `mars sync` says so. It doesn't match a call that leaves the parameter out. Needs Mars 0.56.13. See [Deny an MCP call by its parameter](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#deny-an-mcp-call-by-its-parameter).
+- `@meridian-flow/mars-schema`: `project()` returns `deny_calls` and `ask_calls` for `meridian-flow`, and `matchMcpCall(rule, "server/tool", input)` says whether a call matches one. It throws on input it can't read; refuse the call then.
+
+### Changed
+- MCP names have one form, with `_` for every character except letters, digits, `_` and `-`, as Claude Code writes them. `mcp(claude.ai Gmail)` and `mcp(claude_ai_Gmail)` are the same rule. A package that denies or asks by a name with such a character needs `requires-mars = ">=0.56.13"`; the `_` form works in every version.
+- `.agy`: an MCP server with such a character in its name is installed under the `_` form (`dot.srv` as `dot_srv`), so rules find it. The next sync moves the old entry. One package that ships both names can't install on `.agy`, and the sync says so.
+
+### Fixed
+- A rule on an MCP server or tool with a dot, colon or space in its name reaches Claude Code and OpenCode under the name they use. A deny of `mcp(claude.ai Gmail)` did nothing. The next sync rewrites those agent files.
+- The warning about two packages with the same MCP server says that `exclude` removes the server from every app, not only the one named.
+
 ## [0.56.12] - 2026-12-29
 
 ### Fixed

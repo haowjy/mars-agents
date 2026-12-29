@@ -1,6 +1,6 @@
 {
   "name": "@meridian-flow/mars-agents-linux-arm64",
-  "version": "0.56.12",
+  "version": "0.56.13",
   "description": "mars binary for Linux ARM64",
   "license": "MIT",
   "repository": {

@@ -841,8 +841,10 @@ pub fn compatibility_preflight(min_required: Option<&str>) -> Result<Option<Diag
         return Ok(None);
     };
     let requirement = mars_schema::config::parse_min_mars_version(min)?;
-    let running =
-        semver::Version::parse(env!("CARGO_PKG_VERSION")).expect("crate version is semver");
+    // A build made before its release is numbered already reads that release's formats.
+    let running = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("crate version is semver")
+        .max(mars_schema::config::PORTABLE_SINCE);
     if mars_schema::package::requirement_matches(&requirement, &running) {
         return Ok(None);
     }

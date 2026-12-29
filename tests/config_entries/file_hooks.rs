@@ -143,9 +143,9 @@ fn force_adopts_file_native_hook_and_records_exact_output() {
         sync_force(&project)
             .success()
             .stderr(predicate::str::contains("adopting with `--force`"));
-        let lock: mars_agents::lock::LockFile =
-            toml::from_str(&fs::read_to_string(project.child("mars.lock").path()).unwrap())
-                .unwrap();
+        let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+            .unwrap()
+            .installed;
         let output = lock
             .items
             .values()
@@ -206,9 +206,9 @@ fn force_does_not_emit_file_native_hook_without_canonical_owner() {
             .child(target)
             .child(destination)
             .assert(predicate::path::missing());
-        let lock: mars_agents::lock::LockFile =
-            toml::from_str(&fs::read_to_string(project.child("mars.lock").path()).unwrap())
-                .unwrap();
+        let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+            .unwrap()
+            .installed;
         assert!(
             !lock
                 .items
@@ -258,9 +258,9 @@ fn failed_file_native_hook_removal_retains_ownership_for_retry() {
             .code(3)
             .stderr(predicate::str::contains("could not remove"));
         placed.assert(predicate::path::is_file());
-        let lock: mars_agents::lock::LockFile =
-            toml::from_str(&fs::read_to_string(project.child("mars.lock").path()).unwrap())
-                .unwrap();
+        let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+            .unwrap()
+            .installed;
         assert!(
             !lock.contains_output(
                 ".mars",

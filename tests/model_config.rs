@@ -59,7 +59,10 @@ fn scenario_f_add_sync_force_and_resolve_dependency_alias() {
     let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
         .expect("failed to load mars.lock");
     assert!(
-        lock.dependency_model_aliases.get("test-alias").is_some(),
+        lock.installed
+            .dependency_model_aliases
+            .get("test-alias")
+            .is_some(),
         "expected dependency alias winner persisted in mars.lock"
     );
     assert_eq!(
@@ -104,6 +107,7 @@ fn scenario_h_add_immediately_resolve_alias_without_explicit_sync() {
     assert!(
         mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
             .expect("failed to load mars.lock")
+            .installed
             .dependency_model_aliases
             .contains_key("test-alias-immediate"),
         "expected add-triggered sync to persist dependency alias winner in mars.lock"
@@ -196,7 +200,7 @@ fn sync_empty_project_persists_empty_dependency_aliases_in_lock() {
     let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
         .expect("failed to load mars.lock");
     assert!(
-        lock.dependency_model_aliases.is_empty(),
+        lock.installed.dependency_model_aliases.is_empty(),
         "empty project should persist an empty dependency alias set in mars.lock"
     );
     assert!(
@@ -283,7 +287,7 @@ model = "gpt-5"
     let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
         .expect("failed to load mars.lock");
     assert!(
-        lock.dependency_model_aliases.is_empty(),
+        lock.installed.dependency_model_aliases.is_empty(),
         "local-only alias projects should keep dependency alias winners empty"
     );
 
@@ -841,7 +845,7 @@ fn sync_writes_package_append_instructions_the_lock_reads_back() {
         let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
             .unwrap_or_else(|err| panic!("{value} left an unreadable lock: {err}"));
         assert_eq!(
-            lock.dependency_model_aliases["terra"].append_instructions,
+            lock.installed.dependency_model_aliases["terra"].append_instructions,
             Some(expected),
             "{value}"
         );

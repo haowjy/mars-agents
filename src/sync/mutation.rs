@@ -289,7 +289,7 @@ pub(crate) fn check_rename(
         &resolved.loaded.effective.dependencies,
         &own,
     );
-    let locked = resolved.loaded.old_lock.find_canonical(from);
+    let locked = resolved.loaded.old_lock.installed.find_canonical(from);
     let overtaken = target.with_displaced().any(|item| {
         item.dest_path == *from
             && order.rank(&item.source_name) < order.rank(source_name)

@@ -108,8 +108,9 @@ fn default_meridian_managed_suppresses_native_agent() {
         !native_agent_path(&project).exists(),
         "MERIDIAN_MANAGED=1 should suppress native harness agent"
     );
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(!lock.contains_output(".claude", "agents/coder.md"));
 }
 
@@ -147,8 +148,9 @@ fn no_harnesses_suppresses_native_agent() {
         !native_agent_path(&project).exists(),
         "harnesses = [] should suppress native harness agent"
     );
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(!lock.contains_output(".claude", "agents/coder.md"));
 }
 
@@ -221,8 +223,9 @@ fn failed_native_agent_removal_tombstone_does_not_reclaim_canonical_path() {
         .code(3)
         .stderr(predicates::str::contains("could not remove"));
 
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(
         lock.contains_output(".codex", "agents/coder.toml"),
         "failed native removal must leave retry authority"
@@ -262,8 +265,9 @@ fn failed_native_agent_removal_tombstone_does_not_reclaim_canonical_path() {
     canonical
         .child("user.txt")
         .assert(predicates::str::contains("unmanaged"));
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(
         !lock.contains_output(".codex", "agents/coder.toml"),
         "successful retry must clear the linked-output tombstone"

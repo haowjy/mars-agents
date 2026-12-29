@@ -38,7 +38,7 @@ use crate::config::{EffectiveConfig, SourceSpec};
 use crate::diagnostic::DiagnosticCollector;
 use crate::discover;
 use crate::error::MarsError;
-use crate::lock::{LockFile, RecordRef};
+use crate::lock::{RecordRef, Versions};
 use crate::types::{CommitHash, SourceId, SourceName, SourceUrl};
 use mars_schema::item::ItemKind;
 use mars_schema::names::ItemName;
@@ -77,7 +77,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn resolve(
         &mut self,
         config: &EffectiveConfig,
-        locked: Option<&LockFile>,
+        locked: Option<&Versions>,
         options: &ResolveOptions,
         prefix: Option<&str>,
         diag: &mut DiagnosticCollector,
@@ -117,7 +117,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn kept_by_sync(
         &mut self,
         config: &EffectiveConfig,
-        locked: &LockFile,
+        locked: &Versions,
         options: &ResolveOptions,
     ) -> BTreeSet<SourceName> {
         let options = ResolveOptions {
@@ -131,12 +131,7 @@ impl<'a> Resolver<'a> {
             .nodes
             .values()
             .map(|node| (SourceName::from(node.name.as_str()), &node.resolved.commit))
-            .filter(|(name, commit)| {
-                locked
-                    .dependencies
-                    .get(name)
-                    .is_some_and(|row| row.commit == **commit)
-            })
+            .filter(|(name, commit)| locked.get(name).is_some_and(|row| row.commit == **commit))
             .map(|(name, _)| name)
             .collect()
     }
@@ -183,7 +178,7 @@ pub(crate) fn layer_name(prefix: Option<&str>, name: &str) -> String {
 pub fn resolve(
     config: &EffectiveConfig,
     provider: &dyn SourceProvider,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
@@ -193,7 +188,7 @@ pub fn resolve(
 
 fn request(
     config: &EffectiveConfig,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
 ) -> Request {
     let root = config
@@ -246,7 +241,7 @@ fn request(
             .collect(),
         locked: locked
             .into_iter()
-            .flat_map(|lock| &lock.dependencies)
+            .flatten()
             .map(|(name, source)| (name.to_string(), source.clone()))
             .collect(),
         mode: match &options.mode {

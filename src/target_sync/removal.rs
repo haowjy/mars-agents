@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 
 use mars_schema::item::ItemKind;
 
+use crate::conflict_saves::ConflictSaves;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
-use crate::lock::{LockFile, OutputRecord};
+use crate::lock::{InstalledRecords, OutputRecord};
+use crate::types::ContentHash;
 
 use super::pending_targets::{PendingFile, PendingTargetOp, PendingTargets};
-use super::skill;
+use super::{skill, user_files};
 
 /// What a recorded output is now, set against what Mars wrote.
 pub(crate) enum Check {
@@ -33,22 +35,19 @@ pub(crate) enum Removal {
 }
 
 /// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the output
-/// as the lock computes it: a file for an agent, the tree for a hook or MCP server, and for a
-/// skill whose `shipped` files are known, those files alone (`skill::shipped_hash`), so a file
-/// the user added beside them does not count. Without that list a skill is hashed whole, and an
-/// added file makes it `Changed`, as does a tree that cannot be hashed (a dangling symlink, a
-/// FIFO): Mars cannot show it is its own copy. A skill Mars was already writing or removing
-/// (`in_flight`) is its own while each shipped file is gone or at a hash that operation recorded,
-/// whatever the lock says, so a removal killed half way finishes and an edit made since stays. A
-/// pending-deletion record otherwise has no checksum and is `Own`: it exists to retry a removal
-/// Mars had already decided on.
+/// as the lock computes it: the file for an agent or a generated hook file, and for a skill its
+/// `shipped` files alone (`skill::shipped_hash`), so a file the user added beside them does not
+/// count. Without that list a skill is `Changed`: Mars cannot show which files are its own. A skill
+/// Mars was already writing or removing (`in_flight`) is its own while each shipped file is gone or
+/// at a hash that operation recorded, whatever the lock says, so a removal killed half way finishes
+/// and an edit made since stays. A pending-deletion record otherwise has no checksum and is `Own`:
+/// it exists to retry a removal Mars had already decided on.
 fn check(
     path: &Path,
     kind: ItemKind,
     record: &OutputRecord,
     shipped: Option<&BTreeSet<String>>,
     in_flight: Option<&BTreeMap<String, PendingFile>>,
-    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<Check, MarsError> {
     match path.symlink_metadata() {
         Ok(_) => {}
@@ -62,20 +61,17 @@ fn check(
             Check::Changed
         });
     }
+    if shipped.is_none() && kind == ItemKind::Skill {
+        return Ok(Check::Changed);
+    }
     let Some(recorded) = record.installed_checksum() else {
         return Ok(Check::Own);
     };
     let current = match shipped {
         Some(shipped) => skill::shipped_hash(path, shipped),
-        None if kind != ItemKind::Agent
-            && !crate::lock::is_generated_hook_file(kind, record.dest_path.as_str()) =>
-        {
-            let dir = crate::hash::normalize_item_dir(path, kind);
-            crate::hash::compute_installed_dir_hash(dir, item_ignore, Some(recorded)).ok()
-        }
         None => crate::hash::compute_output_hash(path, kind, record.dest_path.as_str())
             .ok()
-            .map(crate::types::ContentHash::from),
+            .map(ContentHash::from),
     };
     Ok(if current.as_ref() == Some(recorded) {
         Check::Own
@@ -84,23 +80,34 @@ fn check(
     })
 }
 
-/// Remove the output `record` names at `path` (not a skill), unless it is no longer what Mars
-/// wrote.
+/// Remove the file `record` names at `path`, unless it is no longer what Mars wrote.
 pub(crate) fn remove_recorded(
     path: &Path,
     kind: ItemKind,
     record: &OutputRecord,
     dry_run: bool,
 ) -> Removal {
-    Judged {
-        check: check(path, kind, record, None, None, None),
-        target: String::new(),
-        dest_rel: String::new(),
-        path: path.to_path_buf(),
-        shipped: None,
-        journal: None,
+    remove_own(check(path, kind, record, None, None), dry_run, || {
+        crate::platform::fs::safe_remove(path)
+    })
+}
+
+fn remove_own(
+    check: Result<Check, MarsError>,
+    dry_run: bool,
+    remove: impl FnOnce() -> Result<(), MarsError>,
+) -> Removal {
+    let removed = match check {
+        Ok(Check::Absent) => return Removal::Absent,
+        Ok(Check::Changed) => return Removal::Kept,
+        Ok(Check::Own) if dry_run => Ok(()),
+        Ok(Check::Own) => remove(),
+        Err(error) => Err(error),
+    };
+    match removed {
+        Ok(()) => Removal::Removed,
+        Err(error) => Removal::Failed(error),
     }
-    .remove(dry_run)
 }
 
 /// A recorded output a removal has looked at, before it deletes anything.
@@ -108,10 +115,20 @@ pub(crate) struct Judged {
     target: String,
     dest_rel: String,
     path: PathBuf,
-    shipped: Option<BTreeSet<String>>,
+    contents: Contents,
     check: Result<Check, MarsError>,
     /// For a skill Mars is about to remove file by file: the in-flight entry to journal first.
     journal: Option<PendingTargetOp>,
+}
+
+enum Contents {
+    /// One file, a hook or MCP server directory with only Mars's files in it, or a skill whose files
+    /// are unknown.
+    Whole,
+    /// A skill: the files it shipped, which are all it loses.
+    Skill(BTreeSet<String>),
+    /// A hook or MCP server directory with files that are or may be the user's: moved, not deleted.
+    Mixed,
 }
 
 /// Look at the output `record` names in `target` (rooted at `target_root`), with the files a skill
@@ -127,45 +144,60 @@ pub(crate) fn judge(
 ) -> Judged {
     let dest_rel = record.dest_path.as_str();
     let path = target_root.join(dest_rel);
-    let entry = pending.active_for(target, dest_rel, Some(record));
     let recorded = record.installed_checksum();
-    let shipped = skill::shipped_for_removal(
-        store,
-        target_root,
-        kind,
-        target,
-        dest_rel,
-        recorded,
-        entry,
-        ignore_rules,
-    );
-    let item_ignore = if target == crate::lock::CANONICAL_TARGET_ROOT {
-        ignore_rules.get(dest_rel)
-    } else {
-        ignore_rules.get_for_target(kind, target, dest_rel)
-    };
-    let in_flight = entry.and_then(PendingTargetOp::in_flight);
-    let check = check(
-        &path,
-        kind,
-        record,
-        shipped.as_ref(),
-        in_flight,
-        item_ignore,
-    );
-    let journal = match (&check, &shipped) {
-        (Ok(Check::Own), Some(shipped)) if in_flight.is_none() => {
-            Some(skill::in_flight_removal(&path, shipped, recorded))
+    let mut journal = None;
+    let (check, contents) = match kind {
+        ItemKind::Skill => {
+            let entry = pending.active_for(target, dest_rel, Some(record));
+            let shipped = skill::shipped_for_removal(
+                store,
+                target_root,
+                target,
+                dest_rel,
+                recorded,
+                entry,
+                ignore_rules,
+            );
+            let in_flight = entry.and_then(PendingTargetOp::in_flight);
+            let check = check(&path, kind, record, shipped.as_ref(), in_flight);
+            if let (Ok(Check::Own), Some(shipped), None) = (&check, &shipped, in_flight) {
+                journal = Some(skill::in_flight_removal(&path, shipped, recorded));
+            }
+            (check, shipped.map_or(Contents::Whole, Contents::Skill))
         }
-        _ => None,
+        ItemKind::Hook | ItemKind::McpServer
+            if !crate::lock::is_generated_hook_file(kind, dest_rel) =>
+        {
+            let item_ignore = ignore_rules.get_for_target(kind, target, dest_rel);
+            judge_dir(&path, item_ignore, recorded)
+        }
+        _ => (check(&path, kind, record, None, None), Contents::Whole),
     };
     Judged {
         target: target.to_string(),
         dest_rel: dest_rel.to_string(),
         path,
-        shipped,
+        contents,
         check,
         journal,
+    }
+}
+
+/// A hook or MCP server directory is what Mars wrote while `recorded` covers some of its files. It is
+/// deleted only when that is all of them.
+fn judge_dir(
+    path: &Path,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+    recorded: Option<&ContentHash>,
+) -> (Result<Check, MarsError>, Contents) {
+    if !crate::surface_ownership::target_dest_exists(path) {
+        return (Ok(Check::Absent), Contents::Whole);
+    }
+    match recorded.map(|recorded| user_files::user_files(path, item_ignore, recorded)) {
+        Some(Ok(None)) => (Ok(Check::Changed), Contents::Whole),
+        Some(Ok(Some(files))) if files.is_empty() => (Ok(Check::Own), Contents::Whole),
+        // It holds more, or nothing can tell.
+        _ => (Ok(Check::Own), Contents::Mixed),
     }
 }
 
@@ -178,24 +210,23 @@ impl Judged {
         &self.dest_rel
     }
 
-    /// Remove the output, unless it is no longer what Mars wrote. A skill whose `shipped` files
-    /// are known loses only those, and the directory with them once nothing else is in it. A
-    /// `dry_run` deletes nothing and gives the same answer.
-    pub(crate) fn remove(self, dry_run: bool) -> Removal {
-        let removed = match self.check {
-            Ok(Check::Absent) => return Removal::Absent,
-            Ok(Check::Changed) => return Removal::Kept,
-            Ok(Check::Own) if dry_run => Ok(()),
-            Ok(Check::Own) => match &self.shipped {
-                Some(shipped) => skill::remove_shipped(&self.path, shipped),
-                None => crate::platform::fs::safe_remove(&self.path),
-            },
-            Err(error) => Err(error),
-        };
-        match removed {
-            Ok(()) => Removal::Removed,
-            Err(error) => Removal::Failed(error),
-        }
+    /// Remove the output, unless it is no longer what Mars wrote. A skill whose shipped files are
+    /// known loses only those, and the directory with them once nothing else is in it. A hook or
+    /// MCP server directory with anything else in it is moved to the save folder. A `dry_run`
+    /// removes nothing and gives the same answer.
+    pub(crate) fn remove(
+        self,
+        dry_run: bool,
+        saves: &ConflictSaves,
+        diag: &mut DiagnosticCollector,
+    ) -> Removal {
+        // A dry run still says what it would move.
+        let dry_run = dry_run && !matches!(self.contents, Contents::Mixed);
+        remove_own(self.check, dry_run, || match &self.contents {
+            Contents::Whole => crate::platform::fs::safe_remove(&self.path),
+            Contents::Skill(shipped) => skill::remove_shipped(&self.path, shipped),
+            Contents::Mixed => saves.take(&self.target, &self.dest_rel, &self.path, diag),
+        })
     }
 }
 
@@ -274,9 +305,10 @@ pub(crate) struct Removed {
 /// `pending` is the run's record of unfinished target writes; a `dry_run` deletes nothing.
 pub(crate) fn remove_served(
     layout: &Layout,
-    lock: &mut LockFile,
-    mut served: LockFile,
+    lock: &mut InstalledRecords,
+    mut served: InstalledRecords,
     pending: &mut PendingTargets,
+    saves: &ConflictSaves,
     dry_run: bool,
 ) -> Result<Removed, MarsError> {
     let targets = served.recorded_targets();
@@ -315,7 +347,7 @@ pub(crate) fn remove_served(
         let dest_path = judged.dest_rel.clone();
         let path = judged.path.clone();
         let root_dir = layout.target(&root);
-        match judged.remove(dry_run) {
+        match judged.remove(dry_run, saves, &mut diagnostics) {
             Removal::Absent => {}
             Removal::Removed => {
                 removed.insert((root.clone(), dest_path.clone()));
@@ -330,8 +362,10 @@ pub(crate) fn remove_served(
             }
         }
     }
-    let mut unremoved = LockFile::empty();
-    unremoved.items = std::mem::take(&mut served.items);
+    let mut unremoved = InstalledRecords {
+        items: std::mem::take(&mut served.items),
+        ..Default::default()
+    };
     unremoved.items.retain(|_, item| {
         item.outputs.retain_mut(|output| {
             let failed =

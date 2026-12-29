@@ -66,7 +66,7 @@ item, an output, a config entry, or every item of a source) when it is found, an
 read with the one it wrote: there is no other release rule. `--verbose`, `mars check` and
 `mars validate` list every loss each time. A hook that a managed target takes none of writes
 nothing there; its record is the lock item `hook/<name>@<target>` with no outputs, which
-`LockFile::finish` keeps because the sync resolved it. A loss therefore concerns one (hook,
+`InstalledRecords::finish` keeps because the sync resolved it. A loss therefore concerns one (hook,
 target) record, and a target linked later is news for itself only. A sync that fails before it writes the lock has changed no
 record, so the next sync reports the losses it held. A text meant for an installer names the installer's own fix, from who can change the
 item (`ResolvedNode::owner`, by the source's layer and whether it is read from a folder; the

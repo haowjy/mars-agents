@@ -30,7 +30,7 @@ struct WhyResult {
 }
 
 pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let lock = crate::lock::load(&ctx.layout)?;
+    let lock = crate::lock::load(&ctx.layout)?.installed;
 
     let mut found = None;
     for (dest_path, item) in lock.canonical_flat_items() {
@@ -141,7 +141,7 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
 
 fn find_referencing_agents(
     root: &Path,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     config: &crate::config::EffectiveProjectConfig,
     skill_name: &str,
 ) -> Vec<String> {

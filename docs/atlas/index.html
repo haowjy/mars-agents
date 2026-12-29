@@ -33,7 +33,7 @@ end
 group core "Mars Core"
   schema["mars-schema\nPure Read & Resolve"]:::violet file="crates/mars-schema/src/lib.rs:1"
   pipeline["Sync & Compile\n7-Phase Pipeline"]:::primary file="src/sync/mod.rs:228"
-  store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:19"
+  store[".mars/ & mars.lock\nCanonical Store & Claims"]:::primary file="src/lock/mod.rs:28"
 end
 group outputs "Targets & Runtime"
   targets["Harness Targets\n.claude .codex .opencode .pi .agy"]:::accent file="src/target/table.rs:28"
@@ -75,8 +75,8 @@ Seven typed phases (`LoadedConfig` → `ResolvedState` → `TargetedState` → `
 - Opens: sync-pipeline.html
 
 ## store
-`.mars/` holds canonical installed agents, skills, hooks, MCP directories, `.mars/ignore-rules.json` (per-item covering ancestor `.gitignore` layers and shipped-file manifests), and an auto-created `.mars/.gitignore` (prepared package trees stage in an ephemeral `TempDir` dropped at the end of each run). `mars.lock` (schema v3) and `.mars/machine.lock` (machine-local & host-provided entries) form the ownership registry recording dual checksums and exact emitted config entries.
-- File: src/lock/mod.rs:19
+`.mars/` holds canonical installed agents, skills, hooks, MCP directories, `.mars/ignore-rules.json` (per-item covering ancestor `.gitignore` layers and shipped-file manifests), and an auto-created `.mars/.gitignore` (prepared package trees stage in an ephemeral `TempDir` dropped at the end of each run). `mars.lock` (schema v3, shared through git) names each package's version. `.mars/machine.lock` is this machine's ownership record: every installed output with its checksums, and the exact config entries Mars emitted.
+- File: src/lock/mod.rs:28
 - Opens: sync-pipeline.html
 
 ## targets
@@ -129,7 +129,7 @@ The six recurring state-machine patterns (`atomic-replace`, `crash-marker`, `lea
 ## Core Design Invariants
 
 ::: callout Ownership & Safety Contract
-Mars overwrites or deletes **only** what it installed and recorded in `mars.lock` (and `.mars/machine.lock` for machine-local and host-provided items). Every other file — including user files inside an installed skill directory or user entries in a shared MCP/hook config file — is left untouched.
+Mars overwrites or deletes **only** what it installed and recorded in `.mars/machine.lock`. Every other file — including user files inside an installed skill directory or user entries in a shared MCP/hook config file — is left untouched.
 :::
 
 | Invariant | Enforcement Mechanism | Source Anchor |

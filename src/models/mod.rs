@@ -76,12 +76,12 @@ impl Aliases {
         consumer: Option<&IndexMap<String, ModelAlias>>,
     ) -> Result<Self, MarsError> {
         let lock = crate::lock::load_for_runtime_aliases(layout)?;
-        Ok(Self::of(&lock, consumer))
+        Ok(Self::of(&lock.installed, consumer))
     }
 
     /// [`Self::load`] for a caller that reads more of the lock.
     pub(crate) fn of(
-        lock: &crate::lock::LockFile,
+        lock: &crate::lock::InstalledRecords,
         consumer: Option<&IndexMap<String, ModelAlias>>,
     ) -> Self {
         Self::new(lock.dependency_model_aliases.clone(), consumer)

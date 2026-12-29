@@ -13,7 +13,7 @@ use crate::compiler::skills::kept_loadable::KeptLoadable;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layout::Layout;
-use crate::lock::{LockFile, RecordRef};
+use crate::lock::{InstalledRecords, RecordRef};
 use crate::platform::fs as fs_ops;
 use crate::surface_ownership;
 use crate::sync::apply::{ActionOutcome, ActionTaken, AppliedStore};
@@ -23,6 +23,7 @@ pub(crate) mod classify;
 pub(crate) mod pending_targets;
 pub(crate) mod removal;
 pub(crate) mod skill;
+pub(crate) mod user_files;
 
 use classify::TargetAction;
 use pending_targets::{PendingTargetOp, PendingTargets};
@@ -47,7 +48,7 @@ pub struct TargetSyncOutcome {
 }
 
 pub struct TargetSyncContext<'a> {
-    pub old_lock: &'a LockFile,
+    pub old_lock: &'a InstalledRecords,
     pub(crate) store: &'a AppliedStore,
     pub(crate) ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
     pub force: bool,
@@ -173,7 +174,7 @@ fn keeps_loadable(
 pub(crate) fn before_apply(
     layout: &Layout,
     plan: &crate::sync::plan::SyncPlan,
-    locks: &[&LockFile],
+    locks: &[&InstalledRecords],
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     pending: &mut PendingTargets,
 ) {
@@ -252,7 +253,7 @@ fn warn_collision(target_name: &str, dest_rel: &str, path: &str, diag: &mut Diag
 #[allow(clippy::too_many_arguments)]
 fn approve(
     action: TargetAction,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     target_name: &str,
     dest_rel: &str,
     dest: &Path,
@@ -296,8 +297,12 @@ enum CopyContent {
         shipped: std::collections::BTreeSet<String>,
     },
     Agent(Vec<u8>),
-    /// A hook or MCP server directory, and the checksum of what it installs.
-    Dir(ContentHash),
+    /// A hook or MCP server directory: the checksum of what it installs, and the user's files in
+    /// the copy there now that go into the new one.
+    Dir {
+        installs: ContentHash,
+        carried: Vec<std::path::PathBuf>,
+    },
 }
 
 enum Verdict {
@@ -371,7 +376,7 @@ fn sync_one_target(
 
     let mut planned = Vec::new();
     for compared in compared {
-        let copy = match compared {
+        let mut copy = match compared {
             Ok(Some(copy)) => copy,
             Ok(None) => continue,
             Err(error) => {
@@ -396,7 +401,7 @@ fn sync_one_target(
                 continue;
             }
         };
-        if approve(
+        if !approve(
             action,
             ctx.old_lock,
             target_name,
@@ -406,8 +411,32 @@ fn sync_one_target(
             ctx.saves,
             diag,
         ) {
-            planned.push((copy, action == TargetAction::Record));
+            continue;
         }
+        if let CopyContent::Dir { installs, carried } = &mut copy.content
+            && action != TargetAction::Record
+        {
+            match user_files::to_carry(
+                &copy.source,
+                &copy.dest,
+                copy.recorded,
+                installs,
+                copy.item_ignore,
+                target_name,
+                &copy.dest_rel,
+                ctx.saves,
+                diag,
+            ) {
+                Ok(Some(files)) => *carried = files,
+                Ok(None) => continue,
+                Err(error) => {
+                    report_copy_failed(target_name, &error, diag);
+                    errors.push(error.to_string());
+                    continue;
+                }
+            }
+        }
+        planned.push((copy, action == TargetAction::Record));
     }
 
     // Every skill copy the lock claims is journaled, in one write, before any of its files change.
@@ -465,7 +494,7 @@ fn sync_one_target(
 struct Compare<'a, 'p> {
     target_name: &'a str,
     target_root: &'a Path,
-    old_lock: &'a LockFile,
+    old_lock: &'a InstalledRecords,
     store: &'a AppliedStore,
     ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
     kept_loadable: &'a KeptLoadable,
@@ -557,7 +586,11 @@ impl<'a> Compare<'a, '_> {
             _ => {
                 let desired = desired_projected_dir_hash(&source, kind, item_ignore, recorded)?;
                 let state = classify::classify_copy(&dest, kind, &desired, recorded, item_ignore);
-                (Ok(state), CopyContent::Dir(desired))
+                let content = CopyContent::Dir {
+                    installs: desired,
+                    carried: Vec::new(),
+                };
+                (Ok(state), content)
             }
         };
         let existing_stamped = kind == ItemKind::Agent
@@ -631,8 +664,9 @@ fn write_copy(
             }
             Ok((wrote, checksum))
         }
-        CopyContent::Dir(desired) => {
+        CopyContent::Dir { installs, carried } => {
             let kind = copy.outcome.item_id.kind;
+            let mut installed = None;
             let wrote = if record_only {
                 fs_ops::match_executable_bits(
                     crate::hash::normalize_item_dir(&copy.source, kind),
@@ -640,12 +674,21 @@ fn write_copy(
                     dry_run,
                 )?
             } else {
-                copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore, dry_run)?
+                copy_item_to_target(
+                    &copy.source,
+                    &copy.dest,
+                    copy.item_ignore,
+                    dry_run,
+                    |staged| {
+                        installed = Some(hash_target_dest(staged, kind, copy.item_ignore)?);
+                        user_files::carry(carried, &copy.dest, staged)
+                    },
+                )?
             };
-            let checksum = if wrote && dry_run {
-                desired.clone()
-            } else {
-                hash_target_dest(&copy.dest, kind, copy.item_ignore)?
+            let checksum = match installed {
+                Some(checksum) => checksum,
+                None if wrote && dry_run => installs.clone(),
+                None => hash_target_dest(&copy.dest, kind, copy.item_ignore)?,
             };
             Ok((wrote, checksum))
         }
@@ -683,6 +726,7 @@ fn copy_item_to_target(
     dest: &Path,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
     dry_run: bool,
+    finish: impl FnOnce(&Path) -> Result<(), MarsError>,
 ) -> Result<bool, MarsError> {
     if !dry_run && let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -702,7 +746,7 @@ fn copy_item_to_target(
             return Ok(false);
         }
         if !dry_run {
-            crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref())?;
+            crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref(), finish)?;
         }
     } else if metadata.is_file() {
         if fs_ops::file_content_equal(source, dest)? {
@@ -753,7 +797,7 @@ fn cleanup_orphans(
         let dest_rel = judged.dest_rel().to_string();
         let path = judged.path().to_path_buf();
         // A gone or kept output loses its record; a failed removal keeps it for the next sync.
-        match judged.remove(ctx.dry_run) {
+        match judged.remove(ctx.dry_run, ctx.saves, diag) {
             Removal::Absent => removed_dest_paths.push(dest_rel),
             Removal::Removed => {
                 if !ctx.dry_run {
@@ -780,7 +824,7 @@ mod tests {
     use super::*;
     use crate::diagnostic::DiagnosticCollector;
     use crate::hash;
-    use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+    use crate::lock::{InstalledRecords, LockedItemV2, OutputRecord};
     use crate::sync::apply::{ActionOutcome, ActionTaken};
     use crate::types::DestPath;
     use mars_schema::names::ItemName;
@@ -800,8 +844,8 @@ mod tests {
         }
     }
 
-    fn lock_with_target_outputs(target: &str, outputs: &[(&str, &str)]) -> LockFile {
-        let mut lock = LockFile::empty();
+    fn lock_with_target_outputs(target: &str, outputs: &[(&str, &str)]) -> InstalledRecords {
+        let mut lock = InstalledRecords::default();
         for (dest, checksum) in outputs {
             let name = dest.rsplit('/').next().unwrap_or("item");
             lock.items.insert(
@@ -825,7 +869,7 @@ mod tests {
     }
 
     fn target_sync_ctx<'a>(
-        old_lock: &'a LockFile,
+        old_lock: &'a InstalledRecords,
         force: bool,
         root: &Path,
     ) -> TargetSyncContext<'a> {
@@ -932,7 +976,7 @@ mod tests {
             &crate::layout::Layout::project(dir.path()),
             &[".agents".to_string()],
             &outcomes,
-            &target_sync_ctx(&LockFile::empty(), false, dir.path()),
+            &target_sync_ctx(&InstalledRecords::default(), false, dir.path()),
             &mut PendingTargets::default(),
             &mut diag,
         );
@@ -1142,7 +1186,7 @@ mod tests {
         std::fs::write(target.join("agents/opencode-only-test.md"), "# custom").unwrap();
         std::fs::write(target.join("agents/design-lead.md"), "# hand-written").unwrap();
 
-        let mut lock = LockFile::empty();
+        let mut lock = InstalledRecords::default();
         lock.items.insert(
             "agent/design-lead".to_string(),
             LockedItemV2 {
@@ -1192,7 +1236,7 @@ mod tests {
         std::fs::create_dir_all(target.join("agents")).unwrap();
         std::fs::write(target.join("agents/coder.md"), "# hand-written").unwrap();
 
-        let mut lock = LockFile::empty();
+        let mut lock = InstalledRecords::default();
         lock.items.insert(
             "agent/coder".to_string(),
             LockedItemV2 {
@@ -1246,7 +1290,7 @@ mod tests {
         std::fs::create_dir_all(target.join("agents")).unwrap();
         std::fs::write(target.join("agents/coder.md"), "# hand-written").unwrap();
 
-        let mut lock = LockFile::empty();
+        let mut lock = InstalledRecords::default();
         lock.items.insert(
             "agent/coder".to_string(),
             LockedItemV2 {

@@ -1,77 +1,49 @@
-//! Which records of a lock live in the machine-local `.mars/machine.lock` and which in the
-//! committed `mars.lock`, and how the two are joined back.
+//! Which of this machine's records a project shares through `mars.lock`, and how the records of the
+//! two files are joined when `machine.lock` does not hold them all.
 //!
 //! A record is machine-local when it describes one machine: content from a layer other than the
-//! project's (the user level's `_user-*`, a host's `_provided-*`; `crate::layer`), or anything that serves a target `mars.toml` does not name, because only this machine's
-//! `mars.local.toml` asked for it. Everything else is shared. [`split`] and [`join`] are
-//! inverses over the lock a sync sees.
+//! project's (the user level's `_user-*`, a host's `_provided-*`; `crate::layer`), or anything that
+//! serves a target `mars.toml` does not name, because only this machine's `mars.local.toml` asked
+//! for it. Everything else is shared, and both files hold it.
 
 use std::collections::BTreeSet;
 
+use super::InstalledRecords;
 use super::targets::Away;
-use super::{LockFile, record_local_dependency};
 use crate::layer::is_machine_local;
-use crate::types::SourceOrigin;
 
-/// `(committed, machine-local)`. `project_targets` are the targets `mars.toml` names.
-pub(crate) fn split(lock: LockFile, project_targets: &BTreeSet<String>) -> (LockFile, LockFile) {
-    let provided = lock.provided_entries.clone();
+/// `(shared, machine-local)`. `project_targets` are the targets `mars.toml` names.
+pub(crate) fn split(
+    records: InstalledRecords,
+    project_targets: &BTreeSet<String>,
+) -> (InstalledRecords, InstalledRecords) {
+    let provided = records.provided_entries.clone();
     let off_project = |target: &str| !project_targets.contains(target);
-    let (mut committed, mut local) = lock.split_by(&Away {
+    let (mut shared, mut local) = records.split_by(&Away {
         target: &off_project,
         source: &is_machine_local,
         entry: &|target, key| {
             off_project(target) || provided.contains(&(target.to_string(), key.to_string()))
         },
     });
-    for (key, item) in std::mem::take(&mut committed.displaced_committed) {
-        committed.items.entry(key).or_insert(item);
-    }
-    local.displaced_committed.clear();
-    committed.items.sort_keys();
-    local.yielded = std::mem::take(&mut committed.yielded);
-    local.primary = committed.primary.take();
-    // `_self` names the project's own package in the file whose items use it.
-    for lock in [&mut committed, &mut local] {
-        let local_source: crate::types::SourceName = SourceOrigin::LocalPackage.to_string().into();
-        lock.dependencies.shift_remove(&local_source);
-        record_local_dependency(&lock.items, &mut lock.dependencies);
-    }
-    (committed, local)
+    local.yielded = std::mem::take(&mut shared.yielded);
+    local.primary = shared.primary.take();
+    (shared, local)
 }
 
-/// Inverse of [`split`]: merges `machine.lock` (`local`) on top of `mars.lock` (`committed`).
-/// When `local` holds a machine-local item from a different source than `committed` (a host or
-/// user-own item displacing a project-package item), `local`'s item wins and `committed`'s
-/// project item moves to `displaced_committed`, which [`split`] folds back into `mars.lock`.
-pub(crate) fn join(mut committed: LockFile, mut local: LockFile) -> LockFile {
-    let mut remaining = indexmap::IndexMap::new();
-    for (key, item) in std::mem::take(&mut local.items) {
-        if let Some(mine) = committed.items.get_mut(&key)
-            && mine.source != item.source
-            && is_machine_local(&item.source)
-        {
-            let displaced = std::mem::replace(mine, item);
-            if !is_machine_local(&displaced.source) {
-                committed.displaced_committed.insert(key, displaced);
-            }
-        } else {
-            remaining.insert(key, item);
-        }
-    }
-    local.items = remaining;
-    committed.join(local);
-    committed
-}
-
-impl LockFile {
-    pub(super) fn is_empty(&self) -> bool {
-        self.items.is_empty()
-            && self.dependencies.is_empty()
-            && self.config_entries.is_empty()
-            && self.yielded.is_empty()
-            && self.primary.is_none()
-    }
+/// What is installed here, from `mars.lock`'s records and a `machine.lock` that may hold only the
+/// machine-local ones. A record both hold takes the machine's value. An item of a machine-local
+/// source (a host's or the user's own) that took a project package's name replaces that package's:
+/// it is the one installed.
+pub(super) fn join(mut shared: InstalledRecords, machine: InstalledRecords) -> InstalledRecords {
+    shared.items.retain(|key, mine| {
+        machine
+            .items
+            .get(key)
+            .is_none_or(|item| item.source == mine.source || !is_machine_local(&item.source))
+    });
+    shared.join(machine);
+    shared
 }
 
 #[cfg(test)]
@@ -101,8 +73,8 @@ mod tests {
         targets.iter().map(|target| target.to_string()).collect()
     }
 
-    fn shared() -> LockFile {
-        let mut lock = LockFile::empty();
+    fn shared() -> InstalledRecords {
+        let mut lock = InstalledRecords::default();
         lock.items.insert(
             "skill/plan".into(),
             item(
@@ -130,7 +102,7 @@ mod tests {
     #[test]
     fn a_shared_item_keeps_its_project_outputs_in_the_committed_lock() {
         let (committed, local) = split(shared(), &project(&[".claude"]));
-        let outputs = |lock: &LockFile| {
+        let outputs = |lock: &InstalledRecords| {
             lock.items["skill/plan"]
                 .outputs
                 .iter()
@@ -144,24 +116,10 @@ mod tests {
     }
 
     #[test]
-    fn a_target_the_project_names_leaves_nothing_in_the_machine_file() {
+    fn a_target_the_project_names_has_only_shared_records() {
         let (committed, local) = split(shared(), &project(&[".claude", ".agy"]));
-        assert!(local.is_empty());
+        assert_eq!(local, InstalledRecords::default());
         assert_eq!(committed.items["skill/plan"].outputs.len(), 3);
-    }
-
-    #[test]
-    fn self_is_a_dependency_only_where_an_item_uses_it() {
-        let mut lock = LockFile::empty();
-        lock.items.insert(
-            "hook/x@agy".into(),
-            item("_self", ItemKind::Hook, &[(".agy", "hooks/x", "sha256:h")]),
-        );
-        record_local_dependency(&lock.items, &mut lock.dependencies);
-        let (committed, local) = split(lock, &project(&[".claude"]));
-        assert!(committed.dependencies.is_empty());
-        assert!(committed.items.is_empty());
-        assert_eq!(local.dependencies.len(), 1);
     }
 
     #[test]

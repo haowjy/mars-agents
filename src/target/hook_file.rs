@@ -97,6 +97,42 @@ fn append(doc: &mut JsonDoc, path: &Path, hooks: &[HookEntry]) -> Result<(), Mar
     Ok(())
 }
 
+/// Take one copy of `group` in `current` that no index of `taken` names: groups have no key, so a
+/// recorded one is the copy equal to it, and two equal records need two copies. Mars once appended,
+/// so the last copy is the likelier one of its own.
+fn take_copy(current: &[OrderedValue], group: &OrderedValue, taken: &mut BTreeSet<usize>) -> bool {
+    let copy = (0..current.len()).rfind(|i| current[*i] == *group && !taken.contains(i));
+    copy.is_some_and(|index| taken.insert(index))
+}
+
+/// The matcher groups of one hook file, each to be matched with at most one recorded group.
+pub(crate) struct Groups {
+    events: IndexMap<String, OrderedValue>,
+    taken: BTreeMap<String, BTreeSet<usize>>,
+}
+
+impl Groups {
+    /// None when the file is missing or unreadable.
+    pub(crate) fn load(path: &Path) -> Self {
+        let doc = load(path).ok().flatten();
+        Self {
+            events: doc
+                .and_then(|doc| doc.section().cloned())
+                .unwrap_or_default(),
+            taken: BTreeMap::new(),
+        }
+    }
+
+    /// Take the copy of `group` the file holds under `event`; whether there was one left.
+    pub(crate) fn take(&mut self, event: &str, group: &Value) -> bool {
+        let Some(OrderedValue::Array(current)) = self.events.get(event) else {
+            return false;
+        };
+        let taken = self.taken.entry(event.to_string()).or_default();
+        take_copy(current, &to_ordered(group.clone()), taken)
+    }
+}
+
 pub(crate) type TrustPositions = BTreeMap<(String, usize, usize), Value>;
 
 /// Where a handler sits in a hook file and what it is: `(event, matcher group, handler)` →
@@ -241,15 +277,7 @@ fn match_records<'a>(
                 break;
             };
             let recorded = &mut events.entry(event).or_default().recorded;
-            // Historically Mars appended, so when removing an obsolete entry claim
-            // the last equal copy first.
-            if let Some(index) =
-                (0..current.len()).rfind(|i| current[*i] == entry && !recorded.contains(i))
-            {
-                recorded.insert(index);
-            } else {
-                missing = true;
-            }
+            missing |= !take_copy(current, &entry, recorded);
         }
         if missing {
             diag.warn(

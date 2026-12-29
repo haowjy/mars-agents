@@ -185,6 +185,8 @@ fn upgrading_a_native_file_two_agents_recorded_gives_each_its_own() {
         assert!(text.contains(&record(other)), "{text}");
         lock.write_str(&text.replace(&record(other), &record(shared)))
             .unwrap();
+        // That Mars kept no full record in `.mars/machine.lock`.
+        std::fs::remove_file(project.child(".mars/machine.lock").path()).unwrap();
 
         sync(&project, &[]);
         assert!(read(other).contains(&format!("Body of {other}")));

@@ -58,7 +58,7 @@ pub(crate) fn preflight_config_entries(
                 .insert(kind.key_prefix);
         }
     }
-    for (target, records) in &resolved.loaded.old_lock.config_entries {
+    for (target, records) in &resolved.loaded.old_lock.installed.config_entries {
         for (kind, _) in crate::target::spec(target)
             .into_iter()
             .flat_map(|spec| spec.keyed_sections())

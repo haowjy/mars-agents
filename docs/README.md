@@ -66,7 +66,7 @@ mars.curated.local.toml
 |---|---|---|
 | `mars.toml` | Your dependencies and settings | Yes |
 | `.mars-src/` | Agents and skills you wrote for this project ([your own agents](project-items.md)) | Yes |
-| `mars.lock` | The exact version of every dependency and every file Mars installed | Optional: commit it in a team project so everyone stays on the same versions |
+| `mars.lock` | The exact version of every dependency, and what the project installs from it | Optional: commit it in a team project so everyone stays on the same versions |
 | `mars.curated.toml` | Models you hide or show in `mars models list` ([choosing models](config/choosing-models.md#curated-model-rules-the-file-format)) | Yes: it is shared by the team |
 | `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No (Mars ignores it for you via `.mars/.gitignore`) |
 | `mars.local.toml`, `mars.curated.local.toml` | Settings that are yours alone on this machine, such as a local path to a package or your own hidden models | No |
@@ -78,7 +78,7 @@ with the absolute path of the folder it was installed into, such as
 `/home/you/project/.claude/hooks/no-kill/run.sh`, so a committed copy points a teammate's harness
 at your home folder. A teammate runs `mars sync` and gets the same files with their own paths.
 
-Mars changes only the paths it recorded in `mars.lock`. A target can hold files of your own beside
+Mars changes only the paths it recorded as its own on this machine, in `.mars/machine.lock`. A target can hold files of your own beside
 the installed ones, and Mars leaves them alone.
 
 **The project root** is the nearest folder, going up from where you run `mars`, that holds

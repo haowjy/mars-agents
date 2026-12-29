@@ -1,4 +1,5 @@
-//! The user's edited copy of an installed item, saved before Mars replaces or removes it.
+//! What Mars replaces or removes and is not only its own: an edited item is copied here first, and
+//! a hook or MCP server directory with files of the user's in it is moved here.
 //!
 //! One sync saves into one folder, `<store>/conflicts/<YYYYMMDDTHHMMSSZ>[-N]/<target>/<path>`,
 //! made on its first save; the newest [`KEPT_FOLDERS`] stay. Two places know an edit is about to
@@ -29,6 +30,16 @@ pub(crate) enum Loss {
     Replaced,
     /// Its package dropped it from `.mars`.
     Removed,
+    /// A hook or MCP server directory that holds more than Mars installed is moved into the save
+    /// folder ([`ConflictSaves::take`]).
+    Moved,
+}
+
+/// How an item got into the save folder. Only a copy leaves the original in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stored {
+    Renamed,
+    Copied,
 }
 
 pub(crate) struct ConflictSaves {
@@ -36,7 +47,7 @@ pub(crate) struct ConflictSaves {
     root: PathBuf,
     /// `root` as a message names it, with a trailing `/`.
     label: String,
-    dry_run: bool,
+    pub(crate) dry_run: bool,
     /// This sync's folder and its name, made on the first save and dropped again when that save
     /// fails.
     folder: RefCell<Option<(PathBuf, String)>>,
@@ -55,26 +66,41 @@ impl ConflictSaves {
         }
     }
 
+    /// Remove the directory at `path`, `dest_rel` in `target`, by moving it into the save folder,
+    /// so there is no moment when it is gone and not saved. On an error it is still there.
+    pub(crate) fn take(
+        &self,
+        target: &str,
+        dest_rel: impl AsRef<Path>,
+        path: &Path,
+        diag: &mut DiagnosticCollector,
+    ) -> Result<(), MarsError> {
+        self.save(target, dest_rel, path, Loss::Moved, diag)
+            .map_err(|error| MarsError::io("move", path, std::io::Error::other(error.to_string())))
+    }
+
     /// Save `path`, the user's edit of `dest_rel` in `target`, before `loss` happens to it, and
     /// say so in one line per target. A dry run saves nothing and says it would. On an error the
     /// caller must leave `path` as it is.
     pub(crate) fn save(
         &self,
         target: &str,
-        dest_rel: &str,
+        dest_rel: impl AsRef<Path>,
         path: &Path,
         loss: Loss,
         diag: &mut DiagnosticCollector,
     ) -> Result<(), MarsError> {
         let code = match loss {
             Loss::Replaced => "conflict-overwrite",
-            Loss::Removed => "conflict-removed",
+            Loss::Removed | Loss::Moved => "conflict-removed",
         };
-        let item = format!("`{dest_rel}`");
+        let dest_rel = dest_rel.as_ref();
+        let item = format!("`{}`", crate::fs::ignore::slash_relative(dest_rel));
         if self.dry_run {
             let describe = match loss {
                 Loss::Replaced => describe_replace_preview,
                 Loss::Removed => describe_remove_preview,
+                Loss::Moved => describe_move_preview,
             };
             diag.warn_each(
                 ItemGroup {
@@ -86,10 +112,11 @@ impl ConflictSaves {
             );
             return Ok(());
         }
-        let saved_in = self.copy(target, dest_rel, path)?;
+        let (saved_in, stored) = self.store(target, dest_rel, path, loss)?;
         let describe = match loss {
             Loss::Replaced => describe_replaced,
             Loss::Removed => describe_removed,
+            Loss::Moved => describe_moved,
         };
         diag.warn_each(
             ItemGroup {
@@ -99,6 +126,10 @@ impl ConflictSaves {
             },
             item,
         );
+        // After a rename, whatever is at `path` was put there since and is not saved.
+        if loss == Loss::Moved && stored == Stored::Copied {
+            crate::platform::fs::safe_remove(path)?;
+        }
         Ok(())
     }
 
@@ -106,19 +137,21 @@ impl ConflictSaves {
     pub(crate) fn save_or_keep(
         &self,
         target: &str,
-        dest_rel: &str,
+        dest_rel: impl AsRef<Path>,
         path: &Path,
         diag: &mut DiagnosticCollector,
     ) -> bool {
+        let dest_rel = dest_rel.as_ref();
         let Err(error) = self.save(target, dest_rel, path, Loss::Replaced, diag) else {
             return true;
         };
         diag.error(
             "conflict-save-failed",
             format!(
-                "target `{target}` item `{dest_rel}` has local modifications, and saving them to \
+                "target `{target}` item `{}` has local modifications, and saving them to \
                  {} failed: {error}. Mars left your copy as it is; once the save can succeed, \
                  `{}` saves it and updates the item",
+                crate::fs::ignore::slash_relative(dest_rel),
                 self.label,
                 crate::layout::root_cmd("sync --force"),
             ),
@@ -126,27 +159,34 @@ impl ConflictSaves {
         false
     }
 
-    /// Copy `path` to `<folder>/<target>/<dest_rel>`, `target` as one [`folder_name`]; the
-    /// folder's label for this target.
-    fn copy(&self, target: &str, dest_rel: &str, path: &Path) -> Result<String, MarsError> {
+    /// Copy or move `path` to `<folder>/<target>/<dest_rel>`, `target` as one [`folder_name`]; the
+    /// folder's label for this target, and which of the two it was.
+    fn store(
+        &self,
+        target: &str,
+        dest_rel: &Path,
+        path: &Path,
+        loss: Loss,
+    ) -> Result<(String, Stored), MarsError> {
         let mut rel = PathBuf::from(folder_name(target));
-        for part in Path::new(dest_rel).components() {
+        for part in dest_rel.components() {
             let Component::Normal(part) = part else {
                 let error = std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("`{dest_rel}` is not a path inside target `{target}`"),
+                    format!("not a path inside target `{target}`"),
                 );
                 return Err(MarsError::io("save", path, error));
             };
             rel.push(part);
         }
         let (folder, name) = self.folder()?;
-        match stash(path, &folder, &rel) {
-            Ok(()) => {
+        match stash(path, &folder, &rel, loss == Loss::Moved) {
+            Ok(stored) => {
                 if !self.saved.replace(true) {
                     prune(&self.root, &folder);
                 }
-                Ok(format!("{}{name}/{}/", self.label, folder_name(target)))
+                let saved_in = format!("{}{name}/{}/", self.label, folder_name(target));
+                Ok((saved_in, stored))
             }
             Err(error) => {
                 if !self.saved.get() {
@@ -203,11 +243,25 @@ fn folder_name(target: &str) -> String {
 }
 
 /// Copy the item at `source` to `folder/rel` through a staging directory in `folder`, so a save
-/// killed part way leaves no half-copied item at `rel`.
-fn stash(source: &Path, folder: &Path, rel: &Path) -> Result<(), MarsError> {
+/// killed part way leaves no half-copied item at `rel`. With `rename` it is renamed there instead
+/// when both are on one file system.
+fn stash(source: &Path, folder: &Path, rel: &Path, rename: bool) -> Result<Stored, MarsError> {
+    let dest = folder.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| MarsError::io("create", parent, error))?;
+    }
+    if rename {
+        match std::fs::rename(source, &dest) {
+            Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
+            renamed => {
+                return renamed
+                    .map(|()| Stored::Renamed)
+                    .map_err(|error| MarsError::io("write", &dest, error));
+            }
+        }
+    }
     let staging = crate::fs::temp_dir_in(folder)?;
     let staged = staging.path().join("item");
-    let dest = folder.join(rel);
     if !copy_entry(source, &staged).map_err(|error| error.relocated(&staged, &dest))? {
         let error = std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -215,16 +269,15 @@ fn stash(source: &Path, folder: &Path, rel: &Path) -> Result<(), MarsError> {
         );
         return Err(MarsError::io("save", source, error));
     }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| MarsError::io("create", parent, error))?;
-    }
-    std::fs::rename(&staged, &dest).map_err(|error| MarsError::io("save", &dest, error))
+    std::fs::rename(&staged, &dest)
+        .map(|()| Stored::Copied)
+        .map_err(|error| MarsError::io("save", &dest, error))
 }
 
 /// Copy `source` to `dest` without following symlinks: directories recursed, regular files
 /// streamed, symlinks made again as symlinks. Whether anything was copied: a FIFO, socket or
 /// device is skipped, because opening one can block.
-fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
+pub(crate) fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
     let file_type = std::fs::symlink_metadata(source)
         .map_err(|error| MarsError::io("inspect", source, error))?
         .file_type();
@@ -363,6 +416,24 @@ fn describe_removed(subject: &str, count: usize, names: &str) -> String {
          `.mars-src/`",
         target,
         items(count),
+    )
+}
+
+fn describe_moved(subject: &str, count: usize, names: &str) -> String {
+    let (target, saved_in) = saved_subject(subject);
+    let it = if count == 1 { "it" } else { "they" };
+    format!(
+        "target `{target}`: moved {names} to {saved_in} instead of deleting, because {it} may hold \
+         files of yours"
+    )
+}
+
+fn describe_move_preview(target: &str, count: usize, names: &str) -> String {
+    let it = if count == 1 { "it" } else { "they" };
+    format!(
+        "target `{target}`: sync moves {names} to {}{CONFLICTS_DIR}/ instead of deleting, because \
+         {it} may hold files of yours",
+        crate::layout::store_label(),
     )
 }
 

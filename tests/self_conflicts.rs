@@ -148,6 +148,7 @@ fn force_adopts_unowned_self_agent_and_skill_outputs() {
                     }
                 );
                 let item = installed_lock
+                    .installed
                     .items
                     .get(&item_key)
                     .unwrap_or_else(|| panic!("missing exact lock item {item_key}"));
@@ -378,7 +379,9 @@ fn failed_force_adoption_does_not_publish_ownership_and_retry_requires_force() {
         .stderr(predicate::str::contains("mars sync --force"));
     assert!(!dir.child("mars.lock").exists());
     sync(dir.path()).arg("--force").assert().success();
-    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(dir.path()))
+        .unwrap()
+        .installed;
     assert!(lock.contains_output(".mars", "agents/muse.md"));
     assert!(lock.contains_output(".mars", "skills/craft"));
 }

@@ -38,7 +38,7 @@ pub(super) fn offer_local_items(
         resolved,
         request,
         local_source_name: SourceOrigin::LocalPackage.to_string().into(),
-        owns: LockIndex::new(&resolved.loaded.old_lock),
+        owns: LockIndex::new(&resolved.loaded.old_lock.installed),
         ignore_base: local_ignore_base,
         filter: local_filter,
     };
@@ -164,12 +164,13 @@ impl LocalMerge<'_> {
             targets.extend(
                 self.loaded()
                     .old_lock
+                    .installed
                     .items
                     .values()
                     .flat_map(|item| item.outputs.iter().map(|output| output.target_root.clone())),
             );
-            targets.extend(self.loaded().carried.recorded_targets());
-            targets.extend(self.loaded().dropped.recorded_targets());
+            targets.extend(self.loaded().carried.installed.recorded_targets());
+            targets.extend(self.loaded().dropped.installed.recorded_targets());
             targets.sort();
             targets.dedup();
             crate::local_source::flat_skill_excluded_paths(

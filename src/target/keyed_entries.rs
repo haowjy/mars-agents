@@ -88,13 +88,53 @@ pub(crate) fn validate(section: &KeyedSection, path: &Path) -> Result<(), MarsEr
     Doc::load(path, section.format).map(|_| ())
 }
 
+/// The sections looked into so far, each read once.
+#[derive(Default)]
+pub(crate) struct Sections(Vec<(KeyedSection, Option<Doc>)>);
+
+impl Sections {
+    /// Whether `target`'s file holds the entry `key` names exactly as `record` has it. A file that
+    /// cannot be read holds nothing.
+    pub(crate) fn hold(
+        &mut self,
+        layout: &Layout,
+        target: &str,
+        key: &str,
+        record: &ConfigEntryRecord,
+    ) -> bool {
+        super::keyed_sections(target)
+            .into_iter()
+            .filter_map(|(kind, section)| Some((key.strip_prefix(kind.key_prefix)?, section)))
+            .any(|(name, section)| {
+                self.doc(layout, section)
+                    .and_then(|doc| doc.get(name))
+                    .is_some_and(|current| {
+                        matches!(ownership(Some(record), &current), Ownership::Owned)
+                    })
+            })
+    }
+
+    fn doc(&mut self, layout: &Layout, at: KeyedSection) -> Option<&Doc> {
+        let index = self
+            .0
+            .iter()
+            .position(|(section, _)| *section == at)
+            .unwrap_or_else(|| {
+                let doc = Doc::load(&layout.file(at.path), at.format).ok().flatten();
+                self.0.push((at, doc));
+                self.0.len() - 1
+            });
+        self.0[index].1.as_ref()
+    }
+}
+
 /// Whether the file at `rel_path` (project-relative) holds nothing but entries Mars recorded
 /// in `lock` and that still equal what it wrote. A user's entry, an edited one or an
 /// unreadable file make it the user's.
 pub(crate) fn holds_only_owned(
     layout: &Layout,
     rel_path: &str,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
 ) -> bool {
     let mut sections = Vec::new();
     for (target, records) in &lock.config_entries {

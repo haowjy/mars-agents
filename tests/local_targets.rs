@@ -54,10 +54,6 @@ fn link_local_adds_a_target_for_this_machine_and_leaves_the_committed_files_alon
     assert!(text(&project, "mars.local.toml").contains(".agy"));
     let machine = text(&project, ".mars/machine.lock");
     assert!(machine.contains(r#"target_root = ".agy""#), "{machine}");
-    assert!(
-        !machine.contains(r#"target_root = ".mars""#),
-        "the canonical copy stays in mars.lock"
-    );
     assert!(project.child(".agy/skills/review/SKILL.md").exists());
     assert!(
         project.child(".claude/skills/review/SKILL.md").exists(),
@@ -86,7 +82,6 @@ fn a_target_moves_between_the_files_with_its_records() {
     mars_in(&dir, &project, &["link", ".agy"]);
     assert!(text(&project, "mars.toml").contains(".agy"));
     assert!(!text(&project, "mars.local.toml").contains(".agy"));
-    assert!(!project.child(".mars/machine.lock").exists());
     let project_lock = text(&project, "mars.lock");
     assert!(project_lock.contains(r#"target_root = ".agy""#));
 
@@ -106,7 +101,7 @@ fn a_target_moves_between_the_files_with_its_records() {
 }
 
 #[test]
-fn a_record_both_files_hold_is_collapsed_by_the_next_sync() {
+fn a_machine_lock_older_than_mars_lock_changes_nothing_in_it() {
     let dir = TempDir::new().unwrap();
     let project = project(&dir, "['.claude']");
     mars_in(&dir, &project, &["sync"]);
@@ -114,13 +109,12 @@ fn a_record_both_files_hold_is_collapsed_by_the_next_sync() {
     mars_in(&dir, &project, &["sync"]);
     let machine = text(&project, ".mars/machine.lock");
 
-    // A kill between the writes of a move leaves the record in both files.
+    // As after a pull: `mars.lock` moved on without this machine.
     mars_in(&dir, &project, &["link", ".agy"]);
     let moved = text(&project, "mars.lock");
     fs::write(project.child(".mars/machine.lock").path(), machine).unwrap();
     mars_in(&dir, &project, &["sync"]).stderr(predicate::str::contains("mars unlink").not());
     assert_eq!(text(&project, "mars.lock"), moved);
-    assert!(!project.child(".mars/machine.lock").exists());
 }
 
 #[test]
@@ -136,7 +130,7 @@ fn a_target_removed_from_mars_local_toml_by_hand_is_dropped_by_the_next_sync() {
     mars_in(&dir, &project, &["sync"]);
 
     assert!(!project.child(".agy/skills").exists());
-    assert!(!project.child(".mars/machine.lock").exists());
+    assert!(!text(&project, ".mars/machine.lock").contains(".agy"));
     assert_eq!(text(&project, "mars.lock"), shared);
 }
 

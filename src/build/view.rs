@@ -136,7 +136,7 @@ impl<'a> AgentViews<'a> {
         probe_auth: bool,
     ) -> Result<Self, MarsError> {
         let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
-        let aliases = Aliases::of(&lock, Some(&config.models));
+        let aliases = Aliases::of(&lock.installed, Some(&config.models));
         let env = RouteEnv::load(config, &ctx.layout, refresh, probe_auth, &aliases)
             .with_spawner_model(spawner_model.map(str::to_owned));
         Ok(Self {
@@ -168,7 +168,7 @@ impl<'a> AgentViews<'a> {
         let mut input = PolicyInput::for_agent(name, profile, &self.aliases, self.excluded);
         let profile_file = source_path.display().to_string();
         input.profile_file = Some(&profile_file);
-        input.package_instructions = self.lock.agent_instructions(name);
+        input.package_instructions = self.lock.installed.agent_instructions(name);
         let assessed = assess_entries(&mut self.env, self.config, input, list)?;
         let mut selected = self.selected_of(assessed.launch, list, source_path, detailed)?;
         if selected.fell_back_from.is_some() {

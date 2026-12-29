@@ -334,6 +334,7 @@ fn scenario_g_offline_sync_succeeds_without_cache_and_emits_diag() {
     assert!(
         mars_agents::lock::load(&mars_agents::layout::Layout::project(&project_root))
             .expect("failed to load mars.lock")
+            .installed
             .dependency_model_aliases
             .is_empty(),
         "offline sync with no dependencies should persist empty dependency alias winners in mars.lock"

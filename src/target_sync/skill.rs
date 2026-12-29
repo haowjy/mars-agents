@@ -6,7 +6,9 @@
 //!
 //! The copy is written file by file. Which files Mars shipped, and which half-finished state is
 //! its own, comes from `.mars/pending-targets.json` ([`super::pending_targets`]) while a change is
-//! unpublished, and from the `.mars` copy otherwise.
+//! unpublished, and from the `.mars` copy otherwise. When neither reproduces the lock's checksum (a
+//! pull replaced the copy, or `.mars` was deleted), the files that do are Mars's. A removal deletes
+//! no others.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -59,7 +61,9 @@ pub(crate) fn installed_basis(
 }
 
 /// The previous copy's files, not the incoming copy's (which may add new files).
-/// A generated file absent from the package counts only if the lock proves it.
+/// A generated file absent from the package counts only if the lock proves it. With
+/// `.mars` deleted, `copy` is all there is, and it is the incoming one: a write may use it, since
+/// what differs from the record is saved before it is replaced.
 pub(crate) fn shipped(
     dest: &Path,
     target_name: &str,
@@ -102,7 +106,7 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    paths
+    crate::hash::files_covered(dest, None, recorded).unwrap_or(paths)
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error
@@ -284,31 +288,26 @@ pub(crate) fn in_flight_own(
 
 /// The files a removal of the skill recorded at `dest_rel` in `target_name` may delete: what an
 /// active pending `entry` names, and what the `.mars` copy at the same path ships there while it
-/// exists, widened as [`shipped`] does when that does not reproduce `recorded`. `None` for
-/// another kind, or when nothing is known: the removal then hashes the whole directory.
-#[allow(clippy::too_many_arguments)]
+/// exists, widened as [`shipped`] does when that does not reproduce `recorded`, else the files
+/// that do reproduce it. `None` when nothing is known.
 pub(crate) fn shipped_for_removal(
     store: &Path,
     target_root: &Path,
-    kind: mars_schema::item::ItemKind,
     target_name: &str,
     dest_rel: &str,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Option<BTreeSet<String>> {
-    if kind != mars_schema::item::ItemKind::Skill {
-        return None;
-    }
     let store_copy = store.join(dest_rel);
     let item_ignore = ignore_rules.get(dest_rel);
     let copy = installed_basis(&store_copy, target_name, item_ignore);
+    let dest = target_root.join(dest_rel);
     if copy.is_none() && entry.is_none() {
-        return None;
+        return crate::hash::files_covered(&dest, None, recorded?);
     }
     let copy = copy.unwrap_or_else(SkillProjection::empty);
     let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());
-    let dest = target_root.join(dest_rel);
     Some(shipped(
         &dest,
         target_name,
@@ -345,7 +344,7 @@ pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<
 pub(crate) fn classify_installed(
     layout: &crate::layout::Layout,
     pending: &super::pending_targets::PendingTargets,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     target_name: &str,
     dest_rel: &str,
@@ -558,7 +557,7 @@ fn through_symlink(dest: &Path, rel: &str) -> bool {
     false
 }
 
-pub(crate) fn is_real_dir(path: &Path) -> bool {
+fn is_real_dir(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.is_dir())
 }

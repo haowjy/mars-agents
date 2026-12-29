@@ -30,7 +30,12 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         source_name: "rename".to_string(),
         message: format!("invalid path `{}`: {e}", args.from),
     })?;
-    let Some(mut locked_item) = lock.find_canonical(&from_dest) else {
+    // The project's own item of that name, even where this machine has another layer's in its place.
+    let Some(locked_item) = lock
+        .shared
+        .find_canonical(&from_dest)
+        .or_else(|| lock.installed.find_canonical(&from_dest))
+    else {
         return Err(MarsError::Source {
             source_name: "rename".to_string(),
             message: format!("`{}` is not a managed item", args.from),
@@ -47,9 +52,7 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     };
     if crate::layer::is_machine_local(&locked_item.source) {
         let label = crate::layer::source_label(&locked_item.source);
-        if let Some(displaced) = lock.find_displaced(&from_dest) {
-            locked_item = displaced;
-        } else if crate::layer::is_host(&locked_item.source) {
+        if crate::layer::is_host(&locked_item.source) {
             let item_name = from_dest.item_name(locked_item.kind);
             return Err(MarsError::InvalidRequest {
                 message: format!(

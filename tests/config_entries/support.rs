@@ -159,8 +159,8 @@ fn assert_config_entry_consistency_with_diagnostics(
     if !lock_path.exists() {
         return;
     }
-    let lock: mars_agents::lock::LockFile =
-        toml::from_str(&fs::read_to_string(lock_path.path()).unwrap()).unwrap();
+    let layout = mars_agents::layout::Layout::project(project.path());
+    let lock = mars_agents::lock::load(&layout).unwrap().installed;
 
     for (target, records) in &lock.config_entries {
         for (key, record) in records {

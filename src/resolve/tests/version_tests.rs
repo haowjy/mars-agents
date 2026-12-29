@@ -15,8 +15,8 @@ fn frozen_mode_errors_when_lock_entry_identity_url_mismatches_source() {
         git_spec("https://example.com/a-new.git", Some("^1.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a-old.git".into()),
@@ -50,8 +50,8 @@ fn frozen_ref_pin_replays_locked_commit_exactly() {
     )]);
 
     let locked_commit = "frozen-refpin-sha";
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -96,7 +96,7 @@ fn frozen_ref_pin_errors_when_lock_entry_missing() {
     )]);
 
     let options = ResolveOptions::frozen();
-    let result = resolve(&config, &provider, Some(&LockFile::empty()), &options);
+    let result = resolve(&config, &provider, Some(&Versions::new()), &options);
     assert!(matches!(result, Err(MarsError::FrozenViolation { .. })));
 }
 
@@ -114,8 +114,8 @@ fn frozen_ref_pin_errors_when_locked_commit_missing() {
         git_spec("https://example.com/a.git", Some("main")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -151,8 +151,8 @@ fn frozen_ref_pin_errors_when_locked_commit_unreachable() {
     let unreachable_commit = "frozen-refpin-missing";
     provider.mark_unreachable_commit(unreachable_commit);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -189,8 +189,8 @@ fn ref_pin_selector_mismatch_ignores_locked_commit_in_normal_sync() {
         git_spec("https://example.com/a.git", Some("release")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -236,8 +236,8 @@ fn ref_pin_selector_missing_ignores_locked_commit_in_normal_sync() {
         git_spec("https://example.com/a.git", Some("main")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -285,8 +285,8 @@ fn frozen_ref_pin_errors_when_selector_mismatches_requested_ref() {
         git_spec("https://example.com/a.git", Some("release")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -319,8 +319,8 @@ fn frozen_ref_pin_errors_when_selector_missing() {
         git_spec("https://example.com/a.git", Some("main")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -358,8 +358,8 @@ fn maximize_with_specific_targets_replays_non_target_lock_entry() {
         ("b", git_spec("https://example.com/b.git", Some("^2.0"))),
     ]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "b".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/b.git".into()),
@@ -441,8 +441,8 @@ fn frozen_mode_errors_for_untagged_locked_commit_unreachable() {
     let unreachable_commit = "missing-locked-sha";
     provider.mark_unreachable_commit(unreachable_commit);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -479,8 +479,8 @@ fn frozen_mode_replays_unversioned_locked_commit_even_when_tags_now_exist() {
     let config = make_config(vec![("a", git_spec(url, None))]);
 
     let locked_commit = "frozen-untagged-sha";
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some(url.into()),
@@ -530,8 +530,8 @@ fn frozen_mode_errors_when_locked_semver_is_incompatible() {
         git_spec("https://example.com/a.git", Some("^2.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -562,8 +562,8 @@ fn frozen_semver_malformed_lock_fails_before_listing_versions() {
     let url = "https://example.com/a.git";
     let config = make_config(vec![("a", git_spec(url, Some("^1.0")))]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some(url.into()),
@@ -597,8 +597,8 @@ fn frozen_semver_replays_locked_commit_even_when_tag_missing_from_remote() {
     let config = make_config(vec![("a", git_spec(url, Some("^1.0")))]);
 
     let locked_commit = "frozen-locked-sha";
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some(url.into()),
@@ -654,8 +654,8 @@ fn frozen_mode_errors_when_transitive_lock_entry_is_missing() {
         git_spec("https://example.com/a.git", Some("v1.0.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -703,8 +703,8 @@ fn r2_frozen_transitive_locked_commit_unreachable_errors() {
         git_spec("https://example.com/a.git", Some("v1.0.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -717,7 +717,7 @@ fn r2_frozen_transitive_locked_commit_unreachable_errors() {
             exclude: Vec::new(),
         },
     );
-    lock.dependencies.insert(
+    lock.insert(
         "shared".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/shared.git".into()),
@@ -765,8 +765,8 @@ fn r5_frozen_replays_transitive_from_lock() {
         git_spec("https://example.com/a.git", Some("v1.0.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -779,7 +779,7 @@ fn r5_frozen_replays_transitive_from_lock() {
             exclude: Vec::new(),
         },
     );
-    lock.dependencies.insert(
+    lock.insert(
         "shared".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/shared.git".into()),
@@ -906,8 +906,8 @@ fn stale_lock_entry_with_mismatched_url_is_ignored_in_normal_sync() {
         git_spec("https://example.com/a-new.git", Some("^1.0")),
     )]);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a-old.git".into()),

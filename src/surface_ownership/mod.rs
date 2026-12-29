@@ -41,7 +41,7 @@ pub(crate) mod retention;
 use std::path::Path;
 
 use crate::diagnostic::{DiagnosticCollector, ItemGroup};
-use crate::lock::LockFile;
+use crate::lock::InstalledRecords;
 
 pub fn target_dest_exists(dest: &Path) -> bool {
     dest.exists() || dest.symlink_metadata().is_ok()
@@ -73,7 +73,7 @@ impl DestState {
 /// `--force` adopts it or its content is already what Mars would write (`Identical`): a sync
 /// interrupted before its lock write leaves exactly that, and adopting it needs no user say.
 pub fn resolve_copy(
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     target_root: &str,
     dest_path: &str,
     dest: DestState,
@@ -167,13 +167,11 @@ pub fn warn_no_installed_claim_adopted(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+    use crate::lock::{InstalledRecords, LockedItemV2, OutputRecord};
     use indexmap::IndexMap;
 
-    fn lock_with_output(target_root: &str, dest_path: &str) -> LockFile {
-        LockFile {
-            version: 3,
-            dependencies: IndexMap::new(),
+    fn lock_with_output(target_root: &str, dest_path: &str) -> InstalledRecords {
+        InstalledRecords {
             items: IndexMap::from([(
                 "agent/coder".to_string(),
                 LockedItemV2 {
@@ -190,16 +188,15 @@ mod tests {
                     )],
                 },
             )]),
-            config_entries: Default::default(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         }
     }
 
-    fn resolve(lock: &LockFile, identical: bool, force: bool) -> (bool, DiagnosticCollector) {
+    fn resolve(
+        lock: &InstalledRecords,
+        identical: bool,
+        force: bool,
+    ) -> (bool, DiagnosticCollector) {
         let mut diag = DiagnosticCollector::new();
         let copy = resolve_copy(
             lock,

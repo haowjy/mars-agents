@@ -344,7 +344,7 @@ pub struct Settings {
         skip_serializing_if = "PermissionSet::is_noop"
     )]
     pub network_deny: PermissionSet<NetworkHost>,
-    /// Tool rules for every agent and for a launch with no agent. Takes `allow`, `ask` and `deny`; never `*`.
+    /// Tool rules for every agent and for a launch with no agent. Takes every tool action; never `*`.
     #[serde(default, skip_serializing_if = "ToolRuleMap::is_empty")]
     pub tools: ToolRuleMap,
     /// Ordered harness preference for launch-bundle candidate selection.

@@ -53,6 +53,7 @@
   "allow": [
     "bash"
   ],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [

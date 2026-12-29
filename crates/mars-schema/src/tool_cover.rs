@@ -271,7 +271,7 @@ fn segment_relation(a: &McpSegment, b: &McpSegment) -> Relation {
     }
 }
 
-/// Each allow, defer or ask in `policy`, by index, with the stricter rule that covers it or has its
+/// Each allow, load, defer or ask in `policy`, by index, with the stricter rule that covers it or has its
 /// key: a call it matches also matches that rule, so under strictest-wins it never applies.
 /// `*` takes no part, and a pair [`relation`] cannot decide is left out: the enforcer matches
 /// the real call.

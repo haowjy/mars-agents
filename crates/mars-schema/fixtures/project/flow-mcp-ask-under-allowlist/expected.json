@@ -34,6 +34,7 @@
     }
   ],
   "allow": [],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [

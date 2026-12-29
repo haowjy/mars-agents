@@ -1,0 +1,70 @@
+{
+  "host": "meridian-flow",
+  "default": "load",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "*/*",
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(*/*)"
+      ],
+      "native_tools": [
+        "mcp(*/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "web_search",
+        "web_fetch"
+      ],
+      "native_tools": [
+        "web_search",
+        "web_fetch"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "web_search",
+    "web_fetch"
+  ],
+  "load": [],
+  "defer": [
+    "mcp(*/*)"
+  ],
+  "deny": [],
+  "ask": [],
+  "available": [
+    "web_search",
+    "web_fetch",
+    "mcp(*/*)"
+  ]
+}

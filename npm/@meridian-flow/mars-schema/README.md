@@ -184,7 +184,7 @@ natives["meridian-flow"].work;                 // { kind: "tools", tools: ["work
 ```ts
 const { tools } = read("agents/a.md", text).fields;      // [{ capability, pattern, action }, ...]
 const p = project(tools, "meridian-flow");
-p.allow; p.defer; p.deny; p.ask;  // native tool names after stricter rules win shared names
+p.allow; p.load; p.defer; p.deny; p.ask;  // native tool names after stricter rules win shared names
 p.default;                  // "deny" for `{"*": deny}`: what a tool no rule names gets; null without a `*` rule
 p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | null (for `*`)
 ```
@@ -199,28 +199,40 @@ On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`
 const p = project([
   { capability: "*", action: "deny" },
   { capability: "mcp(github)", action: "allow" },
+  { capability: "mcp(github/create_issue)", action: "load" },
   { capability: "mcp(github/delete_repo)", action: "deny" },
+  { capability: "mcp(pubmed)", action: "defer" },
 ], "meridian-flow");
 p.allow;   // ["mcp(github/*)"]
+p.load;    // ["mcp(github/create_issue)"]
+p.defer;   // ["mcp(pubmed/*)"]
 p.deny;    // ["mcp(github/delete_repo)"]
 p.default; // "deny"
 ```
 
-Apply the names to each call. `matchToolPattern` takes the part inside the parentheses:
+Apply the names to each call, and to each tool when you decide which definitions to send. One tool can match names in several lists, so check them in this order. `matchToolPattern` takes the part inside the parentheses:
 
 ```js
 const names = (list, call) => list.some((name) =>
   name.startsWith("mcp(") && matchToolPattern("mcp", name.slice(4, -1), call));
 const action = (call) =>
-  names(p.deny, call) ? "deny" : names(p.ask, call) ? "ask" : names(p.allow, call) ? "allow" : p.default;
-action("github/list_issues"); // "allow"
-action("github/delete_repo"); // "deny"
-action("pubmed/search");      // "deny", from `default`
+  ["deny", "ask", "defer", "load", "allow"].find((action) => names(p[action], call)) ?? p.default;
+action("github/list_issues");  // "allow": permitted, and you decide whether to send the definition
+action("github/create_issue"); // "load": permitted, send the definition up front
+action("pubmed/search");       // "defer": permitted, send the definition only when the Agent asks
+action("github/delete_repo");  // "deny"
+action("slack/post");          // "deny", from `default`
 ```
 
 Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`), a `*` inside a name (`mcp(github/delete_*)`) or a `/` in a wire token's server or tool name; it is `unscopable` for a wire token with a pattern (`mcp__server__tool(x)`).
 
-`defer` permits a tool and leaves its definition out until the Agent asks for it. Only `meridian-flow` keeps it: the deferred names are in `defer` (never also in `allow`), and `default` is `"defer"` for `{"*": defer}`, which is not an allow-list. Every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
+`allow`, `load` and `defer` all permit a tool, and differ in when its definition is sent:
+
+- **`allow`:** you decide. Apply your app's own default for that tool, not the `*` rule's action: under `{"*": defer, read: allow}` a tool no rule names is deferred, and `read` is not.
+- **`load`:** send the definition up front. If it doesn't fit your size limit, leave it out and say so.
+- **`defer`:** never send it up front; send it when the Agent asks.
+
+A name in `load` or `defer` is a grant even though it is not in `allow`, so code that reads only `allow` refuses tools the Agent may use. `default` is `"load"` or `"defer"` for `{"*": load}` or `{"*": defer}`, and neither is an allow-list. Only `meridian-flow` keeps the two actions: every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
 
 ### `matchToolPattern`
 

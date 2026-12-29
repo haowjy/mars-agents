@@ -36,6 +36,7 @@
   "allow": [
     "read"
   ],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [],

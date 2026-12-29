@@ -83,7 +83,7 @@ impl<'de> Deserialize<'de> for ToolRuleMap {
             type Value = ToolRuleMap;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a table of tool name to allow, defer, deny or ask")
+                f.write_str("a table of tool name to allow, load, defer, deny or ask")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
@@ -171,15 +171,12 @@ mod tests {
         assert!(parse("mcp = \"deny\"\n").is_err());
         assert!(parse("bash = \"block\"\n").is_err());
         assert!(parse("bash = 1\n").is_err());
-        for key in [
-            "bash(git push:*)",
-            "mcp(github)",
-            "mcp(github/x)",
-            "mcp__github__x",
-        ] {
+        for key in ["bash(git push:*)", "skill(x)", "mcp__github__x(y)"] {
             let error = parse(&format!("\"{key}\" = \"defer\"\n")).unwrap_err();
             assert!(
-                error.to_string().contains("`defer` on a whole tool"),
+                error
+                    .to_string()
+                    .contains("`load` or `defer` on a whole tool"),
                 "{key}: {error}"
             );
         }

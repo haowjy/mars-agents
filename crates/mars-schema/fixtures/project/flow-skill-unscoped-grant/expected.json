@@ -49,6 +49,7 @@
   "allow": [
     "skill"
   ],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [],

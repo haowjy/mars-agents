@@ -3,6 +3,7 @@
 //!
 //! Every request answers `None` when `git` may do better (see [`send`]), and has a time limit.
 
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -57,7 +58,8 @@ pub(crate) fn repo(url: &str) -> Option<Repo<'_>> {
 /// a proxy the shared client does not use.
 fn git_differs(url: &str) -> bool {
     static CONFIG: OnceLock<Option<Vec<(String, String)>>> = OnceLock::new();
-    let config = CONFIG.get_or_init(|| git_config(r"^(url\..*\.insteadof|http\.(.*\.)?proxy)$"));
+    let config = CONFIG
+        .get_or_init(|| git_config(Path::new("."), r"^(url\..*\.insteadof|http\.(.*\.)?proxy)$"));
     let Some(config) = config else {
         return true;
     };
@@ -194,7 +196,7 @@ fn agent() -> &'static ureq::Agent {
 
 /// The body GitHub answers a request with, trying again after a brief failure.
 ///
-/// A brief failure that lasts is the error: `git` would meet it too, and waits with no time limit.
+/// A brief failure that lasts is the error: `git` would meet it too.
 /// Any other failure — including 429 after retries — is `None`, because `git` may get past it: it
 /// has the user's credentials (a private repository answers 401 or 404 here, and authenticated
 /// requests have a higher rate limit), their certificates and their proxy login.

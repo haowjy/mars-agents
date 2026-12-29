@@ -8,8 +8,9 @@ use mars_schema::resolve::{Need, Tag};
 
 use super::git_cli::not_an_option;
 use super::{RemoteRef, github};
-use crate::error::MarsError;
-use crate::platform::process::{BackgroundGroup, display_command, run_git, spawn_background_git};
+use crate::error::{MarsError, SilentRemote};
+use crate::platform::process::{BackgroundGroup, display_command};
+use crate::platform::remote_git::{run_background_remote_git, run_remote_git};
 
 /// Asks a remote for its tags and refs, each at most once.
 ///
@@ -48,7 +49,9 @@ impl LsRemote {
             // Never joined: nobody may wait for a guess, and the thread ends with the process.
             let _ = std::thread::Builder::new()
                 .name("mars-early-lookup".to_string())
-                .spawn(move || listings.list(&url, reference.as_deref(), |args| git.run(args)));
+                .spawn(move || {
+                    listings.list(&url, reference.as_deref(), |args| git.run(args, &url))
+                });
         }
     }
 
@@ -60,7 +63,7 @@ impl LsRemote {
     /// new pin records the commit and not the tag object.
     pub(crate) fn reference(&self, url: &str, reference: &str) -> Result<String, MarsError> {
         let refs = self.listings.list(url, Some(reference), |args| {
-            run_git(args, Path::new("."), "resolve remote git reference")
+            run_remote_git(args, Path::new("."), url, "resolve remote git reference")
         })?;
         named(&refs, reference)
             .or(refs.first())
@@ -74,7 +77,7 @@ impl LsRemote {
     /// Every tag of the repository and the commit it points at.
     pub(crate) fn tags(&self, url: &str) -> Result<Vec<Tag>, MarsError> {
         let refs = self.listings.list(url, None, |args| {
-            run_git(args, Path::new("."), "list remote git tags")
+            run_remote_git(args, Path::new("."), url, "list remote git tags")
         })?;
         Ok(refs
             .into_iter()
@@ -94,8 +97,8 @@ struct Listings {
     /// `HEAD`, branches and tags by URL; `None` where only `git` can answer. Kept as a `Result`
     /// so a failing direct request is shared instead of waiting through its timeout twice.
     github: AskOnce<Result<Option<Vec<RemoteRef>>, github::HttpError>>,
-    /// By command.
-    git: AskOnce<Vec<RemoteRef>>,
+    /// By command. A silent remote is an answer, for the same reason.
+    git: AskOnce<Result<Vec<RemoteRef>, SilentRemote>>,
 }
 
 impl Listings {
@@ -135,10 +138,12 @@ impl Listings {
             }
         }
 
-        let refs = self
-            .git
-            .get(&display_command(&args), || Ok(parse_output(&git(&args)?)))?;
-        Ok(refs.to_vec())
+        let answer = self.git.get(&display_command(&args), || match git(&args) {
+            Ok(output) => Ok(Ok(parse_output(&output))),
+            Err(MarsError::RemoteSilent(silent)) => Ok(Err(silent)),
+            Err(error) => Err(error),
+        })?;
+        Ok(answer.as_ref().clone()?)
     }
 }
 
@@ -212,22 +217,17 @@ enum EarlyGroup {
 }
 
 impl EarlyGit {
-    fn run(&self, args: &[&str]) -> Result<String, MarsError> {
-        let child = {
+    fn run(&self, args: &[&str], url: &str) -> Result<String, MarsError> {
+        run_background_remote_git(args, Path::new("."), url, "early lookup", |command| {
             let mut group = lock(&self.0);
             if matches!(*group, EarlyGroup::Unstarted) {
                 *group = EarlyGroup::Running(BackgroundGroup::new()?);
             }
-            let EarlyGroup::Running(group) = &mut *group else {
-                return Err(MarsError::Internal("early lookups stopped".to_string()));
-            };
-            spawn_background_git(args, group)?
-        };
-        let output = child.wait_with_output()?;
-        if !output.status.success() {
-            return Err(MarsError::Internal("early lookup failed".to_string()));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            match &mut *group {
+                EarlyGroup::Running(group) => group.spawn(command),
+                _ => Err(std::io::Error::other("early lookups stopped")),
+            }
+        })
     }
 
     /// Kill what runs and start nothing more.

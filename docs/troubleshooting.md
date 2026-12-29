@@ -229,6 +229,40 @@ git config --global http.proxy http://proxy.example.com:8080
 Mars also leaves GitHub to `git` when `url.<base>.insteadOf` in your git config rewrites the
 repository's URL, so a mirror or an SSH rewrite is used for public packages as well.
 
+### A package source stops answering
+
+Mars stops waiting for a git server that has sent nothing for 60 seconds, so a dead server, a
+hotel's login page or a stuck proxy ends the command instead of hanging it:
+
+```text
+error: source error: git.example.com/team/agents: the server stopped answering (no answer for 60 seconds). Check your connection, VPN or proxy, then run the command again; see troubleshooting.md (section "A package source stops answering")
+```
+
+Only silence counts. A large first download over a slow connection finishes, however long it takes,
+and so does a command where you take your time over a password, a passphrase or a security key.
+While Mars waits, a terminal shows which source it is waiting for, and Ctrl-C stops it.
+
+To see whether the server answers at all, ask it with git, as Mars does:
+
+```bash
+git ls-remote https://git.example.com/team/agents.git
+```
+
+If your server needs longer to start answering, or you want to give up sooner, set git's own limit
+for it. Mars uses yours for HTTP and HTTPS once the connection is made:
+
+```bash
+git config --global http.lowSpeedLimit 1    # bytes per second
+git config --global http.lowSpeedTime 180   # seconds below that before giving up
+```
+
+A `git://` URL has no such limit; use HTTPS or SSH.
+
+For SSH, Mars adds `ConnectTimeout`, `ServerAliveInterval` and `ServerAliveCountMax` to the `ssh`
+command. Values you put in git's `core.sshCommand` or `GIT_SSH_COMMAND` win over them; ones in
+`~/.ssh/config` don't. If you set git to use another SSH program, such as PuTTY's `plink`, set the
+time limit in that program.
+
 ### Cache taking too much space
 
 ```bash

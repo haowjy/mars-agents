@@ -114,6 +114,18 @@ pub enum ResolutionError {
     },
 }
 
+/// A git remote that stopped answering, which says nothing about what it holds.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error(
+    "source error: {remote}: the server stopped answering ({detail}). Check your connection, VPN or proxy, then run the command again; see {}",
+    mars_schema::diagnostic::doc_ref("troubleshooting.md", "A package source stops answering")
+)]
+pub struct SilentRemote {
+    /// Without the scheme and the credentials its URL may carry.
+    pub remote: String,
+    pub detail: String,
+}
+
 /// Top-level error type aggregating all module errors
 #[derive(Debug, thiserror::Error)]
 pub enum MarsError {
@@ -281,6 +293,9 @@ pub enum MarsError {
         message: String,
     },
 
+    #[error(transparent)]
+    RemoteSilent(#[from] SilentRemote),
+
     #[error("git command failed: `{command}` — {message}")]
     GitCli { command: String, message: String },
 
@@ -342,6 +357,7 @@ impl MarsError {
             | MarsError::NotFound { .. }
             | MarsError::Io { .. }
             | MarsError::Http { .. }
+            | MarsError::RemoteSilent(_)
             | MarsError::GitCli { .. }
             | MarsError::Release { .. }
             | MarsError::ReleaseRollback { .. }

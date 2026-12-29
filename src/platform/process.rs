@@ -144,17 +144,38 @@ impl Drop for ProcessTree {
 /// descendants on [`Self::kill`] or [`Drop`] unless disarmed via [`Self::release`].
 pub(crate) struct ProcessTreeGuard {
     #[cfg(unix)]
-    pgid: libc::pid_t,
+    members: Members,
     #[cfg(windows)]
     job: Option<WindowsJob>,
     killed: bool,
+}
+
+#[cfg(unix)]
+enum Members {
+    /// The process group the child leads.
+    Group(libc::pid_t),
+    /// What the child started, and not the child.
+    DescendantsOf(libc::pid_t),
 }
 
 impl ProcessTreeGuard {
     fn for_child(child: &Child) -> Self {
         Self {
             #[cfg(unix)]
-            pgid: child.id() as libc::pid_t,
+            members: Members::Group(child.id() as libc::pid_t),
+            #[cfg(windows)]
+            job: WindowsJob::new_and_assign(child),
+            killed: false,
+        }
+    }
+
+    /// For a child that stays in this process's group, because one in a group of its own is
+    /// stopped when it asks the user something on the terminal. On Unix [`Self::kill`] leaves the
+    /// child itself, which must not be reaped before it.
+    pub(crate) fn for_descendants(child: &Child) -> Self {
+        Self {
+            #[cfg(unix)]
+            members: Members::DescendantsOf(child.id() as libc::pid_t),
             #[cfg(windows)]
             job: WindowsJob::new_and_assign(child),
             killed: false,
@@ -164,7 +185,7 @@ impl ProcessTreeGuard {
     fn disarmed() -> Self {
         Self {
             #[cfg(unix)]
-            pgid: 0,
+            members: Members::Group(0),
             #[cfg(windows)]
             job: None,
             killed: true,
@@ -179,10 +200,17 @@ impl ProcessTreeGuard {
         self.killed = true;
         #[cfg(unix)]
         {
-            // SAFETY: `child` was spawned in its own process group (`process_group(0)`),
-            // so signalling `-pgid` reaches any grandchild holding stdout/stderr pipes.
-            unsafe {
-                libc::kill(-self.pgid, libc::SIGKILL);
+            let targets = match self.members {
+                // The child leads its own process group (`process_group(0)`), so this reaches any
+                // grandchild holding stdout/stderr pipes.
+                Members::Group(pgid) => vec![-pgid],
+                Members::DescendantsOf(pid) => descendants(pid),
+            };
+            for target in targets {
+                // SAFETY: signalling a process or a group touches no memory of this one.
+                unsafe {
+                    libc::kill(target, libc::SIGKILL);
+                }
             }
         }
         #[cfg(windows)]
@@ -211,6 +239,33 @@ impl Drop for ProcessTreeGuard {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Every process `ps` shows below `pid`, nearest first; none where there is no `ps`.
+#[cfg(unix)]
+fn descendants(pid: libc::pid_t) -> Vec<libc::pid_t> {
+    let Ok(output) = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid="])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let processes: Vec<(libc::pid_t, libc::pid_t)> = listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, parent) = line.trim().split_once(char::is_whitespace)?;
+            Some((pid.parse().ok()?, parent.trim().parse().ok()?))
+        })
+        .collect();
+    let mut family = vec![pid];
+    let mut next = 0;
+    while let Some(&parent) = family.get(next) {
+        family.extend(processes.iter().filter(|p| p.1 == parent).map(|p| p.0));
+        next += 1;
+    }
+    family.split_off(1)
 }
 
 /// Background children that end with their owner: dropping the group, or this process ending in
@@ -412,8 +467,9 @@ pub(crate) fn remove_git_local_env(command: &mut Command) {
     }
 }
 
+/// Run a git command that stays on this machine; one that contacts a remote goes through
+/// `platform::remote_git`, which ends it when the remote goes silent.
 pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsError> {
-    let command_display = display_command(args);
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
     let output = command
@@ -421,18 +477,29 @@ pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsE
         .args(args)
         .output()
         .map_err(|e| MarsError::GitCli {
-            command: command_display.clone(),
+            command: display_command(args),
             message: format!(
                 "{context} (cwd: {}): failed to execute git: {e}",
                 cwd.display()
             ),
         })?;
 
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    git_result(args, context, output.status, &output.stdout, &output.stderr)
+}
+
+/// What a finished git command printed, or the error it failed with.
+pub(super) fn git_result(
+    args: &[&str],
+    context: &str,
+    status: std::process::ExitStatus,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<String, MarsError> {
+    if status.success() {
+        Ok(String::from_utf8_lossy(stdout).trim().to_string())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(stderr);
+        let stdout = String::from_utf8_lossy(stdout);
         let error_output = if stderr.trim().is_empty() {
             stdout.trim()
         } else {
@@ -440,44 +507,24 @@ pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsE
         };
 
         Err(MarsError::GitCli {
-            command: command_display,
+            command: display_command(args),
             message: format!(
                 "{context}: exit {}: {}",
-                output.status.code().unwrap_or(-1),
+                status.code().unwrap_or(-1),
                 error_output
             ),
         })
     }
 }
 
-/// Start `git` in `group`, with its output on a pipe. It asks for no password, on a terminal, in a
-/// window or through an askpass program: one it needs makes it fail.
-pub(crate) fn spawn_background_git(
-    args: &[&str],
-    group: &mut BackgroundGroup,
-) -> io::Result<Child> {
-    let mut command = Command::new("git");
-    remove_git_local_env(&mut command);
-    command
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    group.spawn(&mut command)
-}
-
-/// The entries of the user's git configuration whose key matches the regular expression `keys`, as
-/// `(key, value)`: none without git, and `None` when git cannot read its configuration. Git gives a
-/// key in lowercase, except the part between its first and last dots.
-pub(crate) fn git_config(keys: &str) -> Option<Vec<(String, String)>> {
+/// The entries of the git configuration in effect at `cwd` whose key matches the regular
+/// expression `keys`, as `(key, value)`: none without git, and `None` when git cannot read its
+/// configuration. Git gives a key in lowercase, except the part between its first and last dots.
+pub(crate) fn git_config(cwd: &Path, keys: &str) -> Option<Vec<(String, String)>> {
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
     let output = match command
+        .current_dir(cwd)
         .args(["config", "--null", "--get-regexp", keys])
         .stdin(Stdio::null())
         .output()

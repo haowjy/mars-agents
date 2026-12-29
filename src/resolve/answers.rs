@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use mars_schema::git_url::canonicalize_git_url;
 use mars_schema::names::SourceSubpath;
 use mars_schema::resolve::{
     Answer, Answers, FailedFetch, Failure, Identity, Need, Origin, PathRequest, PathSource,
@@ -51,6 +52,14 @@ enum FetchTask {
         commit: String,
         tag: Option<String>,
     },
+}
+
+impl FetchTask {
+    fn url(&self) -> &str {
+        match self {
+            Self::Tags(url) | Self::Ref(url, _) | Self::Content { url, .. } => url,
+        }
+    }
 }
 
 enum FetchOutcome {
@@ -229,33 +238,44 @@ impl<'a> CliAnswers<'a> {
         let has_content = tasks
             .iter()
             .any(|task| matches!(task, FetchTask::Content { .. }));
-        let done = AtomicUsize::new(0);
+        let finished: Vec<AtomicBool> = tasks.iter().map(|_| AtomicBool::new(false)).collect();
 
-        let report = |completed: usize| {
+        let report = || {
             let Some(progress) = progress else {
                 return;
             };
+            let done = |index: &usize| finished[*index].load(Ordering::Relaxed);
+            let completed = (0..total).filter(done).count();
+            // Tasks start in order, so the first unfinished one is running.
+            let waiting = (0..total)
+                .find(|index| !done(index))
+                .map_or_else(String::new, |index| {
+                    let source = canonicalize_git_url(tasks[index].url());
+                    // One line of an 80-column terminal, or the next status can't erase it.
+                    let source: String = source.chars().take(36).collect();
+                    format!(", waiting for {source}")
+                });
             let msg = match (has_sources, has_content) {
                 (true, false) => {
                     let noun = if total == 1 { "source" } else { "sources" };
-                    format!("Resolving {total} {noun} ({completed}/{total})...")
+                    format!("Resolving {total} {noun} ({completed}/{total}){waiting}...")
                 }
                 (false, true) => {
                     let noun = if total == 1 { "package" } else { "packages" };
-                    format!("Fetching {total} {noun} ({completed}/{total})...")
+                    format!("Fetching {total} {noun} ({completed}/{total}){waiting}...")
                 }
                 (true, true) => {
-                    format!("Resolving and fetching ({completed}/{total})...")
+                    format!("Resolving and fetching ({completed}/{total}){waiting}...")
                 }
                 (false, false) => return,
             };
             progress.status(&msg);
         };
 
-        report(0);
+        report();
 
-        let execute = |task: &FetchTask| {
-            let outcome = match task {
+        let execute = |index: usize| {
+            let outcome = match &tasks[index] {
                 FetchTask::Tags(url) => {
                     let result = provider.list_tags(&SourceUrl::from(url.as_str()));
                     FetchOutcome::Tags(url.clone(), result)
@@ -273,12 +293,13 @@ impl<'a> CliAnswers<'a> {
                     FetchOutcome::Content(url.clone(), commit.clone(), result)
                 }
             };
-            report(done.fetch_add(1, Ordering::Relaxed) + 1);
+            finished[index].store(true, Ordering::Relaxed);
+            report();
             outcome
         };
 
         if tasks.len() == 1 {
-            return tasks.iter().map(execute).collect();
+            return vec![execute(0)];
         }
 
         let worker_count = tasks.len().min(MAX_CONCURRENT_FETCHES);
@@ -293,7 +314,7 @@ impl<'a> CliAnswers<'a> {
                         if idx >= tasks.len() {
                             break;
                         }
-                        let outcome = execute(&tasks[idx]);
+                        let outcome = execute(idx);
                         results
                             .lock()
                             .expect("fetch results mutex poisoned")

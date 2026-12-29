@@ -95,6 +95,11 @@
                 "description": "Diagnose bugs.",
                 "model-invocable": false,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -127,6 +132,11 @@
                 "description": "Guard git.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -159,6 +169,11 @@
                 "description": "Interview me.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -191,6 +206,11 @@
                 "description": "Test-driven development.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null

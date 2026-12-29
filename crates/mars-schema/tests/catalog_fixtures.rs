@@ -175,35 +175,22 @@ fn catalogs_match_readers() {
                 vec![PathSegment::Key(key.to_string())],
             ) {
                 let reading = read_fields(path, json!({(*key): value}));
-                // The skills object silently ignores extras; model policy match/override rejects them.
-                if *key == "skills" {
-                    assert!(
-                        !reading
-                            .diagnostics()
-                            .iter()
-                            .any(|diag| diag.path == issue_path)
-                    );
-                    assert_eq!(
-                        serde_json::to_value(reading).unwrap()["fields"]["skills"],
-                        values[0]
-                    );
+                // Model policy match/override rejects an unknown key; every other object reports it.
+                let code = if issue_path.len() > 3
+                    || matches!(issue_path.last(), Some(PathSegment::Key(key)) if key == "match")
+                {
+                    "field.value"
                 } else {
-                    let code = if issue_path.len() > 3
-                        || matches!(issue_path.last(), Some(PathSegment::Key(key)) if key == "match")
-                    {
-                        "field.value"
-                    } else {
-                        "field.unknown"
-                    };
-                    assert!(
-                        reading
-                            .diagnostics()
-                            .iter()
-                            .any(|diag| diag.path == issue_path && diag.code == code),
-                        "{issue_path:?}: {:?}",
-                        reading.diagnostics()
-                    );
-                }
+                    "field.unknown"
+                };
+                assert!(
+                    reading
+                        .diagnostics()
+                        .iter()
+                        .any(|diag| diag.path == issue_path && diag.code == code),
+                    "{issue_path:?}: {:?}",
+                    reading.diagnostics()
+                );
             }
         }
 

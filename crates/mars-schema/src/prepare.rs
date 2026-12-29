@@ -8,7 +8,7 @@ use crate::diagnostic::{SchemaDiagnostic, Severity};
 use crate::dialect::{Dialect, DialectChoice};
 use crate::discover::{SelectedDefinition, payload_paths};
 use crate::dispatch::{AsPlugin, Dispatched, Layout, dispatch};
-use crate::frontmatter::{Frontmatter, FrontmatterError};
+use crate::frontmatter::{Frontmatter, FrontmatterError, SkillsSpec};
 use crate::item::DefinitionKind;
 use crate::read::{DefinitionRead, Reading, read_authored, read_definition};
 use crate::selection::{Definition, Request, SelectionFacts};
@@ -147,13 +147,12 @@ pub(crate) fn selection_facts(
                 slug: definition.slug.clone(),
                 output_path: definition.output_path.clone(),
                 skills: match &definition.reading {
-                    Reading::Agent(read) => read
-                        .fields
-                        .as_ref()
-                        .map(|profile| profile.skills.all())
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                },
+                    Reading::Agent(read) => read.fields.as_ref().map(|agent| &agent.skills),
+                    Reading::Skill(read) => read.fields.as_ref().map(|skill| &skill.skills),
+                    Reading::Manifest(_) => None,
+                }
+                .map(SkillsSpec::all)
+                .unwrap_or_default(),
             })
             .collect(),
         edges: reading

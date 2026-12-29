@@ -74,6 +74,11 @@
                 "description": "A skill.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -106,6 +111,11 @@
                 "description": "[unclosed",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -138,6 +148,11 @@
                 "description": "Use when: the user asks about colons",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -212,6 +227,11 @@
                 "description": "Does it all. When asked about everything.",
                 "model-invocable": false,
                 "user-invocable": false,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": "MIT",
                 "compatibility": "any",
                 "metadata": {
@@ -257,6 +277,11 @@
                 "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -289,6 +314,11 @@
                 "description": "A skill.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null

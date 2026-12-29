@@ -200,7 +200,7 @@ stateDiagram-v2
 
 ## Skill ref resolution
 
-One `skills:` ref of one Agent, or one skill a `[package.agents.<name>]` adds, inside the selection
+One `skills:` ref of one Agent or skill, or one skill a `[package.agents.<name>]` adds, inside the selection
 closure. `resolve` finds the item from the package that wrote the name, and `missing_skill` settles a
 name it doesn't find. `resolve` also finds the Agent a `[package.agents.<name>]` means, by the same
 steps; there is no `Deferred` for one, and a `Missing` one is a `MissingAgent`.

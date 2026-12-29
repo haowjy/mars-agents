@@ -739,7 +739,7 @@ fn read_string(
     Some(value.to_owned())
 }
 
-fn read_string_list(
+pub(crate) fn read_string_list(
     value: Option<&Value>,
     path: Vec<crate::diagnostic::PathSegment>,
     diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
@@ -847,8 +847,27 @@ fn read_host_set(
     }
 }
 
-fn read_skills(value: &Value, diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>) -> SkillsSpec {
-    use crate::diagnostic::{PathSegment, key_path};
+/// The authored shape of `skills`, on an Agent and on a skill.
+pub(crate) fn skills_shape(load: &'static str, available: &'static str) -> FieldShape {
+    let list = |key, summary| {
+        FieldDef::new(
+            key,
+            FieldShape::string(true, false).list(),
+            json!([]),
+            summary,
+        )
+    };
+    FieldShape::Object {
+        fields: vec![list("load", load), list("available", available)],
+    }
+}
+
+/// Reads `skills`: a table of `load` and `available`, or a list, which is all `load`.
+pub(crate) fn read_skills(
+    value: &Value,
+    diags: &mut Vec<crate::diagnostic::SchemaDiagnostic>,
+) -> SkillsSpec {
+    use crate::diagnostic::{PathSegment, child_path, key_path, unknown_field};
     let root = key_path("skills");
     let Value::Mapping(mapping) = value else {
         return SkillsSpec {
@@ -856,6 +875,11 @@ fn read_skills(value: &Value, diags: &mut Vec<crate::diagnostic::SchemaDiagnosti
             available: Vec::new(),
         };
     };
+    for key in mapping.keys().filter_map(Value::as_str) {
+        if !matches!(key, "load" | "available") {
+            diags.push(unknown_field(child_path("skills", key), "skills", key));
+        }
+    }
     let read_axis = |name: &str, diags: &mut Vec<_>| {
         let mut path = root.clone();
         path.push(PathSegment::Key(name.to_owned()));
@@ -1204,22 +1228,10 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::
         ),
         Field::new(
             "skills",
-            Shape::Object {
-                fields: vec![
-                    FieldDef::new(
-                        "load",
-                        Shape::string(true, false).list(),
-                        json!([]),
-                        "Skills to load into context at startup.",
-                    ),
-                    FieldDef::new(
-                        "available",
-                        Shape::string(true, false).list(),
-                        json!([]),
-                        "Skills the agent can load when needed.",
-                    ),
-                ],
-            },
+            skills_shape(
+                "Skills to load into context at startup.",
+                "Skills the agent can load when needed.",
+            ),
             json!({"available": [], "load": []}),
             "Skills this agent loads or can use.",
             |_, value, profile, diags| profile.skills = read_skills(value, diags),

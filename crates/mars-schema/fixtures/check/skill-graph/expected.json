@@ -1,0 +1,86 @@
+{
+  "diagnostics": {
+    "skills/a/SKILL.md": [
+      {
+        "code": "skill-ref.load-cycle",
+        "severity": "error",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `a` loads `b`, which loads `c`, which loads `a`; loading any of them loads them all, so move one of these names from `skills.load` to `skills.available`"
+      }
+    ],
+    "skills/b/SKILL.md": [
+      {
+        "code": "skill-ref.load-cycle",
+        "severity": "error",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `a` loads `b`, which loads `c`, which loads `a`; loading any of them loads them all, so move one of these names from `skills.load` to `skills.available`"
+      }
+    ],
+    "skills/c/SKILL.md": [
+      {
+        "code": "skill-ref.load-cycle",
+        "severity": "error",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `a` loads `b`, which loads `c`, which loads `a`; loading any of them loads them all, so move one of these names from `skills.load` to `skills.available`"
+      }
+    ],
+    "skills/same-slug/SKILL.md": [
+      {
+        "code": "skill-ref.missing",
+        "severity": "error",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `same-slug` references skill `missing` not found in local package or dependencies\n  searched: (this package), dep\n  hint: add the skill's source package as a dependency, or remove the skill reference"
+      },
+      {
+        "code": "skill-ref.provider",
+        "severity": "error",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `same-slug` references skill `x__browser`, which is not in this package or its dependencies; if `browser` is a host that provides this skill, declare it in `[package] uses-providers`; otherwise check the name"
+      }
+    ],
+    "skills/selfish/SKILL.md": [
+      {
+        "code": "skill-ref.self",
+        "severity": "warning",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `selfish` names itself in `skills.load`, which does nothing; remove it"
+      },
+      {
+        "code": "skill-ref.self",
+        "severity": "warning",
+        "path": [
+          "skills"
+        ],
+        "message": "skill `selfish` names itself in `skills.available`, which does nothing; remove it"
+      }
+    ]
+  },
+  "dependency_diagnostics": {
+    "dep": {
+      "skills/from-dep/SKILL.md": [
+        {
+          "code": "skill-ref.dependency",
+          "severity": "error",
+          "path": [
+            "skills"
+          ],
+          "message": "skill `from-dep` of dependency `dep` references skill `gone` not found in local package or dependencies\n  searched: dep\n  hint: use a version of `dep` that ships it, or add a dependency that does"
+        }
+      ]
+    }
+  },
+  "missing_dependencies": [],
+  "unreadable_dependencies": []
+}

@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "package": "a",
+      "kind": "skill",
+      "slug": "inner",
+      "path": "skills/inner",
+      "required_by": [
+        {
+          "by": "item",
+          "package": "a",
+          "kind": "skill",
+          "slug": "outer"
+        }
+      ]
+    },
+    {
+      "package": "a",
+      "kind": "skill",
+      "slug": "outer",
+      "path": "skills/outer",
+      "required_by": [
+        {
+          "by": "consumer"
+        }
+      ]
+    }
+  ],
+  "missing_skills": [],
+  "diagnostics": []
+}

@@ -1,0 +1,47 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "s"
+    ],
+    [
+      "description",
+      "d"
+    ],
+    [
+      "skills",
+      [
+        "a",
+        ""
+      ]
+    ]
+  ],
+  "fields": {
+    "name": "s",
+    "description": "d",
+    "model-invocable": true,
+    "user-invocable": true,
+    "skills": {
+      "load": [
+        "a"
+      ],
+      "available": []
+    },
+    "subagents": [],
+    "license": null,
+    "compatibility": null,
+    "metadata": null
+  },
+  "body": "body",
+  "diagnostics": [
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "skills",
+        1
+      ],
+      "message": "`skills` entry 2 must be a non-empty string"
+    }
+  ]
+}

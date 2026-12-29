@@ -15,7 +15,7 @@ pub struct SyncPlan {
 /// A single planned action derived from a diff entry.
 ///
 /// The plan accounts for `--force` (all conflicts become `Overwrite`)
-/// and `--diff` (plan is computed but not executed).
+/// and `--diff` (plan is applied to a temporary directory).
 #[derive(Debug, Clone)]
 pub enum PlannedAction {
     /// Copy source content to destination.

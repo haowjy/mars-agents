@@ -29,7 +29,7 @@ stateDiagram-v2
   Targeted --> Planned: create_plan
   Planned --> Failed: --frozen and the plan would change the lock
   Planned --> Applied: config mutation saved, then apply_plan (journal, apply)
-  Applied --> Synced: sync_targets (dry run returns an empty Synced)
+  Applied --> Synced: sync_targets
   Synced --> Done: finalize writes mars.lock, removes the journal
   Halted --> [*]
   Failed --> [*]
@@ -41,7 +41,7 @@ stateDiagram-v2
   directories, and removing skill temp directories (`.mars/skills/.tmpXXXXXX`), all in
   `load_config`. A write in `build_target` or `create_plan` breaks "resolve first, then act".
 - **The dry-run branch is a mode on each phase, not a separate pipeline.** It skips lock creation
-  and cleanup sweeps in `load_config`, uses `dry_run_action` instead of `execute_action`, skips
+  and cleanup sweeps in `load_config`, applies the plan to a temporary directory (`AppliedStore`), skips
   `recovery::prepare`, and skips lock write and `recovery::complete` in `finalize`. A new write
   phase that forgets the flag writes in `mars sync --diff`.
 - **The order around `apply_plan` is load-bearing**: `compile` validates every destination and
@@ -129,7 +129,7 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
 
 One destination path inside a single sync. Three enums describe the same outcomes, each rebuilt
 a phase later: `DiffEntry` (`diff.rs`, from `compute`), `PlannedAction` (`plan.rs`, from
-`create`) and `ActionTaken` (`apply.rs`, from `execute_action` and `dry_run_action`). The diagram
+`create`) and `ActionTaken` (`apply.rs`, from `execute_action`). The diagram
 shows the outcome each entry leads to.
 
 ```mermaid
@@ -182,8 +182,6 @@ stateDiagram-v2
   `sync_one_target` removes old outputs before it plans any copy.
 - **A `Kept` hook directory must not be an `Orphan`.** The kept set excludes those paths from the
   orphan sweep, so an invalid dependency hook keeps its install.
-- In a dry run `installed_checksum` is `None` ("Can't know without actually installing"), so
-  anything that later trusts a dry run's checksum trusts nothing.
 
 ## Invalid dependency hook
 

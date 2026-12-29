@@ -74,6 +74,12 @@ creates it or runs cleanup sweeps), so a preview (`mars sync --diff`, `mars vali
 from reading `mars.lock` and the intent journal while a real sync rewrites them. Both real and
 dry-run syncs stage into an ephemeral temporary directory outside the project.
 
+Every later phase runs in a dry run too, and each step takes `dry_run` where it would write. The
+plan's items go to a temporary directory instead of `.mars/`, `AppliedStore` gives target sync and
+the compiler the store as the sync would leave it, and `finalize` builds the new lock and compares it
+with the file. So the preview's report and a sync's come from the same code. `mars validate` and the
+other checks take the same path and drop the messages about files in the targets.
+
 A `DiagnosticCollector` is threaded through all phases. No `eprintln!` in library code — all warnings/info go through structured diagnostics.
 
 ## Step Details
@@ -252,7 +258,8 @@ Executes planned actions against the `.mars/` canonical store:
 
 Project-local (`_self`) items follow the same Install path as dependency items — there is no special handling for them here.
 
-In `--diff` (dry run) mode, actions are computed but not executed.
+In `--diff` (dry run) mode the same actions run against a temporary directory, and `AppliedStore`
+reads the changed items from it.
 
 ### 5.1 Config Entry Compilation (`compile_config_entries`)
 
@@ -299,8 +306,7 @@ that never names the token has no directory and needs none.
     (`.opencode/plugins/mars-<name>.hooks.ts`, `.pi/extensions/mars-<name>.hooks.ts`). A same-named MCP entry the lock does not own is kept.
     A failure is an `Error`, and the other targets still finish.
 
-In `--diff` (dry run) mode, stale entries are reported as warnings but not
-removed; writes are skipped.
+In `--diff` (dry run) mode the same steps run and only the saves are skipped.
 
 See [mcp-and-hooks.md](../config/mcp-and-hooks.md) for the full reference.
 

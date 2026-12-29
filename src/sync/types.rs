@@ -5,7 +5,7 @@
 pub struct SyncOptions {
     /// Force overwrite local modifications and unmanaged collisions.
     pub force: bool,
-    /// Compute plan but don't execute (dry run).
+    /// Run every step without writing to the project.
     pub dry_run: bool,
     /// Error if lock file would change (CI mode).
     pub frozen: bool,

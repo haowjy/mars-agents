@@ -178,8 +178,10 @@ To see what a command would change before it writes anything, add `--diff`:
 ```text
 $ mars upgrade --diff
   ~ agents/reviewer.md (agent)
+  ~ .claude/agents/reviewer.md (native agent)
 
   would update  1 items
+  would emit   1 native agents
   would move team-agents v0.1.0 → v0.1.1
 ```
 

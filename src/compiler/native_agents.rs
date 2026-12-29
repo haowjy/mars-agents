@@ -940,7 +940,7 @@ pub(crate) fn plan_agent_emissions(
 }
 
 /// Harnesses the plan gives a declared Agent a file in, or `None` when `.mars/agents/` does not
-/// hold what is declared: a kept edit, a displaced project Agent, a dry run.
+/// hold what is declared: a kept edit, a displaced project Agent.
 pub(crate) fn planned_harnesses(
     planned: &[AgentEmissions],
     item: &crate::sync::target::TargetItem,

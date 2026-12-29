@@ -173,7 +173,8 @@ impl Unlinked {
         } else if self.project_keeps {
             output::print_info(&format!(
                 "mars.toml links `{target}`, not mars.local.toml: `--local` changes nothing; \
-                 run `mars unlink {target}` to remove it for everyone"
+                 run `{}` to remove it for everyone",
+                crate::types::managed_cmd(&format!("mars unlink {target}"))
             ));
         } else {
             output::print_info(&format!(

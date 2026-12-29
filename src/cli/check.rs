@@ -567,7 +567,8 @@ fn examine(
             diag.warn(
                 "dependencies-unchecked",
                 format!(
-                    "[dependencies-unchecked] not the full check: `--offline` did not fetch {names}, so whether the dependencies resolve, and any skill, agent or model name not defined here, were not checked\n  hint: run `mars check` with network access before publishing"
+                    "[dependencies-unchecked] not the full check: `--offline` did not fetch {names}, so whether the dependencies resolve, and any skill, agent or model name not defined here, were not checked\n  hint: run `{}` with network access before publishing",
+                    crate::types::managed_cmd("mars check")
                 ),
             );
         } else if prepared

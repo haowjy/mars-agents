@@ -816,9 +816,9 @@ impl UncheckedModel {
         } = self;
         let message = format!(
             "{agent_name} asks for model \"{token}\", which Mars doesn't know; it is written as is \
-             to {}, where the harness decides. Define an alias with `mars models alias {token} \
-             <model-id>` to translate it.",
-            targets.join(", ")
+             to {}, where the harness decides. Define an alias with `{}` to translate it.",
+            targets.join(", "),
+            crate::types::managed_cmd(&format!("mars models alias {token} <model-id>"))
         );
         diag.hold_any(
             concerns,

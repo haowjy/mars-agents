@@ -14,7 +14,7 @@ fn main() {
 }
 
 /// These are errors, not compatibility flags: clap still rejects each old arg.
-fn removed_models_list_flag_hint(args: &[String]) -> Option<&'static str> {
+fn removed_models_list_flag_hint(args: &[String]) -> Option<String> {
     let list = args.windows(2).any(|pair| pair == ["models", "list"]);
     if !list {
         return None;
@@ -31,10 +31,28 @@ fn removed_models_list_flag_hint(args: &[String]) -> Option<&'static str> {
         .into_iter()
         .find(|flag| *arg == *flag || arg.starts_with(&format!("{flag}=")))
     })?;
+    let hint = |before: &str, command: &str, after: &str| {
+        format!(
+            "{before} `{}`{after}",
+            mars_agents::types::managed_cmd(command)
+        )
+    };
     Some(match flag {
-        "--catalog" => "use `mars models catalog` for raw models.dev entries",
-        "--no-visibility" => "use `mars models list --all` to include hidden curated rows",
-        "--unavailable" => "use `mars models list --all --live` to inspect eligibility",
-        _ => "move display filters to mars.curated.toml; see `mars models list --help`",
+        "--catalog" => hint("use", "mars models catalog", " for raw models.dev entries"),
+        "--no-visibility" => hint(
+            "use",
+            "mars models list --all",
+            " to include hidden curated rows",
+        ),
+        "--unavailable" => hint(
+            "use",
+            "mars models list --all --live",
+            " to inspect eligibility",
+        ),
+        _ => hint(
+            "move display filters to mars.curated.toml; see",
+            "mars models list --help",
+            "",
+        ),
     })
 }

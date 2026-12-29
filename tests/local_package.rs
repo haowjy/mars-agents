@@ -1283,3 +1283,37 @@ fn package_links_install_inside_the_package_and_are_refused_outside_it() {
     );
     installed.child("escape").assert(predicate::path::missing());
 }
+
+#[cfg(unix)]
+#[test]
+fn path_source_warns_only_for_a_link_it_installs_nothing_for() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let package = dir.child("package");
+    package
+        .child("skills/a/SKILL.md")
+        .write_str("---\nname: a\ndescription: d\n---\n")
+        .unwrap();
+    package.child(".gitignore").write_str("built.md\n").unwrap();
+    package.child("built.md").write_str("built").unwrap();
+    symlink("../../built.md", package.child("skills/a/built").path()).unwrap();
+    symlink("nowhere", package.child("skills/a/broken").path()).unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str(
+            "[settings]\ntargets = [\".claude\"]\n\n[dependencies.p]\npath = \"../package\"\n",
+        )
+        .unwrap();
+
+    mars()
+        .args(["sync", "--root", project.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(
+            predicate::str::contains("without `skills/a/broken`")
+                .and(predicate::str::contains("skills/a/built").not()),
+        );
+    project.child(".claude/skills/a/built").assert("built");
+}

@@ -22,13 +22,10 @@ pub(crate) fn report(
     target: &TargetState,
     graph: &ResolvedGraph,
     effective: &EffectiveConfig,
-    cache: &crate::source::GlobalCache,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     for (source_name, node) in &graph.nodes {
-        let Some((left_out, root)) = package_left_out(node, cache)? else {
-            continue;
-        };
+        let left_out = package_left_out(node)?;
         if left_out.is_empty() {
             continue;
         }
@@ -73,7 +70,7 @@ pub(crate) fn report(
             .get(source_name)
             .map(|dep| &dep.filter);
         for link in &left_out {
-            let why = link.reason.describe(root);
+            let why = link.reason.describe("the package's repository");
             let path = &link.path;
             if let Some((item, records)) = inside.remove(path.as_str()) {
                 say(
@@ -110,50 +107,37 @@ fn remedy(owner: Owner<'_>) -> String {
     }
 }
 
-/// The links left out of `node`'s package, by path from its root, and what their targets may not
-/// leave. A checkout in the cache stored its list when it was fetched; a folder the user points at
-/// is read live, where `PackageRoot` refuses a link that leaves it, and only a link that reaches
-/// nothing is left out silently.
-fn package_left_out(
-    node: &ResolvedNode,
-    cache: &crate::source::GlobalCache,
-) -> Result<Option<(Vec<LeftOut>, &'static str)>, MarsError> {
+/// The links left out of `node`'s package, by path from its root. In a folder the user points at,
+/// only a link to nothing is left out: `PackageRoot` refuses any other that can't be read.
+fn package_left_out(node: &ResolvedNode) -> Result<Vec<LeftOut>, MarsError> {
+    if let Some(broken) = &node.broken_links {
+        let missing = |path: &String| LeftOut {
+            path: path.clone(),
+            reason: Reason::Missing,
+        };
+        return Ok(broken.iter().map(missing).collect());
+    }
     let checkout = &node.rooted_ref.checkout_root;
-    if node.fetch_url.is_none() && !checkout.starts_with(cache.archives_dir()) {
-        let root = &node.rooted_ref.authored_root;
-        let tree = crate::source::package_tree::disk_tree(
-            root,
-            &crate::fs::TreeIgnoreFilter::for_package(root),
-        )?;
-        let left_out = tree.copies().left_out.into_iter();
-        let reaches_nothing =
-            |link: &LeftOut| matches!(link.reason, Reason::Missing | Reason::Loop);
-        return Ok(Some((
-            left_out.filter(reaches_nothing).collect(),
-            "the package folder",
-        )));
-    }
-    if !checkout.starts_with(cache.archives_dir()) {
-        return Ok(None);
-    }
     let package = node
         .rooted_ref
         .authored_root
         .strip_prefix(checkout)
         .map(crate::fs::ignore::slash_relative)
         .unwrap_or_default();
-    let left_out = crate::source::archive::left_out(checkout)?
-        .into_iter()
-        .filter(|link| is_at_or_below(&link.path, &package))
-        .map(|link| LeftOut {
-            path: match package.as_str() {
+    let left_out = crate::source::archive::left_out(checkout)?.into_iter();
+    Ok(left_out
+        .filter_map(|link| {
+            let path = match package.as_str() {
                 "" => link.path,
-                package => link.path[package.len() + 1..].to_owned(),
-            },
-            reason: link.reason,
+                package => link
+                    .path
+                    .strip_prefix(package)?
+                    .strip_prefix('/')?
+                    .to_owned(),
+            };
+            Some(LeftOut { path, ..link })
         })
-        .collect();
-    Ok(Some((left_out, "the package's repository")))
+        .collect())
 }
 
 /// What a left-out link at `path` would have installed when it is itself an item or a folder of

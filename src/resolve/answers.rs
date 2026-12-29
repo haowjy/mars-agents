@@ -363,6 +363,13 @@ impl<'a> CliAnswers<'a> {
         }
     }
 
+    /// The links whose target does not exist that reading the package at `root` met.
+    pub(crate) fn broken_links(&self, root: &Path) -> BTreeSet<String> {
+        let disk = self.disk.borrow();
+        let read = disk.iter().filter(|tree| tree.root() == root);
+        read.flat_map(|tree| tree.broken_links()).collect()
+    }
+
     /// Drop what an earlier run met reading a file: a run that needs the file reads it again.
     pub(crate) fn forget_read_errors(&self) {
         *self.read_error.borrow_mut() = None;

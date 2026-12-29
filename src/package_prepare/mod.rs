@@ -5,7 +5,7 @@
 //! result onto binary diagnostics and materialization.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,8 @@ pub(crate) struct DiskTreeSource {
     /// resolving it reads every component of its path. Only for asking what is there: contents
     /// come from [`PackageRoot::read`], which resolves again and cannot leave the package.
     found: RefCell<HashMap<PathBuf, Found>>,
+    /// Each link met whose target does not exist, by package path: it is read as no file.
+    broken_links: RefCell<BTreeSet<String>>,
     error: RefCell<Option<MarsError>>,
 }
 
@@ -89,6 +91,7 @@ impl DiskTreeSource {
             preserve_local_src,
             root_is_local_src,
             found: RefCell::default(),
+            broken_links: RefCell::default(),
             error: RefCell::new(None),
         })
     }
@@ -143,6 +146,14 @@ impl DiskTreeSource {
             }
             cursor = cursor.parent()?;
         }
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn broken_links(&self) -> BTreeSet<String> {
+        self.broken_links.borrow().clone()
     }
 
     pub(crate) fn take_error(&self) -> Option<MarsError> {
@@ -295,8 +306,12 @@ impl TreeSource for DiskTreeSource {
                         }
                         _ => self.find(&logical_child),
                     };
-                    if found.is_some() {
-                        children.push(child);
+                    match found {
+                        Some(_) => children.push(child),
+                        // Anything but a target that isn't there is latched, and fails the read.
+                        None => {
+                            self.broken_links.borrow_mut().insert(child);
+                        }
                     }
                 }
                 Err(source) => self.latch(MarsError::Io {
@@ -311,7 +326,7 @@ impl TreeSource for DiskTreeSource {
     }
 }
 
-fn is_absent(error: &std::io::Error) -> bool {
+pub(crate) fn is_absent(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory

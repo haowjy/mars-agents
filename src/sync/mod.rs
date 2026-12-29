@@ -743,7 +743,6 @@ pub(crate) fn build_target(
         &target_state,
         &resolved.graph,
         &resolved.loaded.effective,
-        &GlobalCache::new()?,
         diag,
     )?;
 

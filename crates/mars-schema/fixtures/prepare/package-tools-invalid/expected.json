@@ -36,7 +36,7 @@
           "path": [
             "package"
           ],
-          "message": "invalid package field: unknown variant `maybe`, expected one of `allow`, `defer`, `deny`, `ask`\nin `tools.read`\n"
+          "message": "invalid package field: unknown variant `maybe`, expected one of `allow`, `load`, `defer`, `deny`, `ask`\nin `tools.read`\n"
         }
       ]
     },
@@ -87,7 +87,7 @@
             "code": "package-tools.unreadable",
             "severity": "error",
             "path": [],
-            "message": "the package's mars.toml has an error, so its `[package.tools]` rules cannot be added and `mars sync` refuses the package: invalid package field: unknown variant `maybe`, expected one of `allow`, `defer`, `deny`, `ask`\nin `tools.read`\n"
+            "message": "the package's mars.toml has an error, so its `[package.tools]` rules cannot be added and `mars sync` refuses the package: invalid package field: unknown variant `maybe`, expected one of `allow`, `load`, `defer`, `deny`, `ask`\nin `tools.read`\n"
           }
         ]
       },

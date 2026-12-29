@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.8] - 2026-12-29
+
+### Added
+- `load` in an agent's `tools`, `[package.tools]`, `[settings.tools]` and `[agents.<name>.tools]`: the agent may use the tool, and its definition is sent up front. `allow` leaves that to the app; `defer` never sends it up front. Meridian Flow is given `load` and `defer`; Claude Code, Codex, OpenCode, Pi and Agy are given `allow`. A file that uses `load` needs Mars 0.56.8. See [when a definition loads](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#when-a-definition-loads-allow-load-and-defer).
+- `load` and `defer` take MCP servers and tools: `mcp(github): defer`, `mcp(github/create_issue): load`. `defer` on an MCP key needs Mars 0.56.8.
+- `@meridian-flow/mars-schema`: `project()` returns a `load` list, and `default` can be `"load"`. A name in `load` or `defer` is a grant although it is not in `allow`, and `mcp(...)` names can now be in both. See [how to apply them](https://github.com/haowjy/mars-agents/blob/main/npm/@meridian-flow/mars-schema/README.md#project).
+
+### Fixed
+- `defer` in `[settings.tools]` on one tool reaches an agent whose rules say `"*": defer`.
+
 ## [0.56.7] - 2026-12-29
 
 ### Fixed

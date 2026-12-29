@@ -21,6 +21,7 @@
     }
   ],
   "allow": [],
+  "load": [],
   "defer": [],
   "deny": [
     "write"

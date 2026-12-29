@@ -54,8 +54,9 @@ pub enum Gate {
     /// The key's presence: an older Mars misreads how the package reads (`schema`, `plugin`).
     Present,
     /// The key holds tool rules, and the rule's action decides: an older Mars that drops the rule
-    /// must not meet a restricting one (`deny`, `ask`), while an `allow` loses only a grant.
-    Rules(fn(&str) -> bool),
+    /// must not meet a restricting one (`deny`, `ask`), while an `allow` loses only a grant. The
+    /// function takes the rule's key and its action.
+    Rules(fn(&str, &str) -> bool),
     /// The key's value decides: an older Mars refuses a value it doesn't know and fails the
     /// whole sync, so a file that writes a new value needs the row's `since`.
     Value(fn(&str) -> bool),
@@ -73,14 +74,20 @@ pub struct Gated {
 }
 
 use crate::agent::EffortRequest;
+use crate::tool_names::parse_mars_tool_name;
 use Surface::*;
 
-fn denies_or_asks(action: &str) -> bool {
+fn denies_or_asks(_: &str, action: &str) -> bool {
     matches!(action, "deny" | "ask")
 }
 
-fn defers(action: &str) -> bool {
+fn defers(_: &str, action: &str) -> bool {
     action == "defer"
+}
+
+fn loads_or_defers_mcp(key: &str, action: &str) -> bool {
+    let names_mcp = || parse_mars_tool_name(key).is_ok_and(|name| name.capability.names_mcp());
+    action == "load" || action == "defer" && names_mcp()
 }
 
 /// Effort requests Mars before 0.35.0 refuses. `null` is YAML's spelling of `auto`.
@@ -155,6 +162,13 @@ pub static GATED: &[Gated] = &[
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
         since: Release(0, 56, 1),
         gate: Gate::Rules(defers),
+    },
+    // `load`, and `defer` on an MCP server or tool. Mars before 0.56.8 refuses the rule, as above.
+    Gated {
+        key: "tools",
+        surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
+        since: Release(0, 56, 8),
+        gate: Gate::Rules(loads_or_defers_mcp),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the
     // project's, and under its advised `--force` rewrites the shared lock to match.
@@ -341,12 +355,33 @@ pub static GATED: &[Gated] = &[
 /// The marker `scan_aliases` reports for a `[models.<alias>]` with no routing field.
 const ROUTING_LESS: &str = "routing-less";
 
+/// What a file writes under a gated key, as far as a [`Gate`] can depend on it.
+pub enum Written {
+    /// Only the key's presence matters.
+    Present,
+    Value(String),
+    Rule {
+        tool: String,
+        action: String,
+    },
+}
+
+impl Gate {
+    fn holds(self, written: &Written) -> bool {
+        match (self, written) {
+            (Gate::Present, _) => true,
+            (Gate::Value(holds), Written::Value(value)) => holds(value),
+            (Gate::Rules(holds), Written::Rule { tool, action }) => holds(tool, action),
+            (Gate::Value(_) | Gate::Rules(_), _) => false,
+        }
+    }
+}
+
 /// A key a file uses, as [`floor`] reads it.
 pub struct Used {
     pub surface: Surface,
     pub key: String,
-    /// The rule's action, for a key whose gate depends on it.
-    pub value: Option<String>,
+    pub written: Written,
     /// Where the file uses it, for the message: "`[package.tools]` `bash` = \"deny\"".
     pub at: String,
 }
@@ -357,7 +392,7 @@ impl Used {
         Self {
             surface: HookToml,
             key: "hooks".into(),
-            value: None,
+            written: Written::Present,
             at: format!("hook `{name}` using `[hooks]`"),
         }
     }
@@ -372,7 +407,7 @@ impl Used {
         Self {
             surface: AgentProfile,
             key: "effort".into(),
-            value: Some(value.into()),
+            written: Written::Value(value.into()),
             at: format!("agent `{agent}` {label} = {shown}"),
         }
     }
@@ -382,7 +417,7 @@ impl Used {
         Self {
             surface: AgentProfile,
             key: "models".into(),
-            value: None,
+            written: Written::Present,
             at: format!("agent `{agent}` `models`"),
         }
     }
@@ -392,7 +427,7 @@ impl Used {
         Self {
             surface: PolicyOverride,
             key: "append-instructions".into(),
-            value: None,
+            written: Written::Present,
             at: format!("agent `{agent}` `{label}`"),
         }
     }
@@ -402,7 +437,10 @@ impl Used {
         Self {
             surface: AgentProfile,
             key: "tools".into(),
-            value: Some(action.into()),
+            written: Written::Rule {
+                tool: rule.into(),
+                action: action.into(),
+            },
             at: format!("agent `{agent}` `tools` `{rule}` = \"{action}\""),
         }
     }
@@ -447,7 +485,10 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                         used.push(Used {
                             surface,
                             key: row.key.into(),
-                            value: Some(action.into()),
+                            written: Written::Rule {
+                                tool: name.clone(),
+                                action: action.into(),
+                            },
                             at: format!("`[{table}]` `{name}` = \"{action}\""),
                         });
                     }
@@ -456,7 +497,7 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                 (Gate::Value(_), toml::Value::String(text)) => used.push(Used {
                     surface,
                     key: row.key.into(),
-                    value: Some(text.clone()),
+                    written: Written::Value(text.clone()),
                     at: if label.is_empty() {
                         format!("`{} = \"{text}\"`", row.key)
                     } else {
@@ -467,13 +508,13 @@ pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
                 (Gate::Present, _) if row.key == ROUTING_LESS => used.push(Used {
                     surface,
                     key: row.key.into(),
-                    value: None,
+                    written: Written::Present,
                     at: format!("`[{label}]` with no `model` or `match`"),
                 }),
                 (Gate::Present, value) => used.push(Used {
                     surface,
                     key: row.key.into(),
-                    value: None,
+                    written: Written::Present,
                     at: match value {
                         toml::Value::Table(_) if label.is_empty() => format!("`[{}]`", row.key),
                         toml::Value::Table(_) => format!("`[{label}.{}]`", row.key),
@@ -559,10 +600,7 @@ pub fn floor(used: impl IntoIterator<Item = Used>) -> Option<Floor> {
         let since = GATED
             .iter()
             .filter(|row| row.key == used.key && on(row.surfaces, used.surface))
-            .filter(|row| match row.gate {
-                Gate::Present => true,
-                Gate::Rules(holds) | Gate::Value(holds) => used.value.as_deref().is_some_and(holds),
-            })
+            .filter(|row| row.gate.holds(&used.written))
             .map(|row| row.since)
             .max();
         if let Some(since) = since

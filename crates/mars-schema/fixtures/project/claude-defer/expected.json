@@ -50,7 +50,7 @@
         "Write",
         "NotebookEdit"
       ],
-      "note": "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
       "covered_by": null
     },
     {
@@ -84,7 +84,7 @@
       "native_tools": [
         "Workflow"
       ],
-      "note": "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
       "covered_by": null
     },
     {
@@ -97,7 +97,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "no native name known for this tool on this harness; left out; written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other",
+      "note": "no native name known for this tool on this harness; left out; written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
       "covered_by": null
     }
   ],
@@ -108,6 +108,7 @@
     "NotebookEdit",
     "Workflow"
   ],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [],

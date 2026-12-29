@@ -376,7 +376,7 @@ stateDiagram-v2
   PartlyBeaten --> Known: note set, bindings partly survive
   Known --> Beaten: a stricter rule wins every name
   Beaten --> Known: status stays Known, covered_by is set instead
-  Known --> Covered: a deny covers the whole rule by kind
+  Known --> Covered: a stricter rule covers the whole rule by key
   Covered --> Known: covered_by set
   Known --> [*]
   Absent --> [*]
@@ -390,6 +390,9 @@ stateDiagram-v2
   never lands.
 - **`available()` and `natives()` differ on purpose.** The allowlist must keep names that a deny
   beats, or writing the list empties a permission set.
+- **`load` and `defer` are `allow` before this machine starts**, on every host but Flow: `project`
+  rewrites the action, so there neither can beat or cover another grant. On Flow they keep their
+  place in the order (deny, ask, defer, load, allow).
 - `Capability::Any` projects with `status: None`, a fourth unnamed state that every reader must
   handle as "not a concrete rule".
 - **Two phases, and order matters.** A coverage pass before `keep_strictest_per_native` changes

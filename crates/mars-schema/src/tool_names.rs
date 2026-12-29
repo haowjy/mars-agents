@@ -16,8 +16,7 @@ const TOOL_NAME_ALLOWED: &str =
 pub(crate) const TOOL_PATTERN_ALLOWED: &str =
     "scoped payload written as tool(pattern) with a non-empty pattern";
 const WILDCARD_ALLOWED: &str = "`*` stands alone; it takes no pattern";
-const DEFER_ALLOWED: &str =
-    "`defer` on a whole tool, with no pattern and no MCP key: a tool's definition loads whole";
+const LOADING_ALLOWED: &str = "`load` or `defer` on a whole tool, an MCP server or an MCP tool, with no pattern: a tool's definition loads whole";
 
 /// What a tool-policy rule is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,8 +124,8 @@ pub enum ToolNameParseError {
     UnbalancedPattern,
     EmptyPattern,
     WildcardPattern,
-    /// A `defer` on a key that names less than a whole tool.
-    ScopedDefer,
+    /// A `load` or `defer` on a key that names less than a whole tool.
+    ScopedLoading,
 }
 
 impl ToolNameParseError {
@@ -136,7 +135,7 @@ impl ToolNameParseError {
             Self::InvalidMcpRef => MCP_TOOL_NAME_GRAMMAR,
             Self::UnbalancedPattern | Self::EmptyPattern => TOOL_PATTERN_ALLOWED,
             Self::WildcardPattern => WILDCARD_ALLOWED,
-            Self::ScopedDefer => DEFER_ALLOWED,
+            Self::ScopedLoading => LOADING_ALLOWED,
         }
     }
 }

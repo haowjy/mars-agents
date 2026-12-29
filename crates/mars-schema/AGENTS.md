@@ -75,12 +75,15 @@ for a fresh version selection (including `refresh`), even if it selects the same
 
 ## Tool projection for Meridian Flow
 
-`defer` is a grant that says what is loaded, not what is allowed: test `ToolAction::is_grant`, never
-`== Allow`, on a policy that has not been projected. `tool_project::project` is the only place it
-becomes `allow`, for every host but Flow, so nothing that reads a projection (the launch bundle, a
-native file) meets one; a bundle that held `defer` would need a new `LAUNCH_BUNDLE_VERSION`. It takes no
-scope (`ToolAction::accepts`), because a host given `allow` for `bash(git push *): defer` would grant
-that command under `'*': deny`. Everything that reads an authored rule asks `accepts`, through
+`load` and `defer` are grants that say when a definition loads, not what is allowed. On a policy that has
+not been projected, ask `ToolAction::is_grant` whether a rule permits and `ToolAction::sets_loading`
+whether it says how the tool loads, never `== Allow`. `tool_project::project` is the only place they
+become `allow`, for every host but Flow, so nothing that reads a projection (the launch bundle, a
+native file) meets one; a bundle that held either would need a new `LAUNCH_BUNDLE_VERSION`. They take no
+pattern (`ToolAction::accepts`), because a definition loads whole; an MCP key names whole tools.
+`strictness` puts `defer` above `load` only to settle an overlap: neither restricts the other, so
+compare a project rule with an agent's `'*'` by whether that `'*'` is a grant (`effective_tools`).
+Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
 On Flow, `project_flow_mcp` names an `mcp(...)` rule or MCP wire token `mcp(server/tool)` (`*` for a whole segment), whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`, `mcp(github/delete_*)`, a wire token with a `/` in a segment. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
@@ -204,9 +207,10 @@ A file's version floor is `keys::floor` over the keys it uses, and every caller 
 files are the caller's to add as `Used::hook` and `Used::profile_rule` (`check::package_floor`
 does, and `mars check` and `mars version` both call it); the consumer reader
 (`config::read`) calls `used` with `Document::Consumer`. A gated row is `Gate::Present` (the
-key's presence) or `Gate::Rules` (each rule whose action the row names).
+key's presence) or `Gate::Rules` (each rule whose key and action the row names).
 A key can have several rows, and the floor is the highest that applies: `tools` has one for `deny` and
-`ask`, which an older Mars drops, and one for `defer`, which it refuses. A consumer floor is reported only above `MIN_MARS_VERSION_SINCE`, since a Mars older
+`ask`, which an older Mars drops, and two for what it refuses: `defer`, and later `load` anywhere or `defer`
+on an MCP key. `Gate::Rules` sees the rule's key and its action. A consumer floor is reported only above `MIN_MARS_VERSION_SINCE`, since a Mars older
 than that ignores `min_mars_version`.
 
 What a reader does with a key it has no field for depends on the table, nothing else:

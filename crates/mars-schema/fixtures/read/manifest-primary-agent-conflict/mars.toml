@@ -1,0 +1,9 @@
+[package]
+name = "p"
+version = "1.0.0"
+schema = 1
+primary-agent = "lead"
+
+[package.primary]
+agent = "chief"
+model = "opus"

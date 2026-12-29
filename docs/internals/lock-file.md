@@ -47,6 +47,12 @@ never sees those records, so their sync neither warns about nor removes them.
   (the user level's own list is in its `mars.lock`): `kind`, `target`, `name`, `source` and `why`. `mars list` and
   `mars why` read it, and a sync warns about a record only when it is new or its reason changed.
   An older Mars ignores the list.
+- **`primary`.** `machine.lock` records the project's default agent (`agent`, its installed name, and
+  `source`), which the sync works out from each package's `[package.primary]`; `mars list --json`
+  reads it. It is not in `mars.lock`, because the user level's packages take part in it: two machines
+  can differ, and `mars sync --frozen` has nothing to compare. The user level's own is in its
+  `mars.lock`. An older Mars ignores the table and drops it when it rewrites the file, and the next
+  sync of this version writes it again.
 - **Older Mars.** Mars 0.38.0 reads `machine.lock` too, but replaces a whole item with the
   machine file's copy. A skill that has a local-only output then loses its `.mars` output in memory,
   and 0.38.0's sync stops with `blocked by unmanaged destination` until `mars sync --force`.

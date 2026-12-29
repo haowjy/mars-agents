@@ -22,6 +22,22 @@ requires-mars = ">=0.20.0"
 
 A dependency with no `mars.toml` is not a package of this kind: it is read as the dialect it looks like ([Dialects](mars-toml.md#dialect)).
 
+## Package primary-agent
+
+`primary-agent = "lead"` under `[package]` is deprecated in 0.56.2. It still works and warns
+(`field.deprecated`) until a later minor release stops reading it. Move the name to its own table, which has the
+shape of `[primary]` in Meridian's `meridian.toml`, and raise `requires-mars`:
+
+```toml
+[package]
+requires-mars = ">=0.56.2"
+
+[package.primary]
+agent = "lead"
+```
+
+A package that sets both to different agents is an error, because Mars can't tell which one is meant.
+
 ## Package visibility
 
 `[package] visibility` was removed. Delete it. Which models a consumer sees is the consumer's own setting.

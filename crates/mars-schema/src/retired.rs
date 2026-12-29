@@ -396,6 +396,7 @@ mod tests {
                 "managed_root",
                 "agent_emission and agent_copy",
                 "Package without schema",
+                "Package primary-agent",
             ]);
         for heading in named {
             assert!(headings.contains(&heading), "no section \"{heading}\"");

@@ -1,5 +1,6 @@
 use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::item::ItemKind;
+use mars_schema::names::ItemName;
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -35,6 +36,9 @@ pub struct LockFile {
     /// `mars list` and `mars why` show of them, and the record whose change makes the warning
     /// news. Always machine-local, because this machine's layers take part.
     pub yielded: Vec<YieldedRecord>,
+    /// The agent this project starts in when no setting names one. Always machine-local like
+    /// `yielded`, because the user level's packages can supply it and its layers can take its name.
+    pub primary: Option<PrimaryRecord>,
     /// Project-package records displaced on this machine by a host's or the user level's
     /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
     /// and `mars sync --frozen` would fail there. Never serialized directly,
@@ -55,6 +59,14 @@ pub struct YieldedRecord {
     pub source: SourceName,
     /// Why, as the sync's warning says it.
     pub why: String,
+}
+
+/// The default agent a package's `[package.primary]` supplies (`sync::finalize::default_primary`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrimaryRecord {
+    /// The name it is installed under.
+    pub agent: ItemName,
+    pub source: SourceName,
 }
 
 /// Custom `Deserialize` for `LockFile`, delegated to the current wire type.
@@ -92,6 +104,7 @@ impl LockFile {
             config_entries,
             provided_entries,
             yielded: wire.yielded,
+            primary: wire.primary,
             dependency_model_aliases: wire.dependency_model_aliases,
             displaced_committed: IndexMap::new(),
         };
@@ -106,6 +119,7 @@ impl LockFile {
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         }
@@ -501,6 +515,7 @@ struct LockFileWire {
     provided_entries: Option<std::collections::BTreeSet<(String, String)>>,
     #[serde(default)]
     yielded: Vec<YieldedRecord>,
+    primary: Option<PrimaryRecord>,
 }
 
 /// The parts of a v2 lock (mars 0.11 and earlier) that still mean something: the
@@ -831,6 +846,7 @@ pub fn write(
     let Some(local_path) = layout.machine_lock() else {
         // The user level's one lock is machine-local already.
         committed.yielded = std::mem::take(&mut local.yielded);
+        committed.primary = local.primary.take();
         if !local.is_empty() {
             return Err(MarsError::Internal(
                 "the user level has a machine-local record, which it has no file for".to_string(),
@@ -866,6 +882,8 @@ struct LockFileOut<'a> {
     provided_entries: Option<&'a std::collections::BTreeSet<(String, String)>>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     yielded: &'a [YieldedRecord],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<&'a PrimaryRecord>,
 }
 
 fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), MarsError> {
@@ -899,6 +917,7 @@ fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), Ma
         dependency_model_aliases: &normalized.dependency_model_aliases,
         provided_entries: machine.then_some(&normalized.provided_entries),
         yielded: &normalized.yielded,
+        primary: normalized.primary.as_ref(),
     })
     .map_err(|e| LockError::Corrupt {
         message: format!("failed to serialize lock file: {e}"),
@@ -1135,6 +1154,7 @@ pub(crate) fn build(
         config_entries,
         provided_entries,
         yielded: Vec::new(),
+        primary: None,
         dependency_model_aliases: IndexMap::new(),
         displaced_committed: IndexMap::new(),
     })
@@ -1794,6 +1814,7 @@ mod tests {
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         }
@@ -2190,6 +2211,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2277,6 +2299,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2358,6 +2381,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2656,6 +2680,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2792,6 +2817,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2905,6 +2931,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };

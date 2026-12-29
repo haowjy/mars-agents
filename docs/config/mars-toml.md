@@ -1002,7 +1002,9 @@ do not block a consumer's `mars sync`.
 
 When OpenCode is installed, mars probes for available model slugs:
 
-- Runs `opencode models` to get available model slugs
+- Runs `opencode models --standalone` to get available model slugs. The flag keeps OpenCode's
+  background service from starting, which would resume every session that was cut off mid-turn.
+  OpenCode 1.x has no such service, so there Mars runs `opencode models`
 - Probe timeout configurable via `MARS_PROBE_TIMEOUT_SECS` (default: 5)
 - Probe failures degrade to `unknown`, not `unavailable`
 - No credential values are logged

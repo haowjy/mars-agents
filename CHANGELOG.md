@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.3] - 2026-12-29
+
+### Upgrade notes
+- Mars fetches every package again once after this update. If a package has links whose files were missing before, `mars sync --frozen` fails until you run `mars sync` and commit `mars.lock`.
+- For package authors: `mars check` now fails on a link that is broken, absolute, loops, or points at a file git ignores or `.gitattributes` marks `export-ignore`, so a package's CI can start failing. It lists each link. A link that leaves the package's folder already failed. See [Links inside a package](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#links-inside-a-package).
+
+### Fixed
+- A package's symlinks install as copies of the files and folders they point at, whether Mars downloads the package from GitHub or fetches it with git. A GitHub install used to leave linked files out and say nothing, and a git install failed on a link that left the package's folder, even in a folder Mars doesn't install.
+- A link Mars can't copy is left out with a warning that names the package, the item, the link and the reason. A broken link used to be dropped without a word, in your own `.mars-src` skills and in `mars build plugin` too.
+
 ## [0.56.2] - 2026-12-29
 
 ### Added

@@ -70,13 +70,50 @@ mars.curated.local.toml
 | `mars.curated.toml` | Models you hide or show in `mars models list` ([choosing models](config/choosing-models.md#curated-model-rules-the-file-format)) | Yes: it is shared by the team |
 | `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No (Mars ignores it for you via `.mars/.gitignore`) |
 | `mars.local.toml`, `mars.curated.local.toml` | Settings that are yours alone on this machine, such as a local path to a package or your own hidden models | No |
-| `.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`, `.agents/` (the **targets**) | Copies of the installed agents and skills, which the harness reads | No |
-| `.mcp.json`, `.opencode/opencode.json` | MCP servers Mars registered for a harness | No |
+| `.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`, `.agents/` (the **targets**) | Copies of the installed agents and skills, which the harness reads | No, unless you [commit tool configs](#committing-tool-configs) |
+| `.mcp.json`, `.opencode/opencode.json` | MCP servers Mars registered for a harness | No, unless you [commit tool configs](#committing-tool-configs) |
 
-Don't commit the generated files. A hook or an MCP server that ships its own script is registered
-with the absolute path of the folder it was installed into, such as
-`/home/you/project/.claude/hooks/no-kill/run.sh`, so a committed copy points a teammate's harness
+Don't commit the generated files by default. A hook or an MCP server that ships its own script is
+registered with the absolute path of the folder it was installed into, such as
+`/home/you/project/.codex/hooks/no-kill/run.sh`, so a committed copy points a teammate's harness
 at your home folder. A teammate runs `mars sync` and gets the same files with their own paths.
+
+### Committing tool configs
+
+Commit them when people or services that don't run Mars should get the project's hooks and MCP
+servers from a plain `git clone`. First set the floor in `mars.toml`, then sync:
+
+```toml
+[settings]
+min_mars_version = "0.57.0"
+```
+
+From then on Mars writes these files the same on every machine. The entries find the project when
+the harness starts them, from the root, a subfolder or a git worktree:
+
+| Commit | With the folders its entries run |
+|---|---|
+| `.codex/hooks.json`, `.codex/config.toml` | `.codex/hooks/`, `.codex/mcp/` |
+| `.mcp.json` | `.claude/mcp/` |
+| `.opencode/opencode.json`, `.opencode/plugins/*.hooks.ts` | `.opencode/mcp/`, `.opencode/hooks/` |
+| `.pi/mcp.json`, `.pi/extensions/*.hooks.ts` | `.pi/mcp/`, `.pi/hooks/` |
+
+- **Commit the folders too.** Without them a clone needs a `mars sync` before its first session: a
+  hook whose script is missing can block every tool call.
+- **Keep `.claude/settings.local.json` and `.agy/` out of git.** They still hold absolute paths.
+- **Take out entries that only you have.** Hooks and MCP servers from your [user level](cli/user-level.md)
+  or a host program are written into the same files. A teammate who pulls such a hook doesn't have
+  its script, and the failing hook can block every tool call. Commit the file without those entries
+  (`git add -p`); the next `mars sync` on your machine keeps them there.
+- **Everyone who syncs needs Mars 0.57.0.** An older one stops and says so.
+- **With Windows on the team, keep all of these out of git.** Mars writes absolute paths there,
+  because Windows has no `sh` for a harness to run, so each sync would change the committed files.
+- **After the switch, Codex asks to review the hooks again** (`/hooks`), once, since their commands
+  changed.
+
+A sync warns once (`hook-machine-path`) about a hook that still puts a path of your machine in these
+files, and says what to change in it. An entry with another machine's path that Mars has no record of
+is a [leftover](config/mcp-and-hooks.md#entries-left-by-another-machine).
 
 Mars changes only the paths it recorded as its own on this machine, in `.mars/machine.lock`. A target can hold files of your own beside
 the installed ones, and Mars leaves them alone.

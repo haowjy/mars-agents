@@ -220,6 +220,8 @@ Mars saves your copy when:
 - a package update replaces an edited copy, in `.mars/` or in a target (skills, native agent
   files such as `.claude/agents/coder.md`, plain copies);
 - `mars sync --force` or `mars repair` replaces an edited copy;
+- `mars sync --force` replaces an entry in a shared config file such as `.mcp.json` that you edited
+  or that Mars has no record of (it saves the whole file);
 - a package drops an item whose `.mars/` copy you edited, and Mars removes it.
 
 If the save fails (a read-only `.mars/conflicts/` or an unreadable file, say), Mars leaves your

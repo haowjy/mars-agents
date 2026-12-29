@@ -399,7 +399,7 @@ pub(crate) fn remove_served(
         layout,
         &served.config_entries,
         &std::collections::BTreeMap::new(),
-        false,
+        None,
         dry_run,
         &mut diagnostics,
     );

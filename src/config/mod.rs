@@ -615,7 +615,6 @@ fn refuse(file: &Path, issues: &[mars_schema::config::ConfigIssue]) -> Result<()
 /// holds versions only, and tool configs name no folder of this machine. The committed
 /// `min_mars_version` alone decides it. No other file here can turn it on, since a teammate's
 /// Mars doesn't see that file, and Mars never raises the floor of a `mars.toml` that exists.
-#[allow(dead_code)] // Both parts of the 0.57.0 change read it.
 pub(crate) fn is_portable(config: &Config) -> bool {
     mars_schema::package::requirement_has_floor(
         config.settings.min_mars_version.as_deref(),

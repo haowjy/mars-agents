@@ -7,7 +7,7 @@ mod opencode;
 pub(crate) mod plugin;
 mod table;
 
-pub use table::{TargetSpec, for_harness, spec};
+pub use table::{DirForm, TargetSpec, for_harness, spec};
 
 /// The keyed sections Mars writes entries into for `name`. A retired target has none a sync
 /// writes; `mars unlink` reads the MCP file earlier syncs wrote there to remove its entries.
@@ -80,6 +80,12 @@ pub struct HookEntry {
 impl HookEntry {
     pub fn key(&self) -> String {
         format!("{HOOK_KEY_PREFIX}{}:{}", self.native_event, self.name)
+    }
+
+    pub(crate) fn record(&self) -> crate::lock::ConfigEntryRecord {
+        crate::lock::ConfigEntryRecord {
+            emitted_json: serde_json::to_string(&self.entries).expect("JSON values serialize"),
+        }
     }
 
     /// `(native event, name)` of a record key [`Self::key`] made.

@@ -244,6 +244,9 @@ impl Drop for ProcessTreeGuard {
 /// Every process `ps` shows below `pid`, nearest first; none where there is no `ps`.
 #[cfg(unix)]
 fn descendants(pid: libc::pid_t) -> Vec<libc::pid_t> {
+    if pid <= 0 {
+        return Vec::new();
+    }
     let Ok(output) = Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid="])
         .stdin(Stdio::null())
@@ -256,7 +259,9 @@ fn descendants(pid: libc::pid_t) -> Vec<libc::pid_t> {
         .lines()
         .filter_map(|line| {
             let (pid, parent) = line.trim().split_once(char::is_whitespace)?;
-            Some((pid.parse().ok()?, parent.trim().parse().ok()?))
+            let pid: libc::pid_t = pid.parse().ok()?;
+            let parent: libc::pid_t = parent.trim().parse().ok()?;
+            (pid > 0 && pid != parent).then_some((pid, parent))
         })
         .collect();
     let mut family = vec![pid];

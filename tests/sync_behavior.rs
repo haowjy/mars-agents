@@ -696,7 +696,10 @@ fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
         assert!(!flipped.contains("loadable"), "{flipped}");
         assert!(sync("").contains("already up to date"));
         let verbose = sync("--verbose");
-        assert!(verbose.contains("because `worker` lists it"), "{verbose}");
+        assert!(
+            verbose.contains("because agent `worker` needs it"),
+            "{verbose}"
+        );
         assert!(!verbose.contains("dropped for .opencode"), "{verbose}");
         offline_mars(dir.path())
             .args(["doctor", "--root", project.path().to_str().unwrap()])

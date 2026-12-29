@@ -88,6 +88,11 @@
                 "description": "Work with PDFs.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": "Proprietary",
                 "compatibility": null,
                 "metadata": null
@@ -124,6 +129,11 @@
                 "description": "Spreadsheets.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": "Proprietary",
                 "compatibility": null,
                 "metadata": null
@@ -245,6 +255,11 @@
                 "description": "Make skills.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null

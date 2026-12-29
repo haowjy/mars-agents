@@ -25,6 +25,13 @@ and rules, so never add a binary-side copy.
   list, which references follow too. Callers read `SelectedItem::renamed` and `installed_name`, and use
   `slug` only to find the item in its package. A package's `rename`s give a name to one item of a kind
   (first in the file), or a ref to that name would have two answers.
+- A skill's `skills` and `subagents` are an Agent's keys, read by the same code. `skill_graph` is the one
+  walk of the graph they make: `expand` is what an Agent, a launch or a loaded skill ends up with,
+  `reachable` what must stay loadable, `load_cycles` what is wrong. Don't follow `skills` anywhere else
+  except `selection`, which walks by package because names aren't settled there. `selection` installs the
+  skills a skill names and never the Agents: like an Agent's own `subagents`, one that isn't installed is
+  not an error, and no diagnostic says so. `MissingSkill::requester_kind` says whether `agent` names an
+  Agent or a skill, which can share a slug.
 - `[package.agents.<name>]` lets a package edit another package's Agent. `selection` finds the Agent and
   the skills it adds from the package that wrote it, by the steps an Agent's own refs take, and returns
   the layers in order (`extended_agents`). It applies however the package is reached, as its aliases and
@@ -33,6 +40,8 @@ and rules, so never add a binary-side copy.
   composition of a list of names a layer writes: `skills` in packages and config files, `subagents` in
   config files. Never merge two lists elsewhere. `subagents` stays off `PackageAgentExtension`: whether an
   agent may start others is its user's choice, so a package must not grant it to another package's agent.
+  A loaded skill's `subagents` do join the Agent's own: the Agent, or its user, chose to load the skill. The
+  user's `[agents.<name>] subagents` applies after that, so `[]` still turns spawning off.
 - Prepare before applying consumer filters and renames. Check skill body links against
   the actual installed layout after those choices: preparation cannot know whether a
   target from another package will be installed. Use `selection::select` and its

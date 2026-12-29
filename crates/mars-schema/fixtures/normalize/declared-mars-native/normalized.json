@@ -137,6 +137,11 @@
                 "description": "Already schema v1",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": {

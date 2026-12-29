@@ -1,8 +1,9 @@
 //! Skill definition reading.
 
+use crate::agent::{read_skills, read_string_list, skills_shape};
 use crate::diagnostic::{SchemaDiagnostic, Severity, child_path, key_path, unrecognized_field};
 use crate::field_catalog::{Field, FieldShape as Shape};
-use crate::frontmatter::Frontmatter;
+use crate::frontmatter::{Frontmatter, SkillsSpec};
 use crate::invocability::parse_invocability_axis;
 use crate::item::DefinitionKind;
 use serde_json::json;
@@ -19,6 +20,10 @@ pub struct SkillProfile {
     pub skill_type: Option<String>,
     pub model_invocable: bool,
     pub user_invocable: bool,
+    /// The skills this one loads or offers with it.
+    pub skills: SkillsSpec,
+    /// The agents this skill has whoever loads it start.
+    pub subagents: Vec<String>,
     pub license: Option<String>,
     pub compatibility: Option<String>,
     #[serde(serialize_with = "serialize_metadata")]
@@ -94,7 +99,7 @@ fn read_invocable(value: &Value, key: &str, diags: &mut Vec<SchemaDiagnostic>) -
     (value, had_field)
 }
 
-pub(crate) static SKILL_FIELDS: LazyLock<[Field<SkillProfile>; 8]> = LazyLock::new(|| {
+pub(crate) static SKILL_FIELDS: LazyLock<[Field<SkillProfile>; 10]> = LazyLock::new(|| {
     [
         Field::new(
             "name",
@@ -182,6 +187,25 @@ pub(crate) static SKILL_FIELDS: LazyLock<[Field<SkillProfile>; 8]> = LazyLock::n
             },
         ),
         Field::new(
+            "skills",
+            skills_shape(
+                "Skills loaded together with this one.",
+                "Skills that can be loaded when needed once this one is.",
+            ),
+            json!({"available": [], "load": []}),
+            "Other skills this skill depends on.",
+            |_, value, profile, diags| profile.skills = read_skills(value, diags),
+        ),
+        Field::new(
+            "subagents",
+            Shape::string(true, false).list(),
+            json!([]),
+            "Agents this skill offers to start once it is loaded.",
+            |key, value, profile, diags| {
+                profile.subagents = read_string_list(Some(value), key_path(key), diags);
+            },
+        ),
+        Field::new(
             "harness-overrides",
             Shape::Any.map().map(),
             json!(null),
@@ -204,6 +228,8 @@ pub(crate) fn read_fields(
         skill_type: None,
         model_invocable: true,
         user_invocable: true,
+        skills: SkillsSpec::default(),
+        subagents: Vec::new(),
         license: None,
         compatibility: None,
         metadata: None,

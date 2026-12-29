@@ -74,6 +74,62 @@
     "summary": "Whether users can invoke this skill directly."
   },
   {
+    "key": "skills",
+    "shape": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "load",
+          "shape": {
+            "type": "list",
+            "of": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            }
+          },
+          "default": [],
+          "status": "current",
+          "summary": "Skills loaded together with this one."
+        },
+        {
+          "key": "available",
+          "shape": {
+            "type": "list",
+            "of": {
+              "type": "string",
+              "nonEmpty": true,
+              "multiline": false
+            }
+          },
+          "default": [],
+          "status": "current",
+          "summary": "Skills that can be loaded when needed once this one is."
+        }
+      ]
+    },
+    "default": {
+      "available": [],
+      "load": []
+    },
+    "status": "current",
+    "summary": "Other skills this skill depends on."
+  },
+  {
+    "key": "subagents",
+    "shape": {
+      "type": "list",
+      "of": {
+        "type": "string",
+        "nonEmpty": true,
+        "multiline": false
+      }
+    },
+    "default": [],
+    "status": "current",
+    "summary": "Agents this skill offers to start once it is loaded."
+  },
+  {
     "key": "harness-overrides",
     "shape": {
       "type": "map",

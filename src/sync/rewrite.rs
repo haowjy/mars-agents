@@ -1,8 +1,8 @@
 //! Rewriting names after renames: a renamed item's own `name:`, and the skills and agents that
-//! agents name.
+//! agents and skills name.
 //!
 //! Every `rename`, of `mars.toml` and of the packages, is indexed before any content is rewritten, against the target
-//! state left after unmanaged collisions are pruned. Then each agent gets one rewrite pass.
+//! state left after unmanaged collisions are pruned. Then each agent and skill gets one rewrite pass.
 
 use crate::diagnostic::DiagnosticCollector;
 use std::collections::{HashMap, HashSet};
@@ -133,89 +133,58 @@ pub fn apply_renames(
         return Ok(());
     }
 
-    for item in target
-        .with_left_out_mut()
-        .filter(|item| item.id.kind == ItemKind::Skill && item.renamed.is_some())
-    {
-        let skill_path = item.source_path.join("SKILL.md");
-        let content = match std::fs::read_to_string(&skill_path) {
-            Ok(content) => content,
-            Err(error) => {
-                diag.warn_advisory(
-                    "rewrite-failed",
-                    format!(
-                        "could not rewrite skill name in {}: {error}",
-                        package_location(&item.source_name, &skill_path)
-                    ),
-                );
-                continue;
-            }
-        };
-        match frontmatter::parse(&content) {
-            Ok(mut skill) => {
-                skill.insert("name", serde_yaml::Value::String(item.id.name.to_string()));
-                item.rewritten_content = Some(skill.render());
-            }
-            Err(error) => diag.warn_advisory(
-                "rewrite-failed",
-                format!(
-                    "could not rewrite skill name in {}: {error}",
-                    package_location(&item.source_name, &skill_path)
-                ),
-            ),
-        }
-    }
-
     let mut rewritten = Vec::new();
     for (position, item) in target.with_left_out().enumerate() {
-        if item.id.kind != ItemKind::Agent {
-            continue;
-        }
-        let (source_path, source_name, installed_name, content) = {
-            let content = match &item.rewritten_content {
-                Some(content) => content.clone(),
-                None => match std::fs::read_to_string(&item.source_path) {
-                    Ok(content) => content,
-                    Err(_) => continue,
-                },
-            };
-            (
-                item.source_path.clone(),
-                item.source_name.clone(),
-                item.id.name.clone(),
-                content,
-            )
+        let source_path = match item.id.kind {
+            ItemKind::Agent => item.source_path.clone(),
+            ItemKind::Skill => item.source_path.join("SKILL.md"),
+            _ => continue,
         };
-
-        let skill_renames = index.references(&source_name, ItemKind::Skill);
-        let subagent_renames = index.references(&source_name, ItemKind::Agent);
+        let kind = item.id.kind;
+        let skill_renames = index.references(&item.source_name, ItemKind::Skill);
+        let subagent_renames = index.references(&item.source_name, ItemKind::Agent);
         let rewrite_name = item.renamed.is_some();
         if skill_renames.is_empty() && subagent_renames.is_empty() && !rewrite_name {
             continue;
         }
+        let content = match &item.rewritten_content {
+            Some(content) => content.clone(),
+            None => match std::fs::read_to_string(&source_path) {
+                Ok(content) => content,
+                Err(error) => {
+                    if rewrite_name {
+                        diag.warn_advisory(
+                            "rewrite-failed",
+                            format!(
+                                "could not rewrite {kind} name in {}: {error}",
+                                package_location(&item.source_name, &source_path)
+                            ),
+                        );
+                    }
+                    continue;
+                }
+            },
+        };
 
         let mut rewritten_content = content;
         let mut changed = false;
         if rewrite_name {
             match frontmatter::parse(&rewritten_content) {
                 Ok(mut frontmatter) => {
-                    frontmatter.insert(
-                        "name",
-                        serde_yaml::Value::String(installed_name.to_string()),
-                    );
+                    frontmatter.insert("name", serde_yaml::Value::String(item.id.name.to_string()));
                     rewritten_content = frontmatter.render();
                     changed = true;
                 }
                 Err(error) => diag.warn_advisory(
                     "rewrite-failed",
                     format!(
-                        "could not rewrite agent name in {}: {error}",
-                        package_location(&source_name, &source_path)
+                        "could not rewrite {kind} name in {}: {error}",
+                        package_location(&item.source_name, &source_path)
                     ),
                 ),
             }
         }
-        rewrite_content_for_agent(
+        rewrite_references(
             &mut rewritten_content,
             &skill_renames,
             "skill",
@@ -224,7 +193,7 @@ pub fn apply_renames(
             diag,
             &mut changed,
         );
-        rewrite_content_for_agent(
+        rewrite_references(
             &mut rewritten_content,
             &subagent_renames,
             "subagent",
@@ -267,7 +236,7 @@ fn package_location(source_name: &SourceName, path: &std::path::Path) -> String 
     format!("{source_name}: {}", package_relative(path))
 }
 
-fn rewrite_content_for_agent(
+fn rewrite_references(
     content: &mut String,
     renames: &IndexMap<String, String>,
     label: &str,

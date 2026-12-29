@@ -80,6 +80,7 @@ fn parse_mars_agent(content: &str, stem: &str) -> MarsCanonicalAgent {
         profile,
         overlay: None,
         package_instructions: None,
+        machine_local: false,
         body,
     }
 }
@@ -232,6 +233,7 @@ fn compile_with_policy(
             agents: overlays.clone(),
             ..Default::default()
         },
+        &SkillGraphs::default(),
     );
     let mut router = test_router(aliases, &models_cache);
     let emitting = agent_emissions(resolved, policy, configured_harnesses, &mut router);

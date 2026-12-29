@@ -1,5 +1,6 @@
 // qa-validated: harness-order-settings-audit
 
+use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -26,6 +27,7 @@ use mars_schema::names::{RenameMap, SourceSubpath};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 pub use mars_schema::package::PackageMetadata as PackageInfo;
 use mars_schema::permission_set::PermissionSet;
+use mars_schema::skill_graph::Declared;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
 pub use overlay_file::OverlayFile;
@@ -293,15 +295,21 @@ pub struct EffectiveProjectConfig {
 }
 
 impl EffectiveProjectConfig {
-    /// Puts the `skills` and `subagents` of `[agents.<agent>]` on its installed `profile`'s own.
-    pub(crate) fn apply_agent_lists(
+    /// Puts the `skills` and `subagents` of `[agents.<agent>]` on its installed `profile`'s own,
+    /// with those of the skills it loads ([`ComposedOverlay::apply_lists`]). `agent` is `None` for a
+    /// launch without one.
+    pub(crate) fn apply_agent_lists<D: Borrow<Declared>>(
         &self,
-        agent: &str,
-        profile: &mut mars_schema::agent::AgentProfile,
+        agent: Option<&str>,
+        profile: &mut AgentProfile,
+        also_load: &[String],
+        skills: impl FnMut(&str) -> Option<D>,
     ) {
-        if let Some(overlay) = self.agents.get(agent) {
-            overlay.apply_lists(profile);
-        }
+        let none = ComposedOverlay::default();
+        let overlay = agent.and_then(|agent| self.agents.get(agent));
+        overlay
+            .unwrap_or(&none)
+            .apply_lists(profile, also_load, skills);
     }
 
     /// The model lines the config files hold for `agent`, lowest layer first.

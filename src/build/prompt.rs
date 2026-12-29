@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::content::{ContentRoots, Lookup};
@@ -43,30 +42,19 @@ enum AvailableSkillOutcome {
     Missing,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `skills` are the launch's effective ones, with what loaded skills bring in.
 pub(crate) fn compile_prompt_surface(
     content_roots: &ContentRoots,
     agent_body: &str,
     append_instructions: Option<&str>,
-    profile_skills: &SkillsSpec,
-    extra_skills: &[String],
+    skills: &SkillsSpec,
     harness_id: &str,
-    selected_model_token: &str,
-    canonical_model_id: &str,
 ) -> PromptCompilation {
-    let _ = (selected_model_token, canonical_model_id);
-
-    let requested_load_skills = requested_skill_order(&profile_skills.load, extra_skills);
-    let requested_available_skills = requested_available_skill_order(
-        &profile_skills.available,
-        requested_load_skills.iter().map(String::as_str),
-    );
-
     let mut loaded_documents = Vec::new();
     let mut missing_skills = Vec::new();
     let mut warnings = Vec::new();
 
-    for (requested_index, skill) in requested_load_skills.iter().enumerate() {
+    for (requested_index, skill) in skills.load.iter().enumerate() {
         match load_skill_document(content_roots, skill, harness_id, &mut warnings) {
             Ok(SkillLoadOutcome::Loaded(data)) => {
                 loaded_documents.push(LoadedSkillDocument {
@@ -113,7 +101,7 @@ pub(crate) fn compile_prompt_surface(
         .collect::<Vec<_>>();
 
     let mut available_skills = Vec::new();
-    for skill in &requested_available_skills {
+    for skill in &skills.available {
         match resolve_available_skill(content_roots, skill, &mut warnings) {
             Ok(AvailableSkillOutcome::Available(skill)) => available_skills.push(skill),
             Ok(AvailableSkillOutcome::Missing) => missing_skills.push(skill.clone()),
@@ -141,46 +129,6 @@ pub(crate) fn compile_prompt_surface(
         missing_skills,
         warnings,
     }
-}
-
-fn requested_skill_order(profile_skills: &[String], extra_skills: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut ordered = Vec::new();
-
-    for name in profile_skills.iter().chain(extra_skills.iter()) {
-        let normalized = name.trim();
-        if normalized.is_empty() {
-            continue;
-        }
-        if seen.insert(normalized.to_string()) {
-            ordered.push(normalized.to_string());
-        }
-    }
-
-    ordered
-}
-
-fn requested_available_skill_order<'a>(
-    available_skills: &[String],
-    loaded_skills: impl Iterator<Item = &'a str>,
-) -> Vec<String> {
-    let mut blocked = loaded_skills
-        .map(|name| name.trim().to_string())
-        .collect::<HashSet<_>>();
-    blocked.remove("");
-
-    let mut seen = HashSet::new();
-    let mut ordered = Vec::new();
-    for name in available_skills {
-        let normalized = name.trim();
-        if normalized.is_empty() || blocked.contains(normalized) {
-            continue;
-        }
-        if seen.insert(normalized.to_string()) {
-            ordered.push(normalized.to_string());
-        }
-    }
-    ordered
 }
 
 fn skill_type_priority(skill_type: &str) -> u8 {

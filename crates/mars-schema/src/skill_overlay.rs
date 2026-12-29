@@ -1,6 +1,8 @@
 //! The `skills` table a layer above an Agent's file writes: `[package.agents.<name>.skills]` in a
 //! package and `[agents.<name>.skills]` in a config file.
 
+use std::borrow::Borrow;
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::de::{MapAccess, Visitor};
@@ -9,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::append_instructions::AppendInstructions;
 use crate::frontmatter::SkillsSpec;
 use crate::name_list::{NameList, Skills};
+use crate::skill_graph::{self, Declared};
 
 /// One layer's `load` or `available`.
 pub type SkillList = NameList<Skills>;
@@ -38,6 +41,34 @@ impl AgentSkillsOverlay {
             load: NameList::apply(self.load.as_ref(), &base.load),
             available: NameList::apply(self.available.as_ref(), &base.available),
         }
+    }
+
+    /// What an Agent has with this layer, the user's, on top of `own`, and with what the skills it
+    /// then loads declare ([`skill_graph::expand`]). `also_load` are skills one launch adds to
+    /// `load`. A skill the layer drops does not come back through a loaded one.
+    pub fn expand<D: Borrow<Declared>>(
+        &self,
+        own: &Declared,
+        also_load: &[String],
+        lookup: impl FnMut(&str) -> Option<D>,
+    ) -> Declared {
+        let mut skills = self.apply(&own.skills);
+        skills.load.extend_from_slice(also_load);
+        let own = Declared {
+            skills,
+            subagents: own.subagents.clone(),
+        };
+        skill_graph::expand(&own, &self.dropped(), lookup)
+    }
+
+    /// The skills the layer takes out of either list.
+    pub fn dropped(&self) -> HashSet<String> {
+        [&self.load, &self.available]
+            .into_iter()
+            .flatten()
+            .flat_map(SkillList::dropped)
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The skills the layer adds, `load`'s first.

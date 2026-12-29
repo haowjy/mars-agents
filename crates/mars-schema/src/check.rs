@@ -26,6 +26,7 @@ use crate::selection::{
     GraphView, MissingSkill, PackageView, SelectionFacts, SelectionResult, duplicate_slugs, select,
 };
 use crate::set_aside::{EXECUTION_IGNORED, RESTRICTION_LOST};
+use crate::skill_graph::{self, Declared};
 use crate::tree::TreeSource;
 
 /// The codes `check` takes from `Prepared::changes`.
@@ -40,9 +41,9 @@ pub struct Check {
     /// then the check's own. `mars.toml` holds what applies to the whole package and comes first,
     /// then the paths in lexical order.
     pub diagnostics: IndexMap<String, Vec<SchemaDiagnostic>>,
-    /// `skill-ref.dependency` only: a dependency's own Agent, or its `[package.agents]`, names a
-    /// skill no package ships. By the dependency's source name, then the Agent's output path
-    /// (`agents/<slug>.md`) or `mars.toml`.
+    /// `skill-ref.dependency` only: a dependency's own Agent or skill, or its `[package.agents]`,
+    /// names a skill no package ships. By the dependency's source name, then the item's output path
+    /// (`agents/<slug>.md`, `skills/<slug>/SKILL.md`) or `mars.toml`.
     pub dependency_diagnostics: BTreeMap<String, BTreeMap<String, Vec<SchemaDiagnostic>>>,
     /// Every `[dependencies]` name reachable from the root that `dependencies` lacks. While it
     /// is not empty the result is not a verdict: no skill ref was judged.
@@ -88,6 +89,7 @@ pub fn check(
         }
         let graph = Graph::of(prepared, dependencies);
         found.selection_duplicates(prepared, &graph.selection);
+        found.skill_graph(prepared);
         if graph.missing.is_empty() && graph.unreadable.is_empty() {
             found.skill_refs(prepared, &graph);
             found.extended_agents(&graph);
@@ -432,7 +434,7 @@ impl Found {
         }
     }
 
-    /// `skill-ref.missing` and `skill-ref.provider`, for the root's Agents and `[package.agents]`.
+    /// `skill-ref.missing` and `skill-ref.provider`, for the root's Agents, skills and `[package.agents]`.
     fn skill_refs(&mut self, prepared: &Prepared, graph: &Graph) {
         for missing in graph
             .selection
@@ -443,12 +445,12 @@ impl Found {
             let (file, path) = if missing.extension {
                 (MANIFEST, extension_path(&missing.agent, &["skills"]))
             } else {
-                let Some(agent) = prepared.definitions.iter().find(|definition| {
-                    definition.kind == DefinitionKind::Agent && definition.slug == missing.agent
+                let Some(item) = prepared.definitions.iter().find(|definition| {
+                    definition.kind == missing.requester_kind && definition.slug == missing.agent
                 }) else {
                     continue;
                 };
-                (agent.source_path.as_str(), key_path("skills"))
+                (item.source_path.as_str(), key_path("skills"))
             };
             let code = match &missing.hint {
                 Some(_) if graph.has_package => "skill-ref.provider",
@@ -459,6 +461,62 @@ impl Found {
                 file,
                 SchemaDiagnostic::new(code, Severity::Error, path, message),
             );
+        }
+    }
+
+    /// `skill-ref.self` and `skill-ref.load-cycle`, among the root's own skills: a name resolves in
+    /// its own package first, so a cycle through one of them needs no dependency to be seen.
+    fn skill_graph(&mut self, prepared: &Prepared) {
+        let mut skills: IndexMap<&str, (&str, Declared)> = IndexMap::new();
+        for definition in &prepared.definitions {
+            if let Reading::Skill(reading) = &definition.reading
+                && let Some(skill) = &reading.fields
+            {
+                skills
+                    .entry(&definition.slug)
+                    .or_insert_with(|| (&definition.source_path, Declared::from(skill)));
+            }
+        }
+        for (name, (path, declared)) in &skills {
+            let lists = [
+                ("load", &declared.skills.load),
+                ("available", &declared.skills.available),
+            ];
+            for (list, _) in lists
+                .iter()
+                .filter(|(_, names)| names.iter().any(|n| n == name))
+            {
+                self.rule(
+                    path,
+                    SchemaDiagnostic::new(
+                        "skill-ref.self",
+                        Severity::Warning,
+                        key_path("skills"),
+                        format!(
+                            "skill `{name}` names itself in `skills.{list}`, which does nothing; remove it"
+                        ),
+                    ),
+                );
+            }
+        }
+        let cycles = skill_graph::load_cycles(skills.keys().copied(), |name| {
+            skills.get(name).map(|(_, declared)| declared)
+        });
+        for cycle in cycles {
+            let text = skill_graph::cycle_text(&cycle);
+            for name in &cycle {
+                self.rule(
+                    skills[name.as_str()].0,
+                    SchemaDiagnostic::new(
+                        "skill-ref.load-cycle",
+                        Severity::Error,
+                        key_path("skills"),
+                        format!(
+                            "skill {text}; loading any of them loads them all, so move one of these names from `skills.load` to `skills.available`"
+                        ),
+                    ),
+                );
+            }
         }
     }
 
@@ -623,8 +681,8 @@ impl Graph {
         }
     }
 
-    /// `skill-ref.dependency`: a dependency's own Agent or its `[package.agents]` names a skill no
-    /// package ships.
+    /// `skill-ref.dependency`: a dependency's own Agent or skill, or its `[package.agents]`, names a
+    /// skill no package ships.
     fn dependency_findings(
         &self,
         dependencies: &BTreeMap<String, SelectionFacts>,
@@ -637,14 +695,15 @@ impl Graph {
             let (file, path) = if missing.extension {
                 (MANIFEST, extension_path(&missing.agent, &["skills"]))
             } else {
-                let Some(agent) = dependencies.get(package).and_then(|facts| {
+                let Some(item) = dependencies.get(package).and_then(|facts| {
                     facts.definitions.iter().find(|definition| {
-                        definition.kind == DefinitionKind::Agent && definition.slug == missing.agent
+                        definition.kind == missing.requester_kind
+                            && definition.slug == missing.agent
                     })
                 }) else {
                     continue;
                 };
-                (agent.output_path.as_str(), key_path("skills"))
+                (item.output_path.as_str(), key_path("skills"))
             };
             found
                 .entry(package.to_owned())
@@ -674,19 +733,19 @@ fn extension_path(agent: &str, key: &[&str]) -> Vec<PathSegment> {
 /// The error for a ref no package ships, in the words `mars check` has always used.
 fn missing_message(missing: &MissingSkill) -> String {
     let skill = &missing.skill;
-    // An Agent of a dependency is that package's to fix, and the author's to work around.
-    let agent = if missing.extension {
+    // An item of a dependency is that package's to fix, and the author's to work around.
+    let requester = if missing.extension {
         format!("`[package.agents.{}]`", missing.agent)
     } else {
-        format!("agent `{}`", missing.agent)
+        format!("{} `{}`", missing.requester_kind, missing.agent)
     };
-    let agent = match &missing.package {
-        Some(package) => format!("{agent} of dependency `{package}`"),
-        None => agent,
+    let requester = match &missing.package {
+        Some(package) => format!("{requester} of dependency `{package}`"),
+        None => requester,
     };
     if let Some(hint) = &missing.hint {
         return format!(
-            "{agent} references skill `{skill}`, which is not in this package or its dependencies; {hint}"
+            "{requester} references skill `{skill}`, which is not in this package or its dependencies; {hint}"
         );
     }
     let remedy = match &missing.package {
@@ -711,7 +770,7 @@ fn missing_message(missing: &MissingSkill) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{agent} references skill `{skill}` not found in local package or dependencies\n  searched: {searched}\n  hint: {remedy}"
+        "{requester} references skill `{skill}` not found in local package or dependencies\n  searched: {searched}\n  hint: {remedy}"
     )
 }
 

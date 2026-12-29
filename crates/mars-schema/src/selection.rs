@@ -3,7 +3,7 @@
 //!
 //! A pure pass over the graph the resolver settled. It seeds items from the consumer's own
 //! requests and from the manifest entries of the packages taken whole, then closes over the skills
-//! the selected Agents name. Nothing here reads the filesystem, so the answer does not depend on the order the
+//! the selected Agents and skills name. Nothing here reads the filesystem, so the answer does not depend on the order the
 //! resolver met the packages in. Items are identified by package, kind and slug, and each says the
 //! name it installs under ([`Rename`]); which package installs a shared name is the caller's.
 //!
@@ -21,13 +21,13 @@
 //!    slug, and the package's bootstrap documents; `Exclude` takes all but the items it names by
 //!    slug or path; `only_skills` and `only_agents` take one kind. Hooks are taken by `All` and
 //!    `Exclude` only.
-//! 3. **Skill refs.** Every selected Agent's `skills` resolve to a package: its own, then the one
+//! 3. **Skill refs.** Every selected Agent's and skill's `skills` resolve to a package: its own, then the one
 //!    its own manifest renames to that name, then its dependencies breadth first, then any other
 //!    package in registry order. The skill is selected
 //!    unless the consumer excluded it, and a package it lands in also selects its bootstrap
 //!    documents. A ref `<skill>__<provider>` that no package ships is skipped when the requester
 //!    declares the provider. Any other is a [`MissingSkill`], unless a skill selected for another
-//!    reason has that name: one package's `rename` pulls nothing in for another's Agents.
+//!    reason has that name: one package's `rename` pulls nothing in for another's Agents or skills.
 //!    A `[package.agents.<name>]` of any package in the graph, the root's included, names its Agent
 //!    by the same steps, and the skills it adds to a selected Agent resolve from the package that
 //!    wrote it, as its own Agents' would. A drop takes nothing out of the selection: a skill the
@@ -81,13 +81,13 @@ pub struct Item {
     pub path: String,
 }
 
-/// An Agent or skill of a package, with the skills an Agent names.
+/// An Agent or skill of a package, with the skills it names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
     pub kind: DefinitionKind,
     pub slug: String,
     pub output_path: String,
-    /// The skills the Agent names; empty for a skill.
+    /// The skills it names, `load` and `available` alike.
     pub skills: Vec<String>,
 }
 
@@ -150,7 +150,7 @@ pub struct GraphView {
     pub requests: Vec<Request>,
     /// The package being selected for, such as a project's own package: it is selected whole and
     /// its items are in the result with no package. Its manifest entries are the consumer's own
-    /// requests, so its filters and `exclude` apply as in a project's own `mars.toml`. Its Agents' skill refs resolve like any package's.
+    /// requests, so its filters and `exclude` apply as in a project's own `mars.toml`. Its skill refs resolve like any package's.
     pub root: Option<PackageView>,
     /// Every package of the graph, in no particular order: [`select`] orders them (see the module
     /// documentation).
@@ -162,13 +162,13 @@ pub struct GraphView {
 #[serde(tag = "by", rename_all = "kebab-case")]
 pub enum Requester {
     /// An entry of the consumer, or of the root package: the root's manifest entries, its items
-    /// and its Agents' skill refs are the consumer's own.
+    /// and their skill refs are the consumer's own.
     Consumer,
     /// An entry of this dependency's manifest, its `[package.agents]` included. For what a
     /// `[dependencies]` entry brings, except an MCP server, the dependency is reached only through
     /// entries that take a package (`FilterMode::takes_package`).
     Package { package: String },
-    /// A skill ref of this Agent.
+    /// A skill ref of this Agent or skill.
     Item {
         package: String,
         kind: ItemKind,
@@ -286,9 +286,12 @@ fn naming(renames: &[Rename], package: &str, kind: ItemKind, slug: &str) -> Opti
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MissingSkill {
     pub skill: String,
-    /// The Agent that names it.
+    /// The Agent or skill that names it.
     pub agent: String,
-    /// The package of that Agent; `None` for the root.
+    /// Which of the two `agent` is.
+    #[serde(rename = "requesterKind")]
+    pub requester_kind: DefinitionKind,
+    /// The package of that item; `None` for the root.
     pub package: Option<String>,
     /// `[package.agents.<agent>]` of `package` names the skill, not an Agent of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -570,11 +573,12 @@ pub fn select(view: &GraphView) -> SelectionResult {
         let own = entry
             .definition
             .into_iter()
-            .flat_map(|definition| &definition.skills)
-            .map(|skill| SkillRef {
+            .flat_map(|definition| (definition.skills.iter()).map(|name| (definition.kind, name)))
+            .map(|(definition_kind, skill)| SkillRef {
                 skill,
                 scope: package,
-                agent: slug,
+                named_by: slug,
+                kind: definition_kind,
                 extension: false,
                 requester: requester.clone(),
             });
@@ -588,7 +592,8 @@ pub fn select(view: &GraphView) -> SelectionResult {
                     skills.map(move |skill| SkillRef {
                         skill,
                         scope: by,
-                        agent,
+                        named_by: agent,
+                        kind: DefinitionKind::Agent,
                         extension: true,
                         requester: named_package(by).map_or(Requester::Consumer, |package| {
                             Requester::Package { package }
@@ -615,6 +620,9 @@ pub fn select(view: &GraphView) -> SelectionResult {
                 .entry(target)
                 .or_insert_with(|| named.requester.clone());
             let skill = (target, item.kind, item.slug.as_str());
+            if skill == key {
+                continue;
+            }
             let requesters = selected.entry(skill).or_default();
             if !requesters.contains(&named.requester) {
                 requesters.push(named.requester);
@@ -1208,13 +1216,14 @@ fn is_excluded(excluded: &HashMap<&str, Vec<&FilterMode>>, package: &str, item: 
     })
 }
 
-/// A skill an Agent has by name, and who names it.
+/// A skill an Agent or skill names, and who names it.
 struct SkillRef<'a> {
     skill: &'a str,
     /// The package the name is resolved from.
     scope: &'a str,
-    /// The Agent, as `scope` calls it.
-    agent: &'a str,
+    /// The Agent or skill, as `scope` calls it.
+    named_by: &'a str,
+    kind: DefinitionKind,
     /// `scope`'s `[package.agents]` names the skill, not an Agent of its own.
     extension: bool,
     requester: Requester,
@@ -1294,7 +1303,8 @@ fn missing_skill(graph: &Graph, named: &SkillRef) -> Option<MissingSkill> {
     searched.sort();
     Some(MissingSkill {
         skill: named.skill.to_string(),
-        agent: named.agent.to_string(),
+        agent: named.named_by.to_string(),
+        requester_kind: named.kind,
         package: named_package(named.scope),
         extension: named.extension,
         searched,

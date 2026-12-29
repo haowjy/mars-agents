@@ -161,7 +161,8 @@ stateDiagram-v2
 
 ## Skill resolution in a launch
 
-One skill the agent profile asks for. `SkillLoadOutcome` and `AvailableSkillOutcome` are in
+One skill of the launch's lists, which `apply_agent_lists` has already expanded: the profile's, `--skill`'s, and
+what the loaded ones bring in. A skill that can't be read brings in nothing. `SkillLoadOutcome` and `AvailableSkillOutcome` are in
 `prompt.rs`; `compile_prompt_surface` drives `load_skill_document` and `resolve_available_skill`.
 
 ```mermaid

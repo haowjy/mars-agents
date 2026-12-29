@@ -119,7 +119,7 @@ Native agent lowering, shared config merging, plugin publication, and launch bun
 | Plugin output tree | Directory written by `mars build plugin` (`.mars-new`/`.mars-old`) | `src/build/.context/state-machines.md` |
 | Generated root files | `.claude-plugin/marketplace.json` / `package.json` beside plugin | `src/build/.context/state-machines.md` |
 | Plugin publication order | 3-step publish across tree swap, root files, and sentinel | `src/build/plugin/mod.rs:177` |
-| Skill resolution in a launch | One skill requested by an agent profile (`prompt.rs`) | `src/build/prompt.rs:47` |
+| Skill resolution in a launch | One skill requested by an agent profile (`prompt.rs`) | `src/build/prompt.rs:46` |
 | Launch policy | Two-loop `(model, harness)` selection and effort resolution | `src/build/policy/mod.rs:903` · `src/build/policy/.context/state-machines.md` |
 
 ### CLI & Targets (13)

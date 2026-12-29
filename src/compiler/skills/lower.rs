@@ -2,6 +2,7 @@
 
 use serde_yaml::{Mapping, Value};
 
+use crate::compiler::agents::lower::{body_line_ending, load_directive};
 use crate::compiler::lossiness::{Lossiness, LossyField, Lost, LoweredOutput, LoweredSibling};
 use crate::compiler::lowering::{ModelOff, UserOff, lowering};
 use mars_schema::HarnessId;
@@ -201,6 +202,27 @@ fn codex_policy_file(
     })
 }
 
+/// The body with a first line that has the skill's own `skills.load` loaded: no harness loads a
+/// skill's companions itself. Only a harness's copy gets it: what reads `.mars/` or a launch bundle
+/// loads them. `skills.available` needs no line, because the skill's text says when to use one.
+fn with_load_directive(profile: &SkillProfile, body: &str) -> String {
+    let companions = (profile.skills.load.iter())
+        .filter(|name| Some(*name) != profile.name.as_ref())
+        .map(String::as_str)
+        .collect::<indexmap::IndexSet<_>>();
+    if companions.is_empty() {
+        return body.to_owned();
+    }
+    let line_ending = body_line_ending(body);
+    let gap = if body.is_empty() || body.starts_with(['\r', '\n']) {
+        ""
+    } else {
+        line_ending
+    };
+    let directive = load_directive(companions.into_iter());
+    format!("{directive}{line_ending}{gap}{body}")
+}
+
 /// `shipped` reads a file of the skill's own folder, for a target that keeps the policy in one.
 pub fn lower_skill_for_harness(
     harness: HarnessId,
@@ -213,7 +235,20 @@ pub fn lower_skill_for_harness(
     let mut lossy_fields = Vec::new();
     let mut siblings = Vec::new();
     let target_name = harness.display_name();
+    let body = &with_load_directive(profile, body);
 
+    for (field, present) in [
+        ("skills.available", !profile.skills.available.is_empty()),
+        ("subagents", !profile.subagents.is_empty()),
+    ] {
+        if present {
+            lossy_fields.push(LossyField {
+                field: field.to_string(),
+                target: target_name.to_string(),
+                classification: Lossiness::MeridianOnly,
+            });
+        }
+    }
     insert_identity(&mut yaml, profile);
     insert_license_metadata(&mut yaml, profile);
     match keys.model_off {

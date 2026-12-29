@@ -18,6 +18,7 @@ use crate::compiler::native_agents::{
     AgentRef, NativeEmission, NativeModelRoutingRuntime, qualifying_agent_emissions,
 };
 use crate::compiler::native_agents_policy;
+use crate::compiler::skills::graph::SkillGraph;
 use crate::compiler::skills::kept_loadable::KeptLoadable;
 use crate::compiler::variants;
 use crate::config::Settings;
@@ -126,7 +127,10 @@ pub fn collect_prepared_source_lossiness_diagnostics(
             })
     };
     let kept_loadable = KeptLoadable::for_package(
-        contents(mars_schema::item::DefinitionKind::Skill),
+        &SkillGraph::new(
+            contents(mars_schema::item::DefinitionKind::Skill)
+                .map(|(name, content)| (name, content, false)),
+        ),
         contents(mars_schema::item::DefinitionKind::Agent)
             .filter_map(|(name, content)| Some((name, mars_schema::agent::read(&content).fields?))),
         &configured_harnesses,

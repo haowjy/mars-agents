@@ -10,6 +10,11 @@
     "description": null,
     "model-invocable": true,
     "user-invocable": true,
+    "skills": {
+      "load": [],
+      "available": []
+    },
+    "subagents": [],
     "license": null,
     "compatibility": "mars",
     "metadata": null

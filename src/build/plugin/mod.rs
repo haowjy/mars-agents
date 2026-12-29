@@ -295,6 +295,7 @@ fn stage_plugin_inner(
         },
         &std::collections::HashSet::new(),
         &crate::sync::validate::ConfigSkills {
+            dependencies: &effective.dependencies,
             overlay: &own_overlay,
             file: &|_, _| {
                 (
@@ -305,6 +306,7 @@ fn stage_plugin_inner(
         },
         diag,
     );
+    crate::sync::validate::report_skill_graph(&prepared_target.target, &graph, &package_root, diag);
     // The plugin ships the installed tree, so its skills' links, the root's among them, are
     // judged the way a sync judges them.
     crate::sync::validate::report_skill_links(&prepared_target.target, &graph, &[], diag);
@@ -318,8 +320,11 @@ fn stage_plugin_inner(
     let aliases = crate::models::merged_model_aliases(&graph, &effective, diag);
     let terms = tree::TermSet::new(package.requires_meridian.is_some());
     let tree_harnesses: Vec<_> = profiles.iter().map(|profile| profile.harness).collect();
+    let skill_graph =
+        crate::compiler::skills::graph::SkillGraphs::new(&prepared_target.target).for_project;
     let kept_loadable = crate::compiler::skills::kept_loadable::KeptLoadable::for_plugin(
         &prepared_target.target,
+        &skill_graph,
         &tree_harnesses,
         own_overlay,
     );
@@ -333,6 +338,7 @@ fn stage_plugin_inner(
         graph: &graph,
         target: &prepared_target.target,
         kept_loadable: &kept_loadable,
+        skill_graph: &skill_graph,
         rename_index: &prepared_target.rename_index,
         terms: &terms,
         harnesses: &metadata.harnesses,

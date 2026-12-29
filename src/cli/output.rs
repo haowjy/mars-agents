@@ -803,6 +803,14 @@ pub(super) fn with_note(description: &str, note: Option<&str>) -> String {
     }
 }
 
+pub(crate) fn print_str_list(label: &str, items: &[String]) {
+    if items.is_empty() {
+        println!("{label}:        (none)");
+    } else {
+        println!("{label}:        {}", items.join(", "));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

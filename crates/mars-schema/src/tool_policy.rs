@@ -65,8 +65,14 @@ impl ToolAction {
     }
 
     /// Whether a rule for `name` can carry this action. A definition loads whole, so `load` and
-    /// `defer` take no pattern; an MCP key names whole tools, so it is not one.
+    /// `defer` take no pattern, and a rule on an MCP call's parameter only ever restricts.
     pub fn accepts(self, name: &ParsedToolName) -> Result<(), ToolNameParseError> {
+        if self.is_grant()
+            && name.pattern.is_some()
+            && matches!(name.capability, Capability::Mcp(_))
+        {
+            return Err(ToolNameParseError::ParameterGrant);
+        }
         if self.sets_loading() && name.pattern.is_some() {
             return Err(ToolNameParseError::ScopedLoading);
         }
@@ -110,7 +116,8 @@ impl RuleOrigin {
 #[derive(Debug, Clone)]
 pub struct ToolRule {
     pub capability: Capability,
-    /// Scope inside `capability(...)`. `None` for `*` and `mcp`, whose scope is the capability.
+    /// Scope inside `capability(...)`. `None` for `*`; an MCP call's parameter (`repo:acme*`) for a
+    /// rule about one, whose capability is the server and tool.
     pub pattern: Option<String>,
     pub action: ToolAction,
     pub origin: RuleOrigin,
@@ -172,18 +179,25 @@ impl ToolRule {
         matches!(self.capability, Capability::Mcp(_))
     }
 
+    /// Whether the rule is about one parameter of an MCP tool's calls, and so says nothing about the
+    /// tool: every other call is decided as if the rule weren't there.
+    pub fn is_mcp_parameter(&self) -> bool {
+        self.pattern.is_some() && self.capability.names_mcp()
+    }
+
     /// Canonical `capability(pattern)` spelling, for diagnostics and frontmatter.
     pub fn render(&self) -> String {
         match &self.capability {
-            Capability::Mcp(mcp_ref) => mcp_ref.to_canonical(),
+            Capability::Mcp(mcp_ref) => mcp_ref.to_canonical(self.pattern.as_deref()),
             capability => render_scoped(capability.name(), self.pattern.as_deref()),
         }
     }
 
-    /// The pattern as the bundle and `show --json` print it: an `mcp` rule's `server/tool`.
+    /// The pattern as the bundle and `show --json` print it: an `mcp` rule's `server/tool`,
+    /// or `server/tool(repo:acme*)`.
     fn wire_pattern(&self) -> Option<String> {
         match &self.capability {
-            Capability::Mcp(mcp_ref) => Some(mcp_ref.to_pattern()),
+            Capability::Mcp(mcp_ref) => Some(mcp_ref.to_pattern(self.pattern.as_deref())),
             _ => self.pattern.clone(),
         }
     }
@@ -191,7 +205,7 @@ impl ToolRule {
 
 /// The rule's wire shape, shared by the launch bundle's `tools.rules` and `agents show --json`:
 /// `{capability, pattern, action, origin}`. `capability` is `*` for "every other tool" and
-/// `mcp` for an MCP ref, whose `pattern` is its `server/tool`.
+/// `mcp` for an MCP ref, whose `pattern` is its `server/tool`, with its parameter if it has one.
 impl Serialize for ToolRule {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
@@ -218,10 +232,10 @@ impl<'de> serde::Deserialize<'de> for ToolRule {
         let wire = <Wire as serde::Deserialize>::deserialize(deserializer)?;
         let (capability, pattern) = if wire.capability == "mcp" {
             let server_tool = wire.pattern.unwrap_or_default();
-            let mcp_ref = parse_mcp_ref(&server_tool).map_err(|_| {
+            let (mcp_ref, parameter) = parse_mcp_ref(&server_tool).map_err(|_| {
                 serde::de::Error::custom(format!("`{server_tool}` is not an MCP `server/tool`"))
             })?;
-            (Capability::Mcp(mcp_ref), None)
+            (Capability::Mcp(mcp_ref), parameter)
         } else {
             (Capability::from_name(wire.capability), wire.pattern)
         };

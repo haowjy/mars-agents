@@ -592,7 +592,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), a `defer` there or in an agent's `tools` (0.56.1), a `load` or a `defer` on an MCP key in either (0.56.8), a `deny` or `ask` on part of an MCP name in either (0.56.11), `[package.agents]` (0.55.9), and `[package.primary]` (0.56.2). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), a `defer` there or in an agent's `tools` (0.56.1), a `load` or a `defer` on an MCP key in either (0.56.8), a `deny` or `ask` on part of an MCP name in either (0.56.11), a `deny` or `ask` on an MCP call's parameter, or on an MCP name with a character Mars turns into `_`, in either (0.56.12), `[package.agents]` (0.55.9), and `[package.primary]` (0.56.2). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values

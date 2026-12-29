@@ -204,6 +204,8 @@
     "mcp(linear/delete)"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "read",
     "web_search",

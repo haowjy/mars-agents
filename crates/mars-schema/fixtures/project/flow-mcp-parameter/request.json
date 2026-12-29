@@ -1,0 +1,12 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    {"capability": "*", "pattern": null, "action": "deny"},
+    {"capability": "mcp(github)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(github/create_issue(repo:acme*))", "pattern": null, "action": "deny"},
+    {"capability": "mcp__github__merge(repo:acme\\x)", "pattern": null, "action": "ask"},
+    {"capability": "mcp(github/delete_repo)", "pattern": null, "action": "deny"},
+    {"capability": "mcp(github/delete_repo(repo:acme))", "pattern": null, "action": "ask"},
+    {"capability": "mcp(claude.ai Gmail/send(to:acme))", "pattern": null, "action": "ask"}
+  ]
+}

@@ -1,0 +1,270 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "reviewer"
+    ],
+    [
+      "description",
+      "Reviews pull requests"
+    ],
+    [
+      "tools",
+      {
+        "mcp(github)": "allow",
+        "mcp(github/create_issue(repo:acme*))": "deny",
+        "mcp(github/create_issue( Repo : acme/x:(y) ))": "ask",
+        "mcp__github__merge(a:1, b:2)": "deny",
+        "mcp(claude.ai Gmail/send(to:*@acme.com))": "ask",
+        "mcp(github/x(repo:a))": "allow",
+        "mcp(github/x(repo:b))": "load",
+        "mcp(github/x(repo:c))": "defer",
+        "mcp__github__x(repo:d)": "allow",
+        "mcp(github/create_*(repo:x))": "deny",
+        "mcp(github(repo:x))": "deny",
+        "mcp(github/*(repo:x))": "deny",
+        "mcp(*/x(repo:x))": "deny",
+        "mcp__github__create_*(repo:x)": "deny",
+        "mcp__github(repo:x)": "deny",
+        "mcp(github/x(repo))": "deny",
+        "mcp(github/x(:x))": "deny",
+        "mcp(github/x(repo:))": "deny",
+        "mcp(github/x())": "deny",
+        "mcp(github/x(re*o:x))": "deny",
+        "mcp(github/x(my repo:x))": "deny",
+        "mcp(github/x(repo:x)": "deny",
+        "mcp(github/x(repo:x)y)": "deny",
+        "mcp(git(hub)/x)": "deny"
+      }
+    ]
+  ],
+  "fields": {
+    "name": "reviewer",
+    "description": "Reviews pull requests",
+    "harness": null,
+    "model": null,
+    "mode": null,
+    "model-invocable": true,
+    "user-invocable": true,
+    "standing-context": true,
+    "approval": null,
+    "sandbox": null,
+    "network": null,
+    "network-allow": [],
+    "network-deny": [],
+    "effort": null,
+    "skills": {
+      "load": [],
+      "available": []
+    },
+    "subagents": [],
+    "tools": [
+      {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      {
+        "capability": "mcp",
+        "pattern": "github/create_issue(repo:acme*)",
+        "action": "deny",
+        "origin": "profile"
+      },
+      {
+        "capability": "mcp",
+        "pattern": "github/create_issue(Repo:acme/x:(y))",
+        "action": "ask",
+        "origin": "profile"
+      },
+      {
+        "capability": "mcp",
+        "pattern": "github/merge(a:1, b:2)",
+        "action": "deny",
+        "origin": "profile"
+      },
+      {
+        "capability": "mcp",
+        "pattern": "claude_ai_Gmail/send(to:*@acme.com)",
+        "action": "ask",
+        "origin": "profile"
+      }
+    ],
+    "harness-overrides": {},
+    "model-policies": []
+  },
+  "body": "Review.\n",
+  "diagnostics": [
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:a))"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:a))` has invalid value `mcp(github/x(repo:a))`; allowed: `deny` or `ask` on an MCP call's parameter; to let an agent use only some values, allow the tool and deny the others"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:b))"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:b))` has invalid value `mcp(github/x(repo:b))`; allowed: `deny` or `ask` on an MCP call's parameter; to let an agent use only some values, allow the tool and deny the others"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:c))"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:c))` has invalid value `mcp(github/x(repo:c))`; allowed: `deny` or `ask` on an MCP call's parameter; to let an agent use only some values, allow the tool and deny the others"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp__github__x(repo:d)"
+      ],
+      "message": "agent field `tools.mcp__github__x(repo:d)` has invalid value `mcp__github__x(repo:d)`; allowed: `deny` or `ask` on an MCP call's parameter; to let an agent use only some values, allow the tool and deny the others"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/create_*(repo:x))"
+      ],
+      "message": "agent field `tools.mcp(github/create_*(repo:x))` has invalid value `mcp(github/create_*(repo:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github(repo:x))"
+      ],
+      "message": "agent field `tools.mcp(github(repo:x))` has invalid value `mcp(github(repo:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/*(repo:x))"
+      ],
+      "message": "agent field `tools.mcp(github/*(repo:x))` has invalid value `mcp(github/*(repo:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(*/x(repo:x))"
+      ],
+      "message": "agent field `tools.mcp(*/x(repo:x))` has invalid value `mcp(*/x(repo:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp__github__create_*(repo:x)"
+      ],
+      "message": "agent field `tools.mcp__github__create_*(repo:x)` has invalid value `mcp__github__create_*(repo:x)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp__github(repo:x)"
+      ],
+      "message": "agent field `tools.mcp__github(repo:x)` has invalid value `mcp__github(repo:x)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo))"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo))` has invalid value `mcp(github/x(repo))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(:x))"
+      ],
+      "message": "agent field `tools.mcp(github/x(:x))` has invalid value `mcp(github/x(:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:))"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:))` has invalid value `mcp(github/x(repo:))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x())"
+      ],
+      "message": "agent field `tools.mcp(github/x())` has invalid value `mcp(github/x())`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(re*o:x))"
+      ],
+      "message": "agent field `tools.mcp(github/x(re*o:x))` has invalid value `mcp(github/x(re*o:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(my repo:x))"
+      ],
+      "message": "agent field `tools.mcp(github/x(my repo:x))` has invalid value `mcp(github/x(my repo:x))`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:x)"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:x)` has invalid value `mcp(github/x(repo:x)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(github/x(repo:x)y)"
+      ],
+      "message": "agent field `tools.mcp(github/x(repo:x)y)` has invalid value `mcp(github/x(repo:x)y)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "tools",
+        "mcp(git(hub)/x)"
+      ],
+      "message": "agent field `tools.mcp(git(hub)/x)` has invalid value `mcp(git(hub)/x)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
+    }
+  ]
+}

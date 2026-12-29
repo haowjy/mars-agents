@@ -661,6 +661,7 @@ OpenCode 2.1.3 uses, except that OpenCode has no `claude.ai ` case: a server you
 | `mcp(server/delete_*)` | The tools of one server whose names match |
 | `mcp(*/tool)` | A tool name across any server |
 | `mcp(*/*)` | All MCP tools |
+| `mcp(server/tool(parameter:value))` | The tool's calls with that value; `deny` and `ask` only |
 
 ### Per-harness projection
 
@@ -678,6 +679,7 @@ broaden permissions) and recorded as approximate lossiness.
 | `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: deny, ask | `mcp__*__tool`, `mcp__git*__tool`, `mcp__git*__*` (launch only) | `*_tool`, `git*_tool`, `git*_*` | — | — |
 | `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: allow | — (lossy) | — (lossy) | — | — |
 | `mcp(*/*)` | deny, ask: `mcp__*`; allow: — (lossy) | `*_*` | — | — |
+| `mcp(server/tool(repo:x*))`: deny, ask | `mcp__server__tool(repo:x*)` (launch only) | — (lossy) | — | — |
 
 **Claude** — an agent file's `tools` and `disallowedTools` take one MCP tool or one whole server, and
 ignore a `*` in any other place without a message (checked on Claude Code 2.1.358). Mars leaves such a
@@ -685,6 +687,14 @@ rule out of the file and reports it as lost. The names marked *launch only* are 
 `--allowedTools`, `--disallowedTools` and permission settings, which do match them. An allow there needs the
 server named in full; Claude ignores `mcp__*` as an allow. An allowlist entry that an unwritten deny
 covers is left out too, so the file doesn't open a tool the policy closes.
+
+**A rule on a call's parameter** ([what it matches](agent-profiles.md#deny-an-mcp-call-by-its-parameter)) is
+applied by Claude Code 2.1.352 and later, from permission settings, and by Meridian Flow. A backslash in the value is
+doubled in Claude's name, which reads `\\` as one. An entry with parentheses in a Claude agent file's
+`disallowedTools` removes the whole tool, so Mars leaves the rule out of the file and reports it. No other app can
+match a parameter: the rule is `native_status: unknown` with a `note`, and Mars never widens it to the whole tool.
+Its `native_tools` is empty, because an `ask` on a parameter must not put the tool on an allowlist; an `ask` whose tool
+only `'*': deny` decides has no native name, with `covered_by` set to that rule.
 
 **OpenCode** — it joins server and tool into one name with `_` and matches the pattern against that, so
 `git*_tool` also matches `github_other_tool`, and `*_prod_*` matches `github_get_prod_data`. A deny or `ask` is written and may refuse such a tool

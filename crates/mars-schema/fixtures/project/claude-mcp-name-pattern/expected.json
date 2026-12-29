@@ -153,6 +153,8 @@
   "ask": [
     "mcp__*__wipe"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "mcp__github__get_*",
     "mcp__*__wipe"

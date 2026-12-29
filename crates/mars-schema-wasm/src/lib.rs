@@ -282,6 +282,23 @@ pub fn match_tool_pattern(
     ))
 }
 
+/// Whether one MCP call matches a rule on a parameter: an entry of `project`'s `deny_calls` or
+/// `ask_calls`, the call's `server/tool`, and its input, an object. Throws where it can't tell, because
+/// `false` would let the call through.
+#[wasm_bindgen(js_name = matchMcpCall)]
+pub fn match_mcp_call(rule: JsValue, tool: JsValue, input: JsValue) -> Result<bool, JsValue> {
+    let rule = text_arg(&rule, "rule")?;
+    let tool = text_arg(&tool, "tool")?;
+    let serde_json::Value::Object(input) = parse_input(input)? else {
+        return Err(fail(
+            "input.invalid",
+            "input must be the call's arguments, an object",
+        ));
+    };
+    mars_schema::tool_cover::match_mcp_call(&rule, &tool, &input)
+        .map_err(|error| fail("input.invalid", error))
+}
+
 fn file_tree(files: BTreeMap<String, ByteBuf>) -> Result<mars_schema::tree::FileTree, JsValue> {
     mars_schema::tree::FileTree::from_files(
         files

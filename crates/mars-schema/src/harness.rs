@@ -101,13 +101,21 @@ pub(crate) enum McpNaming {
     Claude,
     /// `server_tool`, matched as one glob over the joined name.
     OpenCode,
-    /// `mcp(server/tool)`, matched with `match_tool_pattern`.
+    /// `mcp(server/tool)`, matched with `match_tool_pattern`, and with `match_mcp_call` when it has a
+    /// parameter.
     Flow,
     /// The host has no name for an MCP tool, for the reason given.
     NoName(&'static str),
     /// `agy` gives every agent every MCP server whatever its tool list says, so no name is
     /// written and a rule that restricts MCP is reported lost.
     Ungated,
+}
+
+impl McpNaming {
+    /// Whether the host can apply a rule to the calls of a tool that have one parameter's value.
+    pub fn matches_parameters(self) -> bool {
+        matches!(self, Self::Claude | Self::Flow)
+    }
 }
 
 pub(crate) enum PatternScoping {

@@ -57,6 +57,10 @@ pub(crate) fn translate(rule: &ToolRule) -> Translation {
         Capability::Builtin("read") => files(rule.pattern.as_deref(), "read_file"),
         Capability::Builtin("write" | "edit") => files(rule.pattern.as_deref(), "write_file"),
         Capability::Builtin("skill") => skill(rule),
+        // The names alone would apply it to every call.
+        Capability::Mcp(_) if rule.pattern.is_some() => {
+            NotCarried("agy cannot match an MCP call's parameters")
+        }
         Capability::Mcp(mcp) => mcp_rule(&mcp.server, &mcp.tool),
         _ => NotCarried("agy has no permission string for this rule"),
     }

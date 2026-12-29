@@ -1,8 +1,0 @@
-{
-  "host": "meridian-flow",
-  "rules": [
-    {"capability": "mcp__github__repo/delete", "pattern": null, "action": "deny"},
-    {"capability": "mcp__github__create(draft)", "pattern": null, "action": "allow"},
-    {"capability": "mcp__github__delete_*(draft)", "pattern": null, "action": "deny"}
-  ]
-}

@@ -89,6 +89,8 @@
     "mcp(pubmed/search)"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "mcp(github/*)"
   ]

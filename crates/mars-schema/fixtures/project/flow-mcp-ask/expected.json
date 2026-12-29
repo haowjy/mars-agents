@@ -27,6 +27,8 @@
   "ask": [
     "mcp(pubmed/*)"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "mcp(pubmed/*)"
   ]

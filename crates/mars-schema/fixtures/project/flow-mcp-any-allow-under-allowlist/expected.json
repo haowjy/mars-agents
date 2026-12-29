@@ -40,6 +40,8 @@
   "defer": [],
   "deny": [],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "mcp(*/*)"
   ]

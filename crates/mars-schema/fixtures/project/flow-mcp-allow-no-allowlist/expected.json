@@ -45,6 +45,8 @@
   "defer": [],
   "deny": [],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "read",
     "mcp(pubmed/search)"

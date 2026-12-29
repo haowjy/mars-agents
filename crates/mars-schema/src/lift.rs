@@ -103,7 +103,7 @@ pub(crate) fn lift_foreign_mcp_name(raw: &str, dialect: ForeignMcpDialect) -> Op
         ForeignMcpDialect::Claude => split_tool_name(raw).0,
         ForeignMcpDialect::Cursor => raw,
     };
-    parse_foreign_mcp_token(name, dialect).map(|mcp_ref| mcp_ref.to_canonical())
+    parse_foreign_mcp_token(name, dialect).map(|mcp_ref| mcp_ref.to_canonical(None))
 }
 
 /// What Claude Code made of a tool name in an agent's tool list. `CLAUDE_RENAMED` is Claude

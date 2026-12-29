@@ -95,19 +95,6 @@
       ],
       "note": null,
       "covered_by": null
-    },
-    {
-      "rule": {
-        "capability": "mcp__gitlab__create",
-        "pattern": "draft",
-        "action": "deny",
-        "origin": "profile"
-      },
-      "status": "unscopable",
-      "native": [],
-      "native_tools": [],
-      "note": "this host's tool takes no pattern, so the rule cannot be scoped",
-      "covered_by": null
     }
   ],
   "allow": [
@@ -121,6 +108,8 @@
     "git*_drop"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "github_get_*"
   ]

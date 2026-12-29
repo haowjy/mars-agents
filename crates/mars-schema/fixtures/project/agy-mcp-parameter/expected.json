@@ -1,0 +1,111 @@
+{
+  "host": "agy",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/create_issue(repo:acme*)",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "this app cannot match an MCP call's parameters, so nothing applies this rule",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/merge(repo:acme\\x)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "this app cannot match an MCP call's parameters, so nothing applies this rule",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_repo",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_repo(repo:acme)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "this app cannot match an MCP call's parameters, so nothing applies this rule",
+      "covered_by": {
+        "action": "deny",
+        "key": "mcp(github/delete_repo)"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "claude_ai_Gmail/send(to:acme)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "this app cannot match an MCP call's parameters, so nothing applies this rule",
+      "covered_by": {
+        "action": "deny",
+        "key": "*"
+      }
+    }
+  ],
+  "allow": [],
+  "load": [],
+  "defer": [],
+  "deny": [],
+  "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
+  "available": []
+}

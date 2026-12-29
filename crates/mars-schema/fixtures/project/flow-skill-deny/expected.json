@@ -72,6 +72,8 @@
     "skill(deep-research)"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "skill"
   ]

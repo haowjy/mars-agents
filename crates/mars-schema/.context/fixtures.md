@@ -13,6 +13,7 @@ the fixtures are published together.
 | `emit` | how a value is written as YAML for a splice, including quoting and refusals |
 | `prepare` | classifying and reading one package root |
 | `normalize` | reading a foreign repository as schema v1 packages |
+| `match-mcp-call` | the calls a rule on an MCP parameter matches, each answer checked on Claude Code |
 | `vocabulary` | the capabilities, aliases and per-host native tools |
 
 The vocabulary is authoritative in `crates/mars-schema/src/tool_natives.rs`; the table in

@@ -277,7 +277,7 @@ Names are case-insensitive, and harness spellings and aliases (`Bash`, `shell`, 
 | `work` | Meridian Flow's work tool | |
 | `plan_mode`, `worktree`, `lsp`, `cron`, `monitor`, `notifications`, `send_user_file`, `schedule_wakeup`, `remote_trigger`, `tool_search` | features some harnesses have | `planmode`, `switch_mode`; `pushnotification`; `senduserfile`; `schedulewakeup`; `remotetrigger`; `toolsearch` |
 
-`*` stands for every tool no other rule names, and `mcp(server)`, `mcp(server/tool)`, `mcp(server/*)`, `mcp(*/tool)` and `mcp(*/*)` gate MCP tools, where `*` can also be part of a name (`mcp(github/delete_*)`). Neither is a capability in the table.
+`*` stands for every tool no other rule names, and `mcp(server)`, `mcp(server/tool)`, `mcp(server/*)`, `mcp(*/tool)` and `mcp(*/*)` gate MCP tools, where `*` can also be part of a name (`mcp(github/delete_*)`). `mcp(server/tool(parameter:value))` takes `deny` or `ask` on the calls [with that value](agent-profiles.md#deny-an-mcp-call-by-its-parameter). Neither is a capability in the table.
 
 The vocabulary also records, per host, which native tools a capability becomes. The hosts are `claude`, `codex`, `opencode`, `pi`, `antigravity` and `meridian-flow`. Each entry is one of:
 

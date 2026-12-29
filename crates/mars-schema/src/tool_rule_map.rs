@@ -171,7 +171,7 @@ mod tests {
         assert!(parse("mcp = \"deny\"\n").is_err());
         assert!(parse("bash = \"block\"\n").is_err());
         assert!(parse("bash = 1\n").is_err());
-        for key in ["bash(git push:*)", "skill(x)", "mcp__github__x(y)"] {
+        for key in ["bash(git push:*)", "skill(x)"] {
             let error = parse(&format!("\"{key}\" = \"defer\"\n")).unwrap_err();
             assert!(
                 error

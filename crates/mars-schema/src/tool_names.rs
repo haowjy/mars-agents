@@ -10,9 +10,10 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::{
-    ForeignMcpDialect, MCP_TOOL_NAME_GRAMMAR, McpRef, parse_foreign_mcp_token,
-    try_parse_mcp_tool_name, underscored_wire_token,
+    ForeignMcpDialect, MCP_TOOL_NAME_GRAMMAR, McpRef, extract_scoped_payload,
+    parse_foreign_mcp_token, parse_mcp_parameter, parse_mcp_ref, underscored_wire_token,
 };
+use crate::mcp_parameter::MCP_PARAMETER_GRAMMAR;
 
 const TOOL_NAME_ALLOWED: &str =
     "non-empty tool name; known tools use snake_case and scoped payloads use tool(pattern)";
@@ -20,6 +21,7 @@ pub(crate) const TOOL_PATTERN_ALLOWED: &str =
     "scoped payload written as tool(pattern) with a non-empty pattern";
 const WILDCARD_ALLOWED: &str = "`*` stands alone; it takes no pattern";
 const LOADING_ALLOWED: &str = "`load` or `defer` on a whole tool, an MCP server or an MCP tool, with no pattern: a tool's definition loads whole";
+const PARAMETER_ACTION_ALLOWED: &str = "`deny` or `ask` on an MCP call's parameter; to let an agent use only some values, allow the tool and deny the others";
 
 /// What a tool-policy rule is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +85,8 @@ impl Capability {
 pub struct ParsedToolName {
     pub capability: Capability,
     /// Scope inside `capability(...)`; a `bash` command prefix is normalized (`X:*` → `X *`).
-    /// `None` for `*` and `mcp`, which carry their scope in the capability.
+    /// `None` for `*`. An `mcp` rule's names are its capability, and this is its parameter
+    /// (`repo:acme*`).
     pub pattern: Option<String>,
 }
 
@@ -139,6 +142,11 @@ pub enum ToolNameParseError {
     WildcardPattern,
     /// A `load` or `defer` on a key that names less than a whole tool.
     ScopedLoading,
+    /// An `mcp(server/tool(...))` whose parameter no app could match.
+    InvalidMcpParameter,
+    /// A grant on an MCP call's parameter. Claude Code refuses every call under one, the matching call
+    /// too.
+    ParameterGrant,
 }
 
 impl ToolNameParseError {
@@ -149,6 +157,8 @@ impl ToolNameParseError {
             Self::UnbalancedPattern | Self::EmptyPattern => TOOL_PATTERN_ALLOWED,
             Self::WildcardPattern => WILDCARD_ALLOWED,
             Self::ScopedLoading => LOADING_ALLOWED,
+            Self::InvalidMcpParameter => MCP_PARAMETER_GRAMMAR,
+            Self::ParameterGrant => PARAMETER_ACTION_ALLOWED,
         }
     }
 }
@@ -332,17 +342,25 @@ pub fn parse_mars_tool_name(raw: &str) -> Result<ParsedToolName, ToolNameParseEr
         return Err(ToolNameParseError::Empty);
     }
 
-    if let Some(mcp_ref) = try_parse_mcp_tool_name(trimmed) {
-        return Ok(ParsedToolName {
-            capability: Capability::Mcp(mcp_ref),
-            pattern: None,
-        });
-    }
-
     // `mcp` is only ever a reference: a bare `mcp`, `MCP` or a malformed `mcp(...)` is an error,
     // not an unknown tool that happens to share the bundle's `mcp` capability name.
-    if head.eq_ignore_ascii_case("mcp") {
-        return Err(ToolNameParseError::InvalidMcpRef);
+    let mcp = if head.eq_ignore_ascii_case("mcp") {
+        let inner = extract_scoped_payload(payload).ok_or(ToolNameParseError::InvalidMcpRef)?;
+        Some(parse_mcp_ref(inner)?)
+    } else if is_mcp_wire_token(head) && !payload.is_empty() {
+        // `mcp__server__tool(repo:x)` is the rule `mcp(server/tool(repo:x))`.
+        let mcp_ref = parse_foreign_mcp_token(head, ForeignMcpDialect::Claude)
+            .ok_or(ToolNameParseError::InvalidMcpRef)?;
+        let pattern = parse_mcp_parameter(&mcp_ref, payload)?;
+        Some((mcp_ref, Some(pattern)))
+    } else {
+        None
+    };
+    if let Some((mcp_ref, pattern)) = mcp {
+        return Ok(ParsedToolName {
+            capability: Capability::Mcp(mcp_ref),
+            pattern,
+        });
     }
 
     let pattern = parse_pattern(payload)?;
@@ -608,12 +626,12 @@ mod tests {
         let Capability::Mcp(mcp_ref) = parse("mcp(GitHub/CreateIssue)").capability else {
             panic!("expected an MCP capability");
         };
-        assert_eq!(mcp_ref.to_pattern(), "GitHub/CreateIssue");
+        assert_eq!(mcp_ref.to_pattern(None), "GitHub/CreateIssue");
 
         let Capability::Mcp(mcp_ref) = parse("mcp(github)").capability else {
             panic!("expected an MCP capability");
         };
-        assert_eq!(mcp_ref.to_pattern(), "github/*");
+        assert_eq!(mcp_ref.to_pattern(None), "github/*");
         assert_eq!(parse("mcp(github)").pattern, None);
     }
 

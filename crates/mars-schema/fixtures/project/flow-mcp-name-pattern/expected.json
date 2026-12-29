@@ -153,6 +153,8 @@
   "ask": [
     "mcp(git*/push)"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "mcp(github/*)",
     "mcp(github/get_*)",

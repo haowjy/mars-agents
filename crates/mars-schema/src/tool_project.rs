@@ -62,6 +62,8 @@ const CLAUDE_SERVER_GRANT: &str = "Claude allows MCP tools only on a server name
 const OPENCODE_SERVER_GRANT: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this could also allow tools the rule does not name";
 const OPENCODE_SERVER_RESTRICTION: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this can also apply to tools the rule does not name";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
+const MCP_PARAMETER_UNMATCHED: &str =
+    "this app cannot match an MCP call's parameters, so nothing applies this rule";
 /// Joined to the note of a `load` or `defer` rule on a host that is given `allow` for it.
 const LOADING_AS_ALLOW_NOTE: &str = "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other";
 const NO_NATIVE_NAME: &str = "no native name known for this tool on this harness; left out";
@@ -240,6 +242,10 @@ fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
             loading_as_allow: false,
             covered_by: None,
         },
+        // Before any app names the tool, so that none applies the rule to every call.
+        _ if rule.is_mcp_parameter() && !host.spec().mcp.matches_parameters() => {
+            ProjectedRule::with_status(NativeStatus::Unknown(MCP_PARAMETER_UNMATCHED))
+        }
         capability if capability.names_mcp() => project_mcp(rule, host.spec().mcp),
         Capability::Mcp(_) | Capability::Unknown(_) => {
             ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME))
@@ -281,7 +287,7 @@ fn project_mcp(rule: &ToolRule, mcp: McpNaming) -> ProjectedRule {
             }
             format!("{server}_{tool}")
         }
-        McpNaming::Flow => mcp_ref.to_canonical(),
+        McpNaming::Flow => mcp_ref.to_canonical(None),
         // A wire token for one tool is the name Codex gives that tool, so a launcher can match it.
         McpNaming::NoName(reason) => match &rule.capability {
             Capability::Unknown(token) if mcp_ref.names_one_tool() => token.clone(),
@@ -289,14 +295,23 @@ fn project_mcp(rule: &ToolRule, mcp: McpNaming) -> ProjectedRule {
         },
         McpNaming::Ungated => return project_agy_mcp(rule.action),
     };
-    // `mcp__server__tool(args)`: naming the tool alone would apply the rule to every call.
-    if rule.pattern.is_some() && matches!(mcp, McpNaming::OpenCode | McpNaming::Flow) {
-        return ProjectedRule::with_status(NativeStatus::Unscopable);
-    }
-    ProjectedRule::known(
-        vec![NativeBinding::direct(&name, rule.pattern.as_deref())],
-        note,
-    )
+    let binding = match rule.pattern.as_deref() {
+        None => NativeBinding::direct(&name, None),
+        // No tool: a launcher keeps the tools an `ask` names, and this rule makes none available.
+        parameter => NativeBinding {
+            native: match mcp {
+                McpNaming::Flow => mcp_ref.to_canonical(parameter),
+                // In a rule, Claude reads `\\` as one backslash and drops the one in `\(`.
+                _ => render_scoped(
+                    &name,
+                    parameter.map(|text| text.replace('\\', r"\\")).as_deref(),
+                ),
+            },
+            native_tools: Vec::new(),
+            beaten_by: None,
+        },
+    };
+    ProjectedRule::known(vec![binding], note)
 }
 
 fn project_flow_skill(rule: &ToolRule) -> ProjectedRule {
@@ -484,21 +499,45 @@ impl PolicyProjection {
             .max_by_key(|action| action.strictness())
     }
 
-    /// The projected `kind` rules with `action`: built-in tools first, then MCP refs.
-    fn select(&self, action: ToolAction, kind: RuleKind) -> Vec<&ProjectedRule> {
+    /// The projected `kind` rules with `action` that `keep` takes: built-in tools first, then MCP refs.
+    fn select(
+        &self,
+        action: ToolAction,
+        kind: RuleKind,
+        keep: impl Fn(&ToolRule) -> bool,
+    ) -> Vec<&ProjectedRule> {
         let mut picked: Vec<_> = self
             .rules
             .iter()
-            .filter(|(rule, _)| rule.action == action && kind.covers(rule))
+            .filter(|(rule, _)| rule.action == action && kind.covers(rule) && keep(rule))
             .collect();
         picked.sort_by_key(|(rule, _)| rule.is_mcp());
         picked.into_iter().map(|(_, projected)| projected).collect()
     }
 
-    /// Native names of the `kind` rules with `action`, built-in tools first, each name once.
+    /// Native names of the `kind` rules with `action`, built-in tools first, each name once. Meridian
+    /// Flow's hold whole tools only: its MCP parameter rules are in [`Self::flow_calls`].
     pub fn natives(&self, action: ToolAction, kind: RuleKind) -> Vec<String> {
+        self.names(action, kind, |rule| !self.is_flow_call(rule))
+    }
+
+    /// Meridian Flow's MCP parameter rules with `action`, for `match_mcp_call`. Empty on any other host.
+    fn flow_calls(&self, action: ToolAction) -> Vec<String> {
+        self.names(action, RuleKind::Mcp, |rule| self.is_flow_call(rule))
+    }
+
+    fn is_flow_call(&self, rule: &ToolRule) -> bool {
+        self.host == Host::MeridianFlow && rule.is_mcp_parameter()
+    }
+
+    fn names(
+        &self,
+        action: ToolAction,
+        kind: RuleKind,
+        keep: impl Fn(&ToolRule) -> bool,
+    ) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        for projected in self.select(action, kind) {
+        for projected in self.select(action, kind, keep) {
             for native in projected.native_names() {
                 if !names.contains(native) {
                     names.push(native.clone());
@@ -510,13 +549,16 @@ impl PolicyProjection {
 
     /// Names of every allow, load, defer and ask rule, taken before coverage and conflict resolution
     /// cleared any: the tools an allowlist must keep available. A deny that beats one of them is
-    /// written beside the list, never by emptying it.
+    /// written beside the list, never by emptying it. An `ask` on an MCP parameter makes no tool
+    /// available.
     pub fn available(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         let mut rules: Vec<_> = self
             .rules
             .iter()
-            .filter(|(rule, _)| rule.action != ToolAction::Deny && !rule.is_wildcard())
+            .filter(|(rule, _)| {
+                rule.action != ToolAction::Deny && !rule.is_wildcard() && !rule.is_mcp_parameter()
+            })
             .collect();
         rules.sort_by_key(|(rule, _)| rule.is_mcp());
         for (_, projected) in rules {
@@ -560,7 +602,7 @@ impl Serialize for PolicyProjection {
             }
         }
         let rules: Vec<Rule> = self.rules.iter().map(|(r, p)| Rule(r, p)).collect();
-        let mut out = serializer.serialize_struct("ToolProjection", 9)?;
+        let mut out = serializer.serialize_struct("ToolProjection", 11)?;
         out.serialize_field("host", &self.host)?;
         out.serialize_field("default", &self.default_action().map(ToolAction::as_str))?;
         out.serialize_field("rules", &rules)?;
@@ -569,6 +611,8 @@ impl Serialize for PolicyProjection {
         out.serialize_field("defer", &self.natives(ToolAction::Defer, RuleKind::All))?;
         out.serialize_field("deny", &self.natives(ToolAction::Deny, RuleKind::All))?;
         out.serialize_field("ask", &self.natives(ToolAction::Ask, RuleKind::All))?;
+        out.serialize_field("deny_calls", &self.flow_calls(ToolAction::Deny))?;
+        out.serialize_field("ask_calls", &self.flow_calls(ToolAction::Ask))?;
         out.serialize_field("available", &self.available())?;
         out.end()
     }

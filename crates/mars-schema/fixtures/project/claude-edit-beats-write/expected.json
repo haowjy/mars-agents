@@ -49,6 +49,8 @@
     "NotebookEdit"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "Write"
   ]

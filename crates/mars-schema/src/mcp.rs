@@ -19,11 +19,14 @@
 //! - `mcp(*/tool)` — a tool name across any server
 //! - `mcp(*/*)` — all MCP tools
 //!
-//! A name holds no parentheses: `mcp(server/tool(repo:x))` is refused, because read as a name it
-//! would match no tool, or with a `*` every call of the tool.
+//! `mcp(server/tool(parameter:value))` is one tool's calls with that value ([`crate::mcp_parameter`]).
+//! The parameter is the rule's pattern; an [`McpRef`] is only ever the names.
+
+use crate::mcp_parameter::McpParameter;
+use crate::tool_names::{ToolNameParseError, render_scoped, split_tool_name};
 
 /// Human-readable grammar for valid `mcp(...)` tool-list entries (used in validation errors).
-pub(crate) const MCP_TOOL_NAME_GRAMMAR: &str = "valid mcp(server), mcp(server/tool), mcp(server/*), mcp(*/tool), or mcp(*/*) reference (* matches any characters and can be part of a name, as in mcp(server/delete_*); names are non-empty and hold no parentheses)";
+pub(crate) const MCP_TOOL_NAME_GRAMMAR: &str = "valid mcp(server), mcp(server/tool), mcp(server/*), mcp(*/tool), or mcp(*/*) reference (* matches any characters and can be part of a name, as in mcp(server/delete_*); names are non-empty and hold no parentheses), or mcp(server/tool(parameter:value)) for a deny or ask on one parameter of a tool's calls";
 
 /// The name Claude Code gives an MCP server or tool, `*` kept: `_` for each UTF-16 unit that is not
 /// an ASCII letter, a digit, `_` or `-`, and in a name that starts with `claude.ai ` (a server's or a
@@ -72,45 +75,17 @@ pub struct McpRef {
     pub tool: McpSegment,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum McpRefParseError {
-    Empty,
-    EmptyServerSegment,
-    EmptyToolSegment,
-    TooManySegments,
-    WhitespaceOnly,
-    Parentheses,
-}
-
-impl std::fmt::Display for McpRefParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message())
-    }
-}
-
-impl McpRefParseError {
-    pub fn message(&self) -> &'static str {
-        match self {
-            Self::Empty => "MCP reference payload is empty",
-            Self::EmptyServerSegment => "MCP reference has an empty server segment",
-            Self::EmptyToolSegment => "MCP reference has an empty tool segment",
-            Self::TooManySegments => "MCP reference must have at most one '/' separator",
-            Self::WhitespaceOnly => "MCP reference payload is whitespace only",
-            Self::Parentheses => "an MCP server or tool name cannot contain parentheses",
-        }
-    }
-}
-
 impl std::fmt::Display for McpRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.to_canonical())
+        f.write_str(&self.to_canonical(None))
     }
 }
 
 impl McpRef {
-    /// Canonical `mcp(server/tool)` spelling. Shorthand `mcp(server)` normalizes to `mcp(server/*)`.
-    pub fn to_canonical(&self) -> String {
-        format!("mcp({})", self.to_pattern())
+    /// Canonical `mcp(server/tool)` spelling, with the rule's parameter when it has one:
+    /// `mcp(server/tool(repo:acme*))`. Shorthand `mcp(server)` normalizes to `mcp(server/*)`.
+    pub(crate) fn to_canonical(&self, parameter: Option<&str>) -> String {
+        format!("mcp({})", self.to_pattern(parameter))
     }
 
     /// Whether it names one tool of one server, with no `*`.
@@ -121,9 +96,10 @@ impl McpRef {
         )
     }
 
-    /// The `server/tool` payload inside `mcp(...)`, as carried by an MCP tool rule.
-    pub(crate) fn to_pattern(&self) -> String {
-        format!("{}/{}", self.server.as_str(), self.tool.as_str())
+    /// The payload inside `mcp(...)`, as carried by an MCP tool rule.
+    pub(crate) fn to_pattern(&self, parameter: Option<&str>) -> String {
+        let names = format!("{}/{}", self.server.as_str(), self.tool.as_str());
+        render_scoped(&names, parameter)
     }
 }
 
@@ -175,15 +151,15 @@ fn parse_claude_mcp_wire_token(raw: &str) -> Option<McpRef> {
 
     match remainder.split_once("__") {
         None => {
-            let server = parse_segment(remainder).ok()?;
+            let server = parse_segment(remainder)?;
             Some(McpRef {
                 server,
                 tool: McpSegment::Any,
             })
         }
         Some((server_part, tool_part)) => {
-            let server = parse_segment(server_part).ok()?;
-            let tool = parse_segment(tool_part).ok()?;
+            let server = parse_segment(server_part)?;
+            let tool = parse_segment(tool_part)?;
             Some(McpRef { server, tool })
         }
     }
@@ -198,8 +174,8 @@ fn parse_cursor_mcp_token(raw: &str) -> Option<McpRef> {
     let inner = extract_scoped_payload(&raw[open..])?;
     // Tool names are simple (no `:`); server ids may contain `:` (e.g. `plugin:context7:context7`).
     let (server_part, tool_part) = inner.rsplit_once(':')?;
-    let server = parse_segment(server_part).ok()?;
-    let tool = parse_segment(tool_part).ok()?;
+    let server = parse_segment(server_part)?;
+    let tool = parse_segment(tool_part)?;
     Some(McpRef { server, tool })
 }
 
@@ -220,16 +196,15 @@ pub(crate) fn parse_mcp_subject(subject: &str) -> Option<McpRef> {
     })
 }
 
-fn parse_segment(segment: &str) -> Result<McpSegment, McpRefParseError> {
+/// `None` when the name is empty or holds a parenthesis, which an author writes as `_`: read as part
+/// of a name, a malformed parameter would restrict nothing and say so nowhere.
+fn parse_segment(segment: &str) -> Option<McpSegment> {
     let trimmed = segment.trim();
-    if trimmed.is_empty() {
-        return Err(McpRefParseError::Empty);
-    }
-    if trimmed.contains(['(', ')']) {
-        return Err(McpRefParseError::Parentheses);
+    if trimmed.is_empty() || trimmed.contains(['(', ')']) {
+        return None;
     }
     let name = underscored(trimmed);
-    Ok(if name.chars().all(|c| c == '*') {
+    Some(if name.chars().all(|c| c == '*') {
         McpSegment::Any
     } else if name.contains('*') {
         McpSegment::Pattern(name)
@@ -248,20 +223,8 @@ pub(crate) fn underscored_wire_token(token: &str) -> String {
     })
 }
 
-/// Parse a full `mcp(...)` tool-list entry into an [`McpRef`].
-pub fn try_parse_mcp_tool_name(raw: &str) -> Option<McpRef> {
-    let trimmed = raw.trim();
-    let open = trimmed.find('(')?;
-    let head = trimmed[..open].trim();
-    if !head.eq_ignore_ascii_case("mcp") {
-        return None;
-    }
-    let payload = &trimmed[open..];
-    let inner = extract_scoped_payload(payload)?;
-    parse_mcp_ref(inner).ok()
-}
-
-fn extract_scoped_payload(payload: &str) -> Option<&str> {
+/// The text inside `(...)`, or `None` when `payload` is not one pair of parentheses.
+pub(crate) fn extract_scoped_payload(payload: &str) -> Option<&str> {
     let trimmed = payload.trim();
     if trimmed.len() < 2 || !trimmed.starts_with('(') || !trimmed.ends_with(')') {
         return None;
@@ -269,34 +232,44 @@ fn extract_scoped_payload(payload: &str) -> Option<&str> {
     Some(&trimmed[1..trimmed.len() - 1])
 }
 
-/// Parse the inner payload of `mcp(...)`, without the surrounding parentheses.
-pub fn parse_mcp_ref(payload: &str) -> Result<McpRef, McpRefParseError> {
+/// Parse the inner payload of `mcp(...)`, without the surrounding parentheses: the reference, and the
+/// rule's pattern when the payload has a parameter (`server/tool(repo:acme*)`).
+pub(crate) fn parse_mcp_ref(payload: &str) -> Result<(McpRef, Option<String>), ToolNameParseError> {
     let trimmed = payload.trim();
-    if trimmed.is_empty() {
-        return Err(McpRefParseError::WhitespaceOnly);
+    // The value may hold `/`, so the parameter comes off before the names are split.
+    let (names, scope) = split_tool_name(trimmed);
+    let mcp_ref = parse_names(names)?;
+    if scope.is_empty() {
+        return Ok((mcp_ref, None));
     }
+    let pattern = parse_mcp_parameter(&mcp_ref, scope)?;
+    Ok((mcp_ref, Some(pattern)))
+}
 
-    match trimmed.split_once('/') {
-        None => {
-            let server = parse_segment(trimmed)?;
-            Ok(McpRef {
-                server,
-                tool: McpSegment::Any,
-            })
-        }
-        Some((server_part, tool_part)) => {
-            if trimmed.matches('/').count() > 1 {
-                return Err(McpRefParseError::TooManySegments);
-            }
-            let server = parse_segment(server_part).map_err(|err| match err {
-                McpRefParseError::Empty => McpRefParseError::EmptyServerSegment,
-                other => other,
-            })?;
-            let tool = parse_segment(tool_part).map_err(|err| match err {
-                McpRefParseError::Empty => McpRefParseError::EmptyToolSegment,
-                other => other,
-            })?;
-            Ok(McpRef { server, tool })
-        }
+/// The pattern of a rule for `mcp_ref` scoped by `scope`, parentheses included.
+pub(crate) fn parse_mcp_parameter(
+    mcp_ref: &McpRef,
+    scope: &str,
+) -> Result<String, ToolNameParseError> {
+    extract_scoped_payload(scope)
+        .filter(|_| mcp_ref.names_one_tool())
+        .and_then(McpParameter::parse)
+        .map(|parameter| parameter.render())
+        .ok_or(ToolNameParseError::InvalidMcpParameter)
+}
+
+fn parse_names(names: &str) -> Result<McpRef, ToolNameParseError> {
+    if names.trim().is_empty() {
+        return Err(ToolNameParseError::InvalidMcpRef);
     }
+    let (server, tool) = match names.split_once('/') {
+        None => (names, "*"),
+        Some((_, tool)) if tool.contains('/') => return Err(ToolNameParseError::InvalidMcpRef),
+        Some(names) => names,
+    };
+    let segment = |text| parse_segment(text).ok_or(ToolNameParseError::InvalidMcpRef);
+    Ok(McpRef {
+        server: segment(server)?,
+        tool: segment(tool)?,
+    })
 }

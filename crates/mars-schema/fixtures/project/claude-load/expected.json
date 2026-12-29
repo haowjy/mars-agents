@@ -205,6 +205,8 @@
     "mcp__linear__delete"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "Read",
     "WebSearch",

@@ -64,6 +64,8 @@
   "ask": [
     "Bash(git *)"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "Bash(git *)"
   ]

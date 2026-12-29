@@ -100,8 +100,8 @@ path = "../my-agents/../helper"
 - **Without the floor** a version 4 file is an error naming the line to put back, and never
   overwritten with version 3.
 - **Without a complete `machine.lock`** in a project that has installed files, every writing command
-  stops: a Mars older than 0.56.9 installed them and recorded them in the `mars.lock` this one
-  replaced ([the way out](../troubleshooting.md#this-machine-was-last-synced-by-a-mars-older-than-0569)).
+  stops: a Mars older than 0.56.12 installed them and recorded them in the `mars.lock` this one
+  replaced ([the way out](../troubleshooting.md#this-machine-was-last-synced-by-a-mars-older-than-05612)).
 
 ## Canonical Ownership
 

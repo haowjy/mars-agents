@@ -73,7 +73,7 @@ pub(crate) fn check(
     if read.versions_only && !read.complete && !replace && has_installed(layout) {
         return Err(LockError::RecordGone {
             message: format!(
-                "this machine was last synced by a Mars older than 0.56.9, which recorded what it installed only in mars.lock, and the mars.lock you pulled no longer holds that. Nothing was changed. Put back the mars.lock from before the pull, sync once, and return to the pulled one:\n  git checkout ORIG_HEAD -- mars.lock   (or the last commit where it says `version = 3`)\n  {sync}\n  git checkout HEAD -- mars.lock\n  {sync}\nOr run `{force}`, which installs everything again and saves the edited files it replaces in .mars/conflicts/; items the packages no longer have stay for you to delete",
+                "this machine was last synced by a Mars older than 0.56.12, which recorded what it installed only in mars.lock, and the mars.lock you pulled no longer holds that. Nothing was changed. Put back the mars.lock from before the pull, sync once, and return to the pulled one:\n  git checkout ORIG_HEAD -- mars.lock   (or the last commit where it says `version = 3`)\n  {sync}\n  git checkout HEAD -- mars.lock\n  {sync}\nOr run `{force}`, which installs everything again and saves the edited files it replaces in .mars/conflicts/; items the packages no longer have stay for you to delete",
                 sync = layout.cmd("sync"),
                 force = layout.cmd("sync --force"),
             ),

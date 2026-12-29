@@ -1,5 +1,5 @@
 //! What a sync does with the records in a version 3 `mars.lock` (`lock::v3`): a Mars older than
-//! 0.56.9 finds there what it installed, so a sync writes them, and `--frozen` compares them.
+//! 0.56.12 finds there what it installed, so a sync writes them, and `--frozen` compares them.
 //! Nothing here decides which files on this machine are Mars's.
 
 use std::collections::{BTreeSet, HashSet};

@@ -150,7 +150,7 @@ The project [shares only versions](config/mars-toml.md#share-marslock-between-ma
 floor in `mars.toml` turns on, and the floor was removed or lowered. Put the line the error names back
 under `[settings]`. Nothing is written until then.
 
-### "this machine was last synced by a Mars older than 0.56.9"
+### "this machine was last synced by a Mars older than 0.56.12"
 
 You pulled a `mars.lock` that holds only versions, and your last sync recorded what it installed only
 in the old `mars.lock`. Without that record Mars can't tell its files from yours, so it stops and

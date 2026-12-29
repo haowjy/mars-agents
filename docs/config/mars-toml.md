@@ -1078,9 +1078,9 @@ be in `mars.toml` itself: a floor in `mars.local.toml` or `~/.mars/config.toml` 
 1. Everyone on the project updates to Mars 0.57.0 or newer. If you launch through Meridian, the Mars
    it installs has to be 0.57.0 too.
 2. Everyone runs `mars sync` once *before* pulling the switch, if their last sync was with a Mars
-   older than 0.56.9. That Mars recorded what it installed only in `mars.lock`. Whoever pulls first
+   older than 0.56.12. That Mars recorded what it installed only in `mars.lock`. Whoever pulls first
    gets an error with two ways out, and nothing is changed
-   ([troubleshooting](../troubleshooting.md#this-machine-was-last-synced-by-a-mars-older-than-0569)).
+   ([troubleshooting](../troubleshooting.md#this-machine-was-last-synced-by-a-mars-older-than-05612)).
 
 **What each command does to the file:**
 
@@ -1110,7 +1110,7 @@ at `pkgs/one` that depends on `../helper` gives `pkgs/one/../helper`.
 - Taking the floor out of `mars.toml` again stops every command that writes, and the error says
   which line to put back. To go back for good, delete `mars.lock` too; the next sync resolves
   every version again.
-- Mars older than 0.56.9 calls the new file corrupt, and its `mars repair` would replace it. The floor
+- Mars older than 0.56.12 calls the new file corrupt, and its `mars repair` would replace it. The floor
   stops those versions first, unless someone's `mars.local.toml` states a lower `min_mars_version`.
 - Two people who change `mars.toml` separately can still pick different versions, if a package
   released in between. Merge `mars.lock` as you would any file, then run `mars sync`.

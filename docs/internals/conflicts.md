@@ -254,9 +254,9 @@ nothing about it. An update writes the files the package ships and removes the o
 version no longer ships; when the package drops the skill or you unlink the target, Mars removes
 its own files and leaves yours (the directory stays while it holds them). When the package starts
 shipping a file under the same name as yours, the skill is not updated there and each sync warns
-until you move your file or run `mars sync --force`, which saves it first. The same can happen to a
-skill copy you edited, or added files to, when `.mars/` was deleted since: Mars then cannot tell
-which files it installed. An edited target copy whose package dropped it is not removed: Mars keeps it with
+until you move your file or run `mars sync --force`, which saves it first. If `.mars/`
+was deleted since, Mars cannot tell your file from its own: it saves the whole copy and installs
+the new version. An edited target copy whose package dropped it is not removed: Mars keeps it with
 an `output-kept` warning, so nothing is saved.
 
 An edited target copy whose package did not change it is kept, with a warning on each sync that

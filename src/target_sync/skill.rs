@@ -6,8 +6,9 @@
 //!
 //! The copy is written file by file. Which files Mars shipped, and which half-finished state is
 //! its own, comes from `.mars/pending-targets.json` ([`super::pending_targets`]) while a change is
-//! unpublished, and from the `.mars` copy otherwise. When neither says (a pull replaced the copy, or
-//! `.mars` was deleted), only files that reproduce the lock's checksum are Mars's.
+//! unpublished, and from the `.mars` copy otherwise. When neither reproduces the lock's checksum (a
+//! pull replaced the copy, or `.mars` was deleted), the files that do are Mars's. A removal deletes
+//! no others.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -60,8 +61,9 @@ pub(crate) fn installed_basis(
 }
 
 /// The previous copy's files, not the incoming copy's (which may add new files).
-/// A generated file absent from the package counts only if the lock proves it, and so does every
-/// file of `copy` when `entry` says the previous ones are unknown: `copy` is then the incoming one.
+/// A generated file absent from the package counts only if the lock proves it. With
+/// `.mars` deleted, `copy` is all there is, and it is the incoming one: a write may use it, since
+/// what differs from the record is saved before it is replaced.
 pub(crate) fn shipped(
     dest: &Path,
     target_name: &str,
@@ -71,8 +73,7 @@ pub(crate) fn shipped(
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
 ) -> BTreeSet<String> {
-    let unknown = entry.is_some_and(PendingTargetOp::shipped_unknown);
-    if let Some(entry) = entry.filter(|_| !unknown) {
+    if let Some(entry) = entry {
         return entry.paths().cloned().collect();
     }
     let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
@@ -105,11 +106,7 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    match crate::hash::files_covered(dest, recorded) {
-        Some(covered) => covered,
-        None if unknown => BTreeSet::new(),
-        None => paths,
-    }
+    crate::hash::files_covered(dest, recorded).unwrap_or(paths)
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error

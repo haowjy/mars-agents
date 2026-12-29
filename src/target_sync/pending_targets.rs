@@ -45,8 +45,7 @@ pub(crate) struct PendingTargets {
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub(crate) enum PendingTargetOp {
     /// Recorded before a sync replaces or removes the skill's `.mars` copy: the files the target
-    /// copy was installed with, which `.mars` stops knowing. None when `.mars` had already lost
-    /// the skill. Authorizes nothing by itself.
+    /// copy was installed with, which `.mars` stops knowing. Authorizes nothing by itself.
     BeforeApply {
         lock_before: ContentHash,
         shipped: BTreeSet<String>,
@@ -74,11 +73,6 @@ impl PendingTargetOp {
             Self::BeforeApply { shipped, .. } => Box::new(shipped.iter()),
             Self::InFlight { files, .. } => Box::new(files.keys()),
         }
-    }
-
-    /// Whether nothing recorded which files the target copy was installed with.
-    pub(crate) fn shipped_unknown(&self) -> bool {
-        matches!(self, Self::BeforeApply { shipped, .. } if shipped.is_empty())
     }
 
     pub(crate) fn in_flight(&self) -> Option<&BTreeMap<String, PendingFile>> {

@@ -68,7 +68,9 @@ unchanged. The record covers the shipped files only
 `.mars/pending-targets.json` entry or the projection without generated files. It adds a generated
 file only if that reproduces the record. When neither does, as after a pull that replaced the copy
 but not `.mars`, the list is the files on disk that reproduce the record (`hash::files_covered`),
-if there are such. An occupied incoming path the previous copy did not
+if there are such. With `.mars` deleted the projection is the incoming one: a write uses it, and
+saves a copy that differs from the record first; a removal deletes only files whose hash is the
+record's. An occupied incoming path the previous copy did not
 ship blocks the write, unless it already holds what Mars would write or the user runs
 `--force`, which saves the copy before replacing it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
 from the copy without a generated file (`skill::installed_basis`) and the record says whether
@@ -89,7 +91,7 @@ record, else `Edited`.
 ```mermaid
 stateDiagram-v2
  [*] --> None
- None --> BeforeApply: apply_plan, before .mars changes (Install, Overwrite or Remove of the skill)
+ None --> BeforeApply: apply_plan, before .mars changes (Overwrite or Remove of the skill)
  BeforeApply --> InFlight: sync_one_target, before the first file is written or removed
  None --> InFlight: a Stale rewrite, a ReplaceEdit, or a removal of a claimed copy
  InFlight --> InFlight: a retry rewrites before from disk (classify already accepted it)
@@ -108,9 +110,7 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   `lock_before`.
 - **`BeforeApply` authorizes nothing.** It is the file list `.mars` stops knowing once apply
   replaces it. An active entry is never overwritten by a later plan: the target still holds what
-  that entry names. When `.mars` had already lost the skill the list is empty, which says the
-  previous files are unknown: the incoming ones are not evidence of them, so a file there that
-  differs from the incoming one blocks the write unless the record's checksum proves the list.
+  that entry names.
 - **`InFlight` is journaled once per target before any write** (`sync_one_target`), after every
   `ReplaceEdit` of that target is saved: its `before` is the user's edit, so a retry after a crash
   reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder. It

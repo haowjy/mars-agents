@@ -164,10 +164,9 @@ fn keeps_loadable(
         .is_some_and(|harness| kept_loadable.keeps(outcome.item_id.name.as_str(), harness))
 }
 
-/// Before `apply` writes or removes skills in `.mars`: for each target copy of each skill the
-/// plan changes, record the files it was installed with (`BeforeApply`), which only the `.mars`
-/// copy about to change still says. When that copy is gone nothing says it, and the entry records
-/// that, so that the new `.mars` copy is not taken for the old one. A destination with an active entry keeps it: an
+/// Before `apply` replaces or removes skills in `.mars`: for each target copy of each skill the
+/// plan overwrites or removes, record the files it was installed with (`BeforeApply`), which only
+/// the `.mars` copy about to change still says. A destination with an active entry keeps it: an
 /// earlier run already replaced `.mars`, and the target still holds what that entry names.
 /// `locks` are every half of the loaded lock: the managed targets', and the carried and dropped
 /// ones.
@@ -184,9 +183,7 @@ pub(crate) fn before_apply(
     };
     for action in &plan.actions {
         let dest = match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. }
-                if target.id.kind == ItemKind::Skill =>
-            {
+            PlannedAction::Overwrite { target, .. } if target.id.kind == ItemKind::Skill => {
                 &target.dest_path
             }
             PlannedAction::Remove { locked, .. } if locked.kind == ItemKind::Skill => {
@@ -219,23 +216,18 @@ pub(crate) fn before_apply(
                     continue;
                 }
                 let item_ignore = ignore_rules.get(dest.as_str());
-                let target_copy = layout.in_target(target, dest_rel);
-                if !surface_ownership::target_dest_exists(&target_copy) {
+                let Some(copy) = skill::installed_basis(&store_copy, target, item_ignore) else {
                     continue;
-                }
-                let shipped = skill::installed_basis(&store_copy, target, item_ignore)
-                    .map(|copy| {
-                        skill::shipped(
-                            &target_copy,
-                            target,
-                            &copy,
-                            Some(&store_copy),
-                            item_ignore,
-                            Some(recorded),
-                            None,
-                        )
-                    })
-                    .unwrap_or_default();
+                };
+                let shipped = skill::shipped(
+                    &layout.in_target(target, dest_rel),
+                    target,
+                    &copy,
+                    Some(&store_copy),
+                    item_ignore,
+                    Some(recorded),
+                    None,
+                );
                 pending.set(
                     target,
                     dest_rel,

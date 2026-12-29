@@ -232,6 +232,9 @@ config files such as `.mcp.json`, a sync can leave tracked files modified in `gi
 
 - The recommended setup is to ignore generated target folders and commit `mars.toml`, `mars.lock`,
   and `.mars-src/` instead ([what to commit](../README.md#what-each-file-is-and-what-to-commit)).
+- If the project [commits its tool configs](../README.md#committing-tool-configs), leave your own
+  user-level and host entries out of the commit (`git add -p`). They fail for a teammate who doesn't
+  have them.
 - To keep a host built-in out of a project so the project's package copy wins instead, pass
   `--exclude-provided NAME` to `mars sync`.
 - To keep the project's own copy of an agent ahead of both user-level and host items, put it in

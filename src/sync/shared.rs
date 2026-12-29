@@ -14,7 +14,7 @@ use mars_schema::version::Constraint;
 use crate::config::{Config, EffectiveConfig, LocalConfig};
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, LockError, MarsError};
-use crate::layout::{Layout, RootKind};
+use crate::layout::Layout;
 use crate::lock::{Loaded, SharedLock, Versions, dependency_rows};
 use crate::resolve::{ResolveMode, ResolveOptions, ResolvedGraph, Resolver};
 use crate::sync::{
@@ -56,7 +56,7 @@ pub(crate) fn check(
     read: &Loaded,
     replace: bool,
 ) -> Result<bool, MarsError> {
-    let portable = layout.kind() == RootKind::Project && crate::config::is_portable(config);
+    let portable = crate::config::is_portable(layout, config);
     if read.versions_only && !portable {
         let since = mars_schema::config::PORTABLE_SINCE;
         let now = match &config.settings.min_mars_version {

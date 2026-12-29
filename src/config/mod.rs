@@ -623,12 +623,13 @@ pub(crate) fn new_project_settings() -> Settings {
 /// holds versions only, and tool configs name no folder of this machine. The committed
 /// `min_mars_version` alone decides it. No other file here can turn it on, since a teammate's
 /// Mars doesn't see that file, and Mars never raises the floor of a `mars.toml` that exists. The
-/// user level, which nobody shares, never is: a caller that can hold one asks its layout.
-pub(crate) fn is_portable(config: &Config) -> bool {
-    mars_schema::package::requirement_has_floor(
-        config.settings.min_mars_version.as_deref(),
-        &mars_schema::config::PORTABLE_SINCE,
-    )
+/// user level, which nobody shares, never is.
+pub(crate) fn is_portable(layout: &Layout, config: &Config) -> bool {
+    layout.kind() == crate::layout::RootKind::Project
+        && mars_schema::package::requirement_has_floor(
+            config.settings.min_mars_version.as_deref(),
+            &mars_schema::config::PORTABLE_SINCE,
+        )
 }
 
 /// What a file of the project needs of Mars beyond the `min_mars_version` it states: its own
@@ -731,7 +732,7 @@ pub(crate) fn load_project_config_layers(
     let (config, local) = load_config_with_local(layout)?;
     let user = user::load()?;
     let mut effective = effective_project_config(&config, &local, &user, Some(layout.root()));
-    if layout.kind() == crate::layout::RootKind::Project && is_portable(&config) {
+    if is_portable(layout, &config) {
         effective.layers.packages_in(".mars/machine.lock");
     }
     Ok(LoadedProjectConfig {

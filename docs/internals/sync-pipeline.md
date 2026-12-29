@@ -302,6 +302,9 @@ that never names the token has no directory and needs none.
    unknown event is skipped with a warning. A target that cannot render an
    event reports `hook-event-skipped`. See
    [Validation by origin](../config/mcp-and-hooks.md#validation-by-origin).
+   How an entry names its installed directory is decided in one place, `config_entries/install_dir.rs`:
+   the absolute path, or in a project that [commits its tool configs](../README.md#committing-tool-configs)
+   a form that is the same on every machine.
 8. Lower desired entries and derive native lock keys such as
    `hook:PreToolUse:audit`.
 9. Compare desired entries against the previous lock. Remove prior hook groups

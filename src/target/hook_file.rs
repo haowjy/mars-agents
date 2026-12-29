@@ -131,6 +131,27 @@ impl Groups {
         let taken = self.taken.entry(event.to_string()).or_default();
         take_copy(current, &to_ordered(group.clone()), taken)
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// The groups nothing took, each with its event.
+    pub(crate) fn rest(&self) -> Vec<(&str, Value)> {
+        let mut rest = Vec::new();
+        for (event, groups) in &self.events {
+            let OrderedValue::Array(groups) = groups else {
+                continue;
+            };
+            let taken = self.taken.get(event);
+            for (index, group) in groups.iter().enumerate() {
+                if taken.is_none_or(|taken| !taken.contains(&index)) {
+                    rest.push((event.as_str(), group.to_json()));
+                }
+            }
+        }
+        rest
+    }
 }
 
 pub(crate) type TrustPositions = BTreeMap<(String, usize, usize), Value>;

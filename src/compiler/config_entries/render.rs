@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::installed_token;
+use super::install_dir::{InstallDirs, PlacedHook};
 use crate::compiler::hooks::{HookRank, ParsedHookItem, error_message};
 use crate::diagnostic::DiagnosticCollector;
 use crate::lock::RecordRef;
@@ -16,10 +16,10 @@ use crate::types::MarsContext;
 use mars_schema::hooks::render::Skip;
 use mars_schema::hooks::{HookOutput, MergeOutput, Origin, TreeHooks};
 
-pub(crate) struct RenderedHooks(HashMap<String, HookOutput>);
+pub(crate) struct RenderedHooks(HashMap<String, PlacedHook>);
 
 impl RenderedHooks {
-    pub(crate) fn get(&self, dir: &PackageDir) -> &HookOutput {
+    pub(crate) fn get(&self, dir: &PackageDir) -> &PlacedHook {
         self.0
             .get(dir.canonical().as_str())
             .expect("preflight rendered every selected hook")
@@ -40,6 +40,7 @@ pub(crate) fn preflight_config_entries(
     let resolved = &targeted.resolved;
     let mut errors = Vec::new();
     let mut rendered = HashMap::new();
+    let dirs = InstallDirs::new(&ctx.layout, &resolved.loaded.config);
     let mut reported: HashMap<(String, String), Vec<Skip>> = HashMap::new();
     // Targets whose keyed files and hook files this sync reads: those the old lock has records
     // on, those with something selected, and a managed target's fixed entries.
@@ -154,25 +155,24 @@ pub(crate) fn preflight_config_entries(
             ));
             continue;
         };
-        let installed = if target.hooks_run_from_target_root() {
-            dir.native()
-        } else {
-            installed_token(ctx, dir)
-        };
-        let tokens = Tokens {
-            hook_dir: &installed,
-            hook_target: target_name,
-            mars_command: &mars_command,
-            ..Default::default()
-        };
-        let output = match load_output(item, target, &tokens) {
-            Ok(output) => output,
+        let placed = dirs.hook(&dir.native(), target, |hook_dir| {
+            let tokens = Tokens {
+                hook_dir,
+                hook_target: target_name,
+                mars_command: &mars_command,
+                ..Default::default()
+            };
+            load_output(item, target, &tokens)
+        });
+        let placed = match placed {
+            Ok(placed) => placed,
             Err(error) => {
                 errors.push(error_message(error));
                 continue;
             }
         };
-        match &output {
+        let output = &placed.output;
+        match output {
             HookOutput::Merge(merged) | HookOutput::Keyed(merged) => {
                 for file in &merged.files {
                     let destination = ctx.layout.in_target(target_name, &file.path);
@@ -262,7 +262,7 @@ pub(crate) fn preflight_config_entries(
             (hook_key(item), target_name.to_owned()),
             output.skips().to_vec(),
         );
-        rendered.insert(dir.canonical().as_str().to_string(), output);
+        rendered.insert(dir.canonical().as_str().to_string(), placed);
     }
     if errors.is_empty() {
         report_skips(
@@ -304,12 +304,7 @@ fn report_skips(
                 continue;
             }
             let lines: Vec<String> = skips.iter().map(skip_text).collect();
-            let from = match item.origin {
-                Origin::Local => String::new(),
-                Origin::Dependency => {
-                    format!(" from `{}`", crate::layer::source_label(&item.source_name))
-                }
-            };
+            let from = from_source(item);
             let record = RecordRef::Item(targeted.target.placed_hook(item, target).map_or_else(
                 || crate::lock::unplaced_hook_key(&item.def.name, target),
                 PackageDir::lock_key,
@@ -323,6 +318,16 @@ fn report_skips(
                     lines.join("; ")
                 ),
             );
+        }
+    }
+}
+
+/// ` from `<source>`` for a hook the project did not write itself.
+pub(super) fn from_source(item: &ParsedHookItem) -> String {
+    match item.origin {
+        Origin::Local => String::new(),
+        Origin::Dependency => {
+            format!(" from `{}`", crate::layer::source_label(&item.source_name))
         }
     }
 }

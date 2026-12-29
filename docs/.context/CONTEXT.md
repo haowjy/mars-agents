@@ -37,6 +37,9 @@ Windows is not a supported platform, so no user page covers it. The behavior tha
 - A native hook file owns its whole command string, shell and quoting included. Mars substitutes
   the absolute `${MARS_HOOK_DIR}` with `/` separators (so JSON and TypeScript literals stay
   escape-safe) and does not synthesize a Windows command branch.
+- A portable project's Codex, Claude and OpenCode entries that need `sh` to find a directory are
+  written with absolute paths on Windows. The form other machines write is computed too, so an equal
+  entry in a pulled file counts as recorded and is replaced, not added to.
 - Agent names are checked against Windows filename rules on every platform: characters
   `: * ? < > | " / \` and the reserved device names (`CON`, `PRN`, `NUL`, `COM1`-`COM9`,
   `LPT1`-`LPT9`) skip the agent with an error, so a package stays portable.

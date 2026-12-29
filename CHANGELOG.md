@@ -7,6 +7,23 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-29
+
+### Upgrade notes
+- Nothing changes in a project until you write `min_mars_version = "0.57.0"` in `mars.toml`. Before you do, everyone who syncs it updates to Mars 0.57.0, Meridian's own Mars included, and anyone who last synced with a Mars older than 0.56.12 runs `mars sync` once. See [sharing mars.lock](https://github.com/haowjy/mars-agents/blob/main/docs/config/mars-toml.md#share-marslock-between-machines).
+- After the switch, Codex asks everyone to review the project's hooks once (`/hooks`). See [committing tool configs](https://github.com/haowjy/mars-agents/blob/main/docs/README.md#committing-tool-configs).
+
+### Added
+- `mars.lock` can hold only package versions, so it is the same on every machine and changes only when a dependency does. Set `min_mars_version = "0.57.0"` in `mars.toml` and run `mars sync`. New projects start this way.
+- In such a project, the hook and MCP server entries Mars writes for Codex, OpenCode and Pi, and in `.mcp.json`, are the same on every machine too, so a team can commit them.
+- `mars sync` warns once about a hook or MCP server entry left by another machine, or one whose folder isn't in the project.
+- `mars upgrade` says how to switch a project that hasn't.
+
+### Changed
+- In a switched project, an override, a package that needs a newer Mars or a missing commit no longer changes `mars.lock`. Mars warns `lock-behind` when the file needs an update it couldn't make.
+- In a switched project, `mars sync --frozen` fails when a dependency's row would be added, changed or removed, when a source it needs can't be read, or when a package you don't override can't be installed from its row.
+- `mars sync --force` saves a shared config file in `.mars/conflicts/` before it replaces an entry in it.
+
 ## [0.56.14] - 2026-12-29
 
 ### Added

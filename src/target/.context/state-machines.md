@@ -23,11 +23,11 @@ stateDiagram-v2
  Missing --> Owned: write the rendered entry, record emitted_json
  [*] --> Unowned: an entry mars never wrote
  Unowned --> Owned: identical to desired, record without a file write
- Unowned --> Owned: desired and --force, warn mcp-unmanaged-adopted
+ Unowned --> Owned: desired and --force, file saved in .mars/conflicts/, warn mcp-unmanaged-adopted
  Unowned --> Unowned: different from desired without --force, warn mcp-unmanaged-collision
  Owned --> Owned: identical to desired, or still equals emitted_json and is rewritten
  Owned --> Edited: user changed the entry after mars wrote it
- Edited --> Owned: --force, warn mcp-divergent
+ Edited --> Owned: --force, file saved in .mars/conflicts/, warn mcp-divergent
  Edited --> Owned: identical to desired, record without a file write
  Edited --> Edited: preserved, warn mcp-divergent
  Owned --> Removed: no longer desired and still equals emitted_json
@@ -42,6 +42,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   `write_through` in `config_doc.rs`). The lock records are written afterwards, by the caller. If
   the file write fails, `reconcile` returns the previous records and `changed: false`, so the next
   sync retries instead of orphaning entries.
+- **A takeover needs the save.** The compiler asks `takes_over` first and saves the file; when the
+  save fails it reconciles without force, so the entry stays.
 - A file that will not parse keeps every prior record and reports one warning; the machine has
   no "unreadable" state of its own and borrows `kept`.
 - Persisted: `ConfigEntryRecord.emitted_json` per `<kind prefix><name>` key (`mcp:`, `pointer:`,

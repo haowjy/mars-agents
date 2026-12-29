@@ -188,6 +188,27 @@ An entry is Mars's only while its content still equals what Mars last wrote
 - Removing a package (or a server) deletes only entries that still equal what
   Mars wrote; an edited one stays, with a warning.
 
+Before `--force` replaces an entry, Mars saves the whole file in
+[`.mars/conflicts/`](../internals/conflicts.md#saved-copies).
+
+### Entries left by another machine
+
+This applies to a project that [commits its tool configs](../README.md#committing-tool-configs).
+Suppose a teammate committed `.codex/hooks.json` before the project set
+`min_mars_version = "0.57.0"`. The file can then still hold a hook that runs
+`/home/ana/project/.codex/hooks/audit/run.sh`, and nothing says whether Mars or Ana wrote it. Mars
+leaves it alone, warns once (`config-entry-leftover`) and doesn't add its own `audit` beside it, so
+the hook can't run twice.
+
+- If it is an old Mars entry, run `mars sync --force`. Mars saves the file, then replaces the entry.
+- If Mars installs no `audit` here any more, `--force` leaves the entry too. Delete it by hand if
+  nobody needs it.
+
+The same warning names an entry whose folder isn't in your project at all. A teammate committed a
+hook or server from their own [user level](../cli/user-level.md) or host program, and on your machine
+it fails: the server doesn't start, and the hook can block every tool call. Delete the entry, and ask
+them to leave it out of the commit.
+
 ### Upgrading
 
 Set `requires-mars = ">=0.25.0"` in a package that uses `[hooks]`: a Mars older than 0.25 rejects
@@ -417,7 +438,11 @@ args    = ["${MARS_MCP_DIR}/server.js"]
 that takes MCP servers (`.claude/mcp/echo/`, `.codex/mcp/echo/`, `.pi/mcp/echo/`,
 and so on) and replaces the token in `command` and `args` with that directory's
 absolute path (`/home/you/project/.claude/mcp/echo`), which works from any
-subdirectory or git worktree on the machine. A target that takes no MCP servers
+subdirectory or git worktree on the machine. In a project with
+`min_mars_version = "0.57.0"` the entry is instead the same on every machine: it starts the server
+through `sh`, which looks for the directory from the folder the harness runs in, and your command
+and arguments follow unchanged. For Pi, which reads the config only in the folder it starts in, the
+path is relative (`.pi/mcp/echo`), so a git worktree needs its own `mars sync`. A target that takes no MCP servers
 (`.agents`) receives no directory. The server registered under a `name` override installs
 under the registered name. Executable bits are preserved. Removing the server
 from the package prunes the installed directories on the next sync.
@@ -429,8 +454,9 @@ target, a token-using server's name must be a single path component: a name
 like `github/copilot` is skipped with a warning. A token-free server may use
 any name.
 
-A token server's entry therefore holds a machine path, and so does a hook's command. Don't commit
-the generated target folders or `.mcp.json`; see [what to commit](../README.md#what-each-file-is-and-what-to-commit).
+Below that floor a token server's entry holds a machine path, and so does a hook's command, so don't
+commit the generated target folders or `.mcp.json`; see
+[what to commit](../README.md#what-each-file-is-and-what-to-commit).
 
 If something Mars does not own already occupies an installed path, sync warns,
 leaves that content untouched, and withholds the target's config entry so
@@ -643,13 +669,29 @@ an explicit exit 2 or a `deny` answer blocks.
 
 Mars replaces these in every command:
 
-- `${MARS_HOOK_DIR}`: the absolute installed hook directory.
+- `${MARS_HOOK_DIR}`: the installed hook directory, as an absolute path or as something that yields
+  it when the hook runs (below).
 - `${MARS_HOOK_TARGET}`: the target root the entry is written for: `.claude`,
   `.codex`, `.opencode`, `.pi` or `.agy`. In a `mars build plugin` Claude tree, which
   several harnesses read, it is `plugin`.
 
 Quote the path in the command (`bash "${MARS_HOOK_DIR}/run.sh"`) so a project
 path with spaces works. Mars adds no shell or quoting wrapper.
+
+In a project with `min_mars_version = "0.57.0"`, the files people can
+[commit](../README.md#committing-tool-configs) name no folder of your machine:
+
+- **Codex:** the token in `command` becomes `$(sh -c '…' sh .codex/hooks/<name>)`, which prints the
+  directory. It works bare, in double quotes and in single quotes. In or after a here-document,
+  backquotes or `$'…'`, Mars writes the absolute path and warns (`hook-machine-path`); move such a
+  command into a script in the hook's folder.
+- **OpenCode and Pi:** the generated `.ts` file finds the directory from its own location when it
+  loads.
+- **Claude and Antigravity:** still the absolute path. Claude's goes in
+  `.claude/settings.local.json`, which is a file for one machine.
+
+If a harness starts in a folder from which the hook can't be found, the command gets a path under
+`/not-installed/` and fails as it does for any missing script.
 
 ### Choosing targets: `skip-targets`
 
@@ -742,6 +784,16 @@ own the complete command string; Mars does not add a shell or quoting wrapper.
 It textually replaces every `${MARS_HOOK_DIR}` occurrence in every JSON string
 with the absolute installed directory, such as
 `/work/project/.claude/hooks/audit`. A native hook may omit the placeholder.
+
+With `min_mars_version = "0.57.0"`, a Codex handler's `command` follows
+[the rule for tokens](#tokens) instead, and `commandWindows` gets the path from the project root. Any
+other string, such as `statusMessage`, and a native `.ts` file keep the absolute path, with a
+`hook-machine-path` warning. In a `.ts` file, use `import.meta.url` to find the folder:
+
+```ts
+import { fileURLToPath } from "node:url";
+const dir = fileURLToPath(new URL("../hooks/audit", import.meta.url));
+```
 
 For copy-paste convenience, Mars also accepts a full documented wrapper and
 unwraps `hooks` when the only sibling keys are `version` and/or `description`:

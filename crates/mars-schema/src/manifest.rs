@@ -6,7 +6,7 @@ use crate::config::Settings;
 use crate::dependency::Dependencies;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, child_path, key_path};
 use crate::ordered::{MAX_SAFE_INTEGER, OrderedValue};
-use crate::package::PackageMetadata;
+use crate::package::{PackageMetadata, PackagePrimary};
 use crate::read::DefinitionRead;
 use crate::skill_overlay::PackageAgentExtension;
 use indexmap::IndexMap;
@@ -260,6 +260,7 @@ fn read_package(
         "repository",
         "license",
         "uses-providers",
+        "primary",
         "primary-agent",
         "tools",
         "agents",
@@ -350,9 +351,12 @@ fn read_package(
     }
     let mut rest = package.clone();
     let agents = read_agents(rest.remove("agents"), &mut diagnostics);
+    let primary = read_primary(rest.remove("primary"), &mut diagnostics);
     let fields = match toml::Value::Table(rest).try_into::<PackageMetadata>() {
         Ok(mut fields) => {
             fields.agents = agents;
+            fields.primary = primary;
+            diagnostics.extend(legacy_primary_agent(&fields));
             if let Some(message) = fields.tools.wildcard_refusal(
                 "[package.tools]",
                 "an agent's own `'*'` rule is its default",
@@ -384,6 +388,54 @@ fn read_package(
         body: None,
         diagnostics,
     }
+}
+
+/// `[package.primary]`, read alone so that a key it does not have is reported.
+fn read_primary(
+    primary: Option<toml::Value>,
+    diagnostics: &mut Vec<SchemaDiagnostic>,
+) -> Option<PackagePrimary> {
+    crate::config::read_value(&primary?, child_path("package", "primary"), diagnostics)
+        .map_err(|issue| {
+            diagnostics.push(SchemaDiagnostic::new(
+                "manifest.invalid-field",
+                Severity::Error,
+                issue.path,
+                format!("invalid `[package.primary]`: {}", issue.message),
+            ));
+        })
+        .ok()
+}
+
+/// What to do about a `primary-agent`: replace it, or settle which agent the package means.
+fn legacy_primary_agent(package: &PackageMetadata) -> Option<SchemaDiagnostic> {
+    let legacy = package.legacy_primary_agent.as_deref()?;
+    let path = child_path("package", "primary-agent");
+    Some(match &package.primary {
+        Some(PackagePrimary { agent }) if agent != legacy => SchemaDiagnostic::new(
+            "field.value",
+            Severity::Error,
+            path,
+            format!(
+                "`[package] primary-agent = \"{legacy}\"` and `[package.primary] agent = \"{agent}\"` name different agents; keep the one under `[package.primary]` and delete `primary-agent`"
+            ),
+        ),
+        Some(_) => SchemaDiagnostic::new(
+            "field.deprecated",
+            Severity::Warning,
+            path,
+            "`[package] primary-agent` is deprecated and `[package.primary]` already names the agent; delete `primary-agent`".to_string(),
+        ),
+        None => SchemaDiagnostic::new(
+            "field.deprecated",
+            Severity::Warning,
+            path,
+            format!(
+                "`[package] primary-agent` is deprecated and a later Mars stops reading it; write `agent = \"{legacy}\"` under `[package.primary]` instead: {}",
+                crate::diagnostic::doc_ref("config/retired-keys.md", "Package primary-agent")
+            ),
+        ),
+    })
 }
 
 /// `[package.agents]`, each entry read alone so that every broken one is reported.

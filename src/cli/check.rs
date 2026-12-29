@@ -522,8 +522,23 @@ fn examine(
     offline: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<Examined, MarsError> {
-    let (lens, prepared) = crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)?;
-    let mut errors = Vec::new();
+    // Before the package is read, which stops at the first link that leaves it.
+    let links = bad_links(base)?;
+    let (lens, prepared) = match crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)
+    {
+        Ok(loaded) => loaded,
+        Err(error) if !links.is_empty() => {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "{}\nThe rest of the package was not checked: {error}",
+                    links.join("\n")
+                ),
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let links_ok = links.is_empty();
+    let mut errors = links;
 
     // Both are required to fetch: `[package]` makes this a publishable package, and
     // `[dependencies]` are the packages a skill could come from. Uses only `[dependencies]`: the
@@ -637,7 +652,9 @@ fn examine(
     );
     let portable_hooks = crate::compiler::hooks::check_portable_hooks(&contents.hooks, diag);
     errors.extend(contents.errors.iter().cloned());
+    // A copy stops at the first bad link, which is already reported.
     if contents.errors.is_empty()
+        && links_ok
         && let Err(error) = crate::staging::try_materialize(base, &prepared)
     {
         errors.push(error.to_string());
@@ -693,6 +710,33 @@ fn examine(
         dependency_aliases,
         report,
     })
+}
+
+/// Each link in the package that a consumer would not get, read as a download of it holds it
+/// (`source::package_tree`), with the package folder as the root a link may not leave: a path
+/// install refuses one that leaves it. Every link is judged, wherever it is: discovery looks for
+/// items in any folder, and a hidden folder inside an item ships with it.
+fn bad_links(base: &Path) -> Result<Vec<String>, MarsError> {
+    let tree = crate::source::package_tree::package_tree(base)?;
+    let mut errors: Vec<String> = tree
+        .copies()
+        .left_out
+        .into_iter()
+        .map(|link| {
+            format!(
+                "[link-left-out] `{}`: its link {}",
+                link.path,
+                link.reason.describe("the package folder"),
+            )
+        })
+        .collect();
+    if let Some(last) = errors.last_mut() {
+        last.push_str(&format!(
+            "\n  hint: a link must reach a file or folder inside the package folder, the only one a path install reads; point each one there or delete it; see {}",
+            mars_schema::diagnostic::doc_ref("publishing.md", "Links inside a package"),
+        ));
+    }
+    Ok(errors)
 }
 
 /// The first component of `path` under `base` that is a symlink, as a path under `base`.

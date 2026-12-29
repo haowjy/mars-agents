@@ -80,6 +80,7 @@ fn make_graph_config(
         nodes.insert(
             name.into(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: name.into(),
                 source_id: crate::types::SourceId::Path {
@@ -311,6 +312,7 @@ fn graph_with_versions(entries: &[(&str, &str, &str)]) -> ResolvedGraph {
         nodes.insert(
             (*name).into(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: (*name).into(),
                 source_id: crate::types::SourceId::git_with_subpath(

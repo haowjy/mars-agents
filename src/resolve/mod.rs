@@ -536,7 +536,12 @@ fn node(
         .transpose()?
         .flatten();
     let name = SourceName::from(core.name.as_str());
+    let broken_links = match core.rooted.checkout {
+        mars_schema::resolve::Origin::Git { .. } => None,
+        mars_schema::resolve::Origin::Path { .. } => Some(answers.broken_links(&authored_root)),
+    };
     Ok(ResolvedNode {
+        broken_links,
         source_name: name.clone(),
         source_id: SourceId::from(&core.id),
         fetch_url: core.fetch_url.as_deref().map(SourceUrl::from),

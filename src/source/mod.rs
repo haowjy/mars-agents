@@ -2,7 +2,9 @@ pub(crate) mod archive;
 pub mod git;
 pub(crate) mod git_cli;
 pub(crate) mod github;
+pub(crate) mod links;
 pub(crate) mod ls_remote;
+pub(crate) mod package_tree;
 pub mod parse;
 pub mod path;
 
@@ -26,18 +28,20 @@ impl GlobalCache {
         Ok(Self { root })
     }
 
-    /// One directory per `(url, commit)`: a GitHub tarball extracted, or any other git source
-    /// exported from its clone. Content directories are written whole and never changed; when what
-    /// goes into one changes, `platform::cache::CONTENT_FORMAT` gives them all new names.
+    /// One entry per `(url, commit)`: a GitHub tarball extracted, or any other git source exported
+    /// from its clone, as `tree/` and the links left out of it (`archive::publish_archive_entry`).
+    /// Entries are written whole and never changed; when what goes into one changes,
+    /// `platform::cache::CONTENT_FORMAT` gives them all new names.
     pub fn archives_dir(&self) -> PathBuf {
         self.root.join("archives")
     }
 
-    /// Where the files of `commit` of `url` are, once fetched.
+    /// Where the files of `commit` of `url` are, once fetched: the entry's `tree/`.
     pub(crate) fn content_dir(&self, url: &str, commit: &str) -> Result<PathBuf, MarsError> {
         Ok(self
             .archives_dir()
-            .join(archive_cache_component(url, commit)?))
+            .join(archive_cache_component(url, commit)?)
+            .join(archive::TREE_DIR))
     }
 
     pub fn git_dir(&self) -> PathBuf {

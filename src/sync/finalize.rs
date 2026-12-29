@@ -8,10 +8,11 @@ use mars_schema::names::ItemName;
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
-use crate::lock::LockFile;
+use crate::layer::{ClaimOrder, Layer};
+use crate::lock::{LockFile, PrimaryRecord};
 use crate::sync::kept_hooks;
-use crate::sync::{SyncReport, SyncRequest, SyncedState, recovery};
-use crate::types::{MarsContext, SourceName};
+use crate::sync::{ResolvedState, SyncReport, SyncRequest, SyncedState, TargetedState, recovery};
+use crate::types::{MarsContext, SourceName, SourceOrigin};
 
 pub(crate) fn finalize(
     ctx: &MarsContext,
@@ -42,7 +43,7 @@ pub(crate) fn finalize(
         &state.applied.planned.targeted.resolved.loaded.effective,
     );
     dep_model_aliases.sort_keys();
-    let primary_agents = primary_agents(&state.applied.planned.targeted.target, graph);
+    let primary_agents = primary_agents(&state.applied.planned.targeted);
 
     // The lock is built (and, but for a dry run, written) whatever target sync could not do.
     let provided_entries = provided_entries(
@@ -68,6 +69,7 @@ pub(crate) fn finalize(
         .target
         .yielded_items()
         .to_vec();
+    new_lock.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
     record_hook_source_paths(&mut new_lock, &state.applied.planned.targeted.target, graph);
     record_agent_instructions(&mut new_lock, &state.applied.planned.targeted.target);
     let mut confirmed_output_removals: Vec<(String, String)> = state
@@ -196,22 +198,55 @@ pub(crate) fn finalize(
     })
 }
 
-/// The installed name of each package's `[package] primary-agent`.
-fn primary_agents(
-    target: &crate::sync::target::TargetState,
-    graph: &crate::resolve::ResolvedGraph,
-) -> BTreeMap<SourceName, ItemName> {
-    target
-        .agents()
-        .filter(|item| {
-            graph
-                .nodes
-                .get(&item.source_name)
-                .and_then(|node| node.manifest.as_ref()?.package.primary_agent.as_deref())
-                == Some(item.slug())
+/// The installed name of the agent each package names, the project's own package included. The
+/// user's own agent of that name stands in for the package's: whoever customizes the agent still
+/// starts in it. Another package's does not, and neither does an agent the user filtered out.
+fn primary_agents(targeted: &TargetedState) -> BTreeMap<SourceName, ItemName> {
+    let ResolvedState { loaded, graph, .. } = &targeted.resolved;
+    let installs = |source: &SourceName, name: &str| {
+        targeted.target.agents().any(|item| {
+            item.id.name.as_str() == name
+                && (item.source_name == *source
+                    || matches!(Layer::of(&item.source_name), Layer::Own | Layer::UserOwn))
         })
-        .map(|item| (item.source_name.clone(), item.id.name.clone()))
+    };
+    let packages = graph.selection.items.iter().filter_map(|item| {
+        let source = SourceName::from(item.package.as_deref()?);
+        let package = &graph.nodes.get(&source)?.manifest.as_ref()?.package;
+        (item.kind == ItemKind::Agent && package.primary_agent() == Some(&item.slug))
+            .then(|| (source, item.installed_name()))
+    });
+    let own = (loaded.config.package.as_ref())
+        .and_then(|package| package.primary_agent())
+        .map(|name| (SourceOrigin::LocalPackage.to_string().into(), name));
+    packages
+        .chain(own)
+        .filter(|(source, name)| installs(source, name))
+        .map(|(source, name)| (source, name.into()))
         .collect()
+}
+
+/// The project's default agent: of the packages the project or the user level declares, the first
+/// in claim order that has one in `primary_agents`. What only another package depends on never
+/// supplies it.
+fn default_primary(
+    targeted: &TargetedState,
+    primary_agents: &BTreeMap<SourceName, ItemName>,
+) -> Option<PrimaryRecord> {
+    let own = SourceOrigin::LocalPackage.to_string();
+    let order = ClaimOrder::new(
+        &targeted.resolved.graph,
+        &targeted.resolved.loaded.effective.dependencies,
+        &own,
+    );
+    primary_agents
+        .iter()
+        .filter(|(source, _)| order.depth(source.as_str()) <= 1)
+        .min_by_key(|(source, _)| order.rank(source.as_str()))
+        .map(|(source, agent)| PrimaryRecord {
+            agent: agent.clone(),
+            source: source.clone(),
+        })
 }
 
 /// Build the committed `mars.lock` records for project-package items displaced on this machine

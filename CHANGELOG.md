@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.2] - 2026-12-29
+
+### Added
+- A package names the agent people should start in with `[package.primary]` and `agent = "lead"`. Every sync works out the project's default again, so a clone, a plain `mars add` and a later release that names another agent all get it. The first package in your `mars.toml` that names an installed agent supplies it. If you replace that agent with your own of the same name, you start in yours. `mars list --json` reports it as `primary`. See [Name the agent people start with](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#name-the-agent-people-start-with).
+
+### Deprecated
+- `primary-agent` under `[package]` still works and warns. Write `[package.primary]` instead; setting both to different agents is an error.
+- `declared_primary_agent` in `mars add --json` still works. Read `primary` from `mars list --json` instead.
+
 ## [0.56.1] - 2026-12-28
 
 ### Added

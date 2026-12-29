@@ -2,4 +2,6 @@
 name = "p"
 version = "1.0.0"
 schema = 1
-primary-agent = "Coder"
+
+[package.primary]
+agent = "Coder"

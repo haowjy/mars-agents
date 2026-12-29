@@ -277,6 +277,14 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 9),
         gate: Gate::Present,
     },
+    // `[package.primary]`. Mars before 0.56.2 ignores the table, so the package supplies no
+    // default agent.
+    Gated {
+        key: "primary",
+        surfaces: &[Package],
+        since: Release(0, 56, 2),
+        gate: Gate::Present,
+    },
     // `[package] primary-agent`. Mars before 0.55.13 ignores the key, so `mars add --json` names no
     // primary agent and the user gets no default.
     Gated {

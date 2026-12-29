@@ -1,0 +1,38 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "p"
+    ],
+    [
+      "version",
+      "1.0.0"
+    ],
+    [
+      "schema",
+      1
+    ],
+    [
+      "primary-agent",
+      "lead"
+    ]
+  ],
+  "fields": {
+    "name": "p",
+    "version": "1.0.0",
+    "schema": 1,
+    "primary-agent": "lead"
+  },
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "field.deprecated",
+      "severity": "warning",
+      "path": [
+        "package",
+        "primary-agent"
+      ],
+      "message": "`[package] primary-agent` is deprecated and a later Mars stops reading it; write `agent = \"lead\"` under `[package.primary]` instead: config/retired-keys.md (section \"Package primary-agent\")"
+    }
+  ]
+}

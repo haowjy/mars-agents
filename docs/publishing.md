@@ -31,7 +31,7 @@ and skill files follow [schema v1](config/schema-v1.md). Mars finds `agents/`, `
 declares `[package]` also installs its own agents and skills into its `.mars/` under the source
 name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consumer would get
 without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
-`uses-providers`, `primary-agent`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
+`uses-providers`, `primary`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
 
 An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
 Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
@@ -48,13 +48,46 @@ From any skill folder — both nested `skills/<name>/` folders and flat root ski
 
 ### Links inside a package
 
-A package can use symlinks to share one file between items: Mars installs a copy of whatever the link points at.
+A package can use symlinks to share one file or folder between items: an install writes a copy of
+what the link points at, never the link itself.
 
 ```bash
 ln -s ../../shared/style-guide.md skills/writer/style-guide.md
+ln -s ../../shared/templates skills/writer/templates
 ```
 
-The target has to be inside the package's own folder (the `subpath` folder, for a package in a larger repository). `mars check` and `mars sync` stop at a link that leaves it, naming the package and the link, because an install must never copy files from the user's machine. Replace such a link with a copy of the file, or list it in `.gitignore` if it is local tooling you don't ship. A `.gitignore` that is itself a link is not read for rules, as in git.
+Make each link relative, and keep its target inside the package's folder. It may point through other
+links. Commit the target too: an install from GitHub or git copies only what a download of the commit
+holds.
+
+Some links can't be copied. An install from GitHub or git leaves such a link out and installs the
+rest. An install from a local path reads your folder as it is, so it can differ:
+
+| The link | From GitHub or git | From a local path | Fix |
+| --- | --- | --- | --- |
+| points at something that does not exist (a typo) | left out | left out of a skill; an error in a hook, MCP server or bootstrap doc | point it at a file you commit, or delete it |
+| points at an ignored or `export-ignore`d file | left out | copied, while the file is in your folder | commit it (`git add -f` for an ignored file), or remove its `export-ignore` rule |
+| leaves the package folder (`../../../shared` from a package in a subfolder) | copied, if the target is in the repository | an error | move the target into the package folder |
+| is absolute (`/etc/hosts`, or a path into your own checkout) | left out | copied if the target is inside the package folder, else an error | make it relative |
+| points at a folder that contains it, or at a chain of links that never ends | left out | an error | point it somewhere else |
+
+`mars check` judges the files git tracks and the new ones it doesn't ignore, less those marked
+`export-ignore`: what a download holds once you commit. It fails with one line for each of these
+links, whether or not it is inside an item. If your tests need a broken link, mark their folder
+`export-ignore` in `.gitattributes`.
+
+```text
+$ mars check
+  ✗ [link-left-out] `skills/writer/notes.md`: its link points at something that does not exist
+  ✗ [link-left-out] `skills/writer/shared`: its link leaves the package folder
+  hint: a link must reach a file or folder inside the package folder, the only one a path install reads; point each one there or delete it
+```
+
+A user who installs a release with such a link gets one warning, on the sync that installs it,
+naming your package, the item and the link. A link inside an item is missing from that item. A link
+that is itself a skill or agent, or the whole `agents` or `skills` folder, means those items are not
+installed; the rest of the package is. `mars check` and `mars sync` never follow a link in a folder
+`.gitignore` lists, such as `.venv/`. A `.gitignore` that is itself a link is not read for rules, as in git.
 
 ## Check it, then release it
 
@@ -128,21 +161,41 @@ doesn't know which of its agents to open first:
 name = "team-agents"
 version = "0.2.0"
 schema = 1
-requires-mars = ">=0.55.13"
-primary-agent = "lead"
+requires-mars = ">=0.56.2"
+
+[package.primary]
+agent = "lead"
 ```
 
-After `meridian init --add acme/team-agents`, a bare `meridian` in that project starts `lead`. Without
-the key, each user has to find the name and run `meridian config set primary.agent lead`. A default
-the project already has is kept.
+Every `mars sync` works out the project's default agent again, so a teammate's clone gets it, and so
+does a project that added the package with plain `mars add`. If a later release names another agent,
+users move to it when they upgrade. To see what a project gets:
+
+```bash
+mars list --json | jq -c '.primary'
+# {"agent":"lead","source":"team-agents"}
+```
 
 - The name is the agent's file name: `agents/lead.md` is `lead`, whatever its `name:` says.
 - Name an agent your package ships, not one from a dependency. `mars check` fails on any other name,
   so a typo or a deleted agent doesn't reach a release.
-- A user who renamed the agent gets it under their name for it. One who left it out gets no default.
-- Mars itself starts nothing: it reports the name in
-  [`mars add --json`](cli/json-output.md#the-agent-a-package-starts-with). Mars before 0.55.13
-  ignores the key, so its users get no default. `mars version` writes the `requires-mars` it needs.
+- Only the packages a user added count, not the ones those depend on. If several name an agent, the
+  first supplies the default: the project's own `[package]`, then the project's packages in
+  `mars.toml` order (`[dependencies]`, then `[local-dependencies]`), then the
+  [user level](cli/user-level.md)'s. It is the
+  [order that decides who installs a name](packages.md#when-two-packages-ship-the-same-name).
+- A user who renamed the agent gets it under their name for it. One who replaced it with their own
+  agent of the same name, in the project's `.mars-src/` or in `~/.mars/.mars-src/`, starts in their
+  copy.
+- A package is skipped, and the next one supplies the default, when a filter leaves its agent out or
+  another package has the name. An agent the user excluded is skipped even if they have their own of
+  that name.
+- Mars itself starts nothing. A program that starts agents reads the name from
+  [`mars list --json`](cli/json-output.md#the-agent-a-project-starts-with), and the user's own
+  setting there comes before any package's.
+- Mars before 0.56.2 ignores the table, so its users get no default. `mars version` writes the
+  `requires-mars` it needs. The older `primary-agent` key still works and is
+  [deprecated](config/retired-keys.md#package-primary-agent).
 
 ## Declare that you depend on Meridian's skills
 

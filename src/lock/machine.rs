@@ -30,6 +30,7 @@ pub(crate) fn split(lock: LockFile, project_targets: &BTreeSet<String>) -> (Lock
     local.displaced_committed.clear();
     committed.items.sort_keys();
     local.yielded = std::mem::take(&mut committed.yielded);
+    local.primary = committed.primary.take();
     // `_self` names the project's own package in the file whose items use it.
     for lock in [&mut committed, &mut local] {
         let local_source: crate::types::SourceName = SourceOrigin::LocalPackage.to_string().into();
@@ -69,6 +70,7 @@ impl LockFile {
             && self.dependencies.is_empty()
             && self.config_entries.is_empty()
             && self.yielded.is_empty()
+            && self.primary.is_none()
     }
 }
 

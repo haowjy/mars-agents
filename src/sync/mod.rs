@@ -5,6 +5,7 @@ mod finalize;
 mod halt;
 pub(crate) mod kept_hooks;
 pub(crate) mod layers;
+mod left_out;
 mod local_items;
 pub(crate) mod machine_local;
 pub mod mutation;
@@ -81,8 +82,8 @@ pub struct SyncReport {
     /// failed write leaves it there. A recovery halt lists its own (`RecoveryHalt::persisted`).
     pub config_saved: Vec<String>,
     pub engine_fallbacks: Vec<crate::resolve::EngineFallback>,
-    /// The installed name of each package's `[package] primary-agent`. A package whose agent is
-    /// not installed from it (filtered out, or another source's has the name) is not listed.
+    /// The installed name of each package's `[package.primary] agent`. A package whose agent is
+    /// filtered out, or whose name another package's has, is not listed.
     pub primary_agents: BTreeMap<SourceName, ItemName>,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,
@@ -742,6 +743,12 @@ pub(crate) fn build_target(
     );
 
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
+    left_out::report(
+        &target_state,
+        &resolved.graph,
+        &resolved.loaded.effective,
+        diag,
+    )?;
 
     let managed =
         crate::config::targets::managed_targets(&resolved.loaded.effective.project.settings);

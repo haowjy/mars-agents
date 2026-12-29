@@ -519,7 +519,7 @@ tools:
 Only Meridian Flow is given `load` and `defer`. For Claude Code, Codex, OpenCode, Pi and Agy, Mars writes
 both as `allow`, so the agent has the same tools there and loads them as that app always does;
 `--verbose` lists them. A package that uses `load`, or `defer` on an MCP key, sets `requires-mars` to
-`>=0.56.7`; `defer` on any other tool needs `>=0.56.1`. `mars check` says so.
+`>=0.56.8`; `defer` on any other tool needs `>=0.56.1`. `mars check` says so.
 
 #### `ask`, scopes and tool names
 

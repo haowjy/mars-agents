@@ -163,11 +163,11 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 56, 1),
         gate: Gate::Rules(defers),
     },
-    // `load`, and `defer` on an MCP server or tool. Mars before 0.56.7 refuses the rule, as above.
+    // `load`, and `defer` on an MCP server or tool. Mars before 0.56.8 refuses the rule, as above.
     Gated {
         key: "tools",
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
-        since: Release(0, 56, 7),
+        since: Release(0, 56, 8),
         gate: Gate::Rules(loads_or_defers_mcp),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the

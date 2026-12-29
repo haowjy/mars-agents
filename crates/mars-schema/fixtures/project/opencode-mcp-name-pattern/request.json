@@ -1,0 +1,12 @@
+{
+  "host": "opencode",
+  "rules": [
+    {"capability": "mcp(github/get_*)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(git*/push)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(git*)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(github/delete_*)", "pattern": null, "action": "deny"},
+    {"capability": "mcp(git*/drop)", "pattern": null, "action": "deny"},
+    {"capability": "mcp__gitlab__delete_*", "pattern": null, "action": "deny"},
+    {"capability": "mcp__gitlab__create(draft)", "pattern": null, "action": "deny"}
+  ]
+}

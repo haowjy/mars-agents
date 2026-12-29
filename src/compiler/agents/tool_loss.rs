@@ -7,6 +7,7 @@
 use crate::compiler::agents::agy_permission;
 use crate::compiler::lossiness::{Lossiness, LossyField, Lost, ProjectLoss};
 use mars_schema::HarnessId;
+use mars_schema::mcp::McpSegment;
 use mars_schema::tool_names::Capability;
 use mars_schema::tool_policy::{EffectiveToolPolicy, RuleOrigin, ToolAction, ToolRule};
 use mars_schema::tool_project::project;
@@ -41,10 +42,23 @@ pub(super) struct Carries {
     pub mcp_remainder: Option<Lossiness>,
 }
 
+/// Why a Claude agent file cannot hold an MCP rule that Claude's permission flags can. Its `tools`
+/// and `disallowedTools` take one tool or one whole server, and ignore any other `*` without a
+/// word; only `disallowedTools` takes every server (`mcp__*`). Checked on Claude Code 2.1.358.
+pub(super) fn claude_file_gap(rule: &ToolRule) -> Option<&'static str> {
+    let mcp = rule.capability.mcp_ref()?;
+    let held = match (&mcp.server, &mcp.tool) {
+        (McpSegment::Named(_), McpSegment::Named(_) | McpSegment::Any) => true,
+        (McpSegment::Any, McpSegment::Any) => rule.action == ToolAction::Deny,
+        _ => false,
+    };
+    (!held).then_some("a Claude agent file takes one MCP tool or one whole server")
+}
+
 /// What losing `rule` costs the agent: the shell, an MCP server, or another tool.
 pub(super) fn rule_loss(rule: &ToolRule) -> Lost {
-    match rule.capability {
-        Capability::Mcp(_) => Lost::Mcp,
+    match &rule.capability {
+        capability if capability.names_mcp() => Lost::Mcp,
         Capability::Builtin("bash") => Lost::Shell,
         _ => Lost::Tool,
     }
@@ -84,6 +98,10 @@ pub(super) fn losses(
         // Only a target that writes names has a naming gap worth reporting.
         let gap = projected
             .gap()
+            .or_else(|| {
+                let written = harness == HarnessId::Claude && projected.covered_by.is_none();
+                written.then(|| claude_file_gap(rule)).flatten()
+            })
             .filter(|_| carries.deny != DenyCarry::Nothing);
         // `meridian agy` applies a scoped deny or ask the file cannot hold through `--settings`.
         let launch_only = harness == HarnessId::Agy
@@ -103,7 +121,7 @@ pub(super) fn losses(
         };
         match rule.action {
             ToolAction::Deny if !rule.is_wildcard() => {
-                let carried = projected.gap().is_none()
+                let carried = gap.is_none()
                     && match carries.deny {
                         DenyCarry::All => true,
                         DenyCarry::Unscoped | DenyCarry::Omission => rule.pattern.is_none(),
@@ -132,16 +150,14 @@ pub(super) fn losses(
                         rule.render()
                     );
                     lose(rule, label, target, &mut lost, &mut project);
-                } else if tools.is_allowlist() && projected.gap().is_some() {
+                } else if tools.is_allowlist() && gap.is_some() {
                     lose(rule, label(), target, &mut lost, &mut project);
                 }
             }
-            ToolAction::Ask if carries.ask && projected.gap().is_none() => {}
+            ToolAction::Ask if carries.ask && gap.is_none() => {}
             ToolAction::Ask => lose(rule, label(), target, &mut lost, &mut project),
             // The allowlist's default denies this tool, which the profile allows.
-            ToolAction::Allow
-                if carries.allowlist && tools.is_allowlist() && projected.gap().is_some() =>
-            {
+            ToolAction::Allow if carries.allowlist && tools.is_allowlist() && gap.is_some() => {
                 lose(rule, label(), target, &mut lost, &mut project)
             }
             _ => {}

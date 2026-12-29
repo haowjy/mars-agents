@@ -9,7 +9,10 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::mcp::{MCP_TOOL_NAME_GRAMMAR, McpRef, try_parse_mcp_tool_name};
+use crate::mcp::{
+    ForeignMcpDialect, MCP_TOOL_NAME_GRAMMAR, McpRef, parse_foreign_mcp_token,
+    try_parse_mcp_tool_name,
+};
 
 const TOOL_NAME_ALLOWED: &str =
     "non-empty tool name; known tools use snake_case and scoped payloads use tool(pattern)";
@@ -62,6 +65,16 @@ impl Capability {
             Self::Mcp(_) => true,
             Self::Unknown(name) => is_mcp_wire_token(name),
             Self::Any | Self::Builtin(_) => false,
+        }
+    }
+
+    /// The server and tool the rule names, in any spelling [`Self::names_mcp`] takes. `None` for
+    /// any other capability, and for a wire token with an empty server or tool (`mcp__github__`).
+    pub fn mcp_ref(&self) -> Option<McpRef> {
+        match self {
+            Self::Mcp(mcp_ref) => Some(mcp_ref.clone()),
+            Self::Unknown(name) => parse_foreign_mcp_token(name, ForeignMcpDialect::Claude),
+            Self::Any | Self::Builtin(_) => None,
         }
     }
 }

@@ -8,8 +8,8 @@ use crate::diagnostic::{SchemaDiagnostic, Severity, key_path};
 use crate::frontmatter::Frontmatter;
 use crate::harness_overrides::move_harness_only_keys;
 use crate::item::DefinitionKind;
-use crate::lift::{ClaudeTool, claude_tool, lift_foreign_tools};
-use crate::mcp::{ForeignMcpDialect, parse_foreign_mcp_token};
+use crate::lift::{ClaudeTool, claude_tool, lift_foreign_mcp_name, lift_foreign_tools};
+use crate::mcp::ForeignMcpDialect;
 use crate::tool_names::{Capability, parse_mars_tool_name};
 use crate::tool_natives;
 use crate::tool_policy::{self, ToolAction};
@@ -398,9 +398,7 @@ fn lift_agent(
             _ => Mapping::new(),
         };
         for entry in denied {
-            let name = parse_foreign_mcp_token(&entry, ForeignMcpDialect::Claude)
-                .map(|mcp_ref| mcp_ref.to_canonical())
-                .unwrap_or(entry);
+            let name = lift_foreign_mcp_name(&entry, ForeignMcpDialect::Claude).unwrap_or(entry);
             tools.insert(Value::String(name), Value::String("deny".into()));
         }
         fm.insert("tools", Value::Mapping(tools));

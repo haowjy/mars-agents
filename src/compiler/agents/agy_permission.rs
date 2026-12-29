@@ -168,7 +168,7 @@ fn mcp_rule(server: &McpSegment, tool: &McpSegment) -> Translation {
     let tool = match tool {
         McpSegment::Any => "*",
         McpSegment::Named(tool) if plain(tool, "_.-") => tool,
-        McpSegment::Named(_) => {
+        McpSegment::Named(_) | McpSegment::Pattern(_) => {
             return Translation::NotCarried("agy takes only a plain MCP tool name");
         }
     };

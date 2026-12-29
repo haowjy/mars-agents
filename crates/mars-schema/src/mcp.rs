@@ -155,6 +155,20 @@ fn parse_cursor_mcp_token(raw: &str) -> Option<McpRef> {
     Some(McpRef { server, tool })
 }
 
+/// Parse a concrete MCP subject key (`server/tool`) for matching a call against a pattern.
+/// The server is everything before the first `/` and the tool is the rest, so a tool name may
+/// contain `/`. `None` when either segment is empty or `*`.
+pub(crate) fn parse_mcp_subject(subject: &str) -> Option<McpRef> {
+    let trimmed = subject.trim();
+    let (server_part, tool_part) = trimmed.split_once('/')?;
+    let server = parse_segment(server_part).ok()?;
+    let tool = parse_segment(tool_part).ok()?;
+    if server == McpSegment::Any || tool == McpSegment::Any {
+        return None;
+    }
+    Some(McpRef { server, tool })
+}
+
 fn parse_segment(segment: &str) -> Result<McpSegment, McpRefParseError> {
     let trimmed = segment.trim();
     if trimmed.is_empty() {

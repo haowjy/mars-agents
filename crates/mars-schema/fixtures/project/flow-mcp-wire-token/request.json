@@ -1,7 +1,30 @@
 {
   "host": "meridian-flow",
   "rules": [
-    {"capability": "mcp__pubmed__search", "pattern": null, "action": "deny"},
-    {"capability": "mcp(*/*)", "pattern": null, "action": "deny"}
+    {
+      "capability": "mcp__pubmed__search",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "mcp__github",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "mcp__github__*",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "mcp__a__",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "mcp__",
+      "pattern": null,
+      "action": "deny"
+    }
   ]
 }

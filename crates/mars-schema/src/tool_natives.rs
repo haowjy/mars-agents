@@ -169,9 +169,6 @@ pub enum McpSupport {
     PerReference {
         single_tool_across_servers: bool,
     },
-    ConnectionTools {
-        tools: &'static [&'static str],
-    },
     NoName {
         note: &'static str,
     },
@@ -204,9 +201,6 @@ pub fn tool_catalog(host: Host) -> ToolCatalog {
         },
         McpNaming::NoName(note) => McpSupport::NoName { note },
         McpNaming::Ungated => McpSupport::Ungated,
-        McpNaming::ConnectionTools => McpSupport::ConnectionTools {
-            tools: FLOW_CONNECTION_TOOLS,
-        },
     };
     ToolCatalog {
         capabilities,
@@ -596,11 +590,6 @@ pub fn every_tool(host: impl Into<Host>) -> Vec<&'static str> {
     names.dedup();
     names
 }
-
-/// Flow's connection tools, which `mcp(...)` rules and MCP wire tokens lower onto. Flow has no
-/// per-server MCP tools: each of these takes the server as an argument. A connection tool Flow
-/// adds joins by being listed here.
-pub const FLOW_CONNECTION_TOOLS: &[&str] = &["mcp_describe", "mcp_call", "mcp_run"];
 
 /// Meridian Flow's own tools (mars-agents#207). Flow is a consumer, not a `HarnessId`, so
 /// its table lowers a policy for Flow to read but never a native file. Flow's

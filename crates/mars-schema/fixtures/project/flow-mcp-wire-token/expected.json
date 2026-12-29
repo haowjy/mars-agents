@@ -11,47 +11,84 @@
       },
       "status": "known",
       "native": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(pubmed/search)"
       ],
       "native_tools": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(pubmed/search)"
       ],
-      "note": "Flow's connection tools are not scoped to one server or tool, so this rule disallows all of them, for every server",
+      "note": null,
       "covered_by": null
     },
     {
       "rule": {
-        "capability": "mcp",
-        "pattern": "*/*",
-        "action": "deny",
+        "capability": "mcp__github",
+        "pattern": null,
+        "action": "allow",
         "origin": "profile"
       },
       "status": "known",
       "native": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/*)"
       ],
       "native_tools": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/*)"
       ],
-      "note": "Flow's connection tools are not scoped to one server or tool, so this rule disallows all of them, for every server",
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__github__*",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/*)"
+      ],
+      "native_tools": [
+        "mcp(github/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__a__",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
       "covered_by": null
     }
   ],
-  "allow": [],
+  "allow": [
+    "mcp(github/*)"
+  ],
   "defer": [],
   "deny": [
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(pubmed/search)"
   ],
   "ask": [],
-  "available": []
+  "available": [
+    "mcp(github/*)"
+  ]
 }

@@ -1,8 +1,25 @@
 {
   "host": "meridian-flow",
   "rules": [
-    {"capability": "mcp(github)", "pattern": null, "action": "deny"},
-    {"capability": "mcp(pubmed)", "pattern": null, "action": "allow"},
-    {"capability": "read", "pattern": null, "action": "allow"}
+    {
+      "capability": "mcp(github)",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "mcp(*/delete_repo)",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "mcp(pubmed)",
+      "pattern": null,
+      "action": "allow"
+    },
+    {
+      "capability": "read",
+      "pattern": null,
+      "action": "allow"
+    }
   ]
 }

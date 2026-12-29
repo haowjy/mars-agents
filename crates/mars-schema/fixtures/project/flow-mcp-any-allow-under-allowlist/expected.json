@@ -1,0 +1,45 @@
+{
+  "host": "meridian-flow",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "*/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(*/*)"
+      ],
+      "native_tools": [
+        "mcp(*/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "mcp(*/*)"
+  ],
+  "defer": [],
+  "deny": [],
+  "ask": [],
+  "available": [
+    "mcp(*/*)"
+  ]
+}

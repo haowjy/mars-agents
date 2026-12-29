@@ -28,14 +28,10 @@
       },
       "status": "known",
       "native": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(pubmed/search)"
       ],
       "native_tools": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(pubmed/search)"
       ],
       "note": null,
       "covered_by": null
@@ -43,17 +39,13 @@
   ],
   "allow": [
     "read",
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(pubmed/search)"
   ],
   "defer": [],
   "deny": [],
   "ask": [],
   "available": [
     "read",
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(pubmed/search)"
   ]
 }

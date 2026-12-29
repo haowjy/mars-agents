@@ -535,8 +535,9 @@ export interface ProjectedRule {
    * none. `null` for `*`, which names no tool.
    *
    * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens name the tool as `mcp(server/tool)`
-   * (`*` for a whole segment), with or without an allow-list; a wire token Mars cannot parse is
-   * `unknown` with a `note` saying why.
+   * (`*` for a whole segment), with or without an allow-list. A name `matchToolPattern`
+   * cannot match (`mcp__server__`, `mcp(github/delete_*)`) is `unknown` with a `note` saying why,
+   * and a wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`.
    */
   status: "known" | "absent" | "unknown" | "unscopable" | null;
   /** The permission names the rule keeps. Empty for a gap, and when a stricter rule won every name. */
@@ -581,8 +582,8 @@ export function project(rules: { /** A capability, or a whole key such as `bash(
  * Match a concrete simple command, skill name, or MCP `server/tool` key. Capability names
  * accept Mars aliases. For MCP, the server is everything before the first `/` and the tool is
  * the rest, so a tool name may contain `/`. Returns undefined for inputs without a defined
- * meaning, including path scopes, nonliteral skill patterns, and MCP subjects or patterns that
- * are invalid or not concrete (a subject segment that is empty or `*`).
+ * meaning, including path scopes, nonliteral skill patterns, invalid MCP patterns, a `*`
+ * inside an MCP name (`github/delete_*`), and MCP subjects with a segment that is empty or `*`.
  */
 export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;
 

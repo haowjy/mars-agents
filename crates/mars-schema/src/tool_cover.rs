@@ -179,6 +179,13 @@ pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Opt
     }
     if capability.eq_ignore_ascii_case("mcp") {
         let pattern = parse_mcp_ref(pattern).ok()?;
+        // `*` inside a name (`github/delete_*`) has no meaning Mars defines.
+        if [&pattern.server, &pattern.tool]
+            .iter()
+            .any(|segment| matches!(segment, McpSegment::Named(name) if name.contains('*')))
+        {
+            return None;
+        }
         let subject = parse_mcp_subject(subject)?;
         return Some(matches!(
             mcp_relation(&pattern, &subject),
@@ -438,6 +445,8 @@ mod tests {
             ("mcp", "*/*", "github/repo/delete", Some(true)),
             // The subject's tool is everything after the first `/`; a pattern's grammar is unchanged.
             ("mcp", "github/repo/delete", "github/repo/delete", None),
+            ("mcp", "github/delete_*", "github/delete_repo", None),
+            ("mcp", "git*", "github/delete_repo", None),
             ("mcp", "github/*", "github", None),
             ("mcp", "github/*", "github/", None),
             ("mcp", "github/*", "github/*", None),

@@ -63,7 +63,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "MCP wire token names no server and tool; expected mcp__server, mcp__server__tool or mcp__server__*",
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
       "covered_by": null
     },
     {
@@ -76,7 +76,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "MCP wire token names no server and tool; expected mcp__server, mcp__server__tool or mcp__server__*",
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
       "covered_by": null
     }
   ],

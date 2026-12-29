@@ -1,0 +1,63 @@
+{
+  "host": "meridian-flow",
+  "default": null,
+  "rules": [
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_*",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__github__delete_*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__github__repo/delete",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__github__create",
+        "pattern": "draft",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unscopable",
+      "native": [],
+      "native_tools": [],
+      "note": "this host's tool takes no pattern, so the rule cannot be scoped",
+      "covered_by": null
+    }
+  ],
+  "allow": [],
+  "defer": [],
+  "deny": [],
+  "ask": [],
+  "available": []
+}

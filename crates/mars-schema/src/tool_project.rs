@@ -82,7 +82,7 @@ impl NativeStatus {
 }
 
 const UNSCOPABLE_NOTE: &str = "this host's tool takes no pattern, so the rule cannot be scoped";
-const MCP_WIRE_TOKEN_UNPARSED: &str = "MCP wire token names no server and tool; expected mcp__server, mcp__server__tool or mcp__server__*";
+const FLOW_MCP_UNMATCHABLE: &str = "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
 /// Joined to the note of a `defer` rule on a host that is given `allow` for it.
 const DEFER_AS_ALLOW_NOTE: &str = "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other";
@@ -266,20 +266,14 @@ fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
         capability if capability.names_mcp() && matches!(mcp, McpNaming::Ungated) => {
             project_agy_mcp(rule.action)
         }
-        Capability::Mcp(mcp_ref) => project_mcp_ref(mcp, mcp_ref),
-        Capability::Unknown(name) if is_mcp_wire_token(name) => {
-            if host == Host::MeridianFlow {
-                parse_foreign_mcp_token(name, ForeignMcpDialect::Claude).map_or_else(
-                    || ProjectedRule::with_status(NativeStatus::Unknown(MCP_WIRE_TOKEN_UNPARSED)),
-                    |mcp_ref| project_mcp_ref(mcp, &mcp_ref),
-                )
-            } else {
-                ProjectedRule::known(
-                    vec![NativeBinding::direct(name, rule.pattern.as_deref())],
-                    None,
-                )
-            }
+        capability if capability.names_mcp() && host == Host::MeridianFlow => {
+            project_flow_mcp(capability, rule.pattern.as_deref(), mcp)
         }
+        Capability::Mcp(mcp_ref) => project_mcp_ref(mcp, mcp_ref),
+        Capability::Unknown(name) if is_mcp_wire_token(name) => ProjectedRule::known(
+            vec![NativeBinding::direct(name, rule.pattern.as_deref())],
+            None,
+        ),
         Capability::Unknown(_) => ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME)),
         Capability::Builtin("skill") if host == Host::MeridianFlow && rule.pattern.is_some() => {
             project_flow_skill(rule)
@@ -294,6 +288,32 @@ fn project_mcp_ref(mcp: McpNaming, mcp_ref: &McpRef) -> ProjectedRule {
     match mcp_token(mcp, mcp_ref) {
         Ok(token) => ProjectedRule::known(vec![NativeBinding::direct(&token, None)], None),
         Err(reason) => ProjectedRule::with_status(NativeStatus::Unknown(reason)),
+    }
+}
+
+/// Flow applies the name with [`match_tool_pattern`], so a name that cannot match is a gap: given
+/// as `known`, a deny of it would refuse nothing and say so nowhere.
+fn project_flow_mcp(
+    capability: &Capability,
+    pattern: Option<&str>,
+    mcp: McpNaming,
+) -> ProjectedRule {
+    let mcp_ref = match capability {
+        Capability::Mcp(mcp_ref) => Some(mcp_ref.clone()),
+        wire => parse_foreign_mcp_token(wire.name(), ForeignMcpDialect::Claude),
+    };
+    match mcp_ref {
+        Some(mcp_ref)
+            if match_tool_pattern("mcp", &mcp_ref.to_pattern(), "server/tool").is_some() =>
+        {
+            // `mcp__server__tool(args)`: naming the tool alone would allow every call to it.
+            if pattern.is_some() {
+                ProjectedRule::with_status(NativeStatus::Unscopable)
+            } else {
+                project_mcp_ref(mcp, &mcp_ref)
+            }
+        }
+        _ => ProjectedRule::with_status(NativeStatus::Unknown(FLOW_MCP_UNMATCHABLE)),
     }
 }
 

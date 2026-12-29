@@ -319,8 +319,8 @@ pub(crate) fn shipped_for_removal(
     ))
 }
 
-/// Remove the `shipped` files of the directory at `dest`, and `dest` itself once no other file is
-/// in it. A file reached through a symlinked directory is not touched.
+/// Remove the `shipped` files of the skill at `dest`, and `dest` itself once nothing else is in
+/// it. A file reached through a symlinked directory is not touched.
 pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<(), MarsError> {
     if !is_real_dir(dest) {
         return crate::platform::fs::safe_remove(dest);
@@ -333,9 +333,7 @@ pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<
             remove_empty_parents(&target, dest);
         }
     }
-    if super::user_files::uncovered(dest, &BTreeSet::new())?.is_empty() {
-        crate::platform::fs::safe_remove(dest)?;
-    }
+    let _ = std::fs::remove_dir(dest);
     Ok(())
 }
 

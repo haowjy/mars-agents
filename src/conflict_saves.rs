@@ -29,6 +29,8 @@ pub(crate) enum Loss {
     Replaced,
     /// Its package dropped it from `.mars`.
     Removed,
+    /// The hook or MCP server directory it is in goes, and it is not Mars's.
+    WithDirectory,
 }
 
 pub(crate) struct ConflictSaves {
@@ -68,13 +70,14 @@ impl ConflictSaves {
     ) -> Result<(), MarsError> {
         let code = match loss {
             Loss::Replaced => "conflict-overwrite",
-            Loss::Removed => "conflict-removed",
+            Loss::Removed | Loss::WithDirectory => "conflict-removed",
         };
         let item = format!("`{dest_rel}`");
         if self.dry_run {
             let describe = match loss {
                 Loss::Replaced => describe_replace_preview,
                 Loss::Removed => describe_remove_preview,
+                Loss::WithDirectory => describe_directory_preview,
             };
             diag.warn_each(
                 ItemGroup {
@@ -90,6 +93,7 @@ impl ConflictSaves {
         let describe = match loss {
             Loss::Replaced => describe_replaced,
             Loss::Removed => describe_removed,
+            Loss::WithDirectory => describe_with_directory,
         };
         diag.warn_each(
             ItemGroup {
@@ -364,6 +368,31 @@ fn describe_removed(subject: &str, count: usize, names: &str) -> String {
         target,
         items(count),
     )
+}
+
+fn describe_with_directory(subject: &str, count: usize, names: &str) -> String {
+    let (target, saved_in) = saved_subject(subject);
+    let (files, are) = files_of_yours(count);
+    format!(
+        "target `{target}`: {files} in a hook or MCP server directory that was removed {are} \
+         saved in {saved_in}: {names}"
+    )
+}
+
+fn describe_directory_preview(target: &str, count: usize, names: &str) -> String {
+    let (files, are) = files_of_yours(count);
+    format!(
+        "target `{target}`: {files} in a hook or MCP server directory that sync removes {are} \
+         saved in {}{CONFLICTS_DIR}/ first: {names}",
+        crate::layout::store_label(),
+    )
+}
+
+fn files_of_yours(count: usize) -> (String, &'static str) {
+    match count {
+        1 => ("1 file of yours".to_owned(), "is"),
+        _ => (format!("{count} files of yours"), "are"),
+    }
 }
 
 fn describe_replace_preview(target: &str, count: usize, names: &str) -> String {

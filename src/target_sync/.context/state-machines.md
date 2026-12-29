@@ -45,7 +45,8 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   covers some of its files (`hash::files_covered`): the rest are the user's, and go into the new
   copy (`user_files`). A symlink, or an entry of the wrong kind, is never Mars's.
 - **Removal checks content.** `removal::judge` deletes an output only while it is Mars's (its hash
-  equals the record's checksum, or for a directory the rules below); an edited one stays, loses its
+  equals the record's checksum, for a skill the rules below, or for a hook or MCP directory some of
+  its files reproduce the checksum); an edited one stays, loses its
   record and is reported (`output-kept`). Empty directories the removal leaves are pruned
   best-effort (`remove_empty_ancestors`). A failed delete keeps the claim as a pending deletion.
 - **Crash window for whole outputs.** Agents and hook or MCP directories are written atomically
@@ -55,6 +56,13 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   `.<name>.old`; the next sync renames it back first when it holds files of the user's
   (`write_copy`).
   `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
+- **A hook or MCP directory is removed whole** (`removal::judge_dir`). Its uncovered files are the
+  user's and are saved first (`Loss::WithDirectory`, `conflict-removed`); a failed save fails the
+  removal and the directory stays. It is then renamed to `.<name>.old` and deleted
+  (`fs::remove_dir_aside`), so a kill never leaves part of it in place. The next removal deletes
+  what is still set aside, and an install in its place does too. A complete copy found there, from
+  an update killed between its renames, has its user files saved like any other. In `.mars` nothing
+  is saved: the store is Mars's.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
   failure leaves the others' writes in place with a single lock write at the end. Each is an `Error`,
   so the sync then exits 3.
@@ -91,8 +99,7 @@ record, else `Edited`.
 
 ### The target-write record: `.mars/pending-targets.json`
 
-`pending_targets.rs`. Per `(target, destination)`, one entry; a hook or MCP server
-directory gets one for its removal only, since an update swaps it in whole:
+`pending_targets.rs`. Per `(target, skill destination)`, one entry:
 
 ```mermaid
 stateDiagram-v2
@@ -122,12 +129,12 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder. It
   is also journaled once per removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
   one: a first install is recognized file by file as `Unclaimed { matches }`.
-- **Removal of a directory** (`removal::judge`: a skill, a hook or an MCP server): an active `InFlight` entry decides first (every
+- **Removal of a skill** (`removal::judge`): an active `InFlight` entry decides first (every
   shipped file gone or at its before/after hash is `Own`, else `Changed`), so a removal killed half
   way finishes and an edit made since is kept; then a pending deletion is `Own`; then the shipped
   hash against the record. A retried pending deletion (`finalize::retry_tombstone_removals`) goes
-  the same way, so it removes the shipped files only. A directory whose files are unknown (no
-  entry, and for a skill no `.mars` copy) loses the files that reproduce the record, and stays when none do.
+  the same way, so it removes the shipped files only. A skill whose files are unknown (no `.mars`
+  copy, no entry) loses the files that reproduce the record, and stays when none do.
 - **Writes are per file and never go through a symlinked directory.** `skill::write` removes the
   dropped files first (a case-only rename on a case-insensitive filesystem would otherwise delete
   the file it just wrote), then writes each changed file atomically (temp names

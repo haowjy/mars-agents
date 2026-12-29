@@ -1,7 +1,6 @@
 //! The user's files in a hook or MCP server directory: those its recorded checksum does not cover,
 //! such as a git-ignored `settings.local`. Mars replaces the directory whole, so an update carries
-//! them into the new copy before the swap; a removal deletes only the covered files
-//! (`removal::judge`).
+//! them into the new copy before the swap, and a removal saves them first (`removal::judge`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

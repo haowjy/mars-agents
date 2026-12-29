@@ -1,6 +1,5 @@
-//! `.mars/pending-targets.json`: what a target skill held before Mars changed it, or a hook or MCP
-//! server directory before Mars removed it, kept until the lock that records the change is
-//! published. That work goes file by file, and the lock holds one checksum over the shipped files,
+//! `.mars/pending-targets.json`: what a target skill held before Mars changed it, kept until the
+//! lock that records the change is published. A skill is written and removed file by file, and the lock holds one checksum over the shipped files,
 //! so without this record a sync killed half way through (or a target write that failed) looks like
 //! a user's edit, and the files the previous version of a skill shipped are no longer known once
 //! `.mars` holds the new one.
@@ -32,7 +31,7 @@ pub(crate) fn path(layout: &Layout) -> PathBuf {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PendingTargets {
     version: u32,
-    /// Target root -> destination in it -> what Mars was doing there.
+    /// Target root -> skill destination in it -> what Mars was doing there.
     #[serde(default)]
     targets: BTreeMap<String, BTreeMap<String, PendingTargetOp>>,
     #[serde(skip)]

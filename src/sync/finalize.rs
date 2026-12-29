@@ -104,6 +104,7 @@ pub(crate) fn finalize(
         state.native_removals.dropped_records(),
     );
     crate::lock::apply_compiled_native_outputs(&mut new_lock.installed, &state.native.outputs)?;
+    let saves = crate::conflict_saves::ConflictSaves::new(layout, dry_run);
     let files_diag = if reports { &mut *diag } else { &mut muted };
     confirmed_output_removals.extend(retry_tombstone_removals(
         layout,
@@ -111,6 +112,7 @@ pub(crate) fn finalize(
         &new_lock.installed,
         &state.applied.pending,
         &state.applied.ignore_rules,
+        &saves,
         dry_run,
         files_diag,
     ));
@@ -141,6 +143,7 @@ pub(crate) fn finalize(
         &mut new_lock.installed,
         loaded.dropped.installed.clone(),
         &mut state.applied.pending,
+        &saves,
         dry_run,
     )?;
     if reports {
@@ -493,12 +496,14 @@ fn unplaced_hook_records(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retry_tombstone_removals(
     layout: &crate::layout::Layout,
     old_lock: &crate::lock::InstalledRecords,
     current_lock: &crate::lock::InstalledRecords,
     pending: &crate::target_sync::pending_targets::PendingTargets,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
+    saves: &crate::conflict_saves::ConflictSaves,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, String)> {
@@ -535,8 +540,8 @@ fn retry_tombstone_removals(
             let is_file = item.kind == ItemKind::Agent
                 || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str());
             if !is_file {
-                // A directory loses only the files it shipped, as any removal of one does, and one
-                // Mars was already removing keeps a file the user changed since.
+                // As any removal of one: a skill loses only the files it shipped, and the user's
+                // files in a hook or MCP server directory are saved first.
                 let judged = removal::judge(
                     layout.store(),
                     &layout.target(&output.target_root),
@@ -546,7 +551,7 @@ fn retry_tombstone_removals(
                     pending,
                     ignore_rules,
                 );
-                match judged.remove(dry_run) {
+                match judged.remove(dry_run, saves, diag) {
                     Removal::Absent | Removal::Removed => {}
                     Removal::Kept => {
                         removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)

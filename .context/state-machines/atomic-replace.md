@@ -18,10 +18,9 @@ stateDiagram-v2
 The rules that go wrong in practice:
 
 - **A kill between the two renames leaves the destination missing**, with the old tree under the
-  backup name. No code restores it by renaming back on the next run (the exceptions: the
-  plugin output tree's recovery restores `.mars-old` over a missing output, and a hook or MCP server
-  directory holding files of the user's is renamed back before it is replaced). The next run deletes the
-  backup and writes again. That is safe only for a destination nothing reads between runs.
+  backup name. The next run deletes the backup and writes again. That is safe only for a destination
+  nothing reads between runs. Two swaps restore the backup by renaming it back: the plugin output
+  tree's recovery, and a hook or MCP server directory's when the backup holds files of the user's.
 - **The temp sits beside the destination, on the same filesystem**, because a rename across
   filesystems is a copy. A publish that copies instead of renaming loses the all-or-nothing.
 - **The backup name must be free before the swap.** A leftover backup is removed or refused first;

@@ -316,13 +316,24 @@ fn copy_dir_projected(
     Ok(())
 }
 
-/// Where the directory at `dest` waits while another takes its place. Killed between the two
-/// renames, this is the only copy.
+/// Where the directory at `dest` waits while another takes its place, or to be deleted. After a
+/// kill it can be the only copy.
 pub(crate) fn set_aside_path(dest: &Path) -> PathBuf {
     dest.with_file_name(format!(
         ".{}.old",
         dest.file_name().unwrap_or_default().to_string_lossy()
     ))
+}
+
+/// Remove the directory at `dest` by setting it aside first, so a killed removal never leaves part
+/// of it in place. Called again, it removes what is still set aside.
+pub(crate) fn remove_dir_aside(dest: &Path) -> Result<(), MarsError> {
+    let aside = set_aside_path(dest);
+    if dest.symlink_metadata().is_ok() {
+        crate::platform::fs::safe_remove(&aside)?;
+        fs::rename(dest, &aside).map_err(|error| MarsError::io("remove", dest, error))?;
+    }
+    crate::platform::fs::safe_remove(&aside)
 }
 
 fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<(), MarsError> {
@@ -337,10 +348,10 @@ fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<
             let _ = fs::rename(&old_path, dest);
             return Err(MarsError::io("write", dest, error));
         }
-        let _ = fs::remove_dir_all(&old_path);
     } else {
         fs::rename(tmp_dir.path(), dest).map_err(|error| MarsError::io("write", dest, error))?;
     }
+    let _ = fs::remove_dir_all(set_aside_path(dest));
     // It is `dest` now; dropped before this, a failed install takes its temporary copy with it.
     let _ = tmp_dir.keep();
 

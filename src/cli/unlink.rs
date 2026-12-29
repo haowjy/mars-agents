@@ -40,6 +40,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let mut local = crate::config::load_local(&ctx.layout)?;
     let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
     let mut pending = PendingTargets::load(&ctx.layout)?;
+    let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, false);
     let mut diagnostics = Vec::new();
     let mut unlinked = Vec::new();
 
@@ -68,6 +69,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
                 &mut lock.installed,
                 served.installed,
                 &mut pending,
+                &saves,
                 false,
             )?;
             removed_outputs = removed.outputs.len();

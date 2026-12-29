@@ -769,7 +769,7 @@ fn copy_item_to_target(
 }
 
 /// Remove each output the old lock records for `target_name` that this sync no longer expects.
-/// A directory's files are journaled in-flight before any is removed.
+/// A skill's files are journaled in-flight before any is removed.
 #[allow(clippy::too_many_arguments)]
 fn cleanup_orphans(
     layout: &Layout,
@@ -805,7 +805,7 @@ fn cleanup_orphans(
         let dest_rel = judged.dest_rel().to_string();
         let path = judged.path().to_path_buf();
         // A gone or kept output loses its record; a failed removal keeps it for the next sync.
-        match judged.remove(ctx.dry_run) {
+        match judged.remove(ctx.dry_run, ctx.saves, diag) {
             Removal::Absent => removed_dest_paths.push(dest_rel),
             Removal::Removed => {
                 if !ctx.dry_run {

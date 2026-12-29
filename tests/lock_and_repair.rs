@@ -281,6 +281,14 @@ fn a_git_ignored_file_in_a_hook_directory_survives_a_pulled_upgrade_and_unlink()
     mars_in(dir.child("b").path(), &["unlink", ".claude"])
         .assert()
         .success();
-    installed.child("run.sh").assert(predicate::path::missing());
-    installed.child("notes.local").assert("mine");
+    installed.assert(predicate::path::missing());
+    let saved: Vec<_> = fs::read_dir(dir.child("b/.mars/conflicts").path())
+        .unwrap()
+        .map(|folder| folder.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        fs::read_to_string(saved[0].join(".claude/hooks/audit/notes.local")).unwrap(),
+        "mine"
+    );
 }

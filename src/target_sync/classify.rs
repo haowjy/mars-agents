@@ -99,7 +99,15 @@ pub(crate) fn classify_copy(
     let actual = exists
         .then(|| whole_hash(dest, kind, item_ignore, recorded))
         .flatten();
-    TargetDest::of_whole(exists, actual.as_ref(), desired, recorded)
+    let state = TargetDest::of_whole(exists, actual.as_ref(), desired, recorded);
+    // The update can change what it ignores, and a file of the user's is then no edit.
+    if state == TargetDest::Edited
+        && kind != ItemKind::Agent
+        && crate::hash::files_covered(dest, item_ignore, recorded).is_some()
+    {
+        return TargetDest::Stale;
+    }
+    state
 }
 
 fn whole_hash(

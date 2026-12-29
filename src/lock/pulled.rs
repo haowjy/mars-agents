@@ -5,9 +5,9 @@
 //! and so is the `.mars/` store, which nobody commits.
 //!
 //! A claim covers no more than was checked. A skill directory is the files its checksum reproduces
-//! (`hash::files_covered`). A hook or MCP server directory is replaced and removed whole, so it
-//! counts only when those are all the files in it, ignored ones included. Of a hook file it is the
-//! groups that are there.
+//! (`hash::files_covered`). An older Mars replaces and removes a hook or MCP server directory
+//! whole, so it counts only when those are all the files in it, ignored ones included. Of a hook
+//! file it is the groups that are there.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -98,7 +98,7 @@ fn on_disk(layout: &Layout, kind: ItemKind, output: &OutputRecord) -> bool {
     };
     let path = layout.in_target(&output.target_root, output.dest_path.as_str());
     if kind == ItemKind::Skill {
-        return hash::files_covered(&path, recorded).is_some();
+        return hash::files_covered(&path, None, Some(recorded)).is_some();
     }
     let file = kind == ItemKind::Agent || is_generated_hook_file(kind, output.dest_path.as_str());
     let Ok(metadata) = path.symlink_metadata() else {

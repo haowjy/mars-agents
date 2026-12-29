@@ -273,9 +273,11 @@ pub(crate) fn atomic_install_dir_projected(
     src: &Path,
     dest: &Path,
     compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+    finish: impl FnOnce(&Path) -> Result<(), MarsError>,
 ) -> Result<(), MarsError> {
     install_through_temp(dest, |staged| {
-        copy_dir_projected(src, staged, src, compiled)
+        copy_dir_projected(src, staged, src, compiled)?;
+        finish(staged)
     })
 }
 
@@ -314,13 +316,18 @@ fn copy_dir_projected(
     Ok(())
 }
 
+/// Where the directory at `dest` waits while another takes its place. Killed between the two
+/// renames, this is the only copy.
+pub(crate) fn set_aside_path(dest: &Path) -> PathBuf {
+    dest.with_file_name(format!(
+        ".{}.old",
+        dest.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
 fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<(), MarsError> {
-    let parent = dest.parent().unwrap_or(Path::new("."));
     if dest.exists() {
-        let old_path = parent.join(format!(
-            ".{}.old",
-            dest.file_name().unwrap_or_default().to_string_lossy()
-        ));
+        let old_path = set_aside_path(dest);
         if old_path.exists() {
             fs::remove_dir_all(&old_path)
                 .map_err(|error| MarsError::io("remove directory", &old_path, error))?;

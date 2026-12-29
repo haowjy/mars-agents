@@ -235,3 +235,52 @@ fn unlink_keeps_a_git_ignored_file_in_a_pulled_skill() {
     dir.child(".claude/skills/plan/SKILL.md")
         .assert(predicate::path::missing());
 }
+
+/// The project at version two and its `mars.lock` arrive with a pull, while `.claude/` still holds
+/// version one and a file the hook's `.gitignore` covers.
+#[test]
+fn a_git_ignored_file_in_a_hook_directory_survives_a_pulled_upgrade_and_unlink() {
+    let dir = TempDir::new().unwrap();
+    let script = |clone: &str, text: &str| {
+        dir.child(clone)
+            .child(".mars-src/hooks/audit/run.sh")
+            .write_str(text)
+            .unwrap();
+    };
+    for clone in ["a", "b"] {
+        let root = dir.child(clone);
+        root.child("mars.toml")
+            .write_str("[settings]\ntargets = [\".claude\"]\n")
+            .unwrap();
+        let hook = root.child(".mars-src/hooks/audit");
+        hook.child(".gitignore").write_str("*.local\n").unwrap();
+        hook.child("hook.toml")
+            .write_str(
+                "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\n\
+                 command = \"sh ${MARS_HOOK_DIR}/run.sh\"\n",
+            )
+            .unwrap();
+        script(clone, "echo one\n");
+        mars_in(root.path(), &["sync"]).assert().success();
+    }
+    let installed = dir.child("b/.claude/hooks/audit");
+    installed.child("notes.local").write_str("mine").unwrap();
+
+    script("a", "echo two\n");
+    mars_in(dir.child("a").path(), &["sync"]).assert().success();
+    script("b", "echo two\n");
+    fs::copy(
+        dir.child("a/mars.lock").path(),
+        dir.child("b/mars.lock").path(),
+    )
+    .unwrap();
+    mars_in(dir.child("b").path(), &["sync"]).assert().success();
+    installed.child("run.sh").assert("echo two\n");
+    installed.child("notes.local").assert("mine");
+
+    mars_in(dir.child("b").path(), &["unlink", ".claude"])
+        .assert()
+        .success();
+    installed.child("run.sh").assert(predicate::path::missing());
+    installed.child("notes.local").assert("mine");
+}

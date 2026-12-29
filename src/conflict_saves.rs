@@ -224,7 +224,7 @@ fn stash(source: &Path, folder: &Path, rel: &Path) -> Result<(), MarsError> {
 /// Copy `source` to `dest` without following symlinks: directories recursed, regular files
 /// streamed, symlinks made again as symlinks. Whether anything was copied: a FIFO, socket or
 /// device is skipped, because opening one can block.
-fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
+pub(crate) fn copy_entry(source: &Path, dest: &Path) -> Result<bool, MarsError> {
     let file_type = std::fs::symlink_metadata(source)
         .map_err(|error| MarsError::io("inspect", source, error))?
         .file_type();

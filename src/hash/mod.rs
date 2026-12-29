@@ -106,20 +106,31 @@ pub(crate) fn compute_dir_hash_with_compiled(
 }
 
 /// The files in the directory at `dir` that `recorded` covers, when it can be shown from them alone:
-/// all but what the directory's own `.gitignore` files ignore, or all of them. `None` when neither
-/// reproduces it. A checksum says nothing about a file outside this set.
-pub(crate) fn files_covered(dir: &Path, recorded: &ContentHash) -> Option<BTreeSet<String>> {
+/// all but what `item_ignore` ignores, all but what the directory's own `.gitignore` files ignore,
+/// or all of them. `None` when none of these reproduces it. A checksum says nothing about a file
+/// outside this set. With no checksum (a pending deletion), the first of them that can be read.
+pub(crate) fn files_covered(
+    dir: &Path,
+    item_ignore: Option<&InstalledItemIgnore>,
+    recorded: Option<&ContentHash>,
+) -> Option<BTreeSet<String>> {
     if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
         return None;
     }
-    let ignore = CompiledItemIgnore::for_disk_fallback(dir);
-    [Some(HashDirFilter::Ignore(&ignore)), None]
-        .into_iter()
+    let installed = item_ignore.map(|meta| CompiledItemIgnore::for_installed(meta, dir));
+    let on_disk = CompiledItemIgnore::for_disk_fallback(dir);
+    installed
+        .iter()
+        .chain([&on_disk])
+        .map(|rules| Some(HashDirFilter::Ignore(rules)))
+        .chain([None])
         .find_map(|filter| {
             let mut files = Vec::new();
             collect_file_hashes(dir, dir, &mut files, &[], filter).ok()?;
             let paths = files.iter().map(|(path, _)| path.clone()).collect();
-            (hash_file_manifest(files) == recorded.as_ref()).then_some(paths)
+            recorded
+                .is_none_or(|recorded| hash_file_manifest(files) == recorded.as_ref())
+                .then_some(paths)
         })
 }
 

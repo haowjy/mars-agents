@@ -106,7 +106,7 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    crate::hash::files_covered(dest, recorded).unwrap_or(paths)
+    crate::hash::files_covered(dest, None, Some(recorded)).unwrap_or(paths)
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error
@@ -289,27 +289,22 @@ pub(crate) fn in_flight_own(
 /// The files a removal of the skill recorded at `dest_rel` in `target_name` may delete: what an
 /// active pending `entry` names, and what the `.mars` copy at the same path ships there while it
 /// exists, widened as [`shipped`] does when that does not reproduce `recorded`, else the files
-/// that do reproduce it. `None` for another kind, or when nothing is known.
-#[allow(clippy::too_many_arguments)]
+/// that do reproduce it. `None` when nothing is known.
 pub(crate) fn shipped_for_removal(
     store: &Path,
     target_root: &Path,
-    kind: mars_schema::item::ItemKind,
     target_name: &str,
     dest_rel: &str,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Option<BTreeSet<String>> {
-    if kind != mars_schema::item::ItemKind::Skill {
-        return None;
-    }
     let store_copy = store.join(dest_rel);
     let item_ignore = ignore_rules.get(dest_rel);
     let copy = installed_basis(&store_copy, target_name, item_ignore);
     let dest = target_root.join(dest_rel);
     if copy.is_none() && entry.is_none() {
-        return crate::hash::files_covered(&dest, recorded?);
+        return crate::hash::files_covered(&dest, None, Some(recorded?));
     }
     let copy = copy.unwrap_or_else(SkillProjection::empty);
     let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());
@@ -324,8 +319,8 @@ pub(crate) fn shipped_for_removal(
     ))
 }
 
-/// Remove the `shipped` files of the skill at `dest`, and `dest` itself once nothing else is in
-/// it. A file reached through a symlinked directory is not touched.
+/// Remove the `shipped` files of the directory at `dest`, and `dest` itself once no other file is
+/// in it. A file reached through a symlinked directory is not touched.
 pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<(), MarsError> {
     if !is_real_dir(dest) {
         return crate::platform::fs::safe_remove(dest);
@@ -338,7 +333,9 @@ pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<
             remove_empty_parents(&target, dest);
         }
     }
-    let _ = std::fs::remove_dir(dest);
+    if super::user_files::uncovered(dest, &BTreeSet::new())?.is_empty() {
+        crate::platform::fs::safe_remove(dest)?;
+    }
     Ok(())
 }
 

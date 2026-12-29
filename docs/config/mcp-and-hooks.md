@@ -437,7 +437,9 @@ leaves that content untouched, and withholds the target's config entry so
 nothing points at files Mars did not install. `mars sync --force` overwrites
 instead. A directory Mars installed but which was edited afterwards is kept
 with a `target-divergent` warning and also withholds the entry until
-`mars sync --force` or `mars repair` resets it.
+`mars sync --force` or `mars repair` resets it. A file of yours in it that its `.gitignore` rules
+cover is not an edit, and [stays when Mars updates or removes the
+directory](../internals/conflicts.md#warning).
 
 `mars build plugin` copies a token-using server's `mcp/<name>/` into each
 generated tree and maps the token to the tree's own root:
@@ -762,7 +764,9 @@ warns, leaves that content untouched, and withholds the target's hook entry so
 nothing points at files Mars did not install. `mars sync --force` overwrites
 instead. A directory Mars installed but which was edited afterwards is kept
 with a `target-divergent` warning and also withholds the entry until
-`mars sync --force` or `mars repair` resets it.
+`mars sync --force` or `mars repair` resets it. A file of yours in it that its `.gitignore` rules
+cover is not an edit, and [stays when Mars updates or removes the
+directory](../internals/conflicts.md#warning).
 
 Mars validates only the merge contract:
 

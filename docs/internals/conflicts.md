@@ -259,6 +259,17 @@ was deleted since, Mars cannot tell your file from its own: it saves the whole c
 the new version. An edited target copy whose package dropped it is not removed: Mars keeps it with
 an `output-kept` warning, so nothing is saved.
 
+In an installed hook or MCP server directory, such as `.claude/hooks/audit/`, that holds for the files
+its `.gitignore` rules cover: a `settings.local` or a `__pycache__/` of yours is not a local change.
+An update moves them into the new version, and removing the hook or unlinking the target leaves them
+there. When the new version ships something at that path, or no longer ignores it, the package's
+version goes in and yours is saved in `.mars/conflicts/` with the warning above. Any other file you
+add makes the directory an edited copy.
+
+A directory that is left with only your files in it is yours: Mars does not install into it, and says
+so on each sync. To install that hook again, move your files out, sync, and put them back.
+`mars sync --force` replaces the directory without saving them.
+
 An edited target copy whose package did not change it is kept, with a warning on each sync that
 it no longer follows Mars:
 
@@ -307,7 +318,8 @@ Mars writes a skill into a target one file at a time, around the files you added
 starts, it records in `.mars/pending-targets.json` which files it shipped there and what each held
 before and after, and it deletes that record once `mars.lock` covers the change. A sync killed or
 failed half way (a crash, a permission error, a file open on Windows) is finished by the next sync
-without a warning: a file at either version is Mars's own half-done work, not your edit. A file you
+without a warning: a file at either version is Mars's own half-done work, not your edit. Removing
+a skill, hook or MCP server directory is recorded and finished the same way. A file you
 changed after the interruption still is an edit and is handled as above. If you remove the record
 by hand, a half-written skill reads as edited.
 

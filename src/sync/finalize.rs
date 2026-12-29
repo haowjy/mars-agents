@@ -532,8 +532,10 @@ fn retry_tombstone_removals(
             }
 
             let path = layout.in_target(&output.target_root, output.dest_path.as_str());
-            if item.kind == ItemKind::Skill {
-                // A skill loses only the files it shipped, as any removal of one does, and one
+            let is_file = item.kind == ItemKind::Agent
+                || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str());
+            if !is_file {
+                // A directory loses only the files it shipped, as any removal of one does, and one
                 // Mars was already removing keeps a file the user changed since.
                 let judged = removal::judge(
                     layout.store(),
@@ -562,16 +564,12 @@ fn retry_tombstone_removals(
             }
             let result = if dry_run {
                 Ok(())
-            } else if matches!(item.kind, ItemKind::Agent)
-                || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str())
-            {
+            } else {
                 match std::fs::remove_file(&path) {
                     Ok(()) => Ok(()),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                     Err(error) => Err(MarsError::io("remove file", &path, error)),
                 }
-            } else {
-                crate::platform::fs::safe_remove(&path)
             };
 
             match result {

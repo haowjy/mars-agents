@@ -23,6 +23,7 @@ pub(crate) mod classify;
 pub(crate) mod pending_targets;
 pub(crate) mod removal;
 pub(crate) mod skill;
+pub(crate) mod user_files;
 
 use classify::TargetAction;
 use pending_targets::{PendingTargetOp, PendingTargets};
@@ -296,8 +297,12 @@ enum CopyContent {
         shipped: std::collections::BTreeSet<String>,
     },
     Agent(Vec<u8>),
-    /// A hook or MCP server directory, and the checksum of what it installs.
-    Dir(ContentHash),
+    /// A hook or MCP server directory: the checksum of what it installs, and the user's files in
+    /// the copy there now that go into the new one.
+    Dir {
+        installs: ContentHash,
+        carried: Vec<std::path::PathBuf>,
+    },
 }
 
 enum Verdict {
@@ -371,7 +376,7 @@ fn sync_one_target(
 
     let mut planned = Vec::new();
     for compared in compared {
-        let copy = match compared {
+        let mut copy = match compared {
             Ok(Some(copy)) => copy,
             Ok(None) => continue,
             Err(error) => {
@@ -396,7 +401,7 @@ fn sync_one_target(
                 continue;
             }
         };
-        if approve(
+        if !approve(
             action,
             ctx.old_lock,
             target_name,
@@ -406,8 +411,31 @@ fn sync_one_target(
             ctx.saves,
             diag,
         ) {
-            planned.push((copy, action == TargetAction::Record));
+            continue;
         }
+        if let CopyContent::Dir { installs, carried } = &mut copy.content
+            && action != TargetAction::Record
+        {
+            match user_files::to_carry(
+                &copy.source,
+                &copy.dest,
+                copy.recorded.unwrap_or(installs),
+                copy.item_ignore,
+                target_name,
+                &copy.dest_rel,
+                ctx.saves,
+                diag,
+            ) {
+                Ok(Some(files)) => *carried = files,
+                Ok(None) => continue,
+                Err(error) => {
+                    report_copy_failed(target_name, &error, diag);
+                    errors.push(error.to_string());
+                    continue;
+                }
+            }
+        }
+        planned.push((copy, action == TargetAction::Record));
     }
 
     // Every skill copy the lock claims is journaled, in one write, before any of its files change.
@@ -557,7 +585,11 @@ impl<'a> Compare<'a, '_> {
             _ => {
                 let desired = desired_projected_dir_hash(&source, kind, item_ignore, recorded)?;
                 let state = classify::classify_copy(&dest, kind, &desired, recorded, item_ignore);
-                (Ok(state), CopyContent::Dir(desired))
+                let content = CopyContent::Dir {
+                    installs: desired,
+                    carried: Vec::new(),
+                };
+                (Ok(state), content)
             }
         };
         let existing_stamped = kind == ItemKind::Agent
@@ -631,8 +663,9 @@ fn write_copy(
             }
             Ok((wrote, checksum))
         }
-        CopyContent::Dir(desired) => {
+        CopyContent::Dir { installs, carried } => {
             let kind = copy.outcome.item_id.kind;
+            let mut installed = None;
             let wrote = if record_only {
                 fs_ops::match_executable_bits(
                     crate::hash::normalize_item_dir(&copy.source, kind),
@@ -640,12 +673,30 @@ fn write_copy(
                     dry_run,
                 )?
             } else {
-                copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore, dry_run)?
+                if !dry_run
+                    && !carried.is_empty()
+                    && !surface_ownership::target_dest_exists(&copy.dest)
+                {
+                    // They are in the copy a killed update set aside.
+                    let set_aside = crate::fs::set_aside_path(&copy.dest);
+                    std::fs::rename(&set_aside, &copy.dest)
+                        .map_err(|error| MarsError::io("replace", &copy.dest, error))?;
+                }
+                copy_item_to_target(
+                    &copy.source,
+                    &copy.dest,
+                    copy.item_ignore,
+                    dry_run,
+                    |staged| {
+                        installed = Some(hash_target_dest(staged, kind, copy.item_ignore)?);
+                        user_files::carry(carried, &copy.dest, staged)
+                    },
+                )?
             };
-            let checksum = if wrote && dry_run {
-                desired.clone()
-            } else {
-                hash_target_dest(&copy.dest, kind, copy.item_ignore)?
+            let checksum = match installed {
+                Some(checksum) => checksum,
+                None if wrote && dry_run => installs.clone(),
+                None => hash_target_dest(&copy.dest, kind, copy.item_ignore)?,
             };
             Ok((wrote, checksum))
         }
@@ -683,6 +734,7 @@ fn copy_item_to_target(
     dest: &Path,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
     dry_run: bool,
+    finish: impl FnOnce(&Path) -> Result<(), MarsError>,
 ) -> Result<bool, MarsError> {
     if !dry_run && let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -702,7 +754,7 @@ fn copy_item_to_target(
             return Ok(false);
         }
         if !dry_run {
-            crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref())?;
+            crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref(), finish)?;
         }
     } else if metadata.is_file() {
         if fs_ops::file_content_equal(source, dest)? {
@@ -717,7 +769,7 @@ fn copy_item_to_target(
 }
 
 /// Remove each output the old lock records for `target_name` that this sync no longer expects.
-/// A skill's files are journaled in-flight before any is removed.
+/// A directory's files are journaled in-flight before any is removed.
 #[allow(clippy::too_many_arguments)]
 fn cleanup_orphans(
     layout: &Layout,

@@ -435,16 +435,14 @@ pub(crate) fn match_executable_bits(
 /// Set `path`'s Unix permission bits to `mode` if they differ, returning whether they changed.
 /// No-op returning `Ok(false)` on non-Unix platforms.
 pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
-    if !mode_differs(path, mode)? {
-        return Ok(false);
-    }
+    let differs = mode_differs(path, mode)?;
     #[cfg(unix)]
-    {
+    if differs {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
             .map_err(|e| MarsError::io("set permissions on", path, e))?;
     }
-    Ok(true)
+    Ok(differs)
 }
 
 /// Whether [`set_mode`] would change `path`: never on non-Unix platforms.

@@ -35,6 +35,13 @@ pub(crate) enum Loss {
     Moved,
 }
 
+/// How an item got into the save folder. Only a copy leaves the original in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stored {
+    Renamed,
+    Copied,
+}
+
 pub(crate) struct ConflictSaves {
     /// `<store>/conflicts`.
     root: PathBuf,
@@ -105,7 +112,7 @@ impl ConflictSaves {
             );
             return Ok(());
         }
-        let saved_in = self.store(target, dest_rel, path, loss)?;
+        let (saved_in, stored) = self.store(target, dest_rel, path, loss)?;
         let describe = match loss {
             Loss::Replaced => describe_replaced,
             Loss::Removed => describe_removed,
@@ -119,11 +126,11 @@ impl ConflictSaves {
             },
             item,
         );
-        match loss {
-            // Only a copy made on another file system leaves it here.
-            Loss::Moved => crate::platform::fs::safe_remove(path),
-            Loss::Replaced | Loss::Removed => Ok(()),
+        // After a rename, whatever is at `path` was put there since and is not saved.
+        if loss == Loss::Moved && stored == Stored::Copied {
+            crate::platform::fs::safe_remove(path)?;
         }
+        Ok(())
     }
 
     /// [`Self::save`] for an item a failed save leaves as it is, saying so: whether to go ahead.
@@ -153,14 +160,14 @@ impl ConflictSaves {
     }
 
     /// Copy or move `path` to `<folder>/<target>/<dest_rel>`, `target` as one [`folder_name`]; the
-    /// folder's label for this target.
+    /// folder's label for this target, and which of the two it was.
     fn store(
         &self,
         target: &str,
         dest_rel: &Path,
         path: &Path,
         loss: Loss,
-    ) -> Result<String, MarsError> {
+    ) -> Result<(String, Stored), MarsError> {
         let mut rel = PathBuf::from(folder_name(target));
         for part in dest_rel.components() {
             let Component::Normal(part) = part else {
@@ -174,11 +181,12 @@ impl ConflictSaves {
         }
         let (folder, name) = self.folder()?;
         match stash(path, &folder, &rel, loss == Loss::Moved) {
-            Ok(()) => {
+            Ok(stored) => {
                 if !self.saved.replace(true) {
                     prune(&self.root, &folder);
                 }
-                Ok(format!("{}{name}/{}/", self.label, folder_name(target)))
+                let saved_in = format!("{}{name}/{}/", self.label, folder_name(target));
+                Ok((saved_in, stored))
             }
             Err(error) => {
                 if !self.saved.get() {
@@ -237,7 +245,7 @@ fn folder_name(target: &str) -> String {
 /// Copy the item at `source` to `folder/rel` through a staging directory in `folder`, so a save
 /// killed part way leaves no half-copied item at `rel`. With `rename` it is renamed there instead
 /// when both are on one file system.
-fn stash(source: &Path, folder: &Path, rel: &Path, rename: bool) -> Result<(), MarsError> {
+fn stash(source: &Path, folder: &Path, rel: &Path, rename: bool) -> Result<Stored, MarsError> {
     let dest = folder.join(rel);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|error| MarsError::io("create", parent, error))?;
@@ -245,7 +253,11 @@ fn stash(source: &Path, folder: &Path, rel: &Path, rename: bool) -> Result<(), M
     if rename {
         match std::fs::rename(source, &dest) {
             Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
-            renamed => return renamed.map_err(|error| MarsError::io("write", &dest, error)),
+            renamed => {
+                return renamed
+                    .map(|()| Stored::Renamed)
+                    .map_err(|error| MarsError::io("write", &dest, error));
+            }
         }
     }
     let staging = crate::fs::temp_dir_in(folder)?;
@@ -257,7 +269,9 @@ fn stash(source: &Path, folder: &Path, rel: &Path, rename: bool) -> Result<(), M
         );
         return Err(MarsError::io("save", source, error));
     }
-    std::fs::rename(&staged, &dest).map_err(|error| MarsError::io("save", &dest, error))
+    std::fs::rename(&staged, &dest)
+        .map(|()| Stored::Copied)
+        .map_err(|error| MarsError::io("save", &dest, error))
 }
 
 /// Copy `source` to `dest` without following symlinks: directories recursed, regular files

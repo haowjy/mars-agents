@@ -1,8 +1,8 @@
 //! Hook-entry removal outcomes and the operations derived from them.
 //!
-//! Hooks are unkeyed event-array elements, so a write cannot replace an entry
-//! in place: every recorded hook entry of a target is removed first, then the
-//! desired ones are appended. Removal and write operations carry their
+//! Hooks are unkeyed event-array elements. The hook file reconciles desired
+//! entries and recorded ones together, or removes recorded entries alone.
+//! Removal and write operations carry their
 //! authorized target and payload together; mutation boundaries derive paths and
 //! records from those operations, so callers cannot provide an independent
 //! target. MCP servers are keyed and replaced in place, and never come through
@@ -15,7 +15,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::lock::ConfigEntryRecord;
 use crate::target::{HOOK_KEY_PREFIX, HookEntry};
 
-/// The recorded hook entries of one target, all of which are removed before a write.
+/// The recorded hook entries of one target.
 pub(crate) struct HookRemoval {
     pub prior_records: BTreeMap<String, ConfigEntryRecord>,
 }

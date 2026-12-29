@@ -300,35 +300,6 @@ pub(crate) fn compile_config_entries(
         .old_lock
         .config_entries;
 
-    // A target whose hook entries equal what the lock records, and whose file still holds
-    // them in the order they would be written, is left alone: removing and re-appending them
-    // would rewrite the file and move entries (Codex keys its trust on entry position). A file
-    // that lost or edited an entry, or whose `order` changed, goes through removal, which
-    // warns of the divergence and appends the package entries in order.
-    let hook_records = |records: Option<&BTreeMap<String, ConfigEntryRecord>>| {
-        records
-            .into_iter()
-            .flatten()
-            .filter(|(key, _)| key.starts_with(HOOK_KEY_PREFIX))
-            .map(|(key, record)| (key.clone(), record.clone()))
-            .collect::<BTreeMap<_, _>>()
-    };
-    let mut unchanged_records = BTreeMap::new();
-    for target_root in pending_hooks.keys().cloned().collect::<Vec<_>>() {
-        let desired = hook_records(desired_records.get(&target_root));
-        let previous = hook_records(previous_records.get(&target_root));
-        let holds_previous = desired == previous
-            && merge_file(&target_root).is_some_and(|merge| {
-                crate::target::hook_file::holds_recorded(
-                    &ctx.layout.in_target(&target_root, merge.file),
-                    &pending_hooks[&target_root],
-                )
-            });
-        if holds_previous {
-            pending_hooks.remove(&target_root);
-            unchanged_records.insert(target_root, desired);
-        }
-    }
     // What follows is about the files in the targets. Only `--diff` and a real sync report on
     // those; another dry run (`mars validate`) goes through the same steps without a word.
     let mut muted = DiagnosticCollector::new();
@@ -339,16 +310,11 @@ pub(crate) fn compile_config_entries(
     // `hooks.json` before this sync is what the user last reviewed.
     let trust_before = trust_snapshots(ctx, &target_roots);
 
-    let to_remove: BTreeMap<_, _> = previous_records
-        .iter()
-        .filter(|(target_root, _)| !unchanged_records.contains_key(*target_root))
-        .map(|(target_root, records)| (target_root.clone(), records.clone()))
-        .collect();
     let retention =
-        crate::surface_ownership::retention::RemovalPlan::build(&to_remove, &desired_records)
+        crate::surface_ownership::retention::RemovalPlan::build(previous_records, &desired_records)
             .execute(
                 |operation, diag| {
-                    // A target that gets a write is edited there, removal and append in one
+                    // A target with desired hooks is reconciled there, in one
                     // load-and-save; removing it here too would save the file twice.
                     if pending_hooks.contains_key(operation.target_root()) {
                         return RemovalReport::confirmed();
@@ -409,10 +375,9 @@ pub(crate) fn compile_config_entries(
         ownership_lock,
         retention,
         pending_hooks,
-        &to_remove,
+        previous_records,
         pending_file_writes,
         &desired_records,
-        unchanged_records,
         force,
         dry_run,
         files_diag,
@@ -621,7 +586,6 @@ fn apply_replacement_writes(
     prior_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     pending_file_writes: BTreeMap<String, Vec<(String, String, String)>>,
     desired_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
-    unchanged_records: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     force: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
@@ -629,10 +593,10 @@ fn apply_replacement_writes(
     removed_outputs: Vec<(String, String)>,
     merged: &mut MergedHooks,
 ) -> (ConfigEntryCompilation, BTreeMap<String, Vec<String>>) {
-    // A target's recorded hooks are removed and the desired ones appended in `hook_file::replace`,
+    // A target's recorded and desired hooks are reconciled in `hook_file::replace`,
     // after keyed-entry reconcile, so the file is loaded after every other writer of it is done. A failed
     // write leaves the file as it was, so the target keeps its prior records.
-    let mut written_records = unchanged_records;
+    let mut written_records = BTreeMap::<String, BTreeMap<String, ConfigEntryRecord>>::new();
     let mut failed_targets = BTreeSet::new();
     for (target_root, hooks) in pending_hooks {
         let Some(permit) = retention.write_permit(&target_root) else {
@@ -678,7 +642,7 @@ fn apply_replacement_writes(
                 continue;
             }
         };
-        merged.insert(target_root.clone(), positions);
+        merged.extend(positions.map(|positions| (target_root.clone(), positions)));
         written_records
             .entry(target_root.clone())
             .or_default()

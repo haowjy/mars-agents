@@ -5,8 +5,9 @@ What the module decides is in [CONTEXT.md](CONTEXT.md).
 
 ## Hook-entry removal
 
-A target's recorded hook entries during the config-entry phase. They are removed whole before
-being rewritten, so the removal result decides whether the write may happen at all.
+A target's recorded hook entries during the config-entry phase. If the target has no desired
+merge hooks, matched records are removed here. Otherwise the replacement reconciles them in
+the same save as the desired entries.
 `RemovalPlan::build` and `execute` (`retention.rs`) run the removal; the closure that does it
 lives in `compiler/config_entries`. `RemovalReport::Confirmed | Unconfirmed { message, retained }`
 folds into the private `RemovalOutcome`, and `RetentionPlan::write_permit` turns that into
@@ -31,7 +32,8 @@ stateDiagram-v2
 - **Unconfirmed removal must suppress the write, not just warn.** The write would otherwise run
   against a file whose recorded entries could not be read or removed.
 - **A target that gets a write is not removed here.** The closure reports it confirmed without
-  touching the file; `hook_file::replace` removes and appends in one load and one save. A failed
+  touching the file; `hook_file::replace` reconciles desired and recorded groups in one load and
+  at most one save. A failed
   write leaves the file as it was, so the target's prior records stay in the lock, and its stale
   keys are not reported removed.
 - **Only a confirmed target reports stale keys removed.** Otherwise a failed target loses its

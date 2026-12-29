@@ -10,8 +10,9 @@ current choices, open to rewriting; the rule is what they serve.
 installed output for it (`LockIndex::contains_installed_output`). In linked
 targets, a copy proceeds only with an installed checksum claim or `--force`, and a
 delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook entries
-are removed or replaced only when recorded and unchanged (`src/target/keyed_entries.rs`,
-`hook_file.rs`). A pre-write journal (`.mars/pending-canonical.json`) publishes
+that match the desired rendering are adopted; surplus matching hook groups are removed.
+Otherwise entries are removed or replaced only when recorded and unchanged (keyed entries can
+also be taken over with force; `src/target/keyed_entries.rs`, `hook_file.rs`). A pre-write journal (`.mars/pending-canonical.json`) publishes
 ownership to the lock before it is removed. In a linked target a skill is the files its
 package ships: a sync writes and removes those around files the user added in the skill's
 directory and never warns about them, and the target record's checksum covers the shipped
@@ -46,8 +47,8 @@ hooks), `tests/sync_recovery.rs`, `tests/sync_behavior.rs`, and the compile-fail
 in `tests/write_capability_compile_fail.rs`: a pending-deletion record exposes no
 installed checksum.
 
-**Gaps.** The journal doesn't cover native and config outputs, so an
-interrupted write there has no recovery. Two ownership predicates exist on purpose
+**Gaps.** The journal doesn't cover native and config outputs. A retry with the same desired
+config entries adopts them, but a no-longer-desired entry with no record stays. Two ownership predicates exist on purpose
 (`LockIndex` for canonical `.mars`, `surface_ownership` for linked targets); don't merge them.
 
 ## Only what it was given

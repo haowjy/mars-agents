@@ -4,10 +4,10 @@
 //!
 //! Loaded, edited and saved through [`JsonDoc`], so a rewrite keeps the file's
 //! symlink, permissions and key order. Hook entries are unkeyed array
-//! elements, so the editing here appends and removes by equality; MCP servers,
-//! keyed by name, go through `mcp_file`.
+//! elements, so reconciliation adopts and removes whole groups by equality.
+//! MCP servers are keyed by name and go through `keyed_entries`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -56,10 +56,8 @@ pub(crate) fn write(path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
     doc.save(path)
 }
 
-/// Remove the entries `records` say mars wrote, then append `hooks`, on one loaded document and
-/// one save. A kill leaves the old file or the new one, never the file between the two, and
-/// nothing else writes it between the load and the save. If the save fails the file is as it was.
-/// Where the document's handlers sit now, which a `dry_run` answers without the save.
+/// Reconcile the desired and recorded entries in one load and at most one save.
+/// Return the new handler positions only when the file changed (or would in a dry run).
 pub(crate) fn replace(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
@@ -67,31 +65,18 @@ pub(crate) fn replace(
     hooks: &[HookEntry],
     dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<TrustPositions, MarsError> {
-    let mut doc = load(path)?.unwrap_or_else(|| JsonDoc::new(SECTION));
-    let stripped = strip(&mut doc, path, records, target, diag);
-    append(&mut doc, path, hooks)?;
-    if !dry_run {
-        save_or_delete(&doc, path, &[], stripped)?;
-    }
-    Ok(positions(&doc))
+) -> Result<Option<TrustPositions>, MarsError> {
+    reconcile(path, records, target, hooks, &[], dry_run, diag)
 }
 
 /// Save `doc`, or delete the file when it holds nothing but the `ignored` keys. Only a file
 /// this change emptied is deleted: one Mars never touched may be the user's, empty on purpose.
-fn save_or_delete(
-    doc: &JsonDoc,
-    path: &Path,
-    ignored: &[&str],
-    changed: bool,
-) -> Result<(), MarsError> {
-    if !doc.is_empty_but(ignored) {
-        return doc.save(path);
+fn save_or_delete(doc: &JsonDoc, path: &Path, ignored: &[&str]) -> Result<(), MarsError> {
+    if doc.is_empty_but(ignored) {
+        crate::target::remove_emptied_file(path)
+    } else {
+        doc.save(path)
     }
-    if changed {
-        crate::target::remove_emptied_file(path)?;
-    }
-    Ok(())
 }
 
 fn append(doc: &mut JsonDoc, path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
@@ -110,32 +95,6 @@ fn append(doc: &mut JsonDoc, path: &Path, hooks: &[HookEntry]) -> Result<(), Mar
         events.extend(hook.entries.iter().cloned().map(to_ordered));
     }
     Ok(())
-}
-
-/// Entries are matched one by one in order, so two hooks with identical entries need two in
-/// the file.
-pub(crate) fn holds_recorded(path: &Path, hooks: &[HookEntry]) -> bool {
-    let Ok(Some(doc)) = load(path) else {
-        return false;
-    };
-    let Some(section) = doc.section() else {
-        return false;
-    };
-    let mut cursor: BTreeMap<&str, usize> = BTreeMap::new();
-    for hook in hooks.iter().filter(|hook| !hook.entries.is_empty()) {
-        let Some(OrderedValue::Array(current)) = section.get(&hook.native_event) else {
-            return false;
-        };
-        let at = cursor.entry(hook.native_event.as_str()).or_default();
-        for entry in &hook.entries {
-            let entry = to_ordered(entry.clone());
-            let Some(found) = current[*at..].iter().position(|c| *c == entry) else {
-                return false;
-            };
-            *at += found + 1;
-        }
-    }
-    true
 }
 
 pub(crate) type TrustPositions = BTreeMap<(String, usize, usize), Value>;
@@ -197,32 +156,77 @@ pub(crate) fn remove_recorded(
     dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Option<TrustPositions>, MarsError> {
-    let Some(mut doc) = load(path)? else {
-        return Ok(None);
-    };
-    if !strip(&mut doc, path, records, target, diag) {
+    reconcile(path, records, target, &[], ignored, dry_run, diag)
+}
+
+#[derive(Default)]
+struct EventMerge {
+    desired: Vec<OrderedValue>,
+    recorded: BTreeSet<usize>,
+}
+
+fn reconcile(
+    path: &Path,
+    records: &BTreeMap<String, ConfigEntryRecord>,
+    target: &str,
+    hooks: &[HookEntry],
+    ignored: &[&str],
+    dry_run: bool,
+    diag: &mut DiagnosticCollector,
+) -> Result<Option<TrustPositions>, MarsError> {
+    let loaded = load(path)?;
+    if loaded.is_none() && hooks.is_empty() {
         return Ok(None);
     }
+    let mut doc = loaded.unwrap_or_else(|| JsonDoc::new(SECTION));
+    let mut events = IndexMap::<&str, EventMerge>::new();
+    for hook in hooks.iter().filter(|hook| !hook.entries.is_empty()) {
+        events
+            .entry(&hook.native_event)
+            .or_default()
+            .desired
+            .extend(hook.entries.iter().cloned().map(to_ordered));
+    }
+    if let Some(section) = doc.section() {
+        match_records(section, records, &mut events, path, target, diag);
+    }
+    if events.is_empty() {
+        return Ok(None);
+    }
+    let section = doc.section_mut();
+    let mut changed = false;
+    for (event, merge) in events {
+        let current = section
+            .entry(event.to_owned())
+            .or_insert_with(|| OrderedValue::Array(Vec::new()));
+        let OrderedValue::Array(current) = current else {
+            unreachable!("validated on load");
+        };
+        if merge.apply(current) {
+            changed = true;
+            if current.is_empty() {
+                section.shift_remove(event);
+            }
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+    doc.drop_section_if_empty();
     if !dry_run {
-        doc.drop_section_if_empty();
-        save_or_delete(&doc, path, ignored, true)?;
+        save_or_delete(&doc, path, ignored)?;
     }
     Ok(Some(positions(&doc)))
 }
 
-/// Remove the recorded entries from `doc` in memory; whether any went. An entry that has
-/// changed is left, with a warning, and the package entry is appended beside it.
-fn strip(
-    doc: &mut JsonDoc,
+fn match_records<'a>(
+    section: &IndexMap<String, OrderedValue>,
+    records: &'a BTreeMap<String, ConfigEntryRecord>,
+    events: &mut IndexMap<&'a str, EventMerge>,
     path: &Path,
-    records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     diag: &mut DiagnosticCollector,
-) -> bool {
-    if doc.section().is_none() {
-        return false;
-    }
-    let mut changed = false;
+) {
     for (key, record) in records {
         let Some((event, name)) = HookEntry::parse_key(key) else {
             continue;
@@ -230,44 +234,56 @@ fn strip(
         let Ok(expected) = serde_json::from_str::<Vec<Value>>(&record.emitted_json) else {
             continue;
         };
-        let (removed, missing) = remove_entries(doc.section_mut(), event, &expected);
-        changed |= removed > 0;
-        if missing > 0 {
+        let mut missing = false;
+        for entry in expected.into_iter().map(to_ordered) {
+            let Some(OrderedValue::Array(current)) = section.get(event) else {
+                missing = true;
+                break;
+            };
+            let recorded = &mut events.entry(event).or_default().recorded;
+            // Historically Mars appended, so when removing an obsolete entry claim
+            // the last equal copy first.
+            if let Some(index) =
+                (0..current.len()).rfind(|i| current[*i] == entry && !recorded.contains(i))
+            {
+                recorded.insert(index);
+            } else {
+                missing = true;
+            }
+        }
+        if missing {
             diag.warn(
                 "config-divergence",
                 format!(
-                    "config-divergence: managed hook `{name}` diverged in target `{target}` at `{}`: an entry Mars wrote was edited or deleted; any edited version stays and the package entry is appended",
+                    "config-divergence: managed hook `{name}` diverged in target `{target}` at `{}`: an entry Mars wrote was edited or deleted; any edited version stays",
                     path.display()
                 ),
             );
         }
     }
-    changed
 }
 
-fn remove_entries(
-    section: &mut IndexMap<String, OrderedValue>,
-    event: &str,
-    expected: &[Value],
-) -> (usize, usize) {
-    let Some(OrderedValue::Array(current)) = section.get_mut(event) else {
-        return (0, expected.len());
-    };
-    let mut removed = 0;
-    for entry in expected {
-        // Mars appends, so the last equal entry is usually the one it wrote. Equality ignores
-        // key order, so when a user's equal entry comes later, theirs is removed and Mars's
-        // stays: the count is right either way, only the surviving entry's layout differs.
-        let entry = to_ordered(entry.clone());
-        if let Some(index) = current.iter().rposition(|candidate| *candidate == entry) {
-            current.remove(index);
-            removed += 1;
-        }
+impl EventMerge {
+    fn apply(self, current: &mut Vec<OrderedValue>) -> bool {
+        let before = current.len();
+        let mut next = 0;
+        let mut index = 0;
+        // Keep the longest prefix of the desired sequence already in order. Re-appending
+        // those groups would move handlers Codex may already have trusted.
+        current.retain(|group| {
+            let recorded = self.recorded.contains(&index);
+            index += 1;
+            if self.desired.get(next) == Some(group) {
+                next += 1;
+                true
+            } else {
+                !recorded && !self.desired.contains(group)
+            }
+        });
+        let changed = current.len() != before || next != self.desired.len();
+        current.extend(self.desired.into_iter().skip(next));
+        changed
     }
-    if removed > 0 && current.is_empty() {
-        section.shift_remove(event);
-    }
-    (removed, expected.len() - removed)
 }
 
 #[cfg(test)]

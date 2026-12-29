@@ -138,23 +138,23 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 One harness's shared config file (`hooks.json`, `opencode.json`, `config.toml`) with Mars entries
 merged into it, plus the lock's per-entry record. Defined in `config_entries/mod.rs`. Per target
 root: desired records are planned in memory (from `lower_merge_outputs` and
-`mcp_file::render_all`), `unchanged_records` decides what to leave alone, `RemovalPlan` removes,
-and the lock's `config_entries` hold what was recorded. A dry run takes the same path and
+`mcp_file::render_all`), `RemovalPlan` gates writes, and the lock's `config_entries` hold what
+was recorded. A dry run takes the same path and
 skips the saves. File-placement hooks (OpenCode, Pi) are a second branch: files recorded in the lock and
 removed when no longer desired through `remove_recorded`, which keeps a file whose hash is no longer the record's.
 
 ```mermaid
 stateDiagram-v2
   [*] --> planned: every target lowered, nothing written
-  planned --> unchanged: desired records equal lock records and the file holds them in order
-  planned --> removing: records differ, or an entry was edited or moved
-  unchanged --> [*]: left alone, file not rewritten
+  planned --> removing: plan for prior hook records
   removing --> removal_failed: hook removal errors
   removing --> removed: nothing yet for a target that gets a write; the removal runs inside the write
   removal_failed --> blocked: write permit withheld
   removed --> writing
   blocked --> [*]: info diagnostic, next sync retries
-  writing --> recorded: merge file loaded, stripped, appended and saved once, records updated
+  writing --> adopted: desired entries already present, file unchanged
+  writing --> recorded: merge file changed and saved once
+  adopted --> [*]: lock written in finalize
   recorded --> [*]: lock written in finalize
 ```
 
@@ -166,13 +166,12 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   holding old and new entries, and Codex keys trust on position.
 - **A removal that fails keeps the prior record and suppresses the write.** Dropping the permit
   appends new entries beside the ones that could not be removed.
-- **Do not rewrite an unchanged merge file.** It moves every entry, and Codex skips hooks it has
-  not re-trusted (`hook_file::trust_positions` snapshots positions before and after).
-- **Removal is one entry at a time and tolerates a missing entry**, warning `config-divergence`.
-  A crash after the file's save and before the lock write looks exactly like a user edit on the
-  next sync, and the new entry is appended again: a duplicate, a known gap that the config-entry
-  journal closes. Equal content in the file is never taken as Mars's own. Removal and append
-  share one load and one save (`hook_file::replace`), so no crash leaves the file between them
+- **Do not rewrite an unchanged merge file.** Codex skips moved handlers that have not been
+  re-trusted (`hook_file::trust_positions` snapshots positions before and after).
+- **Reconcile matched groups, not handler fragments.** A prior group that no longer matches
+  warns `config-divergence`. An existing group equal to the desired one can be adopted even
+  when the old record is stale or missing. Reconciliation shares one load and at most one save
+  (`hook_file::replace`), so no crash leaves the file between removal and installation
   and no other writer of the same physical file, such as an MCP entry through a symlink alias,
   runs between the load and the save. MCP reconcile runs before the hook write for that reason.
 - **Every write goes through `atomic_write_preserving_permissions`** (`config_doc::write_through`),

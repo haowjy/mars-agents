@@ -9,7 +9,8 @@ of all machines is [state-machines/index.md](../../../.context/state-machines/in
 A repository in the global cache, cloned and fetched (`git_cli.rs`), and the content directory
 exported from it for one commit. The clone under `git/` holds objects and is never read as a
 working tree; each commit's files go to their own entry under `archives/` (`<url>@<commit>`,
-the same place a GitHub tarball goes), as `tree/` beside `left-out.json`, so a later fetch of another commit cannot change what an
+the same place a GitHub tarball goes), which holds the files in `tree/` and the links left out of
+them in `left-out.json`, so a later fetch of another commit cannot change what an
 earlier one returned. A per-entry lock is taken first, after a check that the content directory is
 already there. The lock file is `<cache_name>.lock` (appending `.lock` to the full entry filename,
 never `with_extension`), so repositories on the same host do not share a lock.
@@ -54,11 +55,11 @@ An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-
   hard kill between export and rename leaves a `.tmp-*` directory behind.
 - **The export reads the commit and nothing else in the clone.** It runs `git archive`, as GitHub
   does for its tarballs, so `.gitattributes`, `export-ignore` included, and filters come from the exported commit, and
-  both ways leave out the same files. Neither makes a link: both write each one as a copy of what
-  it reaches in the archive (`links.rs`), and list the ones that reach nothing, leave the
-  repository, are absolute or loop in `left-out.json`, which sync reads to warn about the items
-  they are in (`sync/left_out.rs`). The two are published by one rename, so a reader that finds
-  `tree/` finds its list. A clone made by an older mars still
+  both ways leave out the same files. `archive.rs` unpacks both and makes no link: it writes each one
+  as a copy of what it reaches in the archive, by the rule in `links.rs`, and lists the ones it can't
+  copy in `left-out.json`, by path in the repository. Sync reads that list to warn about the items
+  they are in (`sync/left_out.rs`). One rename publishes `tree/` and its list, so a process that finds
+  one finds the other. A clone made by an older mars still
   has a working tree at some other commit; `checkout-index` in the clone read its attributes and
   wrote CRLF or LFS pointers into a commit that has neither, and the directory is permanent. Reading
   files out of `git/<entry>` instead of the content directory brings back the bug where two

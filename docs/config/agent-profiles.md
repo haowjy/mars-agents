@@ -601,7 +601,7 @@ Name the server in full in an `allow`. Claude and OpenCode don't take `mcp(git*)
 
 A name can't contain parentheses, so a rule can't match a tool's arguments:
 `mcp(github/delete_*(repo:x))` is an error. A package that denies or asks by part of a name sets
-`requires-mars` to `>=0.56.10`, because an older Mars reads the `*` as an ordinary character.
+`requires-mars` to `>=0.56.11`, because an older Mars reads the `*` as an ordinary character.
 
 The earlier `mcp-tools:` / `mcp_tools` frontmatter field was **removed**: write the same
 grants as `mcp(server): allow` entries in `tools`. Per-harness projection and lossiness are

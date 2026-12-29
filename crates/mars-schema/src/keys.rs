@@ -180,13 +180,13 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 56, 8),
         gate: Gate::Rules(loads_or_defers_mcp),
     },
-    // A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`). Mars before 0.56.10 reads
+    // A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`). Mars before 0.56.11 reads
     // the `*` as a character of the name: Meridian Flow is given no name for the rule, and Claude
     // agent files get one Claude ignores, with nothing reported.
     Gated {
         key: "tools",
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
-        since: Release(0, 56, 10),
+        since: Release(0, 56, 11),
         gate: Gate::Rules(restricts_by_partial_mcp_name),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the

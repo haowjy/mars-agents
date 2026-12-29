@@ -129,7 +129,7 @@ agent = "lead"
 | `homepage` | string | no | Package or project homepage used in generated plugin manifests |
 | `repository` | string | no | Source repository, as an `https://` URL. Generated plugin manifests carry it as written, and `.mars-provenance.json` as a web address, so someone who installed the plugin can find where to report or fix a problem. See [Trace an item to its repository](../publishing.md#trace-an-item-to-its-repository) |
 | `license` | string | no | Package license identifier used in generated plugin manifests |
-| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), a `deny` or `ask` in `[package.tools]` `>=0.30.0`, a `defer` there or in an agent's `tools` `>=0.56.1`, a `load` or a `defer` on an MCP key in either `>=0.56.8`, a `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`) in either `>=0.56.10`, `[package.agents]` `>=0.55.9`, and `[package.primary]` `>=0.56.2`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
+| `requires-mars` | semver requirement | no | Mars versions that can consume this package. A package needs a floor that its keys set: `schema = 1` and `uses-providers` need `>=0.20.0`, `[plugin]` `>=0.19.0`, `[hooks]` in a `hook.toml` `>=0.25.0` (see [Using `[hooks]` in a package](mcp-and-hooks.md#upgrading)), a `deny` or `ask` in `[package.tools]` `>=0.30.0`, a `defer` there or in an agent's `tools` `>=0.56.1`, a `load` or a `defer` on an MCP key in either `>=0.56.8`, a `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`) in either `>=0.56.11`, `[package.agents]` `>=0.55.9`, and `[package.primary]` `>=0.56.2`; the highest one wins. `mars check` fails when `requires-mars` is missing or lower and names the key and the line to write. `mars version` writes the floor when the requirement is lower |
 | `requires-meridian` | semver requirement | no | Meridian versions that can consume this package; skipped when Mars runs standalone |
 | `primary` | table | no | `agent = "lead"` names the agent of this package that people should start in, by its file name without `.md`. A project that adds the package gets it as its default agent, unless a package before it names one ([`mars list --json`](../cli/json-output.md#the-agent-a-project-starts-with)). `[overrides]` in `mars.local.toml` swaps where a package is read from and not its place in the order. It must be an agent the package ships itself, not a dependency's: any other name fails `mars check`, `mars validate` and the package's own sync. A project that installs the package still syncs, and gets no default from it. `primary-agent = "lead"` under `[package]` is the [deprecated](retired-keys.md#package-primary-agent) spelling. See [Name the agent people start with](../publishing.md#name-the-agent-people-start-with) |
 | `tools` | table | no | Tool rules applied to each agent this package ships. See [Package tool rules](#package-tool-rules-packagetools) |
@@ -527,7 +527,7 @@ requires-mars = ">=0.30.0"
   so they refuse the package instead; `mars check` fails when a package with a `deny` or `ask`
   in `[package.tools]` does not, and `mars version` writes it. A `defer` needs `>=0.56.1`; a `load`, or a `defer` on an
   MCP key (`mcp(github)`), needs `>=0.56.8`; a `deny` or `ask` on part of an MCP name
-  (`mcp(github/delete_*)`) needs `>=0.56.10`.
+  (`mcp(github/delete_*)`) needs `>=0.56.11`.
 - **Plugin builds** carry the rules in each agent. `[settings.tools]` stays out of a plugin:
   it belongs to the author's machine. A scoped rule that a plugin target cannot carry is
   reported by the usual lost-restriction lines.
@@ -679,7 +679,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   - `mars check`, `mars init` and the plugin build never apply these rules, since they preview
     or build a package for other projects.
 
-- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule. A `defer` needs `"0.56.1"`, and a `load` or a `defer` on an MCP key needs `"0.56.8"`: an older Mars can't read the file. A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`) needs `"0.56.10"`: an older Mars reads the `*` as an ordinary character.
+- **Older Mars.** A project that relies on a project-wide rule sets `min_mars_version = "0.30.0"` or higher, so an older Mars fails `mars sync` instead of ignoring the rule. A `defer` needs `"0.56.1"`, and a `load` or a `defer` on an MCP key needs `"0.56.8"`: an older Mars can't read the file. A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`) needs `"0.56.11"`: an older Mars reads the `*` as an ordinary character.
 
 ### User config
 

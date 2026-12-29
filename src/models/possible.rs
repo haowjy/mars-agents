@@ -101,6 +101,7 @@ impl<'a> SessionPossibleSource<'a> {
     }
 
     pub fn all_rows(&mut self) -> Vec<PossibleRow> {
+        self.session.load_together(self.scope.permitted());
         mars_schema::harness::ALL
             .iter()
             .flat_map(|harness| match self.rows_for(*harness) {

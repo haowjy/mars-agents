@@ -457,6 +457,8 @@ mod tests {
             ("mcp", "github/repo/delete", "github/repo/delete", None),
             ("mcp", "github/delete_*", "github/delete_repo", Some(true)),
             ("mcp", "git*", "github/delete_repo", Some(true)),
+            ("mcp", "github/*", "github/run(fast)", Some(true)),
+            ("mcp", "github/run(fast)", "github/run(fast)", None),
             ("mcp", "github/*", "github", None),
             ("mcp", "github/*", "github/", None),
             ("mcp", "github/*", "github/*", None),

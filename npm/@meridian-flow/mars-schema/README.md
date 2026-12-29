@@ -265,7 +265,7 @@ matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
   tool name may contain `/`. In a pattern, `*` matches any characters, or none,
   anywhere in the server or the tool name (`github/delete_*`, `git*/search`); a
   pattern with only a server covers all its tools. The result is `undefined` for
-  a name with parentheses (`github/delete_*(repo:x)`), and for a subject whose
+  a pattern with parentheses (`github/delete_*(repo:x)`), and for a subject whose
   server or tool is empty or holds a `*`.
 - **Other capabilities:** Mars leaves their scope meaning undefined. In
   particular, harnesses disagree about path roots and whether a wildcard

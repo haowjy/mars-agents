@@ -68,7 +68,7 @@ unchanged. The record covers the shipped files only
 `.mars/pending-targets.json` entry or the projection without generated files. It adds a generated
 file only if that reproduces the record. When none of that does, as after a pull that replaced the
 copy but not `.mars`, the list is the files on disk that reproduce the record
-(`files_covered`), if there are such. An occupied incoming path the previous copy did not
+(`hash::files_covered`), if there are such. An occupied incoming path the previous copy did not
 ship blocks the write, unless it already holds what Mars would write or the user runs
 `--force`, which saves the copy before replacing it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
 from the copy without a generated file (`dir_copy::installed_basis`) and the record says whether

@@ -52,7 +52,7 @@ fn check(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Check::Absent),
         Err(error) => return Err(MarsError::io("read metadata for", path, error)),
     };
-    let own = if dir_copy::is_dir_copy(kind, record.dest_path.as_str()) {
+    let own = if crate::lock::is_dir_output(kind, record.dest_path.as_str()) {
         shipped.is_some_and(|shipped| match (in_flight, record.installed_checksum()) {
             (Some(files), _) => dir_copy::in_flight_own(path, shipped, files),
             (None, Some(recorded)) => {
@@ -114,7 +114,7 @@ pub(crate) fn judge(
     let path = target_root.join(dest_rel);
     let entry = pending.active_for(target, dest_rel, Some(record));
     let recorded = record.installed_checksum();
-    let shipped = dir_copy::is_dir_copy(kind, dest_rel)
+    let shipped = crate::lock::is_dir_output(kind, dest_rel)
         .then(|| {
             dir_copy::shipped_for_removal(
                 store,

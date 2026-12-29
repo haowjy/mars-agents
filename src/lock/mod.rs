@@ -14,6 +14,7 @@ use crate::models::ModelAlias;
 use crate::types::{ContentHash, DestPath, SourceName, SourceOrigin};
 
 pub(crate) mod machine;
+pub(crate) mod package_dir;
 mod pulled;
 mod targets;
 
@@ -376,6 +377,16 @@ pub fn is_generated_hook_file(kind: ItemKind, dest_path: &str) -> bool {
     kind == ItemKind::Hook
         && file_name.starts_with("mars-")
         && (file_name.ends_with(".ts") || file_name.ends_with(".json"))
+}
+
+/// Whether a lock output of `kind` in a target names a directory of the files its package ships
+/// (`target_sync::dir_copy`), and not a single file.
+pub(crate) fn is_dir_output(kind: ItemKind, dest_path: &str) -> bool {
+    match kind {
+        ItemKind::Skill | ItemKind::McpServer => true,
+        ItemKind::Hook => !is_generated_hook_file(kind, dest_path),
+        ItemKind::Agent | ItemKind::BootstrapDoc => false,
+    }
 }
 
 impl OutputRecord {
@@ -1631,7 +1642,7 @@ fn upsert_target_output(
     let dest = DestPath::from(dest_path);
     for item in lock.items.values_mut() {
         let scoped_owner =
-            crate::sync::package_dir::PackageDir::from_native(item.kind, target_root, dest_path)
+            crate::lock::package_dir::PackageDir::from_native(item.kind, target_root, dest_path)
                 .map(|dir| dir.canonical());
         let owns_output = if let Some(owner) = scoped_owner.as_ref() {
             item.outputs.iter().any(|output| {

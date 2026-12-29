@@ -7,7 +7,7 @@ use super::installed_token;
 use crate::compiler::hooks::{HookRank, ParsedHookItem, error_message};
 use crate::diagnostic::DiagnosticCollector;
 use crate::lock::RecordRef;
-use crate::sync::package_dir::PackageDir;
+use crate::lock::package_dir::PackageDir;
 use crate::sync::target::SelectedHook;
 use crate::target::mcp_file::MCP_KIND;
 use crate::target::plugin::HOOK_ENTRY_KIND;

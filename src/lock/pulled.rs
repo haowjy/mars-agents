@@ -5,7 +5,7 @@
 //! and so is the `.mars/` store, which nobody commits.
 //!
 //! A claim is of what the record covers and no more: in a directory the files its checksum
-//! reproduces (`dir_copy::files_covered`), and of a hook the groups that are there.
+//! reproduces (`hash::files_covered`), and of a hook the groups that are there.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -13,12 +13,11 @@ use serde_json::Value;
 
 use super::{
     CANONICAL_TARGET_ROOT, ConfigEntryRecord, InstalledRecords, LockIndex, LockedItemV2,
-    OutputRecord,
+    OutputRecord, is_dir_output,
 };
 use crate::hash;
 use crate::layout::Layout;
 use crate::target::{HookEntry, hook_file, keyed_entries};
-use crate::target_sync::dir_copy;
 use mars_schema::item::ItemKind;
 
 /// Take into `installed` each record of `shared` that describes what is on disk. Only a record
@@ -96,8 +95,8 @@ fn on_disk(layout: &Layout, kind: ItemKind, output: &OutputRecord) -> bool {
         return false;
     };
     let path = layout.in_target(&output.target_root, output.dest_path.as_str());
-    if dir_copy::is_dir_copy(kind, output.dest_path.as_str()) {
-        return dir_copy::files_covered(&path, recorded).is_some();
+    if is_dir_output(kind, output.dest_path.as_str()) {
+        return hash::files_covered(&path, recorded).is_some();
     }
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.is_file())

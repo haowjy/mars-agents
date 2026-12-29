@@ -146,7 +146,7 @@ pub(crate) fn target_dest_rel(outcome: &ActionOutcome, target_name: &str) -> Opt
     {
         return None;
     }
-    match crate::sync::package_dir::PackageDir::parse_canonical(
+    match crate::lock::package_dir::PackageDir::parse_canonical(
         outcome.item_id.kind,
         &outcome.dest_path,
     ) {
@@ -207,7 +207,7 @@ pub(crate) fn before_apply(
                     continue;
                 };
                 if target == crate::lock::CANONICAL_TARGET_ROOT
-                    || !dir_copy::is_dir_copy(item.kind, dest_rel)
+                    || !crate::lock::is_dir_output(item.kind, dest_rel)
                     || pending.active_for(target, dest_rel, Some(output)).is_some()
                 {
                     continue;

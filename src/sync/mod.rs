@@ -10,7 +10,6 @@ mod local_items;
 pub(crate) mod machine_local;
 pub mod mutation;
 mod package_agents;
-pub(crate) mod package_dir;
 mod package_tools;
 pub mod plan;
 pub(crate) mod recovery;

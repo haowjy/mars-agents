@@ -359,7 +359,7 @@ fn check_target_divergence(
             // A directory is judged as a sync judges it: by the files its package ships there (not
             // files the user added beside them), and as Mars's own while a write Mars began is
             // unfinished.
-            if dir_copy::is_dir_copy(item.kind, dest_path.as_str())
+            if crate::lock::is_dir_output(item.kind, dest_path.as_str())
                 && dir_copy::is_real_dir(&target_path)
             {
                 let (state, in_flight) = dir_copy::classify_installed(

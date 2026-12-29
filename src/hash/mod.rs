@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -88,6 +89,24 @@ pub(crate) fn dir_file_hashes(
     let mut entries = Vec::new();
     collect_file_hashes(dir, dir, &mut entries, &[], ignore)?;
     Ok(entries)
+}
+
+/// The files in the directory at `dir` that `recorded` covers, when it can be shown from them alone:
+/// all of them, or all but what the directory's own `.gitignore` files ignore. `None` when neither
+/// reproduces it. A checksum says nothing about a file outside this set, so nothing may delete one
+/// by it.
+pub(crate) fn files_covered(dir: &Path, recorded: &ContentHash) -> Option<BTreeSet<String>> {
+    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
+        return None;
+    }
+    let ignore = CompiledItemIgnore::for_disk_fallback(dir);
+    [Some(&ignore).filter(|ignore| !ignore.is_empty()), None]
+        .into_iter()
+        .find_map(|ignore| {
+            let files = dir_file_hashes(dir, ignore).ok()?;
+            let paths = files.iter().map(|(path, _)| path.clone()).collect();
+            (hash_file_manifest(files) == recorded.as_ref()).then_some(paths)
+        })
 }
 
 /// Hash a directory tree while skipping non-shipped entries matched by covering `.gitignore` rules.

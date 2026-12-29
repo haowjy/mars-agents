@@ -25,16 +25,6 @@ pub(crate) fn skill_variant_key(target_name: &str) -> Option<&'static str> {
     crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
 }
 
-/// Whether the lock's record of `kind` at `dest_rel` in a target names a directory this module
-/// writes, and not a single file.
-pub(crate) fn is_dir_copy(kind: ItemKind, dest_rel: &str) -> bool {
-    match kind {
-        ItemKind::Skill | ItemKind::McpServer => true,
-        ItemKind::Hook => !crate::lock::is_generated_hook_file(kind, dest_rel),
-        ItemKind::Agent | ItemKind::BootstrapDoc => false,
-    }
-}
-
 /// The copy of the `.mars` directory at `source` that `target_name` gets; `kept_loadable` is
 /// [`KeptLoadable`](crate::compiler::skills::kept_loadable::KeptLoadable)'s answer for a skill
 /// there.
@@ -122,24 +112,7 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    files_covered(dest, recorded).unwrap_or(paths)
-}
-
-/// The files at `dest` that `recorded` covers, when it can be shown from them alone: all of them,
-/// or all but what the directory's own `.gitignore` files ignore. `None` when neither reproduces
-/// it. A checksum says nothing about a file outside this set, so nothing may delete one by it.
-pub(crate) fn files_covered(dest: &Path, recorded: &ContentHash) -> Option<BTreeSet<String>> {
-    if !is_real_dir(dest) {
-        return None;
-    }
-    let ignore = crate::fs::ignore::CompiledItemIgnore::for_disk_fallback(dest);
-    [Some(&ignore).filter(|ignore| !ignore.is_empty()), None]
-        .into_iter()
-        .find_map(|ignore| {
-            let files = crate::hash::dir_file_hashes(dest, ignore).ok()?;
-            let paths = files.iter().map(|(path, _)| path.clone()).collect();
-            (crate::hash::hash_file_manifest(files) == recorded.as_ref()).then_some(paths)
-        })
+    crate::hash::files_covered(dest, recorded).unwrap_or(paths)
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error
@@ -327,7 +300,7 @@ fn stored<'a>(
     dest_rel: &str,
     ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
 ) -> (PathBuf, Option<&'a crate::fs::ignore::InstalledItemIgnore>) {
-    let dest = crate::sync::package_dir::PackageDir::from_native(kind, target_name, dest_rel)
+    let dest = crate::lock::package_dir::PackageDir::from_native(kind, target_name, dest_rel)
         .map_or_else(|| dest_rel.to_string(), |dir| dir.canonical().to_string());
     (store.join(&dest), ignore_rules.get(&dest))
 }
@@ -349,7 +322,7 @@ pub(crate) fn shipped_for_removal(
     let (store_copy, item_ignore) = stored(store, kind, target_name, dest_rel, ignore_rules);
     let copy = installed_basis(&store_copy, kind, target_name, item_ignore);
     if copy.is_none() && entry.is_none() {
-        return files_covered(dest, recorded?);
+        return crate::hash::files_covered(dest, recorded?);
     }
     let copy = copy.unwrap_or_else(SkillProjection::empty);
     let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());

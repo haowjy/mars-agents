@@ -21,8 +21,8 @@ use crate::model_rules::{
 };
 use crate::models::{CachedModel, DEFAULT_CATALOG_PROVIDERS, provider_filter};
 
-/// The file name a package's text is reported under: the lock holds what the installed packages
-/// say about aliases and agents.
+/// The file a package's text is reported under, unless [`ConfigLayers::packages_in`] names another:
+/// the lock holds what the installed packages say about aliases and agents.
 const LOCK_FILE: &str = "mars.lock";
 
 #[derive(Debug, Clone, Default)]
@@ -41,9 +41,21 @@ struct ConfigLayer {
     agents: IndexMap<String, AgentLines>,
 }
 
-/// The config files, lowest first.
-#[derive(Debug, Clone, Default)]
-pub struct ConfigLayers(Vec<ConfigLayer>);
+#[derive(Debug, Clone)]
+pub struct ConfigLayers {
+    /// Lowest first.
+    files: Vec<ConfigLayer>,
+    packages_file: &'static str,
+}
+
+impl Default for ConfigLayers {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            packages_file: LOCK_FILE,
+        }
+    }
+}
 
 /// The agent a launch runs, for the rules its profile holds; the default is no agent.
 #[derive(Debug, Clone, Copy, Default)]
@@ -69,6 +81,11 @@ pub struct AliasView<'a> {
 }
 
 impl ConfigLayers {
+    /// Name the file that holds what the installed packages say.
+    pub fn packages_in(&mut self, file: &'static str) {
+        self.packages_file = file;
+    }
+
     /// Add a file above the ones already here. `append_instructions` and `policies` are its
     /// `[settings]`' own.
     pub fn push(
@@ -79,7 +96,7 @@ impl ConfigLayers {
         aliases: &IndexMap<String, ModelAlias>,
         agents: &IndexMap<String, AgentOverlay>,
     ) {
-        self.0.push(ConfigLayer {
+        self.files.push(ConfigLayer {
             file,
             append_instructions: append_instructions.cloned(),
             policies: policies.map(<[_]>::to_vec),
@@ -110,7 +127,7 @@ impl ConfigLayers {
         &self,
         agent: Option<&str>,
     ) -> impl DoubleEndedIterator<Item = (Option<&str>, &AgentLines)> {
-        self.0
+        self.files
             .iter()
             .filter_map(move |layer| Some((layer.file.as_deref(), layer.agents.get(agent?)?)))
     }
@@ -146,7 +163,7 @@ impl ConfigLayers {
             .flat_map(|(file, lines)| rules(&lines.entries, &lines.policies, file));
         let profile = rules(agent.entries, agent.policies, agent.file);
         let settings = self
-            .0
+            .files
             .iter()
             .rev()
             .find_map(|layer| Some((layer.policies.as_deref()?, layer.file.as_deref())))
@@ -172,7 +189,7 @@ impl ConfigLayers {
         dependency: &IndexMap<String, ModelAlias>,
         matched: &MatchedPolicies,
     ) -> ResolvedInstructions {
-        let mut resolved = ResolvedInstructions::fold(self.0.iter().filter_map(|layer| {
+        let mut resolved = ResolvedInstructions::fold(self.files.iter().filter_map(|layer| {
             Some(Layer {
                 source: "settings",
                 name: None,
@@ -189,7 +206,7 @@ impl ConfigLayers {
         let package = agent.package_instructions.map(|value| Layer {
             source: "package",
             name: agent.name,
-            file: Some(LOCK_FILE),
+            file: Some(self.packages_file),
             value,
         });
         let overlays = self.agent_lines(agent.name).filter_map(|(file, lines)| {
@@ -213,11 +230,14 @@ impl ConfigLayers {
         name: &str,
         dependency: &IndexMap<String, ModelAlias>,
     ) -> ResolvedInstructions {
-        let package = dependency
-            .get(name)
-            .and_then(|alias| Some((Some(LOCK_FILE), alias.append_instructions.as_ref()?)));
+        let package = dependency.get(name).and_then(|alias| {
+            Some((
+                Some(self.packages_file),
+                alias.append_instructions.as_ref()?,
+            ))
+        });
         let files = self
-            .0
+            .files
             .iter()
             .filter_map(|layer| Some((layer.file.as_deref(), layer.aliases.get(name)?)));
         ResolvedInstructions::fold(package.into_iter().chain(files).map(|(file, value)| Layer {

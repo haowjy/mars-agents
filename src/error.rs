@@ -70,6 +70,10 @@ pub enum LockError {
     #[error("{message}")]
     PendingWrite { message: String },
 
+    /// `mars.lock` holds only versions, and no other file says what this machine installed.
+    #[error("{message}")]
+    RecordGone { message: String },
+
     #[error("parse error: {0}")]
     Parse(#[from] toml::de::Error),
 

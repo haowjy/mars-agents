@@ -115,6 +115,8 @@ fn request(root: Vec<Dependency>) -> Request {
         supplied: BTreeMap::new(),
         overrides: BTreeMap::new(),
         locked: BTreeMap::new(),
+        stand_ins: BTreeMap::new(),
+        for_everyone: false,
         mode: Mode::Sync,
         engine: Engine {
             mars: Version::new(1, 0, 0),

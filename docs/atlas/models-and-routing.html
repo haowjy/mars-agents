@@ -80,7 +80,7 @@ Global per-harness JSON caches (`availability/{pi,opencode-probe,agy-probe}.json
 
 ## Alias Merging Precedence
 
-1. **Dependencies (declaration order)**: Collected in the order dependencies appear in the consumer's `mars.toml` (not alphabetical). On sibling conflict, the earlier declaration wins; diamond dependencies inherit the earliest direct dependency's position. Persisted to `mars.lock` as `dependency_model_aliases`.
+1. **Dependencies (declaration order)**: Collected in the order dependencies appear in the consumer's `mars.toml` (not alphabetical). On sibling conflict, the earlier declaration wins; diamond dependencies inherit the earliest direct dependency's position. Persisted as `dependency_model_aliases` in `.mars/machine.lock`, or in a v3 `mars.lock`.
 2. **Consumer config**: `mars.toml` + `mars.local.toml` + `~/.mars/config.toml` always win over dependency aliases and are overlaid at read time (never baked into `mars.lock`).
 3. **Builtin aliases**: `opus`, `sonnet`, `haiku`, `codex`, `gpt`, `gemini` are injected **only** when neither dependencies nor consumer config define any aliases.
 

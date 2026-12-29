@@ -177,6 +177,10 @@ pub struct ResolveOptions {
     pub ignore_requires_mars: bool,
     pub ignore_requires_meridian: bool,
     pub(crate) source_overrides: indexmap::IndexMap<SourceName, std::path::PathBuf>,
+    /// `mars_schema::resolve::Request::stand_ins`.
+    pub(crate) stand_ins: crate::lock::Versions,
+    /// `mars_schema::resolve::Request::for_everyone`.
+    pub(crate) for_everyone: bool,
     pub(crate) prepared_sources:
         indexmap::IndexMap<SourceName, std::sync::Arc<mars_schema::prepare::Prepared>>,
     /// What selection reads of the package being synced, whose items join after resolution: its
@@ -195,6 +199,8 @@ impl Default for ResolveOptions {
             ignore_requires_mars: false,
             ignore_requires_meridian: false,
             source_overrides: indexmap::IndexMap::new(),
+            stand_ins: indexmap::IndexMap::new(),
+            for_everyone: false,
             prepared_sources: indexmap::IndexMap::new(),
             own_package: None,
             progress: None,

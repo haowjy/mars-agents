@@ -152,6 +152,19 @@ impl<'a> Run<'a> {
         Ok(None)
     }
 
+    /// What this machine took before in place of the locked row ([`super::Request::stand_ins`]).
+    pub(super) fn stand_in(&self, pending: &Pending<'_>) -> Option<&'a LockedDependency> {
+        let req = self.req;
+        req.stand_ins
+            .get(&pending.dep.name)
+            .filter(|row| locked_matches(row, pending.id))
+    }
+
+    /// Whether a locked commit that is gone stops the run, instead of resolving again.
+    pub(super) fn keeps_locked_commits(&self, mode: VersionMode) -> bool {
+        mode == VersionMode::Frozen || self.req.for_everyone
+    }
+
     fn frozen<T>(&mut self, message: String) -> Single<T> {
         Err(self
             .fail::<T>(Failure::Frozen { message })
@@ -317,11 +330,18 @@ impl<'a> Run<'a> {
             tag: Some(ref_name.to_string()),
             ..resolved
         };
-        if let Some((row, commit)) = locked.zip(preferred) {
+        let stand_in = match mode {
+            VersionMode::Choose(SelectionPolicy::PreferLockThenLatest) => self
+                .stand_in(pending)
+                .filter(|row| row.version.as_deref() == Some(ref_name)),
+            _ => None,
+        }
+        .and_then(|row| Some((row, row.commit.as_deref()?)));
+        for (row, commit) in locked.zip(preferred).into_iter().chain(stand_in) {
             if let Some(selected) = self.replay(dep, row, pinned(git_ref(url, commit)))? {
                 return Ok(selected);
             }
-            if mode == VersionMode::Frozen {
+            if self.keeps_locked_commits(mode) {
                 return Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into());
             }
             self.note(
@@ -354,6 +374,9 @@ impl<'a> Run<'a> {
         {
             if let Some(selected) = self.replay(dep, row, git_ref(url, commit))? {
                 return Ok(selected);
+            }
+            if self.req.for_everyone {
+                return Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into());
             }
             self.note(
                 Level::Warning,
@@ -456,16 +479,26 @@ impl<'a> Run<'a> {
         // A lock row with a commit and no version is an untagged repository's HEAD; the same
         // rule keeps it. A selector that is no version (a ref pin since dropped) is not it.
         let mut locked_unreachable = false;
-        if let Some((row, commit)) = locked.zip(locked_commit)
-            && (locked_version.is_some() || locked_version_raw.is_none())
-            && keeps_lock(&requests, locked_version.as_ref(), policy, &excluded)
-        {
-            let reference = match locked_version.as_ref() {
-                Some(version) => tagged(url, commit, version.clone(), locked_version_raw),
+        for row in locked.into_iter().chain(self.stand_in(pending)) {
+            let Some(commit) = row.commit.as_deref() else {
+                continue;
+            };
+            let raw = row.version.as_deref();
+            let version = raw.and_then(parse_tag);
+            if (version.is_none() && raw.is_some())
+                || !keeps_lock(&requests, version.as_ref(), policy, &excluded)
+            {
+                continue;
+            }
+            let reference = match version {
+                Some(version) => tagged(url, commit, version, raw),
                 None => git_ref(url, commit),
             };
             match self.replay(dep, row, reference)? {
                 Some(resolved) => return Ok(resolved),
+                None if self.req.for_everyone => {
+                    return Err(self.unreachable::<()>(dep, url, commit).unwrap_err().into());
+                }
                 None => {
                     self.locked_unreachable(url, commit);
                     locked_unreachable = true;
@@ -536,6 +569,26 @@ fn git_ref(url: &str, commit: &str) -> Ref {
             commit: commit.to_string(),
         },
     }
+}
+
+/// Whether a sync would keep `row` for an entry that asks for `id` at `constraint`: the same
+/// source, at a version the entry allows. Whether its commit still exists is not asked.
+pub fn row_satisfies(row: &LockedDependency, id: &SourceId, constraint: &Constraint) -> bool {
+    locked_matches(row, id)
+        && match (id, constraint) {
+            (SourceId::Path { .. }, _) => true,
+            (_, Constraint::RefPin(reference)) => row.version.as_ref() == Some(reference),
+            _ => {
+                let version = row.version.as_deref().and_then(parse_tag);
+                (version.is_some() || row.version.is_none())
+                    && keeps_lock(
+                        &[("", constraint)],
+                        version.as_ref(),
+                        SelectionPolicy::PreferLockThenLatest,
+                        &HashSet::new(),
+                    )
+            }
+        }
 }
 
 /// Whether the lock row describes this source: the same repository (or path), subpath and

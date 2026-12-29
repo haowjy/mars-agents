@@ -58,7 +58,7 @@ The durable record in `.mars/machine.lock` (checksum or `emitted_json`) or a plu
 
 ## Cross-Cutting Anchor: Lock Output Record
 
-`OutputState` (`src/lock/mod.rs:348`) is the foundation of Mars's ownership model across target sync, native agent compilation, and orphan cleanup. A `PendingDeletion` tombstone authorizes **deletion only** — never an overwrite — until the path is confirmed gone or re-installed.
+`OutputState` (`src/lock/mod.rs:364`) is the foundation of Mars's ownership model across target sync, native agent compilation, and orphan cleanup. A `PendingDeletion` tombstone authorizes **deletion only** — never an overwrite — until the path is confirmed gone or re-installed.
 
 ```mermaid
 stateDiagram-v2
@@ -97,13 +97,13 @@ Transaction phases, crash journals, and lock schema.
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
-| Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:228` |
-| Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:278` |
+| Sync pipeline phases | One `mars sync` from `LoadedConfig` to `finalize` | `src/sync/mod.rs:49` |
+| Canonical write journal | `.mars/pending-canonical.json` un-published writes | `src/sync/recovery.rs:46` |
 | Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
 | MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |
-| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` · `src/lock/.context/state-machines.md` |
-| Lock file schema lifecycle | Accepted versions of `mars.lock` and `machine.lock` (`v3`, `v2` fallback, `Newer`, `Corrupt`, `Repair`), and whether `machine.lock` is complete | `src/lock/mod.rs:735` · `src/lock/.context/state-machines.md` |
+| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:364` · `src/lock/.context/state-machines.md` |
+| Lock file schema lifecycle | Accepted versions of `mars.lock` and `machine.lock` (`v4` versions only, `v3` records, `v2` fallback, `Newer`, `Corrupt`, `Repair`), and whether `machine.lock` is complete | `src/lock/mod.rs:793` · `src/lock/.context/state-machines.md` |
 | Hook-entry removal | Recorded hook entries: confirmed removed or retained | `src/surface_ownership/.context/state-machines.md` |
 | `.mars/sync.lock` | Exclusive project mutation flock | `src/fs/.context/state-machines.md` |
 | Latched read error | Failed read inside `TreeSource` (no error channel) | `src/package_prepare/.context/state-machines.md` |
@@ -146,7 +146,7 @@ Graph resolution, source caches, catalog/probe caches, auth evidence, routing, c
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
-| Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:98` |
+| Package resolution | One source in a resolve pass, and restarts across passes | `crates/mars-schema/src/resolve/package.rs:97` |
 | Engine-requirement fallback | Candidates excluded for `requires-mars` / `requires-meridian` | `src/resolve/.context/state-machines.md` |
 | Source version and commit | Which rung of the pin / lock / tag / HEAD ladder answered | `crates/mars-schema/src/resolve/version.rs:102` |
 | Git cache entry | Cloned repo under `git/` and commit export under `archives/` | `src/source/git_cli.rs:37` · `src/source/.context/state-machines.md` |

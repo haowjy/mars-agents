@@ -24,9 +24,9 @@ Dependency resolution is split cleanly across a pure graph solver in `crates/mar
 
 ::: graph resolve_arch "Resolver & Source Cache Architecture" layout=LR
 group pure "crates/mars-schema/src/resolve (Pure)"
-  run["Run & Pass\nRestart & Oscillation"]:::violet file="crates/mars-schema/src/resolve/package.rs:98"
+  run["Run & Pass\nRestart & Oscillation"]:::violet file="crates/mars-schema/src/resolve/package.rs:97"
   ladder["Version & Plugin Ladder\nversion.rs · plugin.rs"]:::violet file="crates/mars-schema/src/resolve/version.rs:102"
-  engine["Engine Fallback\nrequires-mars / meridian"]:::amber file="crates/mars-schema/src/resolve/package.rs:830"
+  engine["Engine Fallback\nrequires-mars / meridian"]:::amber file="crates/mars-schema/src/resolve/package.rs:840"
 end
 group io "src/resolve & src/source (I/O)"
   answers["CliAnswers\nParallel Frontier Loop"]:::primary file="src/resolve/answers.rs:62"
@@ -55,7 +55,7 @@ archive -> cache : "tree/ + left-out.json"
 
 ## run
 `Run` (`package.rs`) drives one or more `Pass` walks over the dependency graph. A restart discards the current `Pass` (registry, constraints, diagnostics) and rebuilds it with `overrides`, `history`, and `exclusions` (all keyed by `SourceId`).
-- File: crates/mars-schema/src/resolve/package.rs:98
+- File: crates/mars-schema/src/resolve/package.rs:97
 
 ## ladder
 `resolve_single_source` (`version.rs`) and `plugin.rs` walk a fixed fallback ladder: ref pin → frozen/locked replay → tag scan (`mars_schema::version::select`) → untagged HEAD.
@@ -63,7 +63,7 @@ archive -> cache : "tree/ + left-out.json"
 
 ## engine
 Checks `requires-mars` and `requires-meridian` in each candidate's `[package]` table. A candidate whose engine requirement isn't met is added to `Run.exclusions` (keyed by `(SourceId, version)`) and the pass retries with the next candidate; if none survives, `engine_unsatisfiable` reports the excluded versions or safely returns the underlying `conflict`.
-- File: crates/mars-schema/src/resolve/package.rs:830
+- File: crates/mars-schema/src/resolve/package.rs:840
 
 ## answers
 Implements `mars_schema::resolve::Answers` for the CLI (`src/resolve/answers.rs:62`). A path or a commit already in the cache is answered as it is asked; for the rest, `resolve()` loops on `Outcome::Needs(Vec<Need>)` and `CliAnswers::fulfill_needs` dispatches each frontier batch in parallel via `std::thread::scope` (up to `MAX_CONCURRENT_FETCHES = 8` workers), reporting progress through `ProgressSink` (`src/progress.rs:1`) and mapping `CommitUnreachable` to `Answer::Missing` (the only answer that drops a lock). In `Mode::Upgrade` the lookups of the rest of the locked graph start beside the first batch (`start_early`), so an upgrade that changes no dependency waits for about one round of lookups whatever the graph's depth.
@@ -100,7 +100,7 @@ Global cache root (`~/.cache/mars/cache` or `MARS_CACHE_DIR`). Immutable commit 
 
 ## Package Resolution & Restart Loop
 
-`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:438`) is a pure function over `Answers`. Both the CLI and Meridian Flow drive it in a frontier loop: each pass collects all unanswered lookups into `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`), which `CliAnswers::fulfill_needs` fetches concurrently with `std::thread::scope` before re-entering the solver.
+`mars_schema::resolve::resolve` (`crates/mars-schema/src/resolve/mod.rs:423`) is a pure function over `Answers`. Both the CLI and Meridian Flow drive it in a frontier loop: each pass collects all unanswered lookups into `Outcome::Needs(Vec<Need>)` (`Need::Tags`, `Need::Ref`, `Need::Tree`), which `CliAnswers::fulfill_needs` fetches concurrently with `std::thread::scope` before re-entering the solver.
 
 ```mermaid
 stateDiagram-v2

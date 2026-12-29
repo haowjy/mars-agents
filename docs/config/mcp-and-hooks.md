@@ -177,7 +177,7 @@ reads only `mcp.<name>`, so the older form works on both.
 ### Ownership
 
 An entry is Mars's only while its content still equals what Mars last wrote
-(`mars.lock` records it as `emitted_json`):
+(`.mars/machine.lock` records it as `emitted_json`):
 
 - A server the lock does not own with the same name as a package server is
   **kept**, with an `mcp-unmanaged-collision` warning. `mars sync --force` adopts it.
@@ -494,7 +494,7 @@ my-package/hooks/protect-tmux-server/
 This is not the `hooks` key in an Agent's or skill's frontmatter. That key is Claude's own
 setting for one agent or skill: Mars carries it unchanged in `harness-overrides.claude`, only
 `.claude/` output has it, and it never reads it. A `hook.toml` is package content: Mars
-validates it, renders it for each target, and records it in `mars.lock`.
+validates it, renders it for each target, and records it in `.mars/machine.lock`.
 
 ```toml
 # hooks/protect-tmux-server/hook.toml
@@ -1208,7 +1208,7 @@ searches on 1.6.4, match `Bash` and inspect `tool_input.command`.
 
 ### Ownership and removal
 
-For each `hook:<Event>:<name>` key, `mars.lock` stores the exact emitted entry
+For each `hook:<Event>:<name>` key, `.mars/machine.lock` stores the exact emitted entry
 array after path substitution. Before writing replacements, Mars removes
 structurally equal entries from the current config. User-edited entries no
 longer match and are preserved; user-authored entries and unrelated config are
@@ -1259,7 +1259,7 @@ To use the other package's copy, or to silence the warning, leave out the one yo
 ## Stale Config Entry Cleanup
 
 Mars tracks which config entries it installed, attributed to their source
-package, in `mars.lock`. On every `mars sync`:
+package, in `.mars/machine.lock`. On every `mars sync`:
 
 - If a package is removed from `mars.toml`, its MCP servers and hooks are
   removed from all target config files.

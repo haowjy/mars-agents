@@ -47,12 +47,12 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 
 Which shapes of a lock file Mars accepts, and what it keeps from each. `parse_lock_file` decides,
 for every reader and for each file on its own (`LockKind`): a project's `mars.lock`, its
-`machine.lock`, or the user level's one `mars.lock`. An absent file is empty; `version: 3` is
+`machine.lock`, or the user level's one `mars.lock`. An absent file is empty; `version: 4` is accepted only as a project's `mars.lock` and has dependencies only; `version: 3` is
 parsed, with config entries that have no recorded `emitted_json` dropped and warned about
 (`split_unrecorded`, `orphaned_entries_warning`); `version: 2` keeps dependencies and aliases
-only and warns (`v2_lock_dropped_warning`); a version above 3 is `Newer`; an older version
+only and warns (`v2_lock_dropped_warning`); a version above the file's newest is `Newer`; an older version
 or an unparsable file is `Corrupt`. `OnCorrupt::Rebuild` (`mars repair`) reads a `Corrupt` file as
-absent and leaves it on disk. `lock::write` always stamps `LOCK_VERSION` (3), sorts keys, then
+absent and leaves it on disk. `lock::write` stamps `RECORDS_VERSION` (3), or `VERSIONS_VERSION` (4) on a `mars.lock` of versions only, sorts keys, then
 `atomic_write_if_changed`.
 
 ```mermaid
@@ -60,6 +60,12 @@ stateDiagram-v2
   [*] --> Absent
   Absent --> Current: written as version 3
   Current --> Current: read as version 3
+  Absent --> VersionsOnly: a project's mars.lock, mars.toml has the 0.57.0 floor
+  Current --> VersionsOnly: the same, after machine.lock is written
+  VersionsOnly --> VersionsOnly: a dependency's row changes
+  VersionsOnly --> Refused: the floor is gone or lower, exit 2, the file is left
+  VersionsOnly --> Refused: machine.lock is not the whole record, exit 2
+  Refused --> VersionsOnly: the floor put back, the old file synced once, or --force
   LegacyV2 --> Rebuilt: read, dependencies kept, files and config entries dropped with a warning
   LegacyOlder --> Corrupt: refused, names the version
   Newer --> [*]: refused by every command, repair included, "Update Mars"
@@ -68,10 +74,14 @@ stateDiagram-v2
   Rebuilt --> Current: a full sync reaches finalization and replaces the file
 ```
 
+- **No edge leads from `VersionsOnly` to `Current`.** Writing version 3 over it would undo the switch
+  for everyone and bring the teammates' records back (`sync::shared::check`).
+- **`machine.lock` is written before the switch.** A kill between the two leaves `Current` with a
+  complete record, and the next sync switches.
 - **Repair must not touch the file before finalization.** A kill mid-repair leaves the corrupt
   lock where it was, which is the evidence.
 - **Repair rebuilds only the file that is corrupt.** With `machine.lock` corrupt, versions still
-  come from `mars.lock`, and ownership from the records there. A file neither those records nor
+  come from `mars.lock`, and ownership from the records there (version 4 has none). A file neither those records nor
   the repair's own sync names is left and no longer Mars's.
 - **A dropped claim is never inferred back.** Files whose ownership a v2 lock cannot prove stay
   counted as local content and are adopted only with `--force`.
@@ -94,8 +104,11 @@ stateDiagram-v2
   Complete --> Absent: .mars/ deleted, or that Mars has nothing machine-local to record
 ```
 
-- **Complete**: ownership comes from `machine.lock`, plus what a pull delivered to disk exactly as
-  `mars.lock` records it (`pulled::claim`).
-- **Absent or partial**: ownership comes from both files joined, so a pull right then is read as an
+- **Complete**: ownership comes from `machine.lock`, plus, in version 3, what a pull delivered to disk
+  exactly as `mars.lock` records it (`pulled::claim`).
+- **Absent or partial beside a version 4 `mars.lock`**: a project with nothing installed syncs as a
+  fresh clone. One with installed files stops, because the records of who wrote them are gone
+  (`LockError::RecordGone`); `--force` goes on without them.
+- **Absent or partial beside version 3**: ownership comes from both files joined, so a pull right then is read as an
   edit of the installed files, and they are kept until the package changes again or
   `mars sync --force`.

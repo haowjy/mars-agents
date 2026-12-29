@@ -88,6 +88,39 @@ pub(crate) fn validate(section: &KeyedSection, path: &Path) -> Result<(), MarsEr
     Doc::load(path, section.format).map(|_| ())
 }
 
+/// Every entry of the section at `at`, by name; none when the file cannot be read.
+pub(crate) fn entries(layout: &Layout, at: KeyedSection) -> Vec<(String, Value)> {
+    let Ok(Some(doc)) = Doc::load(&layout.file(at.path), at.format) else {
+        return Vec::new();
+    };
+    doc.names()
+        .into_iter()
+        .filter_map(|name| Some((doc.get(&name)?, name)))
+        .map(|(value, name)| (name, value))
+        .collect()
+}
+
+/// Whether [`reconcile`] with `force` writes over an entry that Mars did not write or that was
+/// edited since.
+pub(crate) fn takes_over(
+    kind: &KeyedKind,
+    section: &KeyedSection,
+    layout: &Layout,
+    previous: &BTreeMap<String, ConfigEntryRecord>,
+    desired: &[Rendered],
+) -> bool {
+    let current: BTreeMap<_, _> = entries(layout, *section).into_iter().collect();
+    desired.iter().any(|entry| {
+        current.get(&entry.name).is_some_and(|current| {
+            *current != entry.value
+                && !matches!(
+                    ownership(previous.get(&entry.key(kind)), current),
+                    Ownership::Owned
+                )
+        })
+    })
+}
+
 /// The sections looked into so far, each read once.
 #[derive(Default)]
 pub(crate) struct Sections(Vec<(KeyedSection, Option<Doc>)>);

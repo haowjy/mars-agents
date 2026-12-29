@@ -12,12 +12,15 @@ pub mod mutation;
 mod package_agents;
 pub(crate) mod package_dir;
 mod package_tools;
+mod path_rows;
 pub mod plan;
 pub(crate) mod recovery;
 pub mod rewrite;
+pub(crate) mod shared;
 pub mod target;
 pub mod types;
 pub(crate) mod upgrades;
+pub(crate) mod v3;
 pub(crate) mod validate;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -26,7 +29,8 @@ use crate::config::{Config, EffectiveConfig, LocalConfig, Settings};
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup, LossinessMode};
 use crate::error::MarsError;
 use crate::fs::FileLock;
-use crate::lock::LockFile;
+use crate::layout::RootKind;
+use crate::lock::{InstalledRecords, LockFile, Versions};
 use crate::resolve::{ResolveOptions, ResolvedGraph};
 use crate::source::GlobalCache;
 use crate::sync::apply::ApplyResult;
@@ -184,9 +188,10 @@ pub(crate) struct LoadedConfig {
     pub old_lock: LockFile,
     /// The records that serve a target the config names but this sync does not manage (a retired
     /// one), merged back on write.
-    pub carried: LockFile,
+    pub carried: InstalledRecords,
     /// The records that serve a target no config file names: the sync removes what they record.
-    pub dropped: LockFile,
+    pub dropped: InstalledRecords,
+    pub shared: shared::Shared,
     /// What the lock records on each host dependency's row, by provider.
     pub hosts: BTreeMap<String, crate::provided::HostRecord>,
     /// The skills a host makes available here, which the skill-ref judge counts.
@@ -207,6 +212,8 @@ pub(crate) struct LoadedConfig {
 pub(crate) struct ResolvedState {
     pub loaded: LoadedConfig,
     pub graph: ResolvedGraph,
+    /// The rows of `mars.lock` once this sync is done.
+    pub versions: Versions,
     /// What `mars upgrade` reports as moved. Empty for any other command, which moves a
     /// dependency only because its own change asked for it.
     pub dependency_moves: Vec<upgrades::VersionStep>,
@@ -340,7 +347,10 @@ pub(crate) fn load_config(
     let mut config = match crate::config::load(layout) {
         Ok(config) => config,
         Err(err) if mutation::is_config_not_found(&err) && request.mutation.is_some() => Config {
-            settings: Settings::default(),
+            settings: match layout.kind() {
+                RootKind::Project => crate::config::new_project_settings(),
+                RootKind::User => Settings::default(),
+            },
             ..Config::default()
         },
         Err(err) => return Err(err),
@@ -392,8 +402,15 @@ pub(crate) fn load_config(
         RecoveryPolicy::Repair => crate::lock::OnCorrupt::Rebuild,
         RecoveryPolicy::Strict | RecoveryPolicy::DeferOnUnreadable => crate::lock::OnCorrupt::Fail,
     };
-    let (mut old_lock, lock_diagnostics) = crate::lock::load_with_diagnostics(layout, on_corrupt)?;
-    diag.extend(lock_diagnostics);
+    let read = crate::lock::load_shared(layout, on_corrupt)?;
+    let portable = shared::check(
+        layout,
+        &config,
+        &read,
+        request.options.force || request.recovery == RecoveryPolicy::Repair,
+    )?;
+    let mut old_lock = read.lock;
+    diag.extend(read.diagnostics);
     let recovered = recovery::recover(layout, &mut old_lock.installed)?;
     if recovered > 0 && request.options.frozen {
         return Err(MarsError::FrozenViolation {
@@ -419,10 +436,19 @@ pub(crate) fn load_config(
         request.options.host.as_ref(),
         diag,
     )?;
-    let (old_lock, unmanaged) =
-        old_lock.split_targets(|target| managed.iter().any(|m| m == target));
+    let is_managed = |target: &str| managed.iter().any(|m| m == target);
     let named = crate::config::targets::named_targets(&config, &local);
-    let (carried, dropped) = unmanaged.split_targets(|target| named.contains(target));
+    let is_named = |target: &str| named.contains(target);
+    let (installed, unmanaged) = old_lock.installed.split_targets(is_managed);
+    old_lock.installed = installed;
+    let (carried, dropped) = unmanaged.split_targets(is_named);
+    let shared = if portable {
+        shared::Shared::Versions {
+            written: read.versions_only,
+        }
+    } else {
+        shared::Shared::Records(Box::new(v3::Shared::new(read.shared, is_managed, is_named)))
+    };
     let host_skills =
         layers::HostSkills::new(layout, &old_lock.installed, request.options.host.as_ref());
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
@@ -436,6 +462,7 @@ pub(crate) fn load_config(
         old_lock,
         carried,
         dropped,
+        shared,
         hosts: layers.hosts,
         host_skills,
         extra_layers: layers.graphs,
@@ -461,28 +488,29 @@ pub(crate) fn resolve_graph(
     resolve_options.own_package = own_package;
     let mut resolver =
         crate::resolve::Resolver::new(&source_provider, resolve_options.progress.as_deref());
-    let mut graph = resolver.resolve(
-        &loaded.effective,
-        Some(&loaded.old_lock.versions),
+    let shared::Project {
+        mut graph,
+        versions,
+        basis,
+    } = shared::resolve(
+        &mut loaded,
+        &mut resolver,
         &resolve_options,
-        None,
+        request,
+        ctx.layout.root(),
         diag,
     )?;
-    validate_targets(&request.resolution, &graph)?;
     mutation::set_rename(&mut loaded, &mut graph, request)?;
     // Before the layers join: a sync moves the user level's packages as an upgrade does, so none
     // of them is kept. Resolving again costs nothing on the usual run, which moves nothing.
     let kept = match request.resolution {
         ResolutionMode::Maximize { .. } if request.options.dry_run => {
-            let moves = upgrades::moved_dependencies(&loaded.old_lock, &graph, &loaded.effective);
+            let old = &loaded.old_lock.versions;
+            let moves = upgrades::moved_dependencies(old, &versions, &basis.effective);
             Some(if moves.is_empty() {
                 BTreeSet::new()
             } else {
-                resolver.kept_by_sync(
-                    &loaded.effective,
-                    &loaded.old_lock.versions,
-                    &resolve_options,
-                )
+                resolver.kept_by_sync(&basis.effective, &basis.locked, &basis.options)
             })
         }
         _ => None,
@@ -504,14 +532,6 @@ pub(crate) fn resolve_graph(
                 ),
             );
         }
-    }
-    let bump_entries = planned_bump_entries(&loaded.config, &graph, &request.resolution);
-    if !bump_entries.is_empty() {
-        let bump_changes = mutation::apply_mutation(
-            &mut loaded.config,
-            &ConfigMutation::UpsertDependencies(bump_entries),
-        )?;
-        loaded.dependency_changes.extend(bump_changes);
     }
 
     for mut layer in std::mem::take(&mut loaded.extra_layers) {
@@ -545,7 +565,13 @@ pub(crate) fn resolve_graph(
     let mut dependency_moves = match request.resolution {
         ResolutionMode::Normal => Vec::new(),
         ResolutionMode::Maximize { .. } => {
-            upgrades::moved_dependencies(&loaded.old_lock, &graph, &loaded.effective)
+            let old = &loaded.old_lock;
+            let mut layers = crate::lock::dependency_rows(&graph, &loaded.hosts);
+            layers.retain(|name, _| crate::layer::is_machine_local(name.as_ref()));
+            let moved = |old, new| upgrades::moved_dependencies(old, new, &loaded.effective);
+            let mut moves = moved(&old.versions, &versions);
+            moves.extend(moved(&old.installed.layers, &layers));
+            moves
         }
     };
     if let Some(kept) = kept {
@@ -557,6 +583,7 @@ pub(crate) fn resolve_graph(
     Ok(ResolvedState {
         loaded,
         graph,
+        versions,
         dependency_moves,
         preparation,
     })
@@ -880,7 +907,7 @@ fn describe_unignored_additions(
 fn describe_disk_divergence(_: &str, count: usize, names: &str) -> String {
     let plural = if count == 1 { "item" } else { "items" };
     format!(
-        "{count} installed {plural} in `{}` diverged from the mars.lock checksum: {names}. \
+        "{count} installed {plural} in `{}` diverged from what Mars installed: {names}. \
          Local content is preserved; run `{}` or `{}` to reset",
         crate::layout::store_label(),
         crate::layout::root_cmd("sync --force"),
@@ -959,73 +986,9 @@ pub(crate) fn create_plan(
     })
 }
 
-/// Refuses a sync that would add, change or remove an item in `mars.lock`, so it asks what that
-/// file records and not what is installed here: a fresh clone, a deleted `.mars/`, and files behind
-/// a pulled lock are brought up to it.
-///
-/// An item that never goes into `mars.lock` does not count: a host's or the user level's, or a
-/// hook or MCP server in a target only `mars.local.toml` names.
 pub(crate) fn check_frozen_gate(planned: &PlannedState) -> Result<(), MarsError> {
-    let TargetedState {
-        resolved, target, ..
-    } = &planned.targeted;
-    let loaded = &resolved.loaded;
-    if !loaded.dropped.shared.recorded_targets().is_empty() {
-        return Err(MarsError::FrozenViolation {
-            message: "sync would remove what Mars installed in a target `targets` no longer names, but --frozen is set".into(),
-        });
-    }
-    let shared = &loaded.old_lock.shared;
-    let project_targets = crate::config::targets::project_targets(&loaded.config);
-    let recorded_targets = shared.recorded_targets();
-    let recorded = crate::lock::LockIndex::new(shared);
-    let installed = crate::lock::LockIndex::new(&loaded.old_lock.installed);
-    let kept: HashSet<_> = target.kept_dirs().map(|dir| dir.canonical()).collect();
-    let kept_edits: HashSet<_> = planned
-        .plan
-        .actions
-        .iter()
-        .filter(|action| matches!(action, plan::PlannedAction::KeepLocal { .. }))
-        .map(|action| action.dest().0)
-        .collect();
-    let adds_or_changes = target
-        .items
-        .values()
-        .filter(|item| {
-            !crate::layer::is_machine_local(item.source_name.as_ref())
-                && !kept_edits.contains(&item.dest_path)
-        })
-        .any(|item| {
-            let own_target =
-                package_dir::PackageDir::parse_canonical(item.id.kind, &item.dest_path)
-                    .map(|dir| dir.target().to_string());
-            if own_target
-                .as_ref()
-                .is_some_and(|target| !project_targets.contains(target))
-            {
-                return false;
-            }
-            // A target that moved from `mars.local.toml` to `mars.toml` has its records here only.
-            let moved = own_target.is_some_and(|target| !recorded_targets.contains(&target));
-            let locked = if moved { &installed } else { &recorded }
-                .find_output(crate::lock::CANONICAL_TARGET_ROOT, &item.dest_path)
-                .zip(item.expected_installed_hash().ok());
-            !locked.is_some_and(|(locked, installed)| {
-                locked.source == item.source_name
-                    && locked.source_checksum == item.source_hash
-                    && locked.installed_checksum == installed
-            })
-        });
-    let removes = shared
-        .canonical_flat_items()
-        .iter()
-        .any(|(dest, _)| !target.items.contains_key(dest) && !kept.contains(dest));
-    if adds_or_changes || removes || finalize::agent_instructions_change(shared, target) {
-        return Err(MarsError::FrozenViolation {
-            message: "lock file would change but --frozen is set".into(),
-        });
-    }
-    Ok(())
+    let shared = &planned.targeted.resolved.loaded.shared;
+    shared.check_frozen(planned)
 }
 
 pub(crate) fn apply_plan(
@@ -1071,11 +1034,7 @@ pub(crate) fn apply_plan(
     crate::target_sync::before_apply(
         &ctx.layout,
         &planned.plan,
-        &[
-            &loaded.old_lock.installed,
-            &loaded.carried.installed,
-            &loaded.dropped.installed,
-        ],
+        &[&loaded.old_lock.installed, &loaded.carried, &loaded.dropped],
         &loaded.ignore_rules,
         &mut pending,
     );
@@ -1206,12 +1165,12 @@ fn validate_request(request: &SyncRequest) -> Result<(), MarsError> {
 }
 
 /// An upgrade names any dependency in the resolved graph, direct or required by another one.
-fn validate_targets(resolution: &ResolutionMode, graph: &ResolvedGraph) -> Result<(), MarsError> {
+fn validate_targets(resolution: &ResolutionMode, versions: &Versions) -> Result<(), MarsError> {
     if let ResolutionMode::Maximize { targets, .. } = resolution {
         for name in targets {
-            if !graph.nodes.contains_key(name) {
+            if !versions.contains_key(name) {
                 return Err(mutation::dependency_not_found(
-                    graph.nodes.keys(),
+                    versions.keys(),
                     name,
                     "the resolved project graph",
                 ));
@@ -1239,9 +1198,26 @@ fn to_resolve_options(mode: &ResolutionMode, options: &SyncOptions) -> ResolveOp
     resolve_options
 }
 
+/// `mars upgrade --bump`: write each version it moved to into `mars.toml`'s entry.
+fn bump(
+    loaded: &mut LoadedConfig,
+    versions: &Versions,
+    mode: &ResolutionMode,
+) -> Result<(), MarsError> {
+    let entries = planned_bump_entries(&loaded.config, versions, mode);
+    if !entries.is_empty() {
+        let changes = mutation::apply_mutation(
+            &mut loaded.config,
+            &ConfigMutation::UpsertDependencies(entries),
+        )?;
+        loaded.dependency_changes.extend(changes);
+    }
+    Ok(())
+}
+
 fn planned_bump_entries(
     config: &Config,
-    graph: &ResolvedGraph,
+    versions: &Versions,
     mode: &ResolutionMode,
 ) -> Vec<(SourceName, mars_schema::dependency::Entry)> {
     let ResolutionMode::Maximize {
@@ -1260,10 +1236,9 @@ fn planned_bump_entries(
                 return None;
             }
             entry.url.as_ref()?;
-            let node = graph.nodes.get(name)?;
-            let resolved_version = node.resolved_ref.version.as_ref()?;
-            let resolved_tag = node.resolved_ref.version_tag.as_ref()?;
-            if !constraint_needs_bump(entry.version.as_deref(), resolved_version) {
+            let resolved_tag = versions.get(name)?.version.as_ref()?;
+            let resolved_version = mars_schema::version::parse_tag(resolved_tag)?;
+            if !constraint_needs_bump(entry.version.as_deref(), &resolved_version) {
                 return None;
             }
             if entry.version.as_deref() == Some(resolved_tag.as_str()) {

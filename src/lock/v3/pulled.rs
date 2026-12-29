@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use super::{
+use crate::hash;
+use crate::layout::Layout;
+use crate::lock::{
     CANONICAL_TARGET_ROOT, ConfigEntryRecord, InstalledRecords, LockIndex, LockedItemV2,
     OutputRecord, is_generated_hook_file,
 };
-use crate::hash;
-use crate::layout::Layout;
 use crate::target::{HookEntry, hook_file, keyed_entries};
 use mars_schema::item::ItemKind;
 

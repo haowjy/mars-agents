@@ -260,6 +260,33 @@ impl Doc {
         }
     }
 
+    /// The entries' names, in file order.
+    pub(super) fn names(&self) -> Vec<String> {
+        match self {
+            Self::Json(doc) => doc
+                .section()
+                .into_iter()
+                .flat_map(|section| section.keys().cloned())
+                .collect(),
+            Self::Toml { doc, key } => doc
+                .get(key)
+                .and_then(Item::as_table_like)
+                .into_iter()
+                .flat_map(|table| table.iter().map(|(name, _)| name.to_owned()))
+                .collect(),
+            Self::JsonTop(root) => root.keys().cloned().collect(),
+            Self::JsonArray {
+                root,
+                section,
+                field,
+            } => array_section(root, section)
+                .into_iter()
+                .flatten()
+                .filter_map(|element| Some(element_name(element, field)?.to_owned()))
+                .collect(),
+        }
+    }
+
     pub(super) fn get(&self, name: &str) -> Option<Value> {
         match self {
             Self::Json(doc) => doc.get(name),
@@ -379,7 +406,7 @@ impl Doc {
 /// shared one: write the file it points at, so the link stays and the shared
 /// file updates.
 fn write_through(path: &Path, content: &[u8]) -> Result<(), MarsError> {
-    let path = &resolve_symlinks(path)?;
+    let path = &config_destination(path)?;
     if path.is_file() {
         crate::fs::atomic_write_preserving_permissions(path, content)
     } else {
@@ -387,7 +414,8 @@ fn write_through(path: &Path, content: &[u8]) -> Result<(), MarsError> {
     }
 }
 
-fn resolve_symlinks(path: &Path) -> Result<std::path::PathBuf, MarsError> {
+/// The file a config edit replaces, both for the write and for saving the user's original.
+pub(crate) fn config_destination(path: &Path) -> Result<std::path::PathBuf, MarsError> {
     let mut current = path.to_path_buf();
     // Bound manually followed links to stop cycles.
     for _ in 0..40 {

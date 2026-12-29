@@ -10,7 +10,7 @@ use super::git_cli::not_an_option;
 use super::{RemoteRef, github};
 use crate::error::{MarsError, SilentRemote};
 use crate::platform::process::{BackgroundGroup, display_command};
-use crate::platform::remote_git::{run_background_remote_git, run_remote_git};
+use crate::platform::remote_git::{Login, run_background_remote_git};
 
 /// Asks a remote for its tags and refs, each at most once.
 ///
@@ -59,11 +59,22 @@ impl LsRemote {
         lock(&self.early).stop();
     }
 
+    /// Ask a remote that stayed silent again when it is next needed: a lookup Mars could do without
+    /// waits less long than one it needs.
+    pub(crate) fn forget_silent(&self) {
+        self.listings.git.retain(|answer| answer.is_ok());
+    }
+
     /// The commit a ref names: a ref to an annotated tag is peeled, as the tag listing does, so a
     /// new pin records the commit and not the tag object.
-    pub(crate) fn reference(&self, url: &str, reference: &str) -> Result<String, MarsError> {
+    pub(crate) fn reference(
+        &self,
+        url: &str,
+        reference: &str,
+        login: Login,
+    ) -> Result<String, MarsError> {
         let refs = self.listings.list(url, Some(reference), |args| {
-            run_remote_git(args, Path::new("."), url, "resolve remote git reference")
+            login.run(args, Path::new("."), url, "resolve remote git reference")
         })?;
         named(&refs, reference)
             .or(refs.first())
@@ -75,9 +86,9 @@ impl LsRemote {
     }
 
     /// Every tag of the repository and the commit it points at.
-    pub(crate) fn tags(&self, url: &str) -> Result<Vec<Tag>, MarsError> {
+    pub(crate) fn tags(&self, url: &str, login: Login) -> Result<Vec<Tag>, MarsError> {
         let refs = self.listings.list(url, None, |args| {
-            run_remote_git(args, Path::new("."), url, "list remote git tags")
+            login.run(args, Path::new("."), url, "list remote git tags")
         })?;
         Ok(refs
             .into_iter()
@@ -190,6 +201,14 @@ impl<T> Default for AskOnce<T> {
 }
 
 impl<T> AskOnce<T> {
+    /// Drop the answers `keep` refuses. One still being asked for stays.
+    fn retain(&self, keep: impl Fn(&T) -> bool) {
+        lock(&self.0).retain(|_, slot| {
+            slot.try_lock()
+                .map_or(true, |answer| answer.as_deref().is_none_or(&keep))
+        });
+    }
+
     fn get(
         &self,
         key: &str,

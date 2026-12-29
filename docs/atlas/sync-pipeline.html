@@ -26,18 +26,18 @@ Phases 1–4 are read-only with respect to project content: the only writes befo
 
 ::: graph pipeline "Sync Pipeline Phases" layout=TB
 group readonly "Read-Only Resolution & Planning"
-  load["1. load_config\n→ LoadedConfig"]:::slate file="src/sync/mod.rs:274"
-  resolve["2. resolve_graph\n→ ResolvedState"]:::teal file="src/sync/mod.rs:418"
+  load["1. load_config\n→ LoadedConfig"]:::slate file="src/sync/mod.rs:310"
+  resolve["2. resolve_graph\n→ ResolvedState"]:::teal file="src/sync/mod.rs:475"
   gate["Gate & Staging\nEphemeral TempDir"]:::amber file="src/reader/mod.rs:52"
-  halt["Recovery Halt?\nUnreadable Hooks"]:::rose file="src/sync/mod.rs:228"
-  target["3. build_target\n→ TargetedState"]:::primary file="src/sync/mod.rs:612"
-  plan["4. create_plan\n→ PlannedState"]:::primary file="src/sync/mod.rs:829"
+  halt["Recovery Halt?\nUnreadable Hooks"]:::rose file="src/sync/mod.rs:141"
+  target["3. build_target\n→ TargetedState"]:::primary file="src/sync/mod.rs:674"
+  plan["4. create_plan\n→ PlannedState"]:::primary file="src/sync/mod.rs:928"
 end
 group mutate "Mutating Apply, Target Sync & Publish"
-  apply["5. apply_plan\n→ AppliedState"]:::violet file="src/sync/mod.rs:925"
-  sync_tgt["6. sync_targets &\nConfig Entries → SyncedState"]:::accent file="src/sync/mod.rs:1037"
+  apply["5. apply_plan\n→ AppliedState"]:::violet file="src/sync/mod.rs:987"
+  sync_tgt["6. sync_targets &\nConfig Entries → SyncedState"]:::accent file="src/sync/mod.rs:1088"
   native["6b. Native Agents\nReconcile & Compile"]:::accent file="src/compiler/native_agents.rs:1318"
-  fin["7. finalize\nmars.lock + settle"]:::primary file="src/sync/finalize.rs:15"
+  fin["7. finalize\nmars.lock + settle"]:::primary file="src/sync/finalize.rs:17"
 end
 
 load -> resolve : "EffectiveConfig + old_lock"
@@ -53,12 +53,12 @@ native -> fin : "SyncedState"
 ## load
 Ensures `.mars/.gitignore` (for project stores) and acquires `.mars/sync.lock` (advisory flock held for the entire pipeline), runs one-time `cleanup_legacy_staging` (`src/platform/fs.rs:152`) and sweeps `.mars/skills/.tmpXXXXXX`, loads `mars.lock` + `.mars/machine.lock` with `recovery::recover` and `.mars/ignore-rules.json`, applies any CLI config mutation in memory, folds user `config.toml` → `mars.toml` → `mars.local.toml` into `EffectiveConfig`, prepares extra host/user layers (`layers::load`) as separate unprefixed `LayerGraph`s, and splits unmanaged target records into `carried` (retired) and `dropped`.
 - Output: `LoadedConfig` (`Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock`)
-- File: src/sync/mod.rs:274
+- File: src/sync/mod.rs:310
 
 ## resolve
-Runs `resolve::Resolver` via `mars_schema::resolve` + `CliAnswers` (offline when locked in `Normal` mode — `pending_upgrades` was removed so plain `mars sync` makes zero remote upgrade checks) once for the project graph and once per extra layer (user level in frozen mode against its own lock, and each host bundle separately), sharing fetched checkouts/trees across calls and joining them after `mars_schema::selection::select` under their layer prefixes (`_user-`, `_provided-`). Allocates an ephemeral `tempfile::TempDir` on `ResolvedState.preparation`, and merges dependency model aliases in declaration order. Back in `reader::read` (`src/reader/mod.rs:8`), Mars also discovers project-local `.mars-src` items and adopted target agent files before the preparation gate.
+Runs `resolve::Resolver` via `mars_schema::resolve` + `CliAnswers` (offline when locked in `Normal` mode — `pending_upgrades` was removed so plain `mars sync` makes zero remote upgrade checks) once for the project graph (twice where `mars.lock` is v4 and this machine can't follow it: `src/sync/shared.rs`) and once per extra layer (user level in frozen mode against its own lock, and each host bundle separately), sharing fetched checkouts/trees across calls and joining them after `mars_schema::selection::select` under their layer prefixes (`_user-`, `_provided-`). Allocates an ephemeral `tempfile::TempDir` on `ResolvedState.preparation`, and merges dependency model aliases in declaration order. Back in `reader::read` (`src/reader/mod.rs:8`), Mars also discovers project-local `.mars-src` items and adopted target agent files before the preparation gate.
 - Output: `ResolvedState` (`LoadedConfig` + `ResolvedGraph` + `dependency_moves` + `tempfile::TempDir`)
-- File: src/sync/mod.rs:418
+- File: src/sync/mod.rs:475
 - Opens: resolve-and-sources.html
 
 ## gate
@@ -67,27 +67,27 @@ Any error-level diagnostic from preparation (`field.removed`, `field.value`, `ya
 
 ## halt
 Recovery commands (`upgrade`, `override`, `remove`, `repair`) check `unreadable_hook_surfaces` after projection. If blockers remain, Mars persists only the requested `mars.toml` / `mars.local.toml` mutation (unless `--dry-run`), attaches `RecoveryHalt`, and exits 2 without touching `.mars/`, targets, or `mars.lock`. Strict `mars sync` does not halt here.
-- File: src/sync/mod.rs:228
+- File: src/sync/mod.rs:141
 
 ## target
 Builds the settled target catalog across layers (project own > user own > host > project packages > user packages, filtering machine-local remote MCPs with literal headers via `machine_local::filter_literal_headers`), applies explicit renames, picks one source per name with `TargetState::select` (`layer::ClaimOrder`: layer, then depth, `mars.toml` order and name), prunes unmanaged collisions, rewrites agent frontmatter with `RenameIndex`, folds in what packages add to an agent (`package_agents::fold`), and validates skill refs and links. In `compiler::compile`, `preflight_config_entries` (`src/compiler/mod.rs:107`) runs right after `build_target` and before `create_plan` and `check_frozen_gate`.
 - Output: `TargetedState` (`ResolvedState` + `TargetState` + `machine_local::Facts`)
-- File: src/sync/mod.rs:612
+- File: src/sync/mod.rs:674
 
 ## plan
-Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:962`) verifies `--frozen` would not change `mars.lock` (machine-local sources never trip the gate).
+Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:982`) verifies `--frozen` would not change `mars.lock` in v3 (its rows and the project's items; machine-local sources never trip the gate). In v4 `sync::shared` has already compared the rows while resolving.
 - Output: `PlannedState` (`TargetedState` + `SyncPlan`)
-- File: src/sync/mod.rs:829
+- File: src/sync/mod.rs:928
 
 ## apply
 Order is load-bearing: (1) validate destinations, (2) persist config mutation (never rolled back), (3) save local edits to `<store>/conflicts/`, (4) record `BeforeApply` entries in `.mars/pending-targets.json` (`target_sync::before_apply`), (5) write `.mars/pending-canonical.json`, (6) execute atomic writes to `.mars/`. Because staging lives in an ephemeral `TempDir`, there is no `.mars/staging` publish or root-rebasing step.
 - Output: `AppliedState` (`PlannedState` + `ApplyResult`)
-- File: src/sync/mod.rs:925
+- File: src/sync/mod.rs:987
 
 ## sync_tgt
 First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPolicy` in `src/compiler/mod.rs:414`) to decide which harnesses get a file for each Agent, and `KeptLoadable` uses that to settle which hidden skills stay loadable. Then copies canonical items from `.mars/` into each managed target in `settings.targets` (`sync_targets_under_policy`; one target's failure does not stop the others). Then runs `compile_config_entries` to reconcile MCP servers and lifecycle hooks into per-target config files.
 - Output: `SyncedState` (`AppliedState` + `Vec<TargetSyncOutcome>` + config-entry and native-agent records)
-- File: src/sync/mod.rs:1037
+- File: src/sync/mod.rs:1088
 - Opens: schema-and-compile.html
 
 ## native
@@ -95,20 +95,20 @@ First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPo
 - File: src/compiler/native_agents.rs:1318
 
 ## fin
-Constructs the new lock (v3, sorted keys) regardless of per-target sync errors (each is an `Error`, so `SyncReport::exit_code` is 3), persists `dependency_model_aliases`, records the default agent the packages supply (`default_primary`, in `.mars/machine.lock`), joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `.mars/machine.lock`, then `mars.lock`, then `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.
-- File: src/sync/finalize.rs:15
+Constructs the new lock (sorted keys; `mars.lock` as v4 rows or v3 records, `src/sync/shared.rs`) regardless of per-target sync errors (each is an `Error`, so `SyncReport::exit_code` is 3), persists `dependency_model_aliases`, records the default agent the packages supply (`default_primary`, in `.mars/machine.lock`), joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `.mars/machine.lock`, then `mars.lock`, then `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.
+- File: src/sync/finalize.rs:17
 :::
 
 ### Phase Handoff Structs
 
 | Phase | Struct | Defined At | Key Fields Carried Forward |
 | --- | --- | --- | --- |
-| 1 | `LoadedConfig` | `src/sync/mod.rs:157` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock` |
-| 2 | `ResolvedState` | `src/sync/mod.rs:184` | `LoadedConfig` + `ResolvedGraph` + `dependency_moves` + `tempfile::TempDir` |
-| 3 | `TargetedState` | `src/sync/mod.rs:195` | `ResolvedState` + `TargetState` + `machine_local::Facts` |
-| 4 | `PlannedState` | `src/sync/mod.rs:202` | `TargetedState` + `SyncPlan` |
-| 5 | `AppliedState` | `src/sync/mod.rs:207` | `PlannedState` + `ApplyResult` + `ignore_rules` |
-| 6 | `SyncedState` | `src/sync/mod.rs:215` | `AppliedState` + `Vec<TargetSyncOutcome>` + config-entry & native-agent outputs |
+| 1 | `LoadedConfig` | `src/sync/mod.rs:182` | `Config`, `LocalConfig`, `EffectiveConfig`, `old_lock`, `carried`, `dropped`, `hosts`, `extra_layers`, `ignore_rules`, `sync_lock` |
+| 2 | `ResolvedState` | `src/sync/mod.rs:212` | `LoadedConfig` + `ResolvedGraph` + `dependency_moves` + `tempfile::TempDir` |
+| 3 | `TargetedState` | `src/sync/mod.rs:225` | `ResolvedState` + `TargetState` + `machine_local::Facts` |
+| 4 | `PlannedState` | `src/sync/mod.rs:232` | `TargetedState` + `SyncPlan` |
+| 5 | `AppliedState` | `src/sync/mod.rs:237` | `PlannedState` + `ApplyResult` + `ignore_rules` |
+| 6 | `SyncedState` | `src/sync/mod.rs:249` | `AppliedState` + `Vec<TargetSyncOutcome>` + config-entry & native-agent outputs |
 
 ## Diff Matrix & Per-Path Classification
 
@@ -150,7 +150,7 @@ stateDiagram-v2
 Mars can be killed at any instant during apply or target sync. Two on-disk crash journals keep partial writes recoverable without ever claiming user files, while projected package trees live strictly in an ephemeral `TempDir`.
 
 ### Canonical Write Journal
-`.mars/pending-canonical.json` (`src/sync/recovery.rs:278`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes the lock files **before** deleting the journal.
+`.mars/pending-canonical.json` (`src/sync/recovery.rs:46`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes the lock files **before** deleting the journal.
 
 ```mermaid
 stateDiagram-v2
@@ -172,13 +172,13 @@ stateDiagram-v2
 - **Pruned in `recovery::publish`**: entries whose `lock_before` checksum no longer matches the published lock, or whose destination completed, are removed.
 
 ### Ephemeral Staging
-`resolve_graph` (`src/sync/mod.rs:418`) allocates an OS `tempfile::TempDir` stored directly on `ResolvedState.preparation` to hold projected package trees during preparation, target building, planning, and apply.
+`resolve_graph` (`src/sync/mod.rs:475`) allocates an OS `tempfile::TempDir` stored directly on `ResolvedState.preparation` to hold projected package trees during preparation, target building, planning, and apply.
 - **No durable `.mars/staging`**: Neither `mars sync` nor `mars sync --diff` publishes `.mars/staging` or rebases package roots; dropping `ResolvedState.preparation` deletes the temp directory automatically.
 - **One-time legacy cleanup**: `cleanup_legacy_staging` (`src/platform/fs.rs:152`) removes leftover pre-0.51 `.mars/staging`, `.mars/.staging.pending`, and `.mars/.staging.old` directories on the first non-dry-run `load_config`.
 
 ## How `mars upgrade` Enters & Differs from `mars sync`
 
-`mars upgrade` (and `mars upgrade --diff`) runs the exact same 7-phase pipeline with two changes in `SyncRequest` (`src/sync/mod.rs:228`):
+`mars upgrade` (and `mars upgrade --diff`) runs the exact same 7-phase pipeline with two changes in `SyncRequest` (`src/sync/mod.rs:141`):
 
 | Aspect | `mars sync` (`Normal`) | `mars upgrade` / `--diff` (`Maximize`) | `mars sync --frozen` (`Frozen`) |
 | --- | --- | --- | --- |

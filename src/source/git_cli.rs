@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::error::MarsError;
 use crate::platform::cache::git_cache_component;
 use crate::platform::process::{git_has_commit, run_git};
-use crate::platform::remote_git::run_remote_git;
+use crate::platform::remote_git::Login;
 use crate::source::GlobalCache;
 
 fn entry_lock_path(entry_path: &Path) -> PathBuf {
@@ -40,6 +40,7 @@ pub(crate) fn fetch_git_content(
     tag: Option<&str>,
     pinned: bool,
     commit: &str,
+    login: Login,
     cache: &GlobalCache,
 ) -> Result<PathBuf, MarsError> {
     not_an_option("URL", url)?;
@@ -84,16 +85,16 @@ pub(crate) fn fetch_git_content(
         args.push(url);
         args.push(&cache_path_display);
 
-        run_remote_git(&args, &cache.git_dir(), url, "clone git source into cache").inspect_err(
-            |_| {
+        login
+            .run(&args, &cache.git_dir(), url, "clone git source into cache")
+            .inspect_err(|_| {
                 // Git removes a clone it failed to finish, unless it was killed.
                 let _ = std::fs::remove_dir_all(&cache_path);
-            },
-        )?;
+            })?;
     } else if !git_has_commit(&cache_path, commit)? {
         // `--force`: the cache is a mirror of what the remote says now, so a tag the remote moved
         // is taken, not rejected. A lock that wants the old commit is kept by the resolver.
-        run_remote_git(
+        login.run(
             &[
                 "fetch",
                 "--depth",
@@ -114,7 +115,7 @@ pub(crate) fn fetch_git_content(
     if let Some(sha) = sha
         && !git_has_commit(&cache_path, sha)?
     {
-        fetch_commit(&cache_path, url, sha)?;
+        fetch_commit(&cache_path, url, sha, login)?;
     }
 
     // A pinned commit that survived the fetches above and is still not in the clone is gone from
@@ -133,8 +134,8 @@ pub(crate) fn fetch_git_content(
 /// Fetch `sha` by hash; a server that won't serve a bare hash gets a full fetch instead. An error
 /// from every attempt is returned as it is: it says the remote could not be asked, not that the
 /// commit is gone.
-fn fetch_commit(cache_path: &Path, url: &str, sha: &str) -> Result<(), MarsError> {
-    let fetch = |args: &[&str], context| run_remote_git(args, cache_path, url, context);
+fn fetch_commit(cache_path: &Path, url: &str, sha: &str, login: Login) -> Result<(), MarsError> {
+    let fetch = |args: &[&str], context| login.run(args, cache_path, url, context);
     fetch(
         &["fetch", "--depth", "1", "--", "origin", sha],
         "fetch cached git commit",

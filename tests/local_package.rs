@@ -127,25 +127,21 @@ fn full_pipeline_with_local_package_and_custom_target() {
         "external agent should not be a symlink"
     );
 
-    let lock_content = fs::read_to_string(project.child("mars.lock").path()).unwrap();
+    let lock_content = fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
     assert!(
-        lock_content.contains("[dependencies._self]"),
-        "lock should have _self dependency: {lock_content}"
-    );
-
-    assert!(
-        !lock_content.contains("[sources."),
-        "lock should not have [sources.]: {lock_content}"
+        lock_content.contains("source = \"_self\""),
+        "lock should record _self as the source: {lock_content}"
     );
 
     mars()
         .args(["sync", "--root", project.path().to_str().unwrap()])
         .assert()
         .success();
-    let lock_content_after_resync = fs::read_to_string(project.child("mars.lock").path()).unwrap();
+    let lock_content_after_resync =
+        fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
     assert!(
-        lock_content_after_resync.contains("[dependencies._self]"),
-        "lock should retain _self dependency after re-sync: {lock_content_after_resync}"
+        lock_content_after_resync.contains("source = \"_self\""),
+        "lock should retain _self as the source after re-sync: {lock_content_after_resync}"
     );
     assert!(
         lock_content_after_resync.contains("[items.\"agent/local-agent\"]"),
@@ -308,8 +304,8 @@ fn adopt_moves_skill_into_mars_src_and_syncs_targets() {
             .exists()
     );
 
-    let lock_content = fs::read_to_string(project.child("mars.lock").path()).unwrap();
-    assert!(lock_content.contains("[dependencies._self]"));
+    let lock_content = fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
+    assert!(lock_content.contains("source = \"_self\""));
     assert!(lock_content.contains("[items.\"skill/local-skill\"]"));
 }
 
@@ -409,8 +405,8 @@ fn sync_reads_mars_src_local_items_without_package_section() {
             .child("SKILL.md")
             .exists()
     );
-    let lock_content = fs::read_to_string(project.child("mars.lock").path()).unwrap();
-    assert!(lock_content.contains("[dependencies._self]"));
+    let lock_content = fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
+    assert!(lock_content.contains("source = \"_self\""));
     assert!(lock_content.contains("[items.\"skill/local-only\"]"));
 }
 

@@ -6,7 +6,7 @@ one before, and none of the first three changes anything.
 1. **`mars validate`** runs a sync without writing and reports what it would find: a file that
    breaks [schema v1](config/schema-v1.md), a skill an agent names that nothing ships, a key Mars
    doesn't read. Fix what it prints first.
-2. **`mars doctor`** compares the files on disk with `mars.lock`: missing, edited or misplaced
+2. **`mars doctor`** compares the files on disk with what Mars recorded installing here: missing, edited or misplaced
    items.
 3. **`mars why <name>`** and **`mars agents show <name>`** explain one item: which dependency
    provides it, and what a launch would use (model, harness, effort, skills), including why a model
@@ -62,7 +62,7 @@ Warnings leave the exit code at 0. In CI, `mars validate --strict` turns them in
 
 ## `mars doctor`
 
-`mars doctor` checks what is on disk against `mars.lock` and reports every problem at once. It
+`mars doctor` checks what is on disk against `.mars/machine.lock`, this machine's record, and reports every problem at once. It
 prints to stdout. A `⚠` line is a warning and leaves the exit code at 0; a `✗` line is an error and
 makes it 2, so `mars doctor || exit 1` in CI fails only on errors, not on missing files:
 
@@ -144,6 +144,40 @@ leaves the original evidence on disk.
 Someone on this project uses a newer Mars. Update yours, then run the command again. `mars repair`
 gives the same error and changes nothing.
 
+### "mars.lock is version 4 ... but mars.toml has no `min_mars_version`"
+
+The project [shares only versions](config/mars-toml.md#share-marslock-between-machines), which the
+floor in `mars.toml` turns on, and the floor was removed or lowered. Put the line the error names back
+under `[settings]`. Nothing is written until then.
+
+### "this machine was last synced by a Mars older than 0.56.12"
+
+You pulled a `mars.lock` that holds only versions, and your last sync recorded what it installed only
+in the old `mars.lock`. Without that record Mars can't tell its files from yours, so it stops and
+changes nothing. Give it the old file for one sync:
+
+```bash
+git checkout ORIG_HEAD -- mars.lock   # or the last commit where it says `version = 3`
+mars sync
+git checkout HEAD -- mars.lock
+mars sync
+```
+
+Or run `mars sync --force`, which installs everything again. It saves the edited files it replaces in
+`.mars/conflicts/`, and leaves items your packages no longer ship for you to delete.
+
+### `lock-behind`: "mars.lock is behind mars.toml"
+
+`mars.toml` asks for something `mars.lock` doesn't have, and this machine can't work out what the file
+should say. The sync installed what it could and left `mars.lock` alone. The warning says why:
+
+- **"without the `[overrides]` in mars.local.toml the dependencies could not be resolved":** the
+  package you override can't be read from where `mars.toml` says it is, and the warning ends with the
+  error. Make that source reachable and run `mars sync`, or let a teammate who can reach it do so,
+  and commit `mars.lock`.
+- **"at a commit that is gone":** the package's repository no longer has the locked commit. Run the
+  `mars upgrade` the warning names and commit `mars.lock`.
+
 ### "source `X` collides with 1 unmanaged path"
 
 A managed item would overwrite a file that Mars doesn't own: your own copy, or a file Mars wrote and lost track of (a reset lock, an older Mars). One line per source lists the paths. Options:
@@ -205,7 +239,7 @@ mars link .claude            # Re-create correct link
 If link fails with an unmanaged collision (hand-written file at a path Mars wants to manage):
 
 ```bash
-mars link .claude --force    # Adopt collision and record ownership in mars.lock
+mars link .claude --force    # Adopt the file and record it as Mars's
 ```
 
 ### "override `X` references a dependency not in the resolved project graph"
@@ -248,6 +282,10 @@ error: source error: git.example.com/team/agents: the server stopped answering (
 Only silence counts. A large first download over a slow connection finishes, however long it takes,
 and so does a command where you take your time over a password, a passphrase or a security key.
 While Mars waits, a terminal shows which source it is waiting for, and Ctrl-C stops it.
+
+In a project whose `mars.lock` [holds only versions](config/mars-toml.md#share-marslock-between-machines),
+`mars sync` also asks for the original of a package you override, until it has fetched it once. If
+that server never answers, each sync waits 10 seconds and then goes on without it.
 
 To see whether the server answers at all, ask it with git, as Mars does:
 

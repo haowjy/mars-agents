@@ -2,7 +2,7 @@
 
 One `mars sync` is one durable transaction: resolve and stage a package tree, diff it against
 the lock and the disk, write the canonical store, copy to the targets, publish ownership to
-`mars.lock`. Mars can be killed at any instant of it. These machines are the state of that
+the lock files. Mars can be killed at any instant of it. These machines are the state of that
 transaction and of what a kill leaves behind. The index of all machines is
 [state-machines/index.md](../../../.context/state-machines/index.md); the phases are described in
 [sync-pipeline.md](../../../docs/internals/sync-pipeline.md).
@@ -21,6 +21,7 @@ after `build_target` and after the hook and MCP preflight, before any write.
 stateDiagram-v2
   [*] --> Loaded: load_config takes .mars/sync.lock
   Loaded --> Resolved: resolve_graph, ephemeral staging TempDir created
+  Loaded --> Failed: the versions for mars.lock do not resolve
   Loaded --> Failed: config, lock or --frozen-with-recovery error
   Resolved --> Halted: unreadable hook surface and policy defers
   Resolved --> Failed: preparation error at the gate
@@ -30,7 +31,7 @@ stateDiagram-v2
   Planned --> Failed: --frozen and the plan would change the lock
   Planned --> Applied: config mutation saved, then apply_plan (journal, apply)
   Applied --> Synced: sync_targets
-  Synced --> Done: finalize writes mars.lock, removes the journal
+  Synced --> Done: finalize writes machine.lock, then mars.lock, removes the journal
   Halted --> [*]
   Failed --> [*]
   Done --> [*]
@@ -62,9 +63,44 @@ stateDiagram-v2
   (target skill writes, [target sync](../../target_sync/.context/state-machines.md)), the
   written outputs and `mars.lock`; a crash leaves whichever of those had happened.
 
+## Which versions a version 4 `mars.lock` gets
+
+`shared::Run::project` decides it before anything is staged. `rows` is what `mars.lock` will say,
+and the graph is what this machine installs.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Failed: --frozen, and mars.lock is not version 4 yet
+  [*] --> Everyone: resolve without overrides
+  [*] --> Needed: plain sync, override active
+  Needed --> Everyone: what to install here is known
+  Needed --> Failed: it could not be resolved
+  Everyone --> Failed: --frozen, and a row would change
+  Everyone --> Same: this machine follows every row
+  Everyone --> Differs: an override, or a row kept that this engine refuses
+  Everyone --> KeepRows: failed, plain sync, override active or locked commit gone
+  Everyone --> Failed: failed otherwise, nothing written
+  Differs --> InstallHere: resolve again with overrides and stand-ins
+  Differs --> Replayed: --frozen, again with overrides, the rest from its rows
+  Differs --> Failed: --frozen, and a package not overridden can't come from its row
+  KeepRows --> InstallHere: rows untouched, lock-behind when they are seen not to fit
+```
+
+- **The first resolution never sees this machine.** Overrides are off, and a locked row is kept
+  whatever engine it needs (`ResolveOptions::for_everyone`), so no machine writes what only it needs.
+- **Every command makes that resolution**, `--frozen` too, so a removed row or a lost parent is
+  found by comparing the rows it gives and by no other check.
+- **A plain sync with an override can do without it** (`Resolver::try_versions`), because the original
+  source may be unreachable: that is often why the override exists. Its lookups ask for no password and
+  wait 10 seconds, so what this machine installs is resolved first (`Needed`), with the usual patience.
+  Its answers are reused, and only the originals of overridden packages are left to look up. The other
+  way round, a slow server or a login would keep a package that is needed out of `mars.lock`.
+- **`behind` compares paths as written.** A folder missing here says nothing about the row.
+- **`KeepRows` never fails for the rows' sake**, or a launch would stop on a machine that can't fix it.
+
 ## Canonical write journal
 
-A canonical write that may have happened but is not in `mars.lock` yet:
+A canonical write that may have happened but is not in the lock yet:
 `.mars/pending-canonical.json`. The state is the file's existence and contents. `WriteIntent`
 holds `version`, `lock_checksum`, and `outputs` mapping each destination to one or two
 `PendingWrite`s (decoded from `LockedItemV2`, accepting only a single canonical `Installed`
@@ -72,7 +108,7 @@ output). `prepare` writes or extends it, `recover` reads it and folds matches in
 in memory (in `load_config`, or `load_lock` for the commands below). `publish` settles git's
 `info/exclude` against the lock on disk, then replaces that lock, then deletes the journal. All are in `recovery.rs`.
 
-Every writer of `mars.lock` opens with `recovery::load_lock` (or `load_config` for sync) and
+Every writer of the lock opens with `recovery::load_lock` (or `load_config` for sync) and
 closes with `recovery::publish`: `sync` (in `finalize`), `link`, `unlink` and `resolve`. A
 writer that skips `load_lock` publishes a lock without the recovered claims and then deletes the
 journal, leaving those outputs unowned; one that skips `publish` leaves the journal behind.

@@ -43,7 +43,7 @@ only to targets that take the host's skills (`.agy`). If the project also links 
 targets left without a copy, identical content included. A second host's copy isn't written there
 either, so between hosts nothing is lost.
 
-When this machine's own content wins (the user level's `.mars-src`, a host's), `mars.lock` still
+When this machine's own content wins (the user level's `.mars-src`, a host's), a version 3 `mars.lock` still
 records the package that would have won without it, so the same package is recorded on every
 machine.
 
@@ -70,7 +70,7 @@ rename = { "agents/coder.md" = "agents/base-coder.md" }
 An item takes one name. The consumer's own `rename` decides it, or else that of the nearest package
 whose `[dependencies]` entry renames the item (steps 2 to 4 of the order above). The user level's
 packages are settled the same way among themselves, and nothing at the user level renames a project's
-package, so `mars.lock` is the same on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
+package, so a project's items have the same names on every machine. `mars_schema::selection` decides each item's name (`SelectedItem::renamed`), and sync,
 `mars rename`, `mars check`, plugin builds and `selectItems` all read it there.
 
 Only the name in a value counts. An item keeps its kind and installs in that kind's folder, because
@@ -113,7 +113,7 @@ So with `planning` from `other` installed beside `base-planning`, `base`'s items
 
 For an item of the project or its packages, "installed" and "renamed" mean by the project itself:
 its own items and its packages, including a copy that this machine's user level or host displaces.
-`mars.lock` records the rewritten item, so it must be the same on every machine. One from the
+The rewritten item can be committed, and a version 3 `mars.lock` records it, so it must be the same on every machine. One from the
 user level or a host counts everything installed here.
 
 A plugin build applies the same
@@ -220,6 +220,9 @@ Mars saves your copy when:
 - a package update replaces an edited copy, in `.mars/` or in a target (skills, native agent
   files such as `.claude/agents/coder.md`, plain copies);
 - `mars sync --force` or `mars repair` replaces an edited copy;
+- `mars sync --force` replaces an entry in a shared config file such as `.mcp.json` that you edited
+  or that Mars has no record of. It saves the whole file. If the config is a symlink, Mars
+  edits the file it points to, so the save holds that file's contents rather than the link;
 - a package drops an item whose `.mars/` copy you edited, and Mars removes it.
 
 If the save fails (a read-only `.mars/conflicts/` or an unreadable file, say), Mars leaves your
@@ -325,7 +328,7 @@ If conflict markers are still present, `mars resolve` reports the file as still 
 
 Mars writes a skill into a target one file at a time, around the files you added there. Before it
 starts, it records in `.mars/pending-targets.json` which files it shipped there and what each held
-before and after, and it deletes that record once `mars.lock` covers the change. A sync killed or
+before and after, and it deletes that record once `machine.lock` covers the change. A sync killed or
 failed half way (a crash, a permission error, a file open on Windows) is finished by the next sync
 without a warning: a file at either version is Mars's own half-done work, not your edit. A file you
 changed after the interruption still is an edit and is handled as above. If you remove the record

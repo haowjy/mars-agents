@@ -59,7 +59,9 @@ fn ensure_consumer_config(layout: &Layout) -> Result<bool, MarsError> {
         return Ok(true);
     }
 
-    crate::fs::atomic_write(&config_path, b"[dependencies]\n")?;
+    let floor = mars_schema::config::PORTABLE_SINCE;
+    let text = format!("[settings]\nmin_mars_version = \"{floor}\"\n\n[dependencies]\n");
+    crate::fs::atomic_write(&config_path, text.as_bytes())?;
     Ok(false)
 }
 

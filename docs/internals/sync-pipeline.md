@@ -135,6 +135,14 @@ Fetches sources, resolves concrete versions, and prepares each package.
 
 Mars never picks the oldest version that satisfies the constraints. A sync keeps what the lock recorded, so versions move only when a constraint stops allowing the locked one or `mars upgrade` asks.
 
+**Two resolutions.** Where `mars.lock` [holds only versions](lock-file.md#version-4-only-versions), its rows
+are what `mars.toml` resolves to without this machine's `[overrides]`, engine limits or missing
+commits (`sync::shared`). A machine that one of these affects resolves a second time, with them,
+for what to install; the versions it takes instead are `stand_ins` in `machine.lock`. With
+`--frozen`, the first has to give exactly the rows in the file, and the second takes everything but
+the overridden packages from them. If the first fails, nothing is written, except by a plain sync
+with an override active or a locked commit gone: that one keeps the rows and installs.
+
 **Lock replay:** When a lock file exists, the resolver tries to reuse locked commits for sources whose version constraints haven't changed. This makes locked `mars sync` deterministic and offline after the first install (no remote upgrade-hint scan runs during `mars sync`; `--no-upgrade-hint` is kept as a deprecated no-op). `mars outdated` and `mars upgrade [--diff] [name...]` resolve with `Mode::Upgrade`, and a finished sync or upgrade reports each dependency whose version or commit moved (`moved_dependencies`). In `--frozen` mode, lock replay failures become hard errors (the lock must fully reproduce the previous state).
 
 **Source types:**
@@ -296,6 +304,9 @@ that never names the token has no directory and needs none.
    unknown event is skipped with a warning. A target that cannot render an
    event reports `hook-event-skipped`. See
    [Validation by origin](../config/mcp-and-hooks.md#validation-by-origin).
+   How an entry names its installed directory is decided in one place, `config_entries/install_dir.rs`:
+   the absolute path, or in a project that [commits its tool configs](../README.md#committing-tool-configs)
+   a form that is the same on every machine.
 8. Lower desired entries and derive native lock keys such as
    `hook:PreToolUse:audit`.
 9. Compare desired entries against the previous lock. Remove prior hook groups
@@ -328,8 +339,8 @@ Copies content from `.mars/` canonical store to each configured target directory
 
 Writes lock and constructs the final `SyncReport`.
 
-- **Lock write**: constructs new `mars.lock` from resolved graph + apply outcomes (checksums). Keys sorted deterministically for clean git diffs. Lock is written **regardless of target sync outcome** — this ensures the lock always reflects what's in `.mars/`, even if a target sync failed.
-- **Model aliases**: persists dependency-only alias winners to committed `mars.lock` (`dependency_model_aliases`). Consumer aliases are not baked into lock state, so `mars models aliases` overlays current consumer config at read time.
+- **Lock write**: constructs the new `machine.lock` from the apply outcomes (checksums), and `mars.lock` from the resolved graph: its versions only in version 4, with the project's records in version 3. A version 4 file whose rows did not change is not written. Keys sorted deterministically for clean git diffs. They are written **regardless of target sync outcome** — this ensures the lock always reflects what's in `.mars/`, even if a target sync failed.
+- **Model aliases**: persists dependency-only alias winners (`dependency_model_aliases`) to `machine.lock`, or to a version 3 `mars.lock`. Consumer aliases are not baked into lock state, so `mars models aliases` overlays current consumer config at read time.
 - **Default agent**: `finalize::default_primary` takes the first package in `layer::ClaimOrder`, among those the project or the user level declares, whose `[package.primary]` agent is installed from it or replaced by the user's own (`.mars-src/`, the user level's included), and records it in `.mars/machine.lock`. It is worked out from scratch on every sync, so an upgrade, a `rename` or a removed package changes it.
 - **Validation warnings**: emits diagnostics for missing skill references in agents and skills, the one judgement of a ref in a sync: a `missing-skill` Warning whoever wrote the item (the project, a dependency, the user level), never a failed sync, and a `user-only-skill` Warning for a project's Agent or skill that names a skill only the user level supplies (a project copy that gave way to the user level's counts as the project's). A dependency's is held until a sync installs or updates that source's items, and a ref to a provider's skill (`<skill>__<provider>`) also until a sync changes the host's `_provided-<provider>` row, as one that excludes the skill or takes a host release without it does: `finalize` compares the old lock with the new one (`DiagnosticCollector::settle`). `report_skill_graph` adds `skill-ref.self` and `skill-ref.load-cycle` for the installed skills: a Warning when the user can edit one of them, else Info, because a walk ends at a skill it has seen and nothing is lost.
 - **Report**: assembles `SyncReport` with apply outcomes, target sync outcomes, diagnostics, and dry-run flag.

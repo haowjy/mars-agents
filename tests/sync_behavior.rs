@@ -456,15 +456,10 @@ fn sync_frozen_returns_exit_code_two() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "base", &[("coder", "# v1")], &[]);
 
-    let _agents_dir = dir.child("project").child(".agents");
-    mars()
-        .args([
-            "init",
-            "--root",
-            dir.child("project").path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
+    // Without a Mars floor, `mars.lock` records package files, so an edited one counts as a change.
+    dir.child("project/mars.toml")
+        .write_str("[settings]\n")
+        .unwrap();
 
     mars()
         .args([
@@ -533,21 +528,6 @@ fn sync_mars_local_skill_overlay_overrides_mars_toml() {
     let source = create_source(&dir, "base", &[], &[("planning", source_skill)]);
 
     let project = dir.child("project");
-    mars()
-        .args(["init", ".codex", "--root", project.path().to_str().unwrap()])
-        .assert()
-        .success();
-
-    mars()
-        .args([
-            "add",
-            source.to_str().unwrap(),
-            "--root",
-            project.path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
     project
         .child("mars.toml")
         .write_str(&format!(
@@ -2064,12 +2044,7 @@ fn sync_keeps_a_hook_entry_the_user_edited_in_a_dropped_target() {
 fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
     let mut lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
-    for item in lock
-        .installed
-        .items
-        .values_mut()
-        .chain(lock.shared.items.values_mut())
-    {
+    for item in lock.installed.items.values_mut() {
         let claude: Vec<_> = item
             .outputs
             .iter()
@@ -2090,7 +2065,12 @@ fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
                 ));
         }
     }
-    mars_agents::lock::write(&mars_agents::layout::Layout::project(project.path()), &lock).unwrap();
+    mars_agents::lock::write(
+        &mars_agents::layout::Layout::project(project.path()),
+        &lock,
+        &mars_agents::lock::SharedLock::Records(Box::new(lock.installed.clone())),
+    )
+    .unwrap();
 }
 
 #[test]

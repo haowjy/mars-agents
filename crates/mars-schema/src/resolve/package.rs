@@ -60,6 +60,7 @@ struct Pass {
     /// The name each source resolved under: one source has one name within a graph.
     ids: BTreeMap<SourceId, String>,
     constraints: BTreeMap<String, Vec<(String, Constraint)>>,
+    kept: BTreeSet<String>,
     notes: Vec<Diagnostic>,
     open: Vec<Need>,
     restart: Option<(String, Chosen)>,
@@ -250,6 +251,7 @@ impl<'a> Run<'a> {
             constraints,
             engine_fallbacks,
             diagnostics: std::mem::take(&mut self.pass.notes),
+            kept: std::mem::take(&mut self.pass.kept),
         })
     }
 
@@ -628,6 +630,10 @@ impl<'a> Run<'a> {
                 },
                 None => Vec::new(),
             };
+            if !failures.is_empty() && self.keeps_for_everyone(&dep.name, &resolved) {
+                self.pass.kept.insert(dep.name.clone());
+                break (resolved, rooted, plugin, prepared, normalized);
+            }
             if failures.is_empty() {
                 break (resolved, rooted, plugin, prepared, normalized);
             }
@@ -735,6 +741,13 @@ impl<'a> Run<'a> {
             self.branch(request)?;
         }
         Ok(())
+    }
+
+    /// Whether `resolved` is the commit everyone's lock names, which this engine doesn't change.
+    fn keeps_for_everyone(&self, name: &str, resolved: &Ref) -> bool {
+        self.req.for_everyone
+            && (self.req.locked.get(name))
+                .is_some_and(|row| row.commit.is_some() && row.commit == resolved.commit)
     }
 
     /// The choice kept for this source, when it still holds: its version is not excluded by the

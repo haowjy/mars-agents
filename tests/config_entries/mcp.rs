@@ -333,18 +333,21 @@ fn unlink_retires_pending_deletion_output_and_counts_it() {
 
     let mut lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
-    for records in [&mut lock.installed, &mut lock.shared] {
-        records
-            .items
-            .values_mut()
-            .flat_map(|item| &mut item.outputs)
-            .find(|output| {
-                output.target_root == ".claude" && output.dest_path.as_str() == "agents/owned.md"
-            })
-            .expect("native output")
-            .mark_pending_deletion();
-    }
-    mars_agents::lock::write(&mars_agents::layout::Layout::project(project.path()), &lock).unwrap();
+    lock.installed
+        .items
+        .values_mut()
+        .flat_map(|item| &mut item.outputs)
+        .find(|output| {
+            output.target_root == ".claude" && output.dest_path.as_str() == "agents/owned.md"
+        })
+        .expect("native output")
+        .mark_pending_deletion();
+    mars_agents::lock::write(
+        &mars_agents::layout::Layout::project(project.path()),
+        &lock,
+        &mars_agents::lock::SharedLock::Records(Box::new(lock.installed.clone())),
+    )
+    .unwrap();
 
     mars()
         .args([
@@ -398,6 +401,44 @@ fn link_agents_notes_the_deprecation_once_when_asked() {
         .args(["validate", "--root", project.path().to_str().unwrap()])
         .assert()
         .stderr(predicate::str::contains("deprecated link target").count(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn force_saves_the_contents_of_a_linked_config() {
+    let dir = TempDir::new().unwrap();
+    create_mcp_source(&dir, "base", "notes");
+    let project = dir.child("project");
+    project.create_dir_all().unwrap();
+    project
+        .child("mars.toml")
+        .write_str(
+            "[settings]\nmin_mars_version = \"0.57.0\"\ntargets = [\".claude\"]\n\
+             [dependencies.base]\npath = \"../base\"\n",
+        )
+        .unwrap();
+    let original = r#"{"mcpServers":{"notes":{"command":"personal"}}}"#;
+    project.child("mine.json").write_str(original).unwrap();
+    let link = project.child(".mcp.json");
+    std::os::unix::fs::symlink("mine.json", link.path()).unwrap();
+
+    offline_mars(project.path())
+        .current_dir(project.path())
+        .args(["sync", "--force"])
+        .assert()
+        .success();
+
+    assert!(link.path().is_symlink());
+    link.assert(predicate::str::contains("npx"));
+    let save = fs::read_dir(project.child(".mars/conflicts").path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join(".claude/.mcp.json");
+    assert!(!save.is_symlink());
+    assert_eq!(fs::read_to_string(save).unwrap(), original);
 }
 
 #[test]

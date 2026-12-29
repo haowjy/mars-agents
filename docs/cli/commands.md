@@ -57,7 +57,7 @@ mars init [TARGET] [--link DIR...]
 | `--link DIR` | Directories to link after init, named as [`mars link`](#mars-link) names them. Takes several separated by commas, and can be repeated |
 
 **Behavior:**
-- Creates `<project-root>/mars.toml` with `[dependencies]` section
+- Creates `<project-root>/mars.toml` with a `[dependencies]` section and `min_mars_version = "0.57.0"`, so its `mars.lock` [is the same on every machine](../config/mars-toml.md#share-marslock-between-machines). An existing `mars.toml` keeps the floor it has
 - Creates `.mars/` internal state directory with `.mars/.gitignore` (`*`) so git ignores it
 - Creates `TARGET`, when given, and adds it to `settings.targets`. `claude` and `.claude` both mean `.claude/`
 - Leaves the repository's `.gitignore` alone: add `mars.local.toml` and generated targets yourself
@@ -168,7 +168,7 @@ mars adopt .claude/skills/my-skill           # adopt a skill
 mars adopt .claude/agents/my-agent.md --dry-run  # preview only
 ```
 
-After adoption, the item lives in `.mars-src/` (your editable source) and is tracked in `mars.lock`. Edit it there and run `mars sync` to propagate changes.
+After adoption, the item lives in `.mars-src/` (your editable source) and Mars tracks what it installs from it. Edit it there and run `mars sync` to propagate changes.
 
 ---
 
@@ -198,7 +198,7 @@ mars sync [--force] [--diff] [--frozen]
 |---|---|
 | `--force` | Overwrite local modifications for managed files, saving each in `.mars/conflicts/` first |
 | `--diff` | Dry run: show what the sync would write, replace and remove, in `.mars/` and in every target, without writing anything |
-| `--frozen` | Error if an item in `mars.lock` would be added, changed or removed (CI mode). Installing what it already records, as on a fresh clone or after pulling a teammate's upgrade, is allowed. [What it compares](../packages.md#pin-update-and-bump-versions) |
+| `--frozen` | Error if an item in `mars.lock` would be added, changed or removed, or, where `mars.lock` holds only versions, a dependency's row, or that file isn't written yet (CI mode). Installing what it already records, as on a fresh clone or after pulling a teammate's upgrade, is allowed. [What it compares](../packages.md#pin-update-and-bump-versions) |
 | `--refresh-models` | Refresh the models.dev catalog and harness probes now and wait, before the sync |
 | `--no-refresh-models` | Read the catalog and probes from disk only; start no background refresh |
 | `--no-upgrade-hint` | Deprecated no-op (kept for compatibility; `mars sync` no longer checks remote upgrades) |
@@ -260,7 +260,7 @@ mars upgrade [names...] [--bump] [--diff] [--verbose]
 | `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
 | `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
-Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`, and with `--diff` also `optional`). It moves dependency versions and never edits definitions.
+Takes the newest compatible version instead of keeping the locked one. `mars sync` never does this, for a dependency with no `version` either: `mars.lock` is kept until you run `mars upgrade`. Git sources are upgradeable, with or without a `version`; path sources have no version to maximize. An untagged repository's dependency locked at a commit moves to the first tag it gains, or to the new HEAD. The summary names each dependency it moved (`moved       up v1.0.0 → v1.1.0`, or `up 1a2b3c4d5e6f → v1.0.0` from a commit) even when no installed file changed; `--json` carries them as `dependencies_moved` (`name`, `from`, `to`, `transitive`, and with `--diff` also `optional`). It moves dependency versions and never edits definitions. In a project whose `mars.lock` still holds more than versions, it ends with a line on [how to switch](../config/mars-toml.md#share-marslock-between-machines).
 
 A script that offers an upgrade before making it reads `optional` from `mars upgrade --diff --json`. `true` means `mars sync` would keep the locked version, so the user can say no to the move. `false` means a sync moves the package too: `mars.toml` was edited and the locked version no longer satisfies it, or the package is the user level's (`_user-<name>`), which every sync follows. Ask about the optional moves, then run `mars upgrade` for a yes and `mars sync` for a no:
 
@@ -447,7 +447,7 @@ Separate several targets with spaces or commas: `mars link claude codex pi` and 
 | `--local` | Add every named target to `mars.local.toml` instead of `mars.toml`: only this machine syncs them, and their lock records are only in `.mars/machine.lock`, so `mars.toml` and the committed `mars.lock` do not change |
 
 **Behavior:**
-- Adds each `<target>` to `mars.toml [settings] targets` and runs one sync, so each gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and `mars.lock` records it too
+- Adds each `<target>` to `mars.toml [settings] targets` and runs one sync, so each gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and `mars.lock` records it too, unless it holds only versions
 - With `--local`, a target `mars.toml` already names stays a project target, nothing is written for it, and the command says so; any other is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
 - If a path in the target exists on disk without an installed-content claim for that `target_root` (no output record, or a pending-deletion record), Mars preserves it and warns `target-unmanaged-collision`, as a sync does. `mars link <target> --force` is `mars sync --force`: it adopts colliding paths in every target, not only this one, and resets local edits to managed items under `.mars/`, which a plain sync keeps with a `disk-lock-divergent` warning
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
@@ -691,6 +691,8 @@ It also takes `--provided-root` and `--exclude-provided`, as [`mars sync`](#mars
 Runs one forced sync. If `mars.lock` or `.mars/machine.lock` is corrupt, repair rebuilds
 that file: `mars.lock` from config plus dependencies, resolving every version again, and
 `machine.lock` from `mars.lock` and what the repair installs, so versions stay as they are.
+Where `mars.lock` [holds only versions](../config/mars-toml.md#share-marslock-between-machines) and only
+`machine.lock` is corrupt, `mars.lock` is not written.
 It refuses a lock file a newer Mars wrote, because rebuilding would lose what that Mars
 recorded; update Mars instead ([lock versions](../internals/lock-file.md#lock-v3-lifecycle-and-per-target-outputs)).
 The corrupt on-disk bytes are replaced only when the full pipeline finalizes successfully. If recovery

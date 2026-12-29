@@ -933,6 +933,9 @@ pub fn settings_refusals(
     tools.into_iter().chain(min).chain(cross_family).collect()
 }
 
+/// The first Mars that reads a `mars.lock` of versions only and the paths that work on every machine.
+pub const PORTABLE_SINCE: semver::Version = semver::Version::new(0, 57, 0);
+
 /// A project's `min_mars_version`, read as `requires-mars` is: a bare version means that version
 /// or newer, and a range is accepted. One that does not parse would let an older Mars through
 /// the one key whose job is to stop it, so the file does not load.

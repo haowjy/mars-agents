@@ -1,10 +1,12 @@
 //! What the resolver's answerer asks of git and the disk, and the real implementation.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mars_schema::resolve::{Need, Tag};
 
 use crate::error::MarsError;
+use crate::platform::remote_git::Login;
 use crate::source::ls_remote::LsRemote;
 use crate::source::{self, GlobalCache};
 use crate::types::SourceUrl;
@@ -15,6 +17,12 @@ pub trait SourceProvider: Sync {
     fn start_early(&self, _lookups: &[Need]) {}
 
     fn stop_early(&self) {}
+
+    /// Whether the lookups from here on may ask the user for a password.
+    fn ask_for_passwords(&self, _ask: bool) {}
+
+    /// Make a lookup that failed again when it is next asked for.
+    fn forget_failures(&self) {}
 
     /// Every tag of the repository, with the commit it points at (peeled for an annotated tag).
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError>;
@@ -43,6 +51,7 @@ pub(crate) struct RealSourceProvider<'a> {
     pub cache: &'a GlobalCache,
     pub project_root: &'a Path,
     remote: LsRemote,
+    asks: AtomicBool,
 }
 
 impl<'a> RealSourceProvider<'a> {
@@ -51,6 +60,15 @@ impl<'a> RealSourceProvider<'a> {
             cache,
             project_root,
             remote: LsRemote::default(),
+            asks: AtomicBool::new(true),
+        }
+    }
+
+    fn login(&self) -> Login {
+        if self.asks.load(Ordering::Relaxed) {
+            Login::Ask
+        } else {
+            Login::Never
         }
     }
 }
@@ -64,14 +82,22 @@ impl SourceProvider for RealSourceProvider<'_> {
         self.remote.stop_early();
     }
 
+    fn ask_for_passwords(&self, ask: bool) {
+        self.asks.store(ask, Ordering::Relaxed);
+    }
+
+    fn forget_failures(&self) {
+        self.remote.forget_silent();
+    }
+
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {
         self.remote
-            .tags(url.as_ref())
+            .tags(url.as_ref(), self.login())
             .map_err(|error| source::git::with_alias_hint(url.as_ref(), error))
     }
 
     fn resolve_ref(&self, url: &SourceUrl, reference: &str) -> Result<String, MarsError> {
-        self.remote.reference(url.as_ref(), reference)
+        self.remote.reference(url.as_ref(), reference, self.login())
     }
 
     fn cached_content(&self, url: &SourceUrl, commit: &str) -> Option<PathBuf> {
@@ -85,7 +111,7 @@ impl SourceProvider for RealSourceProvider<'_> {
         commit: &str,
         tag: Option<&str>,
     ) -> Result<PathBuf, MarsError> {
-        source::git::fetch_content(url.as_ref(), commit, tag, self.cache)
+        source::git::fetch_content(url.as_ref(), commit, tag, self.login(), self.cache)
     }
 
     fn fetch_path(&self, path: &Path, source_name: &str) -> Result<PathBuf, MarsError> {

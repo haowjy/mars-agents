@@ -174,6 +174,19 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   (`hook_file::replace`), so no crash leaves the file between removal and installation
   and no other writer of the same physical file, such as an MCP entry through a symlink alias,
   runs between the load and the save. MCP reconcile runs before the hook write for that reason.
+- **In a portable project, `leftover::settle` runs between planning and removing.** A pull can bring
+  the file into the portable form while this machine's records still hold the absolute one. It drops
+  such a record when the file already holds the desired entry, so the writers adopt it and report no
+  divergence. On Windows, a group that matches the portable rendering replaces the prior claim
+  even when the number of groups did not change, so the writer removes it before appending the
+  absolute form. An unrecorded entry that runs a target folder by absolute path is a leftover: the
+  desired hook or server of that name is taken out of the plan, so it is never there twice, unless
+  `--force` saves the file and hands the leftover to the writer as recorded. An unrecorded entry in
+  the portable form whose folder is not in the project (a teammate's user-level or host hook) is
+  only reported.
+- **What a sync says once about a shared file is a record too:** `note:<about>` among the target's
+  config entries (`leftover::Notes`), so the warning is news only when it changes. No writer reads
+  these keys.
 - **Every write goes through `atomic_write_preserving_permissions`** (`config_doc::write_through`),
   so a killed process leaves the old file.
 - Persisted: `ConfigEntryRecord::emitted_json` per key in the lock, the exact entries, so removal

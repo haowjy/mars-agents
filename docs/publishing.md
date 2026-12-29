@@ -312,7 +312,7 @@ $ mars check
 ```
 
 When a consumer adds `team-models` directly or through another package's `[dependencies]`,
-`mars sync` merges its aliases into `mars.lock`'s `dependency_model_aliases`, where
+`mars sync` merges its aliases into the lock's `dependency_model_aliases`, where
 `mars models resolve` and agent launches read them:
 
 ```text

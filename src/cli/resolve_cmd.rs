@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::error::MarsError;
 use crate::hash;
+use crate::lock::SharedLock;
 use crate::types::DestPath;
 
 use super::output;
@@ -26,7 +27,8 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     let _sync_lock = ctx.layout.acquire_sync_lock()?;
     let mars_dir = ctx.layout.store();
 
-    let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
+    let config = crate::config::load(&ctx.layout)?;
+    let (mut lock, mut shared) = crate::sync::recovery::load_lock(&ctx.layout, &config)?;
     let mut resolved_files = Vec::new();
     let mut still_conflicted = Vec::new();
 
@@ -84,7 +86,8 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
         output.mark_installed(new_hash.clone());
         // After a pull `mars.lock` can describe a version this machine has yet to install.
-        if let Some((_, shared)) = lock.shared.canonical_output_mut(dest_path_str)
+        if let SharedLock::Records(records) = &mut shared
+            && let Some((_, shared)) = records.canonical_output_mut(dest_path_str)
             && shared.state == before
         {
             shared.mark_installed(new_hash);
@@ -97,7 +100,8 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         diagnostics = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
-            &crate::config::targets::project_targets(&crate::config::load(&ctx.layout)?),
+            &shared,
+            &crate::config::targets::project_targets(&config),
             &[],
             false,
         )?

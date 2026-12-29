@@ -24,6 +24,20 @@ pub enum McpArgsDir {
     PluginRoot,
 }
 
+/// How a file of the target names the directory a hook or MCP server is installed in, in a project
+/// whose files are the same on every machine (`compiler::config_entries::install_dir`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirForm {
+    /// This machine's path: the file is one person's, or nothing better was shown to work.
+    Absolute,
+    /// Relative to the project: the harness reads the file only when started there.
+    FromRoot,
+    /// Found by a shell command when the entry runs, from whichever folder that is.
+    Lookup,
+    /// Found by the file itself, a TypeScript module, from where it is.
+    BesideFile,
+}
+
 #[derive(Debug)]
 pub struct TargetSpec {
     /// The harness this target is the native directory of; `None` for the full-fidelity
@@ -33,6 +47,9 @@ pub struct TargetSpec {
     /// the target takes no MCP servers.
     pub mcp: Option<McpFile>,
     pub mcp_args: McpArgsDir,
+    /// How a portable project's hook and MCP server entries name their directory.
+    pub hook_dir: DirForm,
+    pub mcp_dir: DirForm,
     /// The files of a target that is a plugin directory the harness loads through a pointer.
     pub plugin: Option<PluginTarget>,
     /// Whether the harness also reads `.agents/skills/`, so linking `.agents` beside this target
@@ -148,6 +165,8 @@ const AGENTS: TargetSpec = TargetSpec {
     harness: None,
     mcp: None,
     mcp_args: McpArgsDir::Installed,
+    hook_dir: DirForm::Absolute,
+    mcp_dir: DirForm::Absolute,
     plugin: None,
     reads_agents_skills: false,
 };
@@ -158,6 +177,9 @@ const CLAUDE: TargetSpec = TargetSpec {
     // Claude asks the user to approve project servers; mars does not.
     mcp: Some(json_mcp(".mcp.json", claude_render)),
     mcp_args: McpArgsDir::Installed,
+    // Hook entries go in `settings.local.json`, which is one person's.
+    hook_dir: DirForm::Absolute,
+    mcp_dir: DirForm::Lookup,
     plugin: None,
     reads_agents_skills: false,
 };
@@ -175,6 +197,8 @@ const CODEX: TargetSpec = TargetSpec {
         underscored_keys: false,
     }),
     mcp_args: McpArgsDir::Installed,
+    hook_dir: DirForm::Lookup,
+    mcp_dir: DirForm::Lookup,
     plugin: None,
     reads_agents_skills: false,
 };
@@ -190,6 +214,8 @@ const OPENCODE: TargetSpec = TargetSpec {
         underscored_keys: false,
     }),
     mcp_args: McpArgsDir::Installed,
+    hook_dir: DirForm::BesideFile,
+    mcp_dir: DirForm::Lookup,
     plugin: None,
     reads_agents_skills: false,
 };
@@ -199,6 +225,8 @@ const PI: TargetSpec = TargetSpec {
     harness: Some(HarnessId::Pi),
     mcp: Some(json_mcp(".pi/mcp.json", claude_render)),
     mcp_args: McpArgsDir::Installed,
+    hook_dir: DirForm::BesideFile,
+    mcp_dir: DirForm::FromRoot,
     plugin: None,
     reads_agents_skills: false,
 };
@@ -212,6 +240,8 @@ const AGY: TargetSpec = TargetSpec {
         ..json_mcp(".agy/mcp_config.json", agy_render)
     }),
     mcp_args: McpArgsDir::PluginRoot,
+    hook_dir: DirForm::Absolute,
+    mcp_dir: DirForm::Absolute,
     plugin: Some(PluginTarget {
         pointer: KeyedSection {
             path: ".agents/plugins.json",

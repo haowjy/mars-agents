@@ -333,6 +333,7 @@ fn install(
         &mut ownership_lock,
         &synced.target_outcomes,
         rendered_hooks,
+        &saves,
         request.options.dry_run,
         request.options.force,
         request.options.preview_warnings,

@@ -196,7 +196,10 @@ mars validate --strict
 
 `--frozen` still installs on a fresh clone with no `.mars/`, and after you pull an upgrade, because
 that changes nothing in the lock. It stops with exit 2 when an item in `.mars/` would be added,
-changed or removed, and when no config names a target Mars installed in any more. A change to
+changed or removed, and when no config names a target Mars installed in any more. In a project whose
+`mars.lock` [holds only versions](config/mars-toml.md#share-marslock-between-machines), it stops
+when a dependency's row would be added, changed or removed, or when something you don't override can't be
+installed from its row. A change to
 `targets` that adds or removes no item passes and updates `mars.lock`: a skill's new target, or a
 target moved between `mars.toml` and `mars.local.toml`. After you change `targets`, run `mars sync`
 and commit the lock. Without `--strict`, [`mars validate`](troubleshooting.md#mars-validate) exits 0 on warnings,

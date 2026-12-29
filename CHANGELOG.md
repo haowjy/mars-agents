@@ -7,6 +7,21 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.12] - 2026-12-29
+
+### Fixed
+- After you pull a teammate's `mars.lock`, `mars sync` installs the versions it names. Before, it took your installed files for local edits, kept the old version with a `diverged from the mars.lock checksum` warning on every sync, and could register a hook twice. ([#705](https://github.com/haowjy/mars-agents/issues/705))
+- `mars sync --frozen` installs an upgrade you pulled instead of leaving the old files in place.
+- In a project that commits its target folders or MCP files, a pulled upgrade ends with one entry per hook and MCP server, pointing at your own paths.
+- `mars repair` rebuilds a corrupt `.mars/machine.lock` and keeps the versions in `mars.lock`. ([#701](https://github.com/haowjy/mars-agents/issues/701))
+- A lock file written by a newer Mars now says to update Mars. Before, the error suggested `mars repair`, which would have thrown away what the newer Mars recorded; `mars repair` now refuses such a file.
+- `mars unlink` no longer deletes a git-ignored file you keep in a skill that came with a `git pull`, and `mars doctor` and `mars unlink` no longer take such a skill for an edited one when its package added a file.
+- Mars no longer deletes a git-ignored file you have in an installed hook or MCP server directory. An update keeps it in place, or saves it in `.mars/conflicts/` when the new version ships something at that path or no longer ignores it. When the hook or server is removed, or you unlink the target, Mars moves the whole directory to `.mars/conflicts/` and says where. ([#711](https://github.com/haowjy/mars-agents/issues/711))
+- An update of a hook or MCP server no longer deletes a directory of yours beside it that is named `.<name>.old`; it moves it to `.mars/conflicts/`.
+- A skill with a file named like a Windows device, such as `aux.md`, no longer makes every command fail on Linux and macOS.
+- `mars resolve` after a pull no longer rewrites your teammate's record in `mars.lock`.
+- The warning that Mars forgot records from an old lock file now names the file.
+
 ## [0.56.11] - 2026-12-29
 
 ### Added

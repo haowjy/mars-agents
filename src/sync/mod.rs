@@ -47,9 +47,9 @@ pub struct SyncReport {
     pub dependency_changes: Vec<DependencyUpsertChange>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
-    /// This run changed (in a dry run, would change) what `mars.lock` records of the
-    /// dependencies, which a sync can do without installing anything else.
-    pub locked_dependencies_changed: bool,
+    /// The lock files this run changed (in a dry run, would change), which a sync can do without
+    /// installing anything else: `mars.lock` and the machine-local `machine.lock`.
+    pub lock_files_changed: Vec<String>,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
     pub dry_run: bool,
     /// The targets no config file names, whose Mars-installed content this run removed (in a
@@ -59,17 +59,16 @@ pub struct SyncReport {
     /// Dropped targets Mars could not finish removing: it keeps their records and retries.
     pub pending_targets: Vec<String>,
     pub dropped_outputs: Vec<(String, String)>,
-    /// Native harness agent outputs emitted this run that are new or content-changed
-    /// vs the previous lock, as `(target_root, dest_path)`. Surfaced so native
-    /// emission is not silent in the summary.
+    /// Native harness agent files written this run (in a dry run, to be written), as
+    /// `(target_root, dest_path)`. Surfaced so native emission is not silent in the summary.
     pub native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)>,
     /// Native harness agent outputs removed this run, as `(target_root, dest_path)`.
     /// Surfaced so prunes (withheld or no longer qualifying agents) are not reported as "up to date".
     pub native_removed: Vec<(String, String)>,
     /// Hook files this run wrote (or, in a dry run, would): generated files
     /// (`mars-<name>.hooks.ts`, a native hook written to a file target) and merged ones
-    /// (`.codex/hooks.json`), as `(target_root, dest_path)`. Surfaced because a sync
-    /// that rewrites only these is not "already up to date".
+    /// (`.codex/hooks.json`), also when only stale entries went, as `(target_root, dest_path)`.
+    /// Surfaced because a sync that rewrites only these is not "already up to date".
     pub hook_files_rewritten: Vec<(String, String)>,
     /// Config files of keyed entries (`.mcp.json`, `.codex/config.toml`,
     /// `.agents/plugins.json`, ...) this run wrote or deleted, as `(target_root, file path,
@@ -104,16 +103,17 @@ impl SyncReport {
     /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
     /// not a change.
     pub fn has_changes(&self) -> bool {
-        self.locked_dependencies_changed || self.changes_beyond_lock()
+        !self.lock_files_changed.is_empty() || self.changes_beyond_lock()
     }
 
-    /// Whether [`Self::has_changes`] is about more than a row of `mars.lock`.
+    /// Whether [`Self::has_changes`] is about more than what the lock records.
     pub(crate) fn changes_beyond_lock(&self) -> bool {
         self.applied.outcomes.iter().any(|outcome| {
             matches!(
                 outcome.action,
                 apply::ActionTaken::Installed
                     | apply::ActionTaken::Updated
+                    | apply::ActionTaken::Repaired
                     | apply::ActionTaken::Removed
             )
         }) || self
@@ -226,6 +226,10 @@ pub(crate) struct PlannedState {
 pub(crate) struct AppliedState {
     pub planned: PlannedState,
     pub applied: ApplyResult,
+    /// `.mars/` as the plan leaves it.
+    pub store: apply::AppliedStore,
+    /// The record of unfinished target writes, which every later removal and write adds to.
+    pub pending: crate::target_sync::pending_targets::PendingTargets,
     /// Post-apply in-memory ignore rules carried into `target_sync` and published once in
     /// `finalize` alongside the lock.
     pub ignore_rules: crate::fs::ignore::InstalledIgnoreRules,
@@ -240,7 +244,7 @@ pub(crate) struct SyncedState {
     /// Keyed config files written or deleted this run, as `(target_root, file path, what it holds)`.
     pub config_files_changed: Vec<(String, String, crate::target::KeyedKind)>,
     pub removed_config_entry_outputs: Vec<(String, String)>,
-    pub compiled_native_outputs: Vec<crate::lock::CompiledNativeOutput>,
+    pub native: crate::compiler::NativeCompilation,
     pub native_removals: crate::compiler::NativeRemovals,
 }
 
@@ -259,7 +263,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
             dependency_moves: Vec::new(),
-            locked_dependencies_changed: false,
+            lock_files_changed: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
             dropped_targets: Vec::new(),
@@ -1020,19 +1024,22 @@ pub(crate) fn apply_plan(
         )?;
     }
 
+    let store =
+        apply::AppliedStore::new(ctx.layout.store(), &planned.plan, request.options.dry_run)?;
+    let loaded = &planned.targeted.resolved.loaded;
+    let mut pending = crate::target_sync::pending_targets::PendingTargets::load(&ctx.layout)?
+        .for_run(request.options.dry_run);
+    // What each target copy of a skill this plan replaces or removes was installed with,
+    // recorded before `.mars` stops saying it.
+    crate::target_sync::before_apply(
+        &ctx.layout,
+        &planned.plan,
+        &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
+        &loaded.ignore_rules,
+        &mut pending,
+    );
+    pending.save(&ctx.layout)?;
     if !request.options.dry_run {
-        // What each target copy of a skill this plan replaces or removes was installed with,
-        // recorded before `.mars` stops saying it.
-        let loaded = &planned.targeted.resolved.loaded;
-        let mut pending = crate::target_sync::pending_targets::PendingTargets::load(&ctx.layout)?;
-        crate::target_sync::before_apply(
-            &ctx.layout,
-            &planned.plan,
-            &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
-            &loaded.ignore_rules,
-            &mut pending,
-        );
-        pending.save(&ctx.layout)?;
         recovery::prepare(
             &ctx.layout,
             &planned.plan,
@@ -1040,7 +1047,7 @@ pub(crate) fn apply_plan(
             &loaded.old_lock,
         )?;
     }
-    let applied = apply::execute(ctx.layout.store(), &planned.plan, &request.options)?;
+    let applied = apply::execute(store.root(), &planned.plan)?;
     // Carry updated ignore rules in memory into `target_sync` (and dry-run previews); `finalize`
     // is the single writer to `.mars/ignore-rules.json` alongside `recovery::publish`.
     let mut ignore_rules = planned.targeted.resolved.loaded.ignore_rules.clone();
@@ -1058,6 +1065,7 @@ pub(crate) fn apply_plan(
         match outcome.action {
             apply::ActionTaken::Installed
             | apply::ActionTaken::Updated
+            | apply::ActionTaken::Repaired
             | apply::ActionTaken::Skipped => {
                 ignore_rules.items.insert(key.to_owned(), incoming.clone());
             }
@@ -1077,6 +1085,8 @@ pub(crate) fn apply_plan(
     Ok(AppliedState {
         planned,
         applied,
+        store,
+        pending,
         ignore_rules,
     })
 }
@@ -1084,43 +1094,17 @@ pub(crate) fn apply_plan(
 /// Lock is written regardless of target sync outcome.
 pub(crate) fn sync_targets(
     ctx: &MarsContext,
-    applied: AppliedState,
+    mut applied: AppliedState,
     request: &SyncRequest,
     native_agents_policy: crate::compiler::NativeAgentsPolicy,
     kept_loadable: &crate::compiler::skills::kept_loadable::KeptLoadable,
     saves: &crate::conflict_saves::ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> SyncedState {
-    if request.options.dry_run {
-        if request.options.preview_warnings {
-            let loaded = &applied.planned.targeted.resolved.loaded;
-            crate::target_sync::preview_target_overwrites(
-                &ctx.layout,
-                &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
-                &applied.planned.plan,
-                &crate::config::targets::managed_targets(&loaded.effective.project.settings),
-                &applied.applied.outcomes,
-                &loaded.ignore_rules,
-                &applied.ignore_rules,
-                request.options.force,
-                saves,
-                kept_loadable,
-                diag,
-            );
-        }
-        return SyncedState {
-            applied,
-            target_outcomes: Vec::new(),
-            config_entries: BTreeMap::new(),
-            config_entry_outputs: Vec::new(),
-            rewritten_hook_files: Vec::new(),
-            config_files_changed: Vec::new(),
-            removed_config_entry_outputs: Vec::new(),
-            compiled_native_outputs: Vec::new(),
-            native_removals: Default::default(),
-        };
-    }
-
+    // Only `--diff` and a real sync report on the files in the targets.
+    let mut muted = DiagnosticCollector::new();
+    let reports = !request.options.dry_run || request.options.preview_warnings;
+    let diag = if reports { diag } else { &mut muted };
     let targets = crate::config::targets::managed_targets(
         &applied
             .planned
@@ -1137,10 +1121,13 @@ pub(crate) fn sync_targets(
         &applied.applied.outcomes,
         &native_agents_policy,
         &applied.planned.targeted.resolved.loaded.old_lock,
+        &applied.store,
         &applied.ignore_rules,
         request.options.force,
+        request.options.dry_run,
         saves,
         kept_loadable,
+        &mut applied.pending,
         diag,
     );
 
@@ -1152,7 +1139,7 @@ pub(crate) fn sync_targets(
         rewritten_hook_files: Vec::new(),
         config_files_changed: Vec::new(),
         removed_config_entry_outputs: Vec::new(),
-        compiled_native_outputs: Vec::new(),
+        native: Default::default(),
         native_removals: Default::default(),
     }
 }

@@ -401,8 +401,12 @@ pub(crate) fn installed_mode_from(source_mode: u32) -> u32 {
 /// Give each file under `installed` the executable bits of the same file under `source`, returning
 /// whether any changed. No content hash records them, so a copy whose bytes are current can still
 /// have the wrong ones. A file only one side has is left alone, as is everything when `source` is
-/// not a directory.
-pub(crate) fn match_executable_bits(source: &Path, installed: &Path) -> Result<bool, MarsError> {
+/// not a directory. A `dry_run` changes nothing and answers the same.
+pub(crate) fn match_executable_bits(
+    source: &Path,
+    installed: &Path,
+    dry_run: bool,
+) -> Result<bool, MarsError> {
     let mut changed = false;
     if !source.is_dir() {
         return Ok(changed);
@@ -419,6 +423,9 @@ pub(crate) fn match_executable_bits(source: &Path, installed: &Path) -> Result<b
             && shipped.is_file()
             && installed_mode(&shipped) != installed_mode(&found)
         {
+            if dry_run {
+                return Ok(true);
+            }
             changed |= set_mode(entry.path(), installed_mode(&shipped))?;
         }
     }
@@ -428,6 +435,20 @@ pub(crate) fn match_executable_bits(source: &Path, installed: &Path) -> Result<b
 /// Set `path`'s Unix permission bits to `mode` if they differ, returning whether they changed.
 /// No-op returning `Ok(false)` on non-Unix platforms.
 pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
+    if !mode_differs(path, mode)? {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|e| MarsError::io("set permissions on", path, e))?;
+    }
+    Ok(true)
+}
+
+/// Whether [`set_mode`] would change `path`: never on non-Unix platforms.
+pub(crate) fn mode_differs(path: &Path, mode: u32) -> Result<bool, MarsError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -436,12 +457,7 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<bool, MarsError> {
             .permissions()
             .mode()
             & 0o777;
-        if current == mode {
-            return Ok(false);
-        }
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-            .map_err(|e| MarsError::io("set permissions on", path, e))?;
-        Ok(true)
+        Ok(current != mode)
     }
     #[cfg(not(unix))]
     {

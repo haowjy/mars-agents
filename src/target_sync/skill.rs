@@ -41,31 +41,21 @@ pub(crate) fn prepare(
     }
 }
 
-/// [`prepare`] for a copy Mars reads but does not install; `None` when `source` is not a directory
-/// or cannot be read.
-pub(crate) fn prepare_quiet(
-    source: &Path,
-    target_name: &str,
-    kept_loadable: bool,
-    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
-) -> Option<SkillProjection> {
-    is_real_dir(source)
-        .then(|| prepare(source, target_name, kept_loadable, item_ignore).ok())
-        .flatten()
-}
-
 /// The copy `target_name` gets of the skill at `source`, with no file Mars generates beside
 /// `SKILL.md`: what a caller with no sync plan starts from to find the files an installed copy
 /// was shipped with. Whether the copy was hidden from the model depends on the Agents installed
 /// at the time, so nothing here guesses it: [`shipped`] adds a generated file only when the
 /// lock's checksum proves it, and one the user put at that path stays theirs. `SKILL.md` may be
-/// rendered as the other answer would, so a copy that differs only there reads as `Stale`.
+/// rendered as the other answer would, so a copy that differs only there reads as `Stale`. `None` when
+/// `source` is not a directory or cannot be read.
 pub(crate) fn installed_basis(
     source: &Path,
     target_name: &str,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Option<SkillProjection> {
-    prepare_quiet(source, target_name, true, item_ignore)
+    is_real_dir(source)
+        .then(|| prepare(source, target_name, true, item_ignore).ok())
+        .flatten()
 }
 
 /// The previous copy's files, not the incoming copy's (which may add new files).
@@ -397,17 +387,22 @@ pub(crate) fn shipped_hash(dest: &Path, shipped: &BTreeSet<String>) -> Option<Co
 }
 
 /// Write `copy` into `dest`: remove the files in `shipped` that `copy` no longer has, then write
-/// each shipped file that differs, atomically. Every other file stays. Whether anything changed.
+/// each shipped file that differs, atomically. Every other file stays. Whether anything changed,
+/// or would in a `dry_run`, which writes nothing.
 pub(crate) fn write(
     source: &Path,
     dest: &Path,
     copy: &SkillProjection,
     shipped: &BTreeSet<String>,
+    dry_run: bool,
 ) -> Result<bool, MarsError> {
     let mut wrote = false;
     if crate::surface_ownership::target_dest_exists(dest) && !is_real_dir(dest) {
         // A file or symlink where the skill's directory belongs: Mars was allowed to write here,
         // and a directory cannot be written through it.
+        if dry_run {
+            return Ok(true);
+        }
         crate::platform::fs::safe_remove(dest)?;
         wrote = true;
     }
@@ -427,10 +422,12 @@ pub(crate) fn write(
     // would otherwise delete the file just written.
     for path in shipped.iter().filter(|path| !files.contains_key(*path)) {
         if matches!(found(dest, path), Found::File(_)) {
-            let target = dest.join(path);
-            crate::platform::fs::safe_remove(&target)?;
-            remove_empty_parents(&target, dest);
             wrote = true;
+            if !dry_run {
+                let target = dest.join(path);
+                crate::platform::fs::safe_remove(&target)?;
+                remove_empty_parents(&target, dest);
+            }
         }
     }
     for (path, hash) in &files {
@@ -440,6 +437,10 @@ pub(crate) fn write(
             .map(|metadata| crate::platform::fs::installed_mode(&metadata))
             .unwrap_or(0o644);
         let current = matches!(found(dest, path), Found::File(actual) if actual.as_ref() == hash);
+        if dry_run {
+            wrote |= !current || crate::platform::fs::mode_differs(&target, mode)?;
+            continue;
+        }
         if !current {
             let bytes = match copy.rendered(path) {
                 Some(bytes) => bytes.to_vec(),
@@ -457,7 +458,9 @@ pub(crate) fn write(
         }
         wrote |= crate::platform::fs::set_mode(&target, mode)?;
     }
-    remove_killed_writes(dest, files.keys())?;
+    if !dry_run {
+        remove_killed_writes(dest, files.keys())?;
+    }
     Ok(wrote)
 }
 

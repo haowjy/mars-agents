@@ -372,11 +372,12 @@ fn stale_hook_diagnostics_distinguish_planned_and_unconfirmed_removals() {
     )
     .unwrap();
     mars()
-        .args(["sync", "--diff", "--root", project.path().to_str().unwrap()])
+        .args(["sync", "--diff", "--verbose", "--root"])
+        .arg(project.path())
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "target `.claude` has stale config entries: hook:SessionStart:audit",
+            "would remove stale config entries from `.claude`: hook:SessionStart:audit",
         ));
 
     let target_dir = project.child(".claude");

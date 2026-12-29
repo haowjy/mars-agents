@@ -150,6 +150,7 @@ pub(super) fn write_file_hook_outputs(
     old_lock: &crate::lock::LockFile,
     ownership_lock: &mut crate::lock::LockFile,
     force: bool,
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
     emitted_outputs: &mut Vec<crate::lock::CompiledNativeOutput>,
     rewritten_outputs: &mut Vec<(String, String)>,
@@ -192,7 +193,7 @@ pub(super) fn write_file_hook_outputs(
             continue;
         }
         let result = (|| -> Result<(), crate::error::MarsError> {
-            if state == FileState::Current {
+            if state == FileState::Current || dry_run {
                 return Ok(());
             }
             if let Some(parent) = path.parent() {

@@ -86,7 +86,12 @@ fn check(
 
 /// Remove the output `record` names at `path` (not a skill), unless it is no longer what Mars
 /// wrote.
-pub(crate) fn remove_recorded(path: &Path, kind: ItemKind, record: &OutputRecord) -> Removal {
+pub(crate) fn remove_recorded(
+    path: &Path,
+    kind: ItemKind,
+    record: &OutputRecord,
+    dry_run: bool,
+) -> Removal {
     Judged {
         check: check(path, kind, record, None, None, None),
         target: String::new(),
@@ -95,7 +100,7 @@ pub(crate) fn remove_recorded(path: &Path, kind: ItemKind, record: &OutputRecord
         shipped: None,
         journal: None,
     }
-    .remove()
+    .remove(dry_run)
 }
 
 /// A recorded output a removal has looked at, before it deletes anything.
@@ -174,11 +179,13 @@ impl Judged {
     }
 
     /// Remove the output, unless it is no longer what Mars wrote. A skill whose `shipped` files
-    /// are known loses only those, and the directory with them once nothing else is in it.
-    pub(crate) fn remove(self) -> Removal {
+    /// are known loses only those, and the directory with them once nothing else is in it. A
+    /// `dry_run` deletes nothing and gives the same answer.
+    pub(crate) fn remove(self, dry_run: bool) -> Removal {
         let removed = match self.check {
             Ok(Check::Absent) => return Removal::Absent,
             Ok(Check::Changed) => return Removal::Kept,
+            Ok(Check::Own) if dry_run => Ok(()),
             Ok(Check::Own) => match &self.shipped {
                 Some(shipped) => skill::remove_shipped(&self.path, shipped),
                 None => crate::platform::fs::safe_remove(&self.path),
@@ -251,47 +258,8 @@ fn describe_kept(target: &str, count: usize, names: &str) -> String {
     )
 }
 
-/// What `remove_served` would do to `served`, by `(target root, dest path)` in root then path
-/// order: the outputs it would delete (still there, and what Mars wrote, including the
-/// `.mars/<surface>/<target>/` copies of per-target items) and the ones it would keep.
-pub(crate) struct RemovalPreview {
-    pub removed: Vec<(String, String)>,
-    pub kept: Vec<(String, String)>,
-}
-
-pub(crate) fn preview_removal(layout: &Layout, served: &LockFile) -> RemovalPreview {
-    let mut removed = BTreeSet::new();
-    let mut kept = BTreeSet::new();
-    // Read-only: an unreadable record previews as if there were none.
-    let pending = PendingTargets::load(layout).unwrap_or_default();
-    let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
-    for item in served.items.values() {
-        for record in &item.outputs {
-            let pair = (record.target_root.clone(), record.dest_path.to_string());
-            let judged = judge(
-                layout.store(),
-                &layout.target(&record.target_root),
-                &record.target_root,
-                item.kind,
-                record,
-                &pending,
-                &ignore_rules,
-            );
-            match judged.check {
-                Ok(Check::Own) => removed.insert(pair),
-                Ok(Check::Changed) => kept.insert(pair),
-                _ => false,
-            };
-        }
-    }
-    RemovalPreview {
-        removed: removed.into_iter().collect(),
-        kept: kept.into_iter().collect(),
-    }
-}
-
-/// What `remove_served` did: the `(target root, dest path)` of each output it deleted, by
-/// root then path, and what it has to say.
+/// What `remove_served` did (in a dry run, would do): the `(target root, dest path)` of each
+/// output it deleted, by root then path, and what it has to say.
 pub(crate) struct Removed {
     pub outputs: Vec<(String, String)>,
     pub diagnostics: Vec<Diagnostic>,
@@ -303,10 +271,13 @@ pub(crate) struct Removed {
 /// user edited. An output that changed since Mars wrote it stays and loses its record
 /// (`remove_recorded`). `served` is the half of the lock `LockFile::split_targets` set aside; a
 /// crash before the caller writes `lock` leaves the records, and the next run removes the rest.
+/// `pending` is the run's record of unfinished target writes; a `dry_run` deletes nothing.
 pub(crate) fn remove_served(
     layout: &Layout,
     lock: &mut LockFile,
     mut served: LockFile,
+    pending: &mut PendingTargets,
+    dry_run: bool,
 ) -> Result<Removed, MarsError> {
     let targets = served.recorded_targets();
     let mut diagnostics = DiagnosticCollector::new();
@@ -321,7 +292,6 @@ pub(crate) fn remove_served(
     outputs.sort_by_key(|(_, _, output)| {
         std::cmp::Reverse(output.dest_path.as_str().matches('/').count())
     });
-    let mut pending = PendingTargets::load(layout)?;
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(layout.store());
     let mut judged: Vec<Judged> = outputs
         .into_iter()
@@ -332,12 +302,12 @@ pub(crate) fn remove_served(
                 &root,
                 kind,
                 &record,
-                &pending,
+                pending,
                 &ignore_rules,
             )
         })
         .collect();
-    journal_removals(layout, &mut pending, &mut judged)?;
+    journal_removals(layout, pending, &mut judged)?;
     let mut failed = BTreeSet::new();
     let mut removed = BTreeSet::new();
     for judged in judged {
@@ -345,11 +315,11 @@ pub(crate) fn remove_served(
         let dest_path = judged.dest_rel.clone();
         let path = judged.path.clone();
         let root_dir = layout.target(&root);
-        match judged.remove() {
+        match judged.remove(dry_run) {
             Removal::Absent => {}
             Removal::Removed => {
                 removed.insert((root.clone(), dest_path.clone()));
-                if let Some(parent) = path.parent() {
+                if !dry_run && let Some(parent) = path.parent() {
                     remove_empty_ancestors(parent, &root_dir);
                 }
             }
@@ -381,7 +351,13 @@ pub(crate) fn remove_served(
     )
     .execute(
         |operation, diagnostics| {
-            crate::compiler::config_entries::remove_hooks(operation, layout, diagnostics)
+            crate::compiler::config_entries::remove_hooks(
+                operation,
+                layout,
+                dry_run,
+                &mut Vec::new(),
+                diagnostics,
+            )
         },
         &mut diagnostics,
     );
@@ -390,12 +366,13 @@ pub(crate) fn remove_served(
         &served.config_entries,
         &std::collections::BTreeMap::new(),
         false,
-        false,
+        dry_run,
         &mut diagnostics,
     );
     crate::compiler::config_entries::report_removed(
         retention.removed_keys(),
         &reconciled.removed,
+        dry_run,
         &mut diagnostics,
     );
     lock.config_entries
@@ -419,7 +396,7 @@ pub(crate) fn remove_served(
     lock.provided_entries.extend(restored);
 
     // Removing config entries can empty a directory the outputs loop already passed.
-    for target in targets {
+    for target in targets.into_iter().filter(|_| !dry_run) {
         let dir = layout.target(&target);
         remove_empty_ancestors(&dir, &dir);
     }

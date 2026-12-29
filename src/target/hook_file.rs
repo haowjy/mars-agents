@@ -58,17 +58,22 @@ pub(crate) fn write(path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
 
 /// Remove the entries `records` say mars wrote, then append `hooks`, on one loaded document and
 /// one save. A kill leaves the old file or the new one, never the file between the two, and
-/// nothing else writes it between the load and the save. If the save fails the file is as it was.
+/// nothing else writes it between the load and the save. If the save fails the file is as it was. A
+/// `dry_run` does the same without the save.
 pub(crate) fn replace(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     hooks: &[HookEntry],
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     let mut doc = load(path)?.unwrap_or_else(|| JsonDoc::new(SECTION));
     let stripped = strip(&mut doc, path, records, target, diag);
     append(&mut doc, path, hooks)?;
+    if dry_run {
+        return Ok(());
+    }
     save_or_delete(&doc, path, &[], stripped)
 }
 
@@ -178,21 +183,26 @@ pub(crate) fn untrusted_positions(before: &TrustPositions, after: &TrustPosition
 
 /// Remove the entries `records` say mars wrote, wherever they still equal what
 /// was recorded. The file is saved only if something went, and deleted if nothing else is left.
+/// Whether something went, which a `dry_run` answers without saving.
 pub(crate) fn remove_recorded(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     ignored: &[&str],
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
+) -> Result<bool, MarsError> {
     let Some(mut doc) = load(path)? else {
-        return Ok(());
+        return Ok(false);
     };
     if !strip(&mut doc, path, records, target, diag) {
-        return Ok(());
+        return Ok(false);
     }
-    doc.drop_section_if_empty();
-    save_or_delete(&doc, path, ignored, true)
+    if !dry_run {
+        doc.drop_section_if_empty();
+        save_or_delete(&doc, path, ignored, true)?;
+    }
+    Ok(true)
 }
 
 /// Remove the recorded entries from `doc` in memory; whether any went. An entry that has
@@ -284,6 +294,7 @@ mod tests {
             &record("SessionStart", "original"),
             ".codex",
             &[],
+            false,
             &mut DiagnosticCollector::new(),
         )
         .unwrap();
@@ -312,6 +323,7 @@ mod tests {
                 &record("SessionStart", "original"),
                 ".claude",
                 &[],
+                false,
                 &mut DiagnosticCollector::new(),
             )
             .unwrap();

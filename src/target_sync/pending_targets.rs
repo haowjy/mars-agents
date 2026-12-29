@@ -36,6 +36,9 @@ pub(crate) struct PendingTargets {
     targets: BTreeMap<String, BTreeMap<String, PendingTargetOp>>,
     #[serde(skip)]
     changed: bool,
+    /// A dry run's record: it changes as a real run's does and is never written.
+    #[serde(skip)]
+    preview: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +112,7 @@ impl Default for PendingTargets {
             version: 1,
             targets: BTreeMap::new(),
             changed: false,
+            preview: false,
         }
     }
 }
@@ -145,6 +149,12 @@ impl PendingTargets {
             }
         }
         Ok(pending)
+    }
+
+    /// This record for a run that writes nothing when `dry_run`: [`Self::save`] then does nothing.
+    pub(crate) fn for_run(mut self, dry_run: bool) -> Self {
+        self.preview = dry_run;
+        self
     }
 
     /// The entry for `dest` in `target` while `lock` still holds the claim it was made under.
@@ -193,7 +203,7 @@ impl PendingTargets {
     /// Write the record if anything was set since it was read, atomically; with no entries left,
     /// delete it.
     pub(crate) fn save(&mut self, layout: &Layout) -> Result<(), MarsError> {
-        if !self.changed {
+        if !self.changed || self.preview {
             return Ok(());
         }
         self.targets.retain(|_, dests| !dests.is_empty());

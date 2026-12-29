@@ -247,7 +247,7 @@ pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
     for outcome in &report.applied.outcomes {
         match outcome.action {
             ActionTaken::Installed => installed += 1,
-            ActionTaken::Updated => updated += 1,
+            ActionTaken::Updated | ActionTaken::Repaired => updated += 1,
             ActionTaken::Removed => removed += 1,
             ActionTaken::Kept => kept += 1,
             ActionTaken::Skipped => skipped += 1,
@@ -344,7 +344,7 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
                 installed += 1;
                 print_action_line(&mut stdout, "+", Color::Green, outcome);
             }
-            ActionTaken::Updated => {
+            ActionTaken::Updated | ActionTaken::Repaired => {
                 updated += 1;
                 print_action_line(&mut stdout, "~", Color::Yellow, outcome);
             }
@@ -459,11 +459,13 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     }
     if target_written > 0 {
         let noun = if target_written == 1 { "file" } else { "files" };
-        let _ = writeln!(stdout, "  wrote       {target_written} target {noun}");
+        let verb = if dry { "would write " } else { "wrote      " };
+        let _ = writeln!(stdout, "  {verb} {target_written} target {noun}");
     }
     if target_removed > 0 {
         let noun = if target_removed == 1 { "file" } else { "files" };
-        let _ = writeln!(stdout, "  removed     {target_removed} target {noun}");
+        let verb = if dry { "would remove" } else { "removed    " };
+        let _ = writeln!(stdout, "  {verb} {target_removed} target {noun}");
     }
     if config_files > 0 {
         let noun = if config_files == 1 { "file" } else { "files" };
@@ -484,18 +486,11 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     let changed = report.has_changes();
     if changed && !report.changes_beyond_lock() {
         let verb = if dry { "would update" } else { "updated    " };
-        let _ = writeln!(stdout, "  {verb} mars.lock");
+        let _ = writeln!(stdout, "  {verb} {}", report.lock_files_changed.join(", "));
     }
     if !changed && kept == 0 && !report.diagnostics.iter().any(Diagnostic::blocks_up_to_date) {
-        // `--diff` compares the items and the config entries it previews, not every file a
-        // real sync rewrites, so it cannot promise the project is up to date.
-        let line = if dry {
-            "no pending changes found"
-        } else {
-            "already up to date"
-        };
         let _ = stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)));
-        let _ = writeln!(stdout, "  {line}");
+        let _ = writeln!(stdout, "  already up to date");
         let _ = stdout.reset();
     } else if report.user_level && changed && !dry {
         let _ = writeln!(
@@ -820,7 +815,7 @@ mod tests {
             diagnostics: Vec::new(),
             dependency_changes: Vec::new(),
             dependency_moves: Vec::new(),
-            locked_dependencies_changed: false,
+            lock_files_changed: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: false,
             dropped_targets: Vec::new(),

@@ -16,7 +16,7 @@ use crate::layout::Layout;
 use crate::lock::{LockFile, RecordRef};
 use crate::platform::fs as fs_ops;
 use crate::surface_ownership;
-use crate::sync::apply::{ActionOutcome, ActionTaken};
+use crate::sync::apply::{ActionOutcome, ActionTaken, AppliedStore};
 use crate::types::ContentHash;
 
 pub(crate) mod classify;
@@ -41,10 +41,14 @@ pub struct TargetSyncOutcome {
     pub errors: Vec<String>,
     pub synced_outputs: Vec<TargetSyncedOutput>,
     pub removed_dest_paths: Vec<String>,
+    /// The `SKILL.md` of each skill copy a dry run would write, by the copy's destination: what a
+    /// native agent file that holds a loaded skill's text reads, since the target lacks it.
+    pub(crate) unwritten_skill_md: HashMap<String, String>,
 }
 
 pub struct TargetSyncContext<'a> {
     pub old_lock: &'a LockFile,
+    pub(crate) store: &'a AppliedStore,
     pub(crate) ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
     pub force: bool,
     /// Where an edited copy is saved before it is replaced.
@@ -52,6 +56,8 @@ pub struct TargetSyncContext<'a> {
     pub(crate) kept_loadable: &'a KeptLoadable,
     /// Managed native agent paths to exempt from orphan cleanup (selective mode).
     pub orphan_preserve_paths: Option<&'a HashMap<String, HashSet<String>>>,
+    /// Decide and report everything, and write nothing.
+    pub dry_run: bool,
 }
 
 /// Sync all managed targets from .mars/ canonical store.
@@ -62,17 +68,18 @@ pub struct TargetSyncContext<'a> {
 ///
 /// A failure in one target does not stop the others. Each is an `Error`, so the sync fails once
 /// it is done.
-pub fn sync_managed_targets(
+pub(crate) fn sync_managed_targets(
     layout: &Layout,
     targets: &[String],
     outcomes: &[ActionOutcome],
     ctx: &TargetSyncContext<'_>,
+    pending: &mut PendingTargets,
     diag: &mut DiagnosticCollector,
 ) -> Vec<TargetSyncOutcome> {
     let mut results = Vec::new();
 
     for target_name in targets {
-        match sync_one_target(layout, target_name, outcomes, ctx, diag) {
+        match sync_one_target(layout, target_name, outcomes, ctx, pending, diag) {
             Ok(outcome) => {
                 results.push(outcome);
             }
@@ -88,6 +95,7 @@ pub fn sync_managed_targets(
                     errors: vec![e.to_string()],
                     synced_outputs: Vec::new(),
                     removed_dest_paths: Vec::new(),
+                    unwritten_skill_md: HashMap::new(),
                 });
             }
         }
@@ -233,190 +241,6 @@ pub(crate) fn before_apply(
     }
 }
 
-/// What a dry run shows of what `sync_one_target` does to target copies: the same
-/// classification and the same warnings, against the files the plan would install (a skill is
-/// staged to a temporary directory to read them) and the `BeforeApply` entries it would record.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn preview_target_overwrites(
-    layout: &Layout,
-    locks: &[&LockFile],
-    plan: &crate::sync::plan::SyncPlan,
-    targets: &[String],
-    outcomes: &[ActionOutcome],
-    pre_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
-    post_apply_ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
-    force: bool,
-    saves: &crate::conflict_saves::ConflictSaves,
-    kept_loadable: &KeptLoadable,
-    diag: &mut DiagnosticCollector,
-) {
-    use crate::sync::plan::PlannedAction;
-    let Some(old_lock) = locks.first().copied() else {
-        return;
-    };
-    let Ok(mut pending) = PendingTargets::load(layout) else {
-        return;
-    };
-    before_apply(layout, plan, locks, pre_apply_ignore_rules, &mut pending);
-    let planned: HashMap<&str, &crate::sync::target::TargetItem> = plan
-        .actions
-        .iter()
-        .filter_map(|action| match action {
-            PlannedAction::Install { target } | PlannedAction::Overwrite { target, .. } => {
-                Some((target.dest_path.as_str(), target))
-            }
-            _ => None,
-        })
-        .collect();
-    let staged: HashMap<&str, tempfile::TempDir> = outcomes
-        .iter()
-        .filter(|outcome| {
-            outcome.item_id.kind == ItemKind::Skill
-                && !matches!(outcome.action, ActionTaken::Removed)
-        })
-        .filter_map(|outcome| {
-            let item = planned.get(outcome.dest_path.as_str())?;
-            let stage = crate::sync::apply::stage(item).ok()?;
-            Some((outcome.dest_path.as_str(), stage))
-        })
-        .collect();
-    // Reads and hashes every installed copy, which is most of a dry run that changes nothing.
-    // It only looks: the warnings are given below, in order.
-    let compare = |target_name: &str| {
-        let mut copies = Vec::new();
-        for outcome in outcomes {
-            let Some(dest_rel) = target_dest_rel(outcome, target_name) else {
-                continue;
-            };
-            if matches!(outcome.action, ActionTaken::Removed) {
-                continue;
-            }
-            let dest = layout.in_target(target_name, &dest_rel);
-            let store_copy = layout.store().join(outcome.dest_path.as_str());
-            let incoming = planned.get(outcome.dest_path.as_str()).copied();
-            let recorded = old_lock.installed_checksum_for_output(target_name, &dest_rel);
-            let item_ignore = incoming
-                .and_then(|item| item.ignore_meta.as_ref())
-                .or_else(|| post_apply_ignore_rules.get(outcome.dest_path.as_str()));
-            let state = if outcome.item_id.kind == ItemKind::Skill {
-                let source = match incoming {
-                    Some(_) => match staged.get(outcome.dest_path.as_str()) {
-                        Some(stage) => stage.path().join("skill"),
-                        None => continue,
-                    },
-                    None => store_copy.clone(),
-                };
-                let kept = keeps_loadable(kept_loadable, outcome, target_name);
-                let Some(copy) = skill::prepare_quiet(&source, target_name, kept, item_ignore)
-                else {
-                    continue;
-                };
-                let entry = pending.active(old_lock, target_name, &dest_rel);
-                let store_copy = skill::is_real_dir(&store_copy).then_some(store_copy.as_path());
-                let mut shipped = skill::shipped(
-                    &dest,
-                    target_name,
-                    &copy,
-                    store_copy,
-                    item_ignore,
-                    recorded,
-                    entry,
-                );
-                match skill::classify_write(&dest, &copy, &mut shipped, recorded, entry, force) {
-                    Ok(state) => state,
-                    Err(path) => {
-                        copies.push((dest_rel, dest, Err(path)));
-                        continue;
-                    }
-                }
-            } else {
-                let desired = if outcome.item_id.kind == ItemKind::Agent {
-                    let bytes = match incoming {
-                        Some(item) => match &item.rewritten_content {
-                            Some(content) => Some(content.as_bytes().to_vec()),
-                            None => std::fs::read(&item.source_path).ok(),
-                        },
-                        None => std::fs::read(&store_copy).ok(),
-                    };
-                    bytes.map(|bytes| {
-                        let stamped = crate::compiler::agents::stamp::apply_markdown(&bytes);
-                        ContentHash::from(crate::hash::hash_bytes(&stamped))
-                    })
-                } else {
-                    match incoming {
-                        Some(item) => item.expected_installed_hash().ok(),
-                        None => desired_projected_dir_hash(
-                            &store_copy,
-                            outcome.item_id.kind,
-                            item_ignore,
-                            recorded,
-                        )
-                        .ok(),
-                    }
-                };
-                let Some(desired) = desired else {
-                    continue;
-                };
-                classify::classify_copy(
-                    &dest,
-                    outcome.item_id.kind,
-                    &desired,
-                    recorded,
-                    item_ignore,
-                )
-            };
-            let existing_stamped = outcome.item_id.kind == ItemKind::Agent
-                && recorded.is_none()
-                && dest
-                    .symlink_metadata()
-                    .ok()
-                    .is_some_and(|m| m.is_file() && !m.file_type().is_symlink())
-                && std::fs::read(&dest)
-                    .ok()
-                    .is_some_and(|bytes| crate::compiler::agents::stamp::has_stamp(&bytes, false));
-            let action = if existing_stamped {
-                match state {
-                    classify::TargetDest::Unclaimed { matches: true } => TargetAction::Record,
-                    _ => TargetAction::Write,
-                }
-            } else {
-                state.action(classify::package_changed(&outcome.action), force)
-            };
-            copies.push((dest_rel, dest, Ok(action)));
-        }
-        copies
-    };
-    let compared: Vec<_> = std::thread::scope(|scope| {
-        let running: Vec<_> = targets
-            .iter()
-            .map(|target_name| scope.spawn(|| compare(target_name)))
-            .collect();
-        running
-            .into_iter()
-            .map(|target| target.join().expect("comparing a target does not panic"))
-            .collect()
-    });
-    for (target_name, copies) in targets.iter().zip(compared) {
-        for (dest_rel, dest, action) in copies {
-            match action {
-                Ok(action) => {
-                    approve(
-                        action,
-                        old_lock,
-                        target_name,
-                        &dest_rel,
-                        &dest,
-                        force,
-                        saves,
-                        diag,
-                    );
-                }
-                Err(path) => warn_collision(target_name, &dest_rel, &path, diag),
-            }
-        }
-    }
-}
-
 fn warn_collision(target_name: &str, dest_rel: &str, path: &str, diag: &mut DiagnosticCollector) {
     let rel = format!("{dest_rel}/{path}");
     surface_ownership::warn_no_installed_claim_collision(target_name, &rel, diag);
@@ -454,23 +278,32 @@ fn approve(
     }
 }
 
-/// One copy a target sync has decided to make (or confirm), before it writes anything.
-struct PlannedCopy<'a> {
+/// One copy set against its destination, before anything is reported or written.
+struct Compared<'a> {
     outcome: &'a ActionOutcome,
     dest_rel: String,
     source: std::path::PathBuf,
     dest: std::path::PathBuf,
-    record_only: bool,
-    skill: Option<PlannedSkill>,
-    agent_bytes: Option<Vec<u8>>,
+    recorded: Option<&'a ContentHash>,
     item_ignore: Option<&'a crate::fs::ignore::InstalledItemIgnore>,
+    content: CopyContent,
+    verdict: Verdict,
 }
 
-struct PlannedSkill {
-    copy: crate::compiler::variants::SkillProjection,
-    shipped: std::collections::BTreeSet<String>,
-    /// The in-flight entry to journal before writing a copy the lock claims.
-    journal: Option<PendingTargetOp>,
+enum CopyContent {
+    Skill {
+        copy: crate::compiler::variants::SkillProjection,
+        shipped: std::collections::BTreeSet<String>,
+    },
+    Agent(Vec<u8>),
+    /// A hook or MCP server directory, and the checksum of what it installs.
+    Dir(ContentHash),
+}
+
+enum Verdict {
+    Act(TargetAction),
+    /// A file Mars never claimed is at this path inside a skill, so the copy is not made.
+    Blocked(String),
 }
 
 fn sync_one_target(
@@ -478,18 +311,20 @@ fn sync_one_target(
     target_name: &str,
     outcomes: &[ActionOutcome],
     ctx: &TargetSyncContext<'_>,
+    pending: &mut PendingTargets,
     diag: &mut DiagnosticCollector,
 ) -> Result<TargetSyncOutcome, MarsError> {
-    let mars_dir = layout.store();
     let target_root = layout.target(target_name);
     let mut items_synced = 0;
     let mut errors = Vec::new();
     let mut synced_outputs = Vec::new();
     let mut removed_dest_paths = Vec::new();
+    let mut unwritten_skill_md = HashMap::new();
 
-    std::fs::create_dir_all(&target_root)
-        .map_err(|error| MarsError::io("create directory", &target_root, error))?;
-    let mut pending = PendingTargets::load(layout)?;
+    if !ctx.dry_run {
+        std::fs::create_dir_all(&target_root)
+            .map_err(|error| MarsError::io("create directory", &target_root, error))?;
+    }
 
     let mut expected_paths: HashSet<String> = HashSet::new();
     let mut copies = Vec::new();
@@ -516,53 +351,95 @@ fn sync_one_target(
         target_name,
         &expected_paths,
         ctx,
-        &mut pending,
+        pending,
         &mut removed_dest_paths,
         &mut errors,
         diag,
     )?;
 
+    let compare = Compare {
+        target_name,
+        target_root: &target_root,
+        old_lock: ctx.old_lock,
+        store: ctx.store,
+        ignore_rules: ctx.ignore_rules,
+        kept_loadable: ctx.kept_loadable,
+        pending,
+        force: ctx.force,
+    };
+    let compared = compare.all(copies);
+
     let mut planned = Vec::new();
-    for (outcome, dest_rel) in copies {
-        let source = mars_dir.join(outcome.dest_path.as_str());
-        if !surface_ownership::target_dest_exists(&source) {
-            continue;
-        }
-        let dest = target_root.join(&dest_rel);
-        match plan_copy(
-            outcome,
-            source,
-            dest,
-            dest_rel,
-            target_name,
-            &pending,
-            ctx,
-            diag,
-        ) {
-            Ok(Some(copy)) => planned.push(copy),
-            Ok(None) => {}
+    for compared in compared {
+        let copy = match compared {
+            Ok(Some(copy)) => copy,
+            Ok(None) => continue,
             Err(error) => {
                 report_copy_failed(target_name, &error, diag);
                 errors.push(error.to_string());
+                continue;
             }
+        };
+        if matches!(copy.content, CopyContent::Skill { .. })
+            && skill::skill_variant_key(target_name).is_some()
+        {
+            crate::compiler::variants::validate_skill_variants(
+                &copy.source,
+                copy.outcome.item_id.name.as_str(),
+                diag,
+            );
+        }
+        let action = match &copy.verdict {
+            Verdict::Act(action) => *action,
+            Verdict::Blocked(path) => {
+                warn_collision(target_name, &copy.dest_rel, path, diag);
+                continue;
+            }
+        };
+        if approve(
+            action,
+            ctx.old_lock,
+            target_name,
+            &copy.dest_rel,
+            &copy.dest,
+            ctx.force,
+            ctx.saves,
+            diag,
+        ) {
+            planned.push((copy, action == TargetAction::Record));
         }
     }
 
     // Every skill copy the lock claims is journaled, in one write, before any of its files change.
-    for copy in &planned {
-        if let Some(op) = copy.skill.as_ref().and_then(|skill| skill.journal.clone()) {
+    for (copy, record_only) in &planned {
+        if let CopyContent::Skill {
+            copy: projection,
+            shipped,
+        } = &copy.content
+            && !record_only
+            && let Some(recorded) = copy.recorded
+        {
+            let op = skill::in_flight_write(&copy.dest, projection, shipped, recorded);
             pending.set(target_name, &copy.dest_rel, op);
         }
     }
     pending.save(layout)?;
 
-    for copy in planned {
-        let dest_rel = copy.dest_rel.clone();
-        match write_copy(copy, target_name, diag) {
+    for (copy, record_only) in planned {
+        match write_copy(&copy, record_only, target_name, ctx.dry_run, diag) {
             Ok((wrote, installed_checksum)) => {
                 items_synced += usize::from(wrote);
+                if wrote
+                    && ctx.dry_run
+                    && let CopyContent::Skill {
+                        copy: projection, ..
+                    } = &copy.content
+                    && let Some(content) = projection.text("SKILL.md", &copy.source)
+                {
+                    unwritten_skill_md.insert(copy.dest_rel.clone(), content);
+                }
                 synced_outputs.push(TargetSyncedOutput {
-                    dest_path: dest_rel,
+                    dest_path: copy.dest_rel,
                     installed_checksum,
                 });
             }
@@ -580,179 +457,187 @@ fn sync_one_target(
         errors,
         synced_outputs,
         removed_dest_paths,
+        unwritten_skill_md,
     })
 }
 
-/// Classify one outcome's copy in `target_name` and decide, with the warnings that go with it,
-/// whether the sync writes it. `None` when the destination is left alone.
-#[allow(clippy::too_many_arguments)]
-fn plan_copy<'a>(
-    outcome: &'a ActionOutcome,
-    source: std::path::PathBuf,
-    dest: std::path::PathBuf,
-    dest_rel: String,
-    target_name: &str,
-    pending: &PendingTargets,
-    ctx: &TargetSyncContext<'a>,
-    diag: &mut DiagnosticCollector,
-) -> Result<Option<PlannedCopy<'a>>, MarsError> {
-    let kind = outcome.item_id.kind;
-    let recorded = ctx
-        .old_lock
-        .installed_checksum_for_output(target_name, &dest_rel);
-    let item_ignore = ctx.ignore_rules.get(outcome.dest_path.as_str());
-    let (state, skill, agent_bytes) = if kind == ItemKind::Skill {
-        let name = outcome.item_id.name.as_str();
-        if skill::skill_variant_key(target_name).is_some() {
-            crate::compiler::variants::validate_skill_variants(&source, name, diag);
-        }
-        let kept = keeps_loadable(ctx.kept_loadable, outcome, target_name);
-        let copy = skill::prepare(&source, target_name, kept, item_ignore)?;
-        let entry = pending.active(ctx.old_lock, target_name, &dest_rel);
-        let mut shipped = skill::shipped(
-            &dest,
-            target_name,
-            &copy,
-            Some(&source),
-            item_ignore,
-            recorded,
-            entry,
-        );
-        let state =
-            match skill::classify_write(&dest, &copy, &mut shipped, recorded, entry, ctx.force) {
-                Ok(state) => state,
-                Err(path) => {
-                    warn_collision(target_name, &dest_rel, &path, diag);
-                    return Ok(None);
-                }
-            };
-        (
-            state,
-            Some(PlannedSkill {
-                copy,
-                shipped,
-                journal: None,
-            }),
-            None,
-        )
-    } else if kind == ItemKind::Agent {
-        let raw = std::fs::read(&source).map_err(|error| MarsError::io("read", &source, error))?;
-        let stamped = crate::compiler::agents::stamp::apply_markdown(&raw);
-        let desired = ContentHash::from(crate::hash::hash_bytes(&stamped));
-        (
-            classify::classify_copy(&dest, kind, &desired, recorded, None),
-            None,
-            Some(stamped),
-        )
-    } else {
-        let desired = desired_projected_dir_hash(&source, kind, item_ignore, recorded)?;
-        (
-            classify::classify_copy(&dest, kind, &desired, recorded, item_ignore),
-            None,
-            None,
-        )
-    };
-    let existing_stamped = kind == ItemKind::Agent
-        && recorded.is_none()
-        && dest
-            .symlink_metadata()
-            .ok()
-            .is_some_and(|m| m.is_file() && !m.file_type().is_symlink())
-        && std::fs::read(&dest)
-            .ok()
-            .is_some_and(|bytes| crate::compiler::agents::stamp::has_stamp(&bytes, false));
-    let action = if existing_stamped {
-        match state {
-            classify::TargetDest::Unclaimed { matches: true } => TargetAction::Record,
-            _ => TargetAction::Write,
-        }
-    } else {
-        state.action(classify::package_changed(&outcome.action), ctx.force)
-    };
-    if !approve(
-        action,
-        ctx.old_lock,
-        target_name,
-        &dest_rel,
-        &dest,
-        ctx.force,
-        ctx.saves,
-        diag,
-    ) {
-        return Ok(None);
-    }
-    let record_only = action == TargetAction::Record;
-    let skill = skill.map(|mut planned| {
-        if !record_only && let Some(recorded) = recorded {
-            planned.journal = Some(skill::in_flight_write(
-                &dest,
-                &planned.copy,
-                &planned.shipped,
-                recorded,
-            ));
-        }
-        planned
-    });
-    Ok(Some(PlannedCopy {
-        outcome,
-        dest_rel,
-        source,
-        dest,
-        record_only,
-        skill,
-        agent_bytes,
-        item_ignore,
-    }))
+/// Sets each copy one target gets against what is there. It only looks.
+struct Compare<'a, 'p> {
+    target_name: &'a str,
+    target_root: &'a Path,
+    old_lock: &'a LockFile,
+    store: &'a AppliedStore,
+    ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
+    kept_loadable: &'a KeptLoadable,
+    pending: &'p PendingTargets,
+    force: bool,
 }
 
-/// Make the copy `plan_copy` decided on. Whether anything was written, and the checksum to record.
+impl<'a> Compare<'a, '_> {
+    /// Every copy, in the order given. Reading and hashing the installed copies is most of a sync
+    /// that changes nothing, and `--diff` runs at every Meridian launch, so threads share it.
+    fn all(
+        &self,
+        copies: Vec<(&'a ActionOutcome, String)>,
+    ) -> Vec<Result<Option<Compared<'a>>, MarsError>> {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let share = copies.len().div_ceil(workers).max(1);
+        std::thread::scope(|scope| {
+            let running: Vec<_> = copies
+                .chunks(share)
+                .map(|copies| {
+                    scope.spawn(move || {
+                        copies
+                            .iter()
+                            .map(|(outcome, dest_rel)| self.one(outcome, dest_rel))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            running
+                .into_iter()
+                .flat_map(|share| share.join().expect("comparing copies does not panic"))
+                .collect()
+        })
+    }
+
+    /// `None` when `.mars` has nothing to copy.
+    fn one(
+        &self,
+        outcome: &'a ActionOutcome,
+        dest_rel: &str,
+    ) -> Result<Option<Compared<'a>>, MarsError> {
+        let source = self.store.path(&outcome.dest_path);
+        if !surface_ownership::target_dest_exists(&source) {
+            return Ok(None);
+        }
+        let dest = self.target_root.join(dest_rel);
+        let kind = outcome.item_id.kind;
+        let recorded = self
+            .old_lock
+            .installed_checksum_for_output(self.target_name, dest_rel);
+        let item_ignore = self.ignore_rules.get(outcome.dest_path.as_str());
+        let (state, content) = match kind {
+            ItemKind::Skill => {
+                let kept = keeps_loadable(self.kept_loadable, outcome, self.target_name);
+                let copy = skill::prepare(&source, self.target_name, kept, item_ignore)?;
+                let entry = self
+                    .pending
+                    .active(self.old_lock, self.target_name, dest_rel);
+                let mut shipped = skill::shipped(
+                    &dest,
+                    self.target_name,
+                    &copy,
+                    Some(&source),
+                    item_ignore,
+                    recorded,
+                    entry,
+                );
+                let state =
+                    skill::classify_write(&dest, &copy, &mut shipped, recorded, entry, self.force);
+                (state, CopyContent::Skill { copy, shipped })
+            }
+            ItemKind::Agent => {
+                let raw = std::fs::read(&source)
+                    .map_err(|error| MarsError::io("read", &source, error))?;
+                let stamped = crate::compiler::agents::stamp::apply_markdown(&raw);
+                let desired = ContentHash::from(crate::hash::hash_bytes(&stamped));
+                let state = classify::classify_copy(&dest, kind, &desired, recorded, None);
+                (Ok(state), CopyContent::Agent(stamped))
+            }
+            _ => {
+                let desired = desired_projected_dir_hash(&source, kind, item_ignore, recorded)?;
+                let state = classify::classify_copy(&dest, kind, &desired, recorded, item_ignore);
+                (Ok(state), CopyContent::Dir(desired))
+            }
+        };
+        let existing_stamped = kind == ItemKind::Agent
+            && recorded.is_none()
+            && dest
+                .symlink_metadata()
+                .ok()
+                .is_some_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && std::fs::read(&dest)
+                .ok()
+                .is_some_and(|bytes| crate::compiler::agents::stamp::has_stamp(&bytes, false));
+        let verdict = match state {
+            Err(path) => Verdict::Blocked(path),
+            Ok(classify::TargetDest::Unclaimed { matches: true }) if existing_stamped => {
+                Verdict::Act(TargetAction::Record)
+            }
+            Ok(_) if existing_stamped => Verdict::Act(TargetAction::Write),
+            Ok(state) => {
+                Verdict::Act(state.action(classify::package_changed(&outcome.action), self.force))
+            }
+        };
+        Ok(Some(Compared {
+            outcome,
+            dest_rel: dest_rel.to_string(),
+            source,
+            dest,
+            recorded,
+            item_ignore,
+            content,
+            verdict,
+        }))
+    }
+}
+
+/// Make the copy decided on. Whether anything was written (in a `dry_run`, would be), and the
+/// checksum to record.
 fn write_copy(
-    copy: PlannedCopy<'_>,
+    copy: &Compared<'_>,
+    record_only: bool,
     target_name: &str,
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<(bool, ContentHash), MarsError> {
-    match (copy.skill, copy.agent_bytes) {
-        (Some(skill), _) => {
-            let wrote = if copy.record_only {
-                fs_ops::match_executable_bits(&copy.source, &copy.dest)?
+    match &copy.content {
+        CopyContent::Skill {
+            copy: projection,
+            shipped,
+        } => {
+            let wrote = if record_only {
+                fs_ops::match_executable_bits(&copy.source, &copy.dest, dry_run)?
             } else {
-                skill::write(&copy.source, &copy.dest, &skill.copy, &skill.shipped)?
+                skill::write(&copy.source, &copy.dest, projection, shipped, dry_run)?
             };
-            skill.copy.record_lossiness(
+            projection.record_lossiness(
                 copy.outcome.item_id.name.as_str(),
                 &[RecordRef::output(target_name, &copy.dest_rel)],
                 diag,
             );
-            Ok((wrote, skill.copy.installed_checksum.clone()))
+            Ok((wrote, projection.installed_checksum.clone()))
         }
-        (None, Some(bytes)) => {
-            let checksum = ContentHash::from(crate::hash::hash_bytes(&bytes));
-            let wrote = if copy.record_only
-                || std::fs::read(&copy.dest).ok().as_deref() == Some(bytes.as_slice())
-            {
-                false
-            } else {
+        CopyContent::Agent(bytes) => {
+            let checksum = ContentHash::from(crate::hash::hash_bytes(bytes));
+            let wrote =
+                !record_only && std::fs::read(&copy.dest).ok().as_deref() != Some(bytes.as_slice());
+            if wrote && !dry_run {
                 if let Some(parent) = copy.dest.parent() {
                     std::fs::create_dir_all(parent)
                         .map_err(|error| MarsError::io("create directory", parent, error))?;
                 }
-                crate::fs::atomic_write(&copy.dest, &bytes)?;
-                true
-            };
+                crate::fs::atomic_write(&copy.dest, bytes)?;
+            }
             Ok((wrote, checksum))
         }
-        (None, None) => {
-            let wrote = if copy.record_only {
-                let kind = copy.outcome.item_id.kind;
+        CopyContent::Dir(desired) => {
+            let kind = copy.outcome.item_id.kind;
+            let wrote = if record_only {
                 fs_ops::match_executable_bits(
                     crate::hash::normalize_item_dir(&copy.source, kind),
                     crate::hash::normalize_item_dir(&copy.dest, kind),
+                    dry_run,
                 )?
             } else {
-                copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore)?
+                copy_item_to_target(&copy.source, &copy.dest, copy.item_ignore, dry_run)?
             };
-            let checksum =
-                hash_target_dest(&copy.dest, copy.outcome.item_id.kind, copy.item_ignore)?;
+            let checksum = if wrote && dry_run {
+                desired.clone()
+            } else {
+                hash_target_dest(&copy.dest, kind, copy.item_ignore)?
+            };
             Ok((wrote, checksum))
         }
     }
@@ -788,8 +673,9 @@ fn copy_item_to_target(
     source: &Path,
     dest: &Path,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
+    dry_run: bool,
 ) -> Result<bool, MarsError> {
-    if let Some(parent) = dest.parent() {
+    if !dry_run && let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| MarsError::io("create directory", parent, error))?;
     }
@@ -806,12 +692,16 @@ fn copy_item_to_target(
         {
             return Ok(false);
         }
-        crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref())?;
+        if !dry_run {
+            crate::fs::atomic_install_dir_projected(source, dest, compiled.as_ref())?;
+        }
     } else if metadata.is_file() {
         if fs_ops::file_content_equal(source, dest)? {
             return Ok(false);
         }
-        fs_ops::atomic_copy_file(source, dest)?;
+        if !dry_run {
+            fs_ops::atomic_copy_file(source, dest)?;
+        }
     }
 
     Ok(true)
@@ -854,10 +744,12 @@ fn cleanup_orphans(
         let dest_rel = judged.dest_rel().to_string();
         let path = judged.path().to_path_buf();
         // A gone or kept output loses its record; a failed removal keeps it for the next sync.
-        match judged.remove() {
+        match judged.remove(ctx.dry_run) {
             Removal::Absent => removed_dest_paths.push(dest_rel),
             Removal::Removed => {
-                removal::remove_emptied_parents(&path, &dest_rel);
+                if !ctx.dry_run {
+                    removal::remove_emptied_parents(&path, &dest_rel);
+                }
                 removed_dest_paths.push(dest_rel);
                 removed += 1;
             }
@@ -935,6 +827,8 @@ mod tests {
             saves: saves(root),
             kept_loadable: none_kept(),
             orphan_preserve_paths: None,
+            dry_run: false,
+            store: store(root),
         }
     }
 
@@ -944,6 +838,15 @@ mod tests {
 
     fn none_kept() -> &'static KeptLoadable {
         Box::leak(Box::default())
+    }
+
+    fn store(root: &Path) -> &'static AppliedStore {
+        let plan = crate::sync::plan::SyncPlan {
+            actions: Vec::new(),
+        };
+        Box::leak(Box::new(
+            AppliedStore::new(&root.join(".mars"), &plan, false).unwrap(),
+        ))
     }
 
     fn saves(root: &Path) -> &'static crate::conflict_saves::ConflictSaves {
@@ -990,6 +893,7 @@ mod tests {
             &[".codex".to_string()],
             &[outcome],
             &target_sync_ctx(&lock, false, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1020,6 +924,7 @@ mod tests {
             &[".agents".to_string()],
             &outcomes,
             &target_sync_ctx(&LockFile::empty(), false, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1058,7 +963,10 @@ mod tests {
                 saves: saves(dir.path()),
                 kept_loadable: none_kept(),
                 orphan_preserve_paths: Some(&preserve),
+                dry_run: false,
+                store: store(dir.path()),
             },
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1149,6 +1057,7 @@ mod tests {
                 false,
                 dir.path(),
             ),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1188,6 +1097,7 @@ mod tests {
             &[".agents".to_string()],
             &outcomes,
             &target_sync_ctx(&lock, false, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1249,6 +1159,7 @@ mod tests {
             &[".opencode".to_string()],
             &outcomes,
             &target_sync_ctx(&lock, false, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1298,6 +1209,7 @@ mod tests {
             &[".agents".to_string()],
             &outcomes,
             &target_sync_ctx(&lock, false, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 
@@ -1351,6 +1263,7 @@ mod tests {
             &[".agents".to_string()],
             &outcomes,
             &target_sync_ctx(&lock, true, dir.path()),
+            &mut PendingTargets::default(),
             &mut diag,
         );
 

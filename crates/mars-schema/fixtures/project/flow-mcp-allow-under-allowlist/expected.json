@@ -35,24 +35,30 @@
     {
       "rule": {
         "capability": "mcp",
-        "pattern": "pubmed/*",
+        "pattern": "pubmed/search",
         "action": "allow",
         "origin": "profile"
       },
       "status": "known",
-      "native": [],
-      "native_tools": [],
-      "note": "Flow cannot scope a connection tool to one server or tool, so granting them would give every connection; none is given",
+      "native": [
+        "mcp(pubmed/search)"
+      ],
+      "native_tools": [
+        "mcp(pubmed/search)"
+      ],
+      "note": null,
       "covered_by": null
     }
   ],
   "allow": [
-    "read"
+    "read",
+    "mcp(pubmed/search)"
   ],
   "defer": [],
   "deny": [],
   "ask": [],
   "available": [
-    "read"
+    "read",
+    "mcp(pubmed/search)"
   ]
 }

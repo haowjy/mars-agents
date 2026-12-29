@@ -40,9 +40,13 @@
         "origin": "profile"
       },
       "status": "known",
-      "native": [],
-      "native_tools": [],
-      "note": "Flow cannot scope a connection tool to one server or tool, so granting them would give every connection; none is given",
+      "native": [
+        "mcp(github/*)"
+      ],
+      "native_tools": [
+        "mcp(github/*)"
+      ],
+      "note": null,
       "covered_by": null
     },
     {
@@ -54,16 +58,12 @@
       },
       "status": "known",
       "native": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/x)"
       ],
       "native_tools": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/x)"
       ],
-      "note": "Flow's connection tools are not scoped to one server or tool, so this rule disallows all of them, for every server",
+      "note": null,
       "covered_by": null
     },
     {
@@ -81,16 +81,16 @@
     }
   ],
   "allow": [
-    "bash"
+    "bash",
+    "mcp(github/*)"
   ],
   "defer": [],
   "deny": [
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(github/x)"
   ],
   "ask": [],
   "available": [
-    "bash"
+    "bash",
+    "mcp(github/*)"
   ]
 }

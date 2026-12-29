@@ -512,7 +512,6 @@ export interface ToolCatalog {
     syntax: string;
     support:
       | { kind: "per-reference"; singleToolAcrossServers: boolean }
-      | { kind: "connection-tools"; tools: string[] }
       | { kind: "no-name"; note: string }
       | { kind: "ungated" };
   };
@@ -535,12 +534,9 @@ export interface ProjectedRule {
    * with the reason in `note`; `unscopable`: the rule has a pattern and the host's tool takes
    * none. `null` for `*`, which names no tool.
    *
-   * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens lower onto the connection tools
-   * `mcp_describe`, `mcp_call` and `mcp_run`: a deny of any server or tool covers all of them
-   * (which can be broader than written), as does an ask with no allow-list (a `*` that is `deny` or
-   * `ask`); an allow with no
-   * allow-list loses nothing, and an allow or ask under an allow-list is `known` with no native
-   * names and a `note` saying none is granted, since granting them would give every connection.
+   * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens name the tool as `mcp(server/tool)`
+   * (`*` for a whole segment), with or without an allow-list; a wire token Mars cannot parse is
+   * `unknown` with a `note` saying why.
    */
   status: "known" | "absent" | "unknown" | "unscopable" | null;
   /** The permission names the rule keeps. Empty for a gap, and when a stricter rule won every name. */
@@ -582,9 +578,11 @@ export interface ToolProjection {
 export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: ToolAction; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
 /**
- * Match a concrete simple command, skill name, or MCP server/tool key. Capability names
- * accept Mars aliases. Returns undefined for inputs without a defined meaning, including
- * path scopes, nonliteral skill patterns, and invalid or nonconcrete MCP subjects.
+ * Match a concrete simple command, skill name, or MCP `server/tool` key. Capability names
+ * accept Mars aliases. For MCP, the server is everything before the first `/` and the tool is
+ * the rest, so a tool name may contain `/`. Returns undefined for inputs without a defined
+ * meaning, including path scopes, nonliteral skill patterns, and MCP subjects or patterns that
+ * are invalid or not concrete (a subject segment that is empty or `*`).
  */
 export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;
 

@@ -89,14 +89,10 @@
       },
       "status": "known",
       "native": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/*)"
       ],
       "native_tools": [
-        "mcp_describe",
-        "mcp_call",
-        "mcp_run"
+        "mcp(github/*)"
       ],
       "note": null,
       "covered_by": null
@@ -123,9 +119,7 @@
   ],
   "allow": [
     "read",
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(github/*)"
   ],
   "defer": [
     "web_search",
@@ -140,8 +134,6 @@
     "read",
     "web_search",
     "web_fetch",
-    "mcp_describe",
-    "mcp_call",
-    "mcp_run"
+    "mcp(github/*)"
   ]
 }

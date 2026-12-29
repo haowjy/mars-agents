@@ -134,8 +134,7 @@ Each tool capability lists its aliases and native mapping. `absent` means Mars
 has no native tool to write for this capability; `no-switch` means the host can do the work
 but offers no separate switch. A `null` mapping means Mars has no row. The
 catalog also supplies the `*` key for the default action, the scoped-key syntax,
-and the MCP reference syntax. MCP rules can lower per reference, cover a host's
-shared connection tools, have no native name, or be ungated. Use
+and the MCP reference syntax. MCP rules can lower per reference, have no native name, or be ungated. Use
 `project(rules, host)` to explain what an actual rule does: the action and other
 rules can affect the outcome, and a host may enforce less than Mars can name.
 The catalog is a suggestion list, not a validator for unfamiliar keys.
@@ -193,7 +192,7 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `skill(name): deny` is `known` and projects as `skill(name)`. Flow removes only the named skill from the Agent’s catalog, including from the profile’s preloads, using the same literal, case-sensitive name matching as `matchToolPattern`. Flow interprets the native `skill` deny as profile-only: explicitly listed skills are still preloaded or available as declared. A nonliteral skill deny has no native names and a note. A scoped allow or ask is `known` but does not grant access under an allow-list that omits `skill`; use the unscoped `skill: allow` to grant the tool. A scoped allow changes nothing if the tool is already available. Flow does not ask before loading a skill.
 
-On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`) lower onto Flow's connection tools (`mcp_describe`, `mcp_call`, `mcp_run`), which take the server as an argument and cannot be scoped to one. An `mcp(...)` deny, whatever it names, is `known` and disallows all of them, which can be broader than written, the safe direction (the rule's `note` says it covers every server). An `ask` lands on all of them the same way. An `allow` or `ask` under an allow-list (a `*` rule that is `deny` or `ask`) is `known` with no native names and a `note` saying none is granted, because granting them would give every connection and not the one named; show the note as a warning. With no allow-list the tools are available anyway, so an `allow` is `known` and loses nothing.
+On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) name the tool as `mcp(server/tool)` (`*` for a whole segment) in `native`, `native_tools` and the `allow`, `deny`, `ask` and `available` lists, with or without an allow-list. A wire token Mars cannot parse (`mcp__`, `mcp__server__`) is `unknown` with a `note` saying why. Flow applies these names to its calls: match each call with `matchToolPattern("mcp", pattern, "server/tool")`, where the strictest matching rule wins (`deny`, then `ask`, then `defer`, then `allow`), and a call no rule matches gets `default`. A consumer that does not read `mcp(...)` names drops those denies.
 
 `defer` permits a tool and leaves its definition out until the Agent asks for it. Only `meridian-flow` keeps it: the deferred names are in `defer` (never also in `allow`), and `default` is `"defer"` for `{"*": defer}`, which is not an allow-list. Every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
 
@@ -209,9 +208,11 @@ matchToolPattern("shell", "git clean:*", "git clean -fd"); // true
 matchToolPattern("bash", "git clean *", "git clean");      // true
 matchToolPattern("bash", "git clean *", "git status");     // false
 matchToolPattern("skill", "review", "review");            // true
-matchToolPattern("mcp", "github", "github/list_issues");  // true
-matchToolPattern("mcp", "*/List", "github/list");         // false
-matchToolPattern("read", "src/**", "src/chapter.md");     // undefined
+matchToolPattern("mcp", "github", "github/list_issues");   // true
+matchToolPattern("mcp", "*/List", "github/list");          // false
+matchToolPattern("mcp", "github/*", "github/repo/delete"); // true
+matchToolPattern("mcp", "*/*", "github/repo/delete");      // true
+matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
 ```
 
 - **Bash:** Match one simple command, not a script. Only `*` is a wildcard and
@@ -219,8 +220,11 @@ matchToolPattern("read", "src/**", "src/chapter.md");     // undefined
   the command without trailing arguments.
 - **Skill:** Match a literal, case-sensitive skill name. Mars does not define
   portable skill wildcard or escape syntax.
-- **MCP:** Match a concrete, case-sensitive `server/tool` key. A whole segment
-  `*` matches any name; a pattern with only a server covers all its tools.
+- **MCP:** Match a concrete, case-sensitive `server/tool` key. The server is
+  everything before the first `/` and the tool is everything after it, so a
+  tool name may contain `/`. A whole segment `*` matches any name; a pattern
+  with only a server covers all its tools. A subject whose server or tool
+  segment is empty or `*` is `undefined`.
 - **Other capabilities:** Mars leaves their scope meaning undefined. In
   particular, harnesses disagree about path roots and whether a wildcard
   crosses `/`. Callers can report the gap without silently using another

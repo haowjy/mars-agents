@@ -83,7 +83,7 @@ scope (`ToolAction::accepts`), because a host given `allow` for `bash(git push *
 that command under `'*': deny`. Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
-Flow has no per-server MCP tools; `tool_natives::FLOW_CONNECTION_TOOLS` is the one list of the connection tools that `mcp(...)` rules and MCP wire tokens lower onto, and a new connection tool joins by being listed there. Flow cannot scope them to one server, so `project_flow_connection_tools` errs toward fewer connections: a deny or ask of any `mcp(...)` lands on every one of them (the `note` says it covers every server, which can be broader than written), and an allow or ask under an allow-list (`*` that is `deny` or `ask`) gives none and stays `known` with a note, which the consumer shows as a warning (`unscopable` is refused, so it must not be used here). An allow with no allow-list changes nothing, since the tools are already available. Other hosts' MCP lowering must not change when Flow's does.
+On Flow, `mcp(...)` rules and MCP wire tokens project through `McpNaming::Format` to the canonical `mcp(server/tool)` name (`*` for a whole segment), with or without an allow-list. A wire token `parse_foreign_mcp_token` cannot parse is `unknown` with a note. Strictest-wins and coverage decide overlaps as on any host, and other hosts' MCP lowering must not change when Flow's does.
 
 ## Models catalog
 

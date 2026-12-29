@@ -105,8 +105,6 @@ pub(crate) enum McpNaming {
     /// `agy` gives every agent every MCP server whatever its tool list says, so no name is
     /// written and a rule that restricts MCP is reported lost.
     Ungated,
-    /// Flow reaches MCP through connection tools that take the server as an argument.
-    ConnectionTools,
 }
 
 pub(crate) enum PatternScoping {
@@ -194,7 +192,7 @@ const FLOW: HostSpec = HostSpec {
     display_name: "Meridian Flow",
     tools: tool_natives::FLOW,
     pattern_scoping: PatternScoping::Only(&["bash", "skill"]),
-    mcp: McpNaming::ConnectionTools,
+    mcp: McpNaming::Format(|server, tool| format!("mcp({server}/{tool})")),
     effort: Some(&[EffortLevel::None, Low, Medium, High, Max]),
 };
 

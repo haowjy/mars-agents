@@ -22,7 +22,7 @@
 //! normalizes path patterns, Claude gives `/`, `//`, `./` and `~` different roots, and
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
-use crate::mcp::{McpRef, McpSegment, parse_mcp_ref};
+use crate::mcp::{McpRef, McpSegment, parse_mcp_ref, parse_mcp_subject};
 use crate::tool_names::{
     Capability, ParsedToolName, canonicalize_head, is_mcp_wire_token, normalize_bash_pattern,
 };
@@ -179,10 +179,7 @@ pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Opt
     }
     if capability.eq_ignore_ascii_case("mcp") {
         let pattern = parse_mcp_ref(pattern).ok()?;
-        let subject = parse_mcp_ref(subject).ok()?;
-        if subject.server == McpSegment::Any || subject.tool == McpSegment::Any {
-            return None;
-        }
+        let subject = parse_mcp_subject(subject)?;
         return Some(matches!(
             mcp_relation(&pattern, &subject),
             Relation::Equal | Relation::Covers
@@ -425,6 +422,35 @@ mod tests {
         for (a, b, expected) in rows {
             assert_eq!(rel(a, b), *expected, "{a} against {b}");
             assert_eq!(rel(b, a), flipped(*expected), "{b} against {a}");
+        }
+    }
+
+    #[test]
+    fn match_tool_pattern_cases() {
+        let rows: &[(&str, &str, &str, Option<bool>)] = &[
+            ("bash", "git clean *", "git clean -fd", Some(true)),
+            ("bash", "git clean *", "git status", Some(false)),
+            ("skill", "review", "review", Some(true)),
+            ("mcp", "github", "github/list_issues", Some(true)),
+            ("mcp", "*/List", "github/list", Some(false)),
+            ("mcp", "github/*", "github/list_issues", Some(true)),
+            ("mcp", "github/*", "github/repo/delete", Some(true)),
+            ("mcp", "*/*", "github/repo/delete", Some(true)),
+            // The subject's tool is everything after the first `/`; a pattern's grammar is unchanged.
+            ("mcp", "github/repo/delete", "github/repo/delete", None),
+            ("mcp", "github/*", "github", None),
+            ("mcp", "github/*", "github/", None),
+            ("mcp", "github/*", "github/*", None),
+            ("mcp", "*/*", "/delete", None),
+            ("mcp", "*/*", "*/delete", None),
+            ("read", "src/**", "src/chapter.md", None),
+        ];
+        for (capability, pattern, subject, expected) in rows {
+            assert_eq!(
+                match_tool_pattern(capability, pattern, subject),
+                *expected,
+                "{capability} {pattern} {subject}"
+            );
         }
     }
 }

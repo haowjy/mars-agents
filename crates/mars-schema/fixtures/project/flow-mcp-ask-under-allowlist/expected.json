@@ -23,15 +23,23 @@
         "origin": "profile"
       },
       "status": "known",
-      "native": [],
-      "native_tools": [],
-      "note": "Flow cannot scope a connection tool to one server or tool, so granting them would give every connection; none is given",
+      "native": [
+        "mcp(pubmed/*)"
+      ],
+      "native_tools": [
+        "mcp(pubmed/*)"
+      ],
+      "note": null,
       "covered_by": null
     }
   ],
   "allow": [],
   "defer": [],
   "deny": [],
-  "ask": [],
-  "available": []
+  "ask": [
+    "mcp(pubmed/*)"
+  ],
+  "available": [
+    "mcp(pubmed/*)"
+  ]
 }

@@ -10,7 +10,7 @@
 
 use crate::Host;
 use crate::harness::McpNaming;
-use crate::mcp::{McpRef, McpSegment};
+use crate::mcp::{ForeignMcpDialect, McpRef, McpSegment, parse_foreign_mcp_token};
 use crate::tool_cover::{covered, match_tool_pattern};
 use crate::tool_names::{Capability, is_mcp_wire_token, render_scoped};
 use crate::tool_natives::{self, Native};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 /// An MCP ref as `mcp` names it. Server and tool segments are kept verbatim, never re-cased.
 /// Only the hosts that name MCP tools in a tool list reach here: `project_rule` routes
-/// [`McpNaming::Ungated`] and [`McpNaming::ConnectionTools`] before.
+/// [`McpNaming::Ungated`] before.
 fn mcp_token(mcp: McpNaming, r: &McpRef) -> Result<String, &'static str> {
     let segment = |segment: &McpSegment| match segment {
         McpSegment::Any => "*".to_owned(),
@@ -37,8 +37,8 @@ fn mcp_token(mcp: McpNaming, r: &McpRef) -> Result<String, &'static str> {
         },
         McpNaming::Format(format) => Ok(format(&server, &tool)),
         McpNaming::NoName(reason) => Err(reason),
-        McpNaming::Ungated | McpNaming::ConnectionTools => {
-            unreachable!("`project_rule` lowers these hosts' MCP refs before naming a token")
+        McpNaming::Ungated => {
+            unreachable!("`project_rule` lowers an ungated host's MCP refs before naming a token")
         }
     }
 }
@@ -82,9 +82,7 @@ impl NativeStatus {
 }
 
 const UNSCOPABLE_NOTE: &str = "this host's tool takes no pattern, so the rule cannot be scoped";
-const FLOW_MCP_DENY_NOTE: &str = "Flow's connection tools are not scoped to one server or tool, so this rule disallows all of them, for every server";
-const FLOW_MCP_ASK_NOTE: &str = "Flow's connection tools are not scoped to one server or tool, so this rule asks before every connection tool, for every server";
-const FLOW_MCP_GRANT_NOTE: &str = "Flow cannot scope a connection tool to one server or tool, so granting them would give every connection; none is given";
+const MCP_WIRE_TOKEN_UNPARSED: &str = "MCP wire token names no server and tool; expected mcp__server, mcp__server__tool or mcp__server__*";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
 /// Joined to the note of a `defer` rule on a host that is given `allow` for it.
 const DEFER_AS_ALLOW_NOTE: &str = "written as allow: Mars defers a tool only in Meridian Flow, so its definition loads as this app loads any other";
@@ -255,10 +253,7 @@ impl ProjectedRule {
 
 /// Project `rule` onto `harness`. The one place a capability becomes native permission names
 /// and unscoped harness tool names.
-///
-/// `restricted` is whether the policy has a `*` rule that is `deny` or `ask`: the Agent lists the
-/// tools it has, so an `allow` or `ask` is what would grant a tool.
-fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule {
+fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
     let mcp = host.spec().mcp;
     match &rule.capability {
         Capability::Any => ProjectedRule {
@@ -268,20 +263,23 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
             defer_as_allow: false,
             covered_by: None,
         },
-        capability if capability.names_mcp() && matches!(mcp, McpNaming::ConnectionTools) => {
-            project_flow_connection_tools(rule.action, restricted)
-        }
         capability if capability.names_mcp() && matches!(mcp, McpNaming::Ungated) => {
             project_agy_mcp(rule.action)
         }
-        Capability::Mcp(mcp_ref) => match mcp_token(mcp, mcp_ref) {
-            Ok(token) => ProjectedRule::known(vec![NativeBinding::direct(&token, None)], None),
-            Err(reason) => ProjectedRule::with_status(NativeStatus::Unknown(reason)),
-        },
-        Capability::Unknown(name) if is_mcp_wire_token(name) => ProjectedRule::known(
-            vec![NativeBinding::direct(name, rule.pattern.as_deref())],
-            None,
-        ),
+        Capability::Mcp(mcp_ref) => project_mcp_ref(mcp, mcp_ref),
+        Capability::Unknown(name) if is_mcp_wire_token(name) => {
+            if host == Host::MeridianFlow {
+                parse_foreign_mcp_token(name, ForeignMcpDialect::Claude).map_or_else(
+                    || ProjectedRule::with_status(NativeStatus::Unknown(MCP_WIRE_TOKEN_UNPARSED)),
+                    |mcp_ref| project_mcp_ref(mcp, &mcp_ref),
+                )
+            } else {
+                ProjectedRule::known(
+                    vec![NativeBinding::direct(name, rule.pattern.as_deref())],
+                    None,
+                )
+            }
+        }
         Capability::Unknown(_) => ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME)),
         Capability::Builtin("skill") if host == Host::MeridianFlow && rule.pattern.is_some() => {
             project_flow_skill(rule)
@@ -289,6 +287,13 @@ fn project_rule(rule: &ToolRule, host: Host, restricted: bool) -> ProjectedRule 
         Capability::Builtin(name) => {
             project_builtin_capability(name, rule.pattern.as_deref(), host)
         }
+    }
+}
+
+fn project_mcp_ref(mcp: McpNaming, mcp_ref: &McpRef) -> ProjectedRule {
+    match mcp_token(mcp, mcp_ref) {
+        Ok(token) => ProjectedRule::known(vec![NativeBinding::direct(&token, None)], None),
+        Err(reason) => ProjectedRule::with_status(NativeStatus::Unknown(reason)),
     }
 }
 
@@ -303,28 +308,6 @@ fn project_flow_skill(rule: &ToolRule) -> ProjectedRule {
         ToolAction::Allow | ToolAction::Defer => None,
     };
     ProjectedRule::known(Vec::new(), note)
-}
-
-/// Flow has no per-server MCP tools, only the connection tools in
-/// [`tool_natives::FLOW_CONNECTION_TOOLS`], which take the server as an argument and cannot be
-/// scoped to one. A deny or an ask therefore lands on all of them, whatever it names. A grant
-/// under an allow-list would give every connection and not the one named, so it gives none: the
-/// rule stays `known` with the note, because Flow refuses `unscopable` but shows a note as a warning.
-/// Without an allow-list the tools are available anyway, so an allow loses nothing.
-fn project_flow_connection_tools(action: ToolAction, restricted: bool) -> ProjectedRule {
-    if restricted && action != ToolAction::Deny {
-        return ProjectedRule::known(Vec::new(), Some(FLOW_MCP_GRANT_NOTE));
-    }
-    let note = match action {
-        ToolAction::Deny => Some(FLOW_MCP_DENY_NOTE),
-        ToolAction::Ask => Some(FLOW_MCP_ASK_NOTE),
-        ToolAction::Allow | ToolAction::Defer => None,
-    };
-    let bindings = tool_natives::FLOW_CONNECTION_TOOLS
-        .iter()
-        .map(|name| NativeBinding::direct(name, None))
-        .collect();
-    ProjectedRule::known(bindings, note)
 }
 
 /// `agy` gives every agent every MCP server and no `tools` entry names them, so an allow loses
@@ -422,7 +405,7 @@ pub fn project(policy: &EffectiveToolPolicy, host: impl Into<Host>) -> PolicyPro
         .iter()
         .zip(deferred)
         .map(|(rule, defer_as_allow)| {
-            let mut projected = project_rule(rule, host, restricted);
+            let mut projected = project_rule(rule, host);
             projected.defer_as_allow = defer_as_allow;
             (rule, projected)
         })
@@ -639,11 +622,7 @@ mod tests {
     fn natives(raw: &str, harness: &str) -> (Vec<String>, &'static str) {
         let kind = Host::parse(harness).expect("test host exists");
         let parsed = parse_mars_tool_name(raw).unwrap();
-        let projected = project_rule(
-            &ToolRule::from_parsed(parsed, ToolAction::Deny),
-            kind,
-            false,
-        );
+        let projected = project_rule(&ToolRule::from_parsed(parsed, ToolAction::Deny), kind);
         (
             projected.native(),
             projected.status.map_or("none", NativeStatus::as_str),
@@ -887,7 +866,6 @@ mod tests {
             let projected = project_rule(
                 &ToolRule::from_parsed(parsed, ToolAction::Deny),
                 Host::Harness(HarnessId::Claude),
-                false,
             );
             assert_eq!(projected.native_tools(), native_tools, "{rule}");
         }
@@ -898,7 +876,6 @@ mod tests {
                 ToolAction::Allow,
             ),
             Host::Harness(HarnessId::Claude),
-            false,
         );
         assert!(
             write
@@ -990,7 +967,6 @@ mod tests {
                 let projected = project_rule(
                     &ToolRule::from_parsed(parse_mars_tool_name(raw).unwrap(), ToolAction::Deny),
                     kind,
-                    false,
                 );
                 assert_eq!(projected.native_tools(), [raw], "{raw} on {harness}");
             }

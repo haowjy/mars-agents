@@ -227,15 +227,17 @@ pub fn run(args: &VersionArgs, ctx: &super::MarsContext, json: bool) -> Result<i
 
     if args.push {
         let branch = current_branch(ctx.layout.root())?;
-        crate::platform::process::run_git(
+        crate::platform::remote_git::run_remote_git(
             &["push", "origin", &branch],
             ctx.layout.root(),
+            "origin",
             &format!("git push origin {branch}"),
         )?;
         if !args.no_tag {
-            crate::platform::process::run_git(
+            crate::platform::remote_git::run_remote_git(
                 &["push", "origin", &tag],
                 ctx.layout.root(),
+                "origin",
                 &format!("git push origin {tag}"),
             )?;
         }

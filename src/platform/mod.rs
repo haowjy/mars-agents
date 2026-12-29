@@ -19,3 +19,4 @@ pub mod fs;
 pub mod home;
 pub mod path_syntax;
 pub mod process;
+pub(crate) mod remote_git;

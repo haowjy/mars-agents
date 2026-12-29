@@ -33,6 +33,7 @@ stateDiagram-v2
   Cloned --> Fetched: a sha is wanted and the clone lacks it: same fetch-by-hash path as a warm cache
   Cloned --> CommitAvailable: no sha wanted, or the clone has it
   CommitAvailable --> Exporting: a pinned commit the clone lacks is CommitUnreachable (rev-parse --verify exits 1); else git archive, unpacked into a unique .tmp-* TempDir
+  Absent --> Absent: the clone fails, or its server goes silent; what it wrote is removed
   Exporting --> Published: rename into place if absent (publish_archive_entry)
   Exporting --> CommitAvailable: export failed, TempDir dropped; the error is returned as it is, never read as a missing commit
   Published --> [*]: the content directory is returned
@@ -43,6 +44,9 @@ stateDiagram-v2
 An instance of [a lazy cache entry](../../../.context/state-machines/lazy-cache-entry.md) and of
 [a lease or lock](../../../.context/state-machines/lease-or-lock.md).
 
+- **A silent remote ends the ladder.** From `Absent`, `Cached` or any fetch, `RemoteSilent`
+  (`platform/remote_git.rs`) is the result; the next rung would wait for the same server again. A
+  clone that failed is removed, so the entry is `Absent` for the next run.
 - **The clone's presence is treated as validity.** A process killed in the middle of `git clone`
   leaves a directory that the next run reads as `was_cached` and fetches into. Usually git repairs
   it; nothing detects the case where it does not, and nothing but a human deleting

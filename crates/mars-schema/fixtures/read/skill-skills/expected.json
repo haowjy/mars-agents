@@ -1,0 +1,58 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "s"
+    ],
+    [
+      "description",
+      "d"
+    ],
+    [
+      "skills",
+      {
+        "load": [
+          "a",
+          " b "
+        ],
+        "available": [
+          "c"
+        ],
+        "avialable": [
+          "d"
+        ]
+      }
+    ]
+  ],
+  "fields": {
+    "name": "s",
+    "description": "d",
+    "model-invocable": true,
+    "user-invocable": true,
+    "skills": {
+      "load": [
+        "a",
+        "b"
+      ],
+      "available": [
+        "c"
+      ]
+    },
+    "subagents": [],
+    "license": null,
+    "compatibility": null,
+    "metadata": null
+  },
+  "body": "body",
+  "diagnostics": [
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "skills",
+        "avialable"
+      ],
+      "message": "[skills] unknown key `avialable` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    }
+  ]
+}

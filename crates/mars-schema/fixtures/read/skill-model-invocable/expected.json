@@ -10,6 +10,11 @@
     "description": null,
     "model-invocable": false,
     "user-invocable": true,
+    "skills": {
+      "load": [],
+      "available": []
+    },
+    "subagents": [],
     "license": null,
     "compatibility": null,
     "metadata": null

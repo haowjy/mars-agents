@@ -10,6 +10,8 @@ use std::fmt;
 pub enum Surface {
     /// Agent frontmatter.
     AgentProfile,
+    /// Skill frontmatter.
+    SkillProfile,
     /// `[package]` in `mars.toml`.
     Package,
     /// A top-level table of a package's `mars.toml`, such as `[plugin]`.
@@ -365,6 +367,20 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 12),
         gate: Gate::Present,
     },
+    // A skill's `skills` and `subagents`. Mars before 0.56.14 ignores both: it installs a companion
+    // only if something else names it, and nobody is told to load it.
+    Gated {
+        key: "skills",
+        surfaces: &[SkillProfile],
+        since: Release(0, 56, 14),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "subagents",
+        surfaces: &[SkillProfile],
+        since: Release(0, 56, 14),
+        gate: Gate::Present,
+    },
     // `append_instructions` / `append-instructions` in `[settings]`, on a model alias, an agent
     // overlay, a `models` entry, or a `model-policies` override. Mars before 0.52.0 ignores the key
     // in settings, on aliases, overlays, and `models` entries and rejects unknown `override` keys.
@@ -471,6 +487,16 @@ impl Used {
             key: "append-instructions".into(),
             written: Written::Present,
             at: format!("agent `{agent}` `{label}`"),
+        }
+    }
+
+    /// `key` (`skills` or `subagents`) in a skill's frontmatter.
+    pub fn skill_companions(skill: &str, key: &str) -> Self {
+        Self {
+            surface: SkillProfile,
+            key: key.into(),
+            written: Written::Present,
+            at: format!("skill `{skill}` `{key}`"),
         }
     }
 

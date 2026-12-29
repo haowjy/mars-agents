@@ -1,0 +1,47 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "s"
+    ],
+    [
+      "description",
+      "d"
+    ],
+    [
+      "subagents",
+      [
+        "explorer",
+        4
+      ]
+    ]
+  ],
+  "fields": {
+    "name": "s",
+    "description": "d",
+    "model-invocable": true,
+    "user-invocable": true,
+    "skills": {
+      "load": [],
+      "available": []
+    },
+    "subagents": [
+      "explorer"
+    ],
+    "license": null,
+    "compatibility": null,
+    "metadata": null
+  },
+  "body": "body",
+  "diagnostics": [
+    {
+      "code": "field.type",
+      "severity": "error",
+      "path": [
+        "subagents",
+        1
+      ],
+      "message": "`subagents` entry 2 must be a non-empty string"
+    }
+  ]
+}

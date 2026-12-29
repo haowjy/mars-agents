@@ -68,6 +68,11 @@
                 "description": "A skill.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": null,
                 "compatibility": null,
                 "metadata": null
@@ -114,6 +119,11 @@
                 "description": "Read PDFs.",
                 "model-invocable": true,
                 "user-invocable": true,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
                 "license": "MIT",
                 "compatibility": "any",
                 "metadata": {

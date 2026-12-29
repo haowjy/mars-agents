@@ -31,6 +31,7 @@
     {
       "skill": "nowhere",
       "agent": "lead",
+      "requesterKind": "agent",
       "package": "writing",
       "extension": true,
       "searched": [
@@ -42,6 +43,7 @@
     {
       "skill": "chat__other",
       "agent": "lead",
+      "requesterKind": "agent",
       "package": "writing",
       "extension": true,
       "searched": [

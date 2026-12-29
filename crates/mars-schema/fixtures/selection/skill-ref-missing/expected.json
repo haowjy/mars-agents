@@ -16,6 +16,7 @@
     {
       "skill": "nowhere",
       "agent": "coder",
+      "requesterKind": "agent",
       "package": "a",
       "searched": [
         "a"
@@ -25,6 +26,7 @@
     {
       "skill": "notify__meridian",
       "agent": "coder",
+      "requesterKind": "agent",
       "package": "a",
       "searched": [
         "a"

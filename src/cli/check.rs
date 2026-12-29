@@ -306,10 +306,24 @@ pub(crate) fn package_floor(
     let manifest: toml::Table = manifest.parse().ok()?;
     manifest.get("package")?;
     let mut uses = keys::used(&manifest, keys::Document::Package);
-    // An effort value an older Mars refuses fails its whole sync, in any package.
     for definition in &prepared.definitions {
-        let Reading::Agent(reading) = &definition.reading else {
-            continue;
+        let reading = match &definition.reading {
+            Reading::Agent(reading) => reading,
+            Reading::Skill(reading) => {
+                if let Some(skill) = &reading.fields {
+                    let companions = [
+                        ("skills", !skill.skills.all().is_empty()),
+                        ("subagents", !skill.subagents.is_empty()),
+                    ];
+                    uses.extend(
+                        (companions.into_iter())
+                            .filter(|(_, used)| *used)
+                            .map(|(key, _)| keys::Used::skill_companions(&definition.slug, key)),
+                    );
+                }
+                continue;
+            }
+            Reading::Manifest(_) => continue,
         };
         let Some(agent) = &reading.fields else {
             continue;
@@ -339,7 +353,8 @@ pub(crate) fn package_floor(
                 "model-policies[].override.append-instructions",
             ));
         }
-        // Each `effort` as its author wrote it: the reading holds only the parsed request, and a
+        // An effort value an older Mars refuses fails its whole sync, in any package. Each as its
+        // author wrote it: the reading holds only the parsed request, and a
         // floor message quotes the file.
         let written = |value: &OrderedValue| match value {
             OrderedValue::Null => Some(None),

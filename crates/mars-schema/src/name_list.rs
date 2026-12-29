@@ -117,6 +117,15 @@ impl<K> NameList<K> {
         })
     }
 
+    /// The names the list takes out of the one below.
+    pub fn dropped(&self) -> impl Iterator<Item = &str> {
+        let splices = self.0.contains(&Item::Rest);
+        self.0.iter().filter_map(move |item| match item {
+            Item::Drop(name) if splices => Some(name.as_str()),
+            Item::Drop(_) | Item::Rest | Item::Name(_) => None,
+        })
+    }
+
     /// `higher` on top of `lower`, as one list; a layer that writes none leaves the other's.
     /// Associative, so layers fold in any grouping.
     pub fn stack(higher: Option<&Self>, lower: Option<&Self>) -> Option<Self> {

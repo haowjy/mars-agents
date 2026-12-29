@@ -27,6 +27,7 @@
     {
       "skill": "nowhere",
       "agent": "coder",
+      "requesterKind": "agent",
       "package": null,
       "searched": [
         "lib"

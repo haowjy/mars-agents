@@ -18,7 +18,7 @@ struct Request {
 
 /// The codes `check` adds to what `prepare` returns for a path: the table in
 /// `crates/mars-schema/src/check.rs`. The WASM runner holds the same list.
-const CHECK_CODES: [&str; 15] = [
+const CHECK_CODES: [&str; 17] = [
     "package.requirement",
     "package.primary-agent",
     "agent.description-missing",
@@ -28,6 +28,8 @@ const CHECK_CODES: [&str; 15] = [
     "selection.duplicate-slug",
     "skill-ref.missing",
     "skill-ref.provider",
+    "skill-ref.self",
+    "skill-ref.load-cycle",
     "package-agent.missing",
     "skill.no-definition",
     "skill.variant-invalid",

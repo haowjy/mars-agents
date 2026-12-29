@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::content::ContentRoots;
 use crate::error::MarsError;
+use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::item::ItemKind;
 
 use super::output;
@@ -154,11 +155,15 @@ impl VisibleSkill {
 
 /// `show --json`: the list entry plus the fields only `show` reports.
 #[derive(serde::Serialize)]
-struct SkillDetail {
+struct SkillDetail<'a> {
     #[serde(flatten)]
     entry: SkillEntry,
     #[serde(rename = "user-invocable")]
     user_invocable: bool,
+    /// The skill's own, in the shape of `mars agents show`.
+    skills: Vec<String>,
+    skills_structured: &'a SkillsSpec,
+    subagents: &'a [String],
 }
 
 fn run_list(args: &SkillsArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
@@ -221,6 +226,9 @@ fn run_show(
         output::print_json(&SkillDetail {
             entry,
             user_invocable: skill.profile.user_invocable,
+            skills: skill.profile.skills.all(),
+            skills_structured: &skill.profile.skills,
+            subagents: &skill.profile.subagents,
         });
     } else {
         println!("name:          {}", entry.name);
@@ -230,6 +238,9 @@ fn run_show(
         println!("user-invocable:  {}", skill.profile.user_invocable);
         println!("scope:         {}", entry.scope);
         println!("source_path:   {}", entry.source_path.display());
+        output::print_str_list("skills.load", &skill.profile.skills.load);
+        output::print_str_list("skills.available", &skill.profile.skills.available);
+        output::print_str_list("subagents", &skill.profile.subagents);
     }
     Ok(0)
 }

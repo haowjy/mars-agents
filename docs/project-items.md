@@ -100,6 +100,40 @@ of an agent you installed, use [`subagents` in an overlay](config/mars-toml.md#s
 How each harness's file carries the two lists is in
 [Skill references in native agents](config/agent-compilation.md#skill-references-in-native-agents).
 
+## Give a skill the skills and subagents it needs
+
+When a skill only works beside another one, or hands work to an agent, say so in the skill. Then every
+agent that loads it gets them, and nobody who uses it has to know:
+
+```markdown
+<!-- .mars-src/skills/release/SKILL.md -->
+---
+name: release
+description: Cut a release
+skills:
+  load: [commit-style]
+  available: [rollback]
+subagents: [release-checker]
+---
+Write the notes, then have `release-checker` read them.
+```
+
+An agent with `skills: [release]` now also has `commit-style` loaded, `rollback` available and
+`release-checker` to hand work to:
+
+```text
+$ mars sync
+$ mars agents show releaser
+...
+skills.load:        release, commit-style
+skills.available:        rollback
+subagents:        release-checker
+```
+
+Use `load` for a skill this one can't do without: its text costs every agent that loads yours. What each
+key does in Meridian and in a harness you start by hand, and how a user drops part of it, is in
+[`skills` and `subagents`](config/skill-compilation.md#skills-and-subagents).
+
 ## Bring a file you already have under Mars
 
 An agent `.md` file you wrote straight into a target `mars.toml` names (such as

@@ -455,6 +455,21 @@ pub(crate) fn emit_prepared_skill_lossiness_for_harness(
     Ok(())
 }
 
+/// The `SKILL.md` a harness's copy of the skill in `skill_dir` holds. Its frontmatter leaves out
+/// what else is installed (`kept_loadable`), so only the body is what every machine has.
+pub(crate) fn native_skill_md(
+    skill_dir: &Path,
+    base_content: &str,
+    harness_key: &str,
+) -> Option<String> {
+    let selected = select_skill(skill_dir, base_content, harness_key).ok()?;
+    let content = &selected.content;
+    match lower_skill_content_for_harness(skill_dir, base_content, content, harness_key, false) {
+        Some(lowered) => String::from_utf8(lowered.bytes).ok(),
+        None => Some(selected.content),
+    }
+}
+
 /// `None` when there is no frontmatter to lower: the selected content is installed as it is.
 fn lower_skill_content_for_harness(
     skill_dir: &Path,

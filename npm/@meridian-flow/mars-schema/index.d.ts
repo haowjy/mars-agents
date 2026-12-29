@@ -213,6 +213,10 @@ export interface SkillFields {
   metadata: JsonValue | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
+  /** The companion skills: `load` ones load with this skill, `available` ones can be loaded once it is. */
+  skills: { load: string[]; available: string[] };
+  /** The Agents this skill offers to start once it is loaded. */
+  subagents: string[];
 }
 
 /** The frontmatter keys Mars reads, in catalog order. Throws `input.invalid` for other kinds. */
@@ -755,8 +759,8 @@ export interface Check {
    */
   diagnostics: { [sourcePath: string]: Diagnostic[] };
   /**
-   * `skill-ref.dependency` only: a dependency's own Agent, or its `[package.agents]`, names a skill
-   * no package ships. By the dependency's name, then the Agent's output path in it or `mars.toml`.
+   * `skill-ref.dependency` only: a dependency's own Agent or skill, or its `[package.agents]`, names a
+   * skill no package ships. By the dependency's name, then the item's output path in it or `mars.toml`.
    * Not the root's to fix.
    */
   dependency_diagnostics: { [dependency: string]: { [outputPath: string]: Diagnostic[] } };
@@ -1003,11 +1007,11 @@ export interface SelectionPackage {
 }
 
 export type Requester =
-  /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
+  /** An entry of the consumer or of `root`, an item of `root`, or a skill ref of one of the root's Agents or skills. */
   | { by: "consumer" }
   /** An entry of this dependency's manifest: its `[package.agents]`, however the dependency is reached, or a `[dependencies]` entry, for which (except for an MCP server) the dependency is reached only through entries with no filter or with `exclude`. */
   | { by: "package"; package: string }
-  /** A skill ref of this Agent. */
+  /** A skill ref of this Agent or skill. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };
 
 export interface SelectedItem {
@@ -1026,8 +1030,10 @@ export interface SelectedItem {
 /** A skill ref that no package ships. */
 export interface MissingSkill {
   skill: string;
-  /** The Agent that names it. */
+  /** The Agent or skill that names it. */
   agent: string;
+  /** Which of the two `agent` is. */
+  requesterKind: "agent" | "skill";
   /** Its package; `null` for the root. */
   package: string | null;
   /** `[package.agents.<agent>]` of `package` names the skill, not an Agent of its own. Absent when false. */
@@ -1101,7 +1107,7 @@ export interface SelectionResult {
  * and sync are guaranteed to agree only on Agents, skills and bootstrap documents. `{ root, packages }` is the whole call for an
  * imported package: `root` is selected whole, and its manifest entries (`[dependencies]`, with
  * their filters and `exclude`) are applied as the consumer's own requests, so a filtered
- * dependency contributes what its filter names plus the skills the selected Agents name.
+ * dependency contributes what its filter names plus the skills the selected Agents and skills name.
  * `requests` holds further consumer entries, in order, for a project whose configuration is not
  * in `root`'s manifest.
  *

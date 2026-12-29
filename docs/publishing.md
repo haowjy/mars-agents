@@ -227,6 +227,22 @@ load = ["...", "story-memory"]
 [Extend a dependency's agent](config/mars-toml.md#extend-a-dependencys-agent-packageagentsname) has the
 rules for names, for several packages extending one agent, and the `requires-mars` it needs.
 
+## Ship a skill with what it needs
+
+Someone can install one skill of your package (`mars add … --skills release`). If it relies on another
+skill or on an agent, name them in its frontmatter, and the skills are installed with it:
+
+```yaml
+# skills/release/SKILL.md
+skills:
+  load: [commit-style]
+subagents: [release-checker]
+```
+
+This needs `requires-mars = ">=0.56.14"`, which `mars version` writes. An agent is only offered, never
+installed for a skill, so tell users of a single skill to add it too. What each key does is in
+[`skills` and `subagents`](config/skill-compilation.md#skills-and-subagents).
+
 ## Rename a dependency's skill for your users
 
 If `base`, which your package depends on, ships a skill `planning` that is likely to share its name

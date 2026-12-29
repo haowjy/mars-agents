@@ -95,6 +95,11 @@
                   "description": "A skill.",
                   "model-invocable": true,
                   "user-invocable": true,
+                  "skills": {
+                    "load": [],
+                    "available": []
+                  },
+                  "subagents": [],
                   "license": null,
                   "compatibility": null,
                   "metadata": null
@@ -221,6 +226,11 @@
                   "description": "A skill.",
                   "model-invocable": true,
                   "user-invocable": true,
+                  "skills": {
+                    "load": [],
+                    "available": []
+                  },
+                  "subagents": [],
                   "license": null,
                   "compatibility": null,
                   "metadata": null

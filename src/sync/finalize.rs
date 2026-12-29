@@ -153,10 +153,10 @@ pub(crate) fn finalize(
         .collect();
     let recovery::Published {
         changed: mut records_changed,
-        failed,
+        diagnostics,
     } = recovery::publish(layout, &new_lock, &project_targets, &completed, dry_run)?;
     if reports {
-        diag.extend(failed);
+        diag.extend(diagnostics);
     }
     let rules = installed_ignore_rules(&new_lock, &state.applied.ignore_rules);
     if rules.save(layout.store(), dry_run)? {

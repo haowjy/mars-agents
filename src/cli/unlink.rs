@@ -97,7 +97,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             false,
         )
         .map_err(|error| error.after_saving(saved))?;
-        diagnostics.extend(published.failed);
+        diagnostics.extend(published.diagnostics);
     }
     let exit_code = crate::diagnostic::exit_code(&diagnostics);
 

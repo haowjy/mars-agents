@@ -331,7 +331,8 @@ impl InstalledIgnoreRules {
     pub(crate) fn save(&self, mars_dir: &Path, dry_run: bool) -> Result<bool, MarsError> {
         let path = mars_dir.join(IGNORE_RULES_FILENAME);
         if self.items.is_empty() {
-            let present = path.symlink_metadata().is_ok();
+            // A directory here is not Mars's to delete.
+            let present = path.symlink_metadata().is_ok_and(|found| !found.is_dir());
             if present && !dry_run {
                 crate::platform::fs::safe_remove(&path)?;
             }

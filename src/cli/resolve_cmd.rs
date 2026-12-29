@@ -102,7 +102,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             &[],
             false,
         )?
-        .failed;
+        .diagnostics;
         output::print_diagnostics(&diagnostics, false);
     }
 

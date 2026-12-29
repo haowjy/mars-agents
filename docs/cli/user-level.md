@@ -189,7 +189,9 @@ in a header or an `env` entry instead.
 
 Git reads one `info/exclude` for all work trees of a repository, so a path one work tree's
 block lists is hidden from `git add` in every other work tree too (`git add -f` still adds it).
-Several projects in one repository each have their own block. Without git there is nothing to write.
+Projects in one repository share a work tree's block, and each changes only the lines under its own
+folder. A folder whose name has a line break, or is not UTF-8, cannot be listed, and the sync warns
+`exclude-unlisted`. Without git there is nothing to write.
 
 A directory outside every project installs nothing; lookups there read the user store. A
 lookup serves only what the user `mars.lock` records: a file in `~/.mars` it does not record (one

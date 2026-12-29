@@ -78,7 +78,7 @@ target with skill variants (`.claude`, `.codex` and others) a projection: the tr
 `variants/`, with `SKILL.md` rendered for the harness (from the variant or the base body, chosen by
 `compiler::variants::select_skill`) and any generated file (`agents/openai.yaml`
 on Codex for `model-invocable: false`). Whether a hidden skill is written loadable depends on the
-Agents installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
+Agents and skills installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
 unchanged. The record covers the shipped files only
 (`skill::shipped_hash`). `skill::shipped` starts with the files named by an active
 `.mars/pending-targets.json` entry or the projection without generated files. It adds a generated

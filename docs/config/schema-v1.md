@@ -85,6 +85,8 @@ The consumer tables of `mars.toml`, `mars.local.toml` and the user `config.toml`
 | `metadata` | map | `metadata.type` is the skill's type (`principle`, `guardrail`, `reference`, ...), a string. The rest is yours. |
 | `model-invocable` | boolean, default `true` | |
 | `user-invocable` | boolean, default `true` | |
+| `skills` | list of names, or `{load, available}` | The skills that come with this one, written as an Agent's. A list is `load`. Needs Mars `>=0.56.14`. See [Skill compilation](skill-compilation.md#skills-and-subagents). |
+| `subagents` | list of names | The Agents that whoever loads this skill is offered to start. Needs Mars `>=0.56.14`. |
 | `harness-overrides` | map of harness -> map | Passed through to that harness's native skill file (except keys Mars lowers itself). See [Skill compilation](skill-compilation.md#harness-overrides). |
 
 A skill with no frontmatter is a body-only skill: it reads with a `skill.no-frontmatter` warning. Field behaviour is in [Skill compilation](skill-compilation.md).

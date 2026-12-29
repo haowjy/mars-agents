@@ -85,7 +85,7 @@ Order is load-bearing: (1) validate destinations, (2) persist config mutation (n
 - File: src/sync/mod.rs:925
 
 ## sync_tgt
-First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPolicy` in `src/compiler/mod.rs:345`) to decide which harnesses get a file for each Agent, and `KeptLoadable` uses that to settle which hidden skills stay loadable. Then copies canonical items from `.mars/` into each managed target in `settings.targets` (`sync_targets_under_policy`; one target's failure does not stop the others). Then runs `compile_config_entries` to reconcile MCP servers and lifecycle hooks into per-target config files.
+First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPolicy` in `src/compiler/mod.rs:414`) to decide which harnesses get a file for each Agent, and `KeptLoadable` uses that to settle which hidden skills stay loadable. Then copies canonical items from `.mars/` into each managed target in `settings.targets` (`sync_targets_under_policy`; one target's failure does not stop the others). Then runs `compile_config_entries` to reconcile MCP servers and lifecycle hooks into per-target config files.
 - Output: `SyncedState` (`AppliedState` + `Vec<TargetSyncOutcome>` + config-entry and native-agent records)
 - File: src/sync/mod.rs:1037
 - Opens: schema-and-compile.html

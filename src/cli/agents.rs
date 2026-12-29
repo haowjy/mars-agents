@@ -514,7 +514,7 @@ fn run_show(
         println!("mode:        {}", entry.mode);
         println!("model-invocable: {}", entry.model_invocable);
         println!("user-invocable:  {}", profile.user_invocable);
-        print_str_list("native-harnesses", &entry.native_harnesses);
+        output::print_str_list("native-harnesses", &entry.native_harnesses);
         println!("fanout:      {}", entry.fanout);
         println!("harness:     {harness}");
         println!("model:       {model}");
@@ -549,10 +549,10 @@ fn run_show(
         println!("effort:      {effort}");
         println!("scope:       {}", entry.scope);
         println!("source_path: {}", entry.source_path.display());
-        print_str_list("skills.load", &profile.skills.load);
-        print_str_list("skills.available", &profile.skills.available);
-        print_str_list("subagents", &entry.subagents);
-        print_str_list("tool-rules", &profile.tools.describe());
+        output::print_str_list("skills.load", &profile.skills.load);
+        output::print_str_list("skills.available", &profile.skills.available);
+        output::print_str_list("subagents", &entry.subagents);
+        output::print_str_list("tool-rules", &profile.tools.describe());
     }
     Ok(0)
 }
@@ -826,14 +826,6 @@ fn refuse_unknown_models(
             message: crate::models::no_such_model(token),
         })),
         None => Ok(()),
-    }
-}
-
-fn print_str_list(label: &str, items: &[String]) {
-    if items.is_empty() {
-        println!("{label}:        (none)");
-    } else {
-        println!("{label}:        {}", items.join(", "));
     }
 }
 

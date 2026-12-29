@@ -65,9 +65,9 @@ $ mars add ../team-agents --exclude tester
 
 | Flag | Installs |
 |---|---|
-| `--agents a,b` / `--skills a,b` | Only the named agents and skills, plus the skills those agents declare |
+| `--agents a,b` / `--skills a,b` | Only the named agents and skills, plus the skills those declare |
 | `--only-agents` | All agents and the skills they declare |
-| `--only-skills` | All skills, no agents |
+| `--only-skills` | All skills and the skills they declare, no agents |
 | `--exclude a,b` | Everything except these |
 
 Filters need exactly one source, and `--only-skills` can't be combined with `--agents`. Reasons

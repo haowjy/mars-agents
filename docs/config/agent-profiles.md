@@ -395,7 +395,11 @@ Skills this agent gets. A flat list means every skill is loaded. The mapping for
 
 A name in both lists counts as loaded. `--skill` on `mars build launch-bundle` adds to `load`. Neither list is filtered by the skill's `model-invocable`. To give a skill to some agents only, set `model-invocable: false` on it and list it here, under `load` or `available`; Mars keeps it loadable in the harness folders where a listing agent needs it. See [`model-invocable`](skill-compilation.md#model-invocable) for a worked example.
 
-Skill files are read from the `skills/` directory in the agent's resolved package tree. Mars installs transitive skill dependencies automatically during sync.
+A skill can name companions of its own. The ones a loaded skill names join these lists, so list only
+what the agent itself needs; `mars agents show` prints the result. See
+[`skills` and `subagents` in a skill](skill-compilation.md#skills-and-subagents).
+
+Skill files are read from the `skills/` directory in the agent's resolved package tree. Mars installs the skills an agent names, and the ones those name, during sync.
 
 ```yaml
 skills: [dev-principles, shared-workspace]
@@ -428,7 +432,7 @@ it does not produce a lossiness warning. See
 | Required | no |
 | Default | empty |
 
-The agents this one is offered when it hands off work. A list also lets a subagent start agents, and one with no list can't start any. It is not a limit on which: an agent that may start agents can start any installed one by name. A consumer can change the list with [`subagents` in an overlay](mars-toml.md#subagents-in-an-overlay). Mars puts the result in `mars agents show` and the launch bundle, and Meridian decides from it.
+The agents this one is offered when it hands off work. A list also lets a subagent start agents, and one with no list can't start any. It is not a limit on which: an agent that may start agents can start any installed one by name. A consumer can change the list with [`subagents` in an overlay](mars-toml.md#subagents-in-an-overlay). A skill the agent loads can add its own [`subagents`](skill-compilation.md#skills-and-subagents). Mars puts the result in `mars agents show` and the launch bundle, and Meridian decides from it.
 
 No harness's agent file has a field for it, so a harness started by hand doesn't read it.
 

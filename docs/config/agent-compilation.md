@@ -104,6 +104,9 @@ Example: an agent has `effort: low` and `harness-overrides.codex.effort: high`. 
 
 ### Skill references in native agents
 
+Both lists here already hold what the agent's loaded skills
+[bring with them](skill-compilation.md#skills-and-subagents), less what a config file drops.
+
 Native agent files preserve the `skills.load` / `skills.available` distinction instead of
 copying the raw field:
 

@@ -27,7 +27,7 @@ path in `.mars/`; a hook or MCP server contends once per target. The order is
 
 A plugin build ranks its root package as the project's own.
 
-A reference to a plain name needs no rewriting: an agent that names `planning` gets whichever
+A reference to a plain name needs no rewriting: an agent or skill that names `planning` gets whichever
 `planning` was installed, the project's `.mars-src` copy included.
 
 Each item left out is a `provided-shadowed` diagnostic and a `yielded` record in
@@ -98,22 +98,22 @@ agents' references to that name have one meaning.
 A `rename` brings an item into the install only for the agents of the package that wrote it, never for
 another package's and never when the consumer excludes the item.
 
-A renamed agent's or skill's `name:` becomes the new name. Each name in an agent's `skills:` and
-`subagents:` is then settled by the first of these that applies (`RenameIndex`,
+A renamed agent's or skill's `name:` becomes the new name. Each name in the `skills:` and
+`subagents:` of an agent or a skill is then settled by the first of these that applies (`RenameIndex`,
 `src/sync/rewrite.rs`):
 
-1. The item is from the agent's own package, or the agent's package wrote a `rename` to the name it
+1. The item is from the same package as the agent or skill, or that package wrote a `rename` to the name it
    uses: the reference follows the item to its installed name, even when another `rename` won.
 2. Something is installed under the plain name: the reference stays as written.
 3. Otherwise it follows the renamed copy, the first in the order above if there are several.
 
-So with `planning` from `other` installed beside `base-planning`, `base`'s agents use
-`base-planning` and every other agent keeps `planning`. Without `other`, they all use
+So with `planning` from `other` installed beside `base-planning`, `base`'s items use
+`base-planning` and every other item keeps `planning`. Without `other`, they all use
 `base-planning`. Which package depends on which makes no other difference.
 
-For an agent of the project or its packages, "installed" and "renamed" mean by the project itself:
+For an item of the project or its packages, "installed" and "renamed" mean by the project itself:
 its own items and its packages, including a copy that this machine's user level or host displaces.
-`mars.lock` records the rewritten agent, so it must be the same on every machine. An agent from the
+`mars.lock` records the rewritten item, so it must be the same on every machine. One from the
 user level or a host counts everything installed here.
 
 A plugin build applies the same

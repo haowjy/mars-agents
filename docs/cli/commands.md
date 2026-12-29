@@ -96,7 +96,7 @@ mars add <source...> [filter flags]
 | `--skills NAME,...` | Install only named skills (include mode) |
 | `--exclude NAME,...` | Exclude named items |
 | `--only-skills` | Install only skills from this source |
-| `--only-agents` | Install only agents + transitive skill dependencies (skills those agents declare in frontmatter) |
+| `--only-agents` | Install only agents, and the skills they and those skills name in frontmatter |
 | `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
 | `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
@@ -519,7 +519,7 @@ mars validate [--strict] [--provided-root HOST@VERSION=DIR [--exclude-provided N
 | `--provided-root HOST@VERSION=DIR` | The host bundle `mars sync` would get (see [`mars sync`](#mars-sync)), so a ref to one of its skills is judged as the sync judges it |
 | `--exclude-provided NAME` | Repeatable, with `--provided-root`: judge the bundle without this item, as the sync with the same flag would |
 
-It reports what `mars sync` would, from the same inputs: an Agent's skill references among them (`missing-skill`, `user-only-skill`, `provided-skill-unavailable`, `provided-skill-undeclared`), plus the tool-rule notes only validate prints. Exit code 0 = no errors, 1 = an error, or with `--strict` a warning; 2 = it could not run (a config error, such as a `--provided-root` that is not a directory). `--json` prints `clean`, `diagnostics`, `error_count` and `warning_count`. `--user` validates the user level.
+It reports what `mars sync` would, from the same inputs: the skill references of Agents and skills among them (`missing-skill`, `skill-ref.self`, `skill-ref.load-cycle`, `user-only-skill`, `provided-skill-unavailable`, `provided-skill-undeclared`), plus the tool-rule notes only validate prints. Exit code 0 = no errors, 1 = an error, or with `--strict` a warning; 2 = it could not run (a config error, such as a `--provided-root` that is not a directory). `--json` prints `clean`, `diagnostics`, `error_count` and `warning_count`. `--user` validates the user level.
 
 ---
 
@@ -566,8 +566,10 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `package.primary-agent` | error | `[package.primary] agent` (or the deprecated `primary-agent`) names no agent this package ships. `mars validate` and `mars sync` in the package's repository fail on it too. For a project that installs the package it is `info` for a git source and a warning for a local folder |
 | `definition.duplicate-name` | error | two skills with one `name`; reported on each file. An Agent goes by its file name, so two Agents can share a `name` |
 | `package-agent.missing` | warning | a `[package.agents.<name>]` names an Agent that is in neither the package nor its dependencies, so it changes nothing |
-| `skill-ref.missing` | error | an Agent, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent is `skill-ref.dependency` |
+| `skill-ref.missing` | error | an Agent, a skill, or `[package.agents.<name>.skills]`, names a skill no package of the resolved graph ships. A dependency's own Agent or skill is `skill-ref.dependency` |
 | `skill-ref.provider` | error | a ref `<skill>__<provider>` whose provider `[package] uses-providers` doesn't list |
+| `skill-ref.self` | warning | a skill names itself in its `skills`, which does nothing |
+| `skill-ref.load-cycle` | error | skills load each other in a circle (`a` loads `b`, which loads `a`), reported on each. Move one of the names to `available` |
 | `skill.variant-invalid` | error | a skill's `variants/<harness>/SKILL.md` has frontmatter that breaks the rules for a base `SKILL.md`, or is not UTF-8 |
 | `skill.no-definition` | warning | `skills/<dir>/` holds files and no `SKILL.md`, so none of it is installed |
 | `selection.duplicate-slug` | warning, info | two dependencies install one name after `rename` (warning); a root item and a dependency's (info: the root's is installed) |
@@ -575,7 +577,7 @@ What its files say is the same function `@meridian-flow/mars-schema` exports as 
 | `definition.name-mismatch` | warning, info | a `name` that differs from the Agent's file name, where it has no effect (warning), or from the skill's folder (info) |
 | `agent.description-missing`, `agent.name-missing`, `frontmatter.repaired` | info | no `description` (Claude doesn't load such an Agent), no `name` (the file name is used), a value quoted so YAML could read it |
 
-Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, the deprecated `primary-agent` is a `field.deprecated` warning, a package with no `schema` is an error), and a `skills` ref resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
+Every other finding is what `mars sync` applies: definitions against [schema v1](../config/schema-v1.md) (invalid values and malformed YAML are errors, a retired key is a `field.retired` warning, unknown keys are `info`, the deprecated `primary-agent` is a `field.deprecated` warning, a package with no `schema` is an error), and a `skills` ref, an Agent's or a skill's, resolves through the package, its `[dependencies]` and their dependencies, fetched for the check. A dependency that can't be fetched is `[dependency-resolution]`, and one the check lacks after the fetch, or one that could not be read (`unreadable_dependencies` of the function's result), is `[dependency-incomplete]`; all are errors. While the function's `missing_dependencies` or `unreadable_dependencies` is not empty its result is not a verdict: no skill ref was judged. `check` ignores host-provided content, so the verdict is the same on every machine. A symlink is read as its target, as `mars sync` reads it.
 
 `mars check` also reports what depends on a machine, a target or a Mars version, which the function does not:
 - Package structure: a package must ship at least one thing consumers can receive:
@@ -592,7 +594,7 @@ Every other finding is what `mars sync` applies: definitions against [schema v1]
   output, and conflicts at generated package-root paths
 - `[package].requires-mars` against the package's floor, which is the highest first-Mars among
   the keys it uses: `schema = 1` and `uses-providers` (0.20.0), `[plugin]` (0.19.0), `[hooks]` in a
-  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), a `defer` there or in an agent's `tools` (0.56.1), a `load` or a `defer` on an MCP key in either (0.56.8), a `deny` or `ask` on part of an MCP name in either (0.56.11), a `deny` or `ask` on an MCP call's parameter, or on an MCP name with a character Mars turns into `_`, in either (0.56.13), `[package.agents]` (0.55.9), and `[package.primary]` (0.56.2). A missing or lower
+  `hook.toml` (0.25.0), a `deny` or `ask` in `[package.tools]` (0.30.0), a `defer` there or in an agent's `tools` (0.56.1), a `load` or a `defer` on an MCP key in either (0.56.8), a `deny` or `ask` on part of an MCP name in either (0.56.11), a `deny` or `ask` on an MCP call's parameter, or on an MCP name with a character Mars turns into `_`, in either (0.56.13), `[package.agents]` (0.55.9), `[package.primary]` (0.56.2), and `skills` or `subagents` in a skill (0.56.14). A missing or lower
   requirement is an error that names the key and the line to write. See
   [mars.toml](../config/mars-toml.md#package-optional). This is about an older Mars, so `mars check` can fail a package `check` accepts
 - Plugin compatibility: unknown `[plugin].harnesses` values
@@ -612,7 +614,7 @@ preview** against the configured managed
 targets — reports what each native target cannot express from the source tree's
 agents and skills.
 
-`--json` prints `agents`, `skills`, `errors` and `warnings` (strings, with each warning-level finding of a file among them), and `diagnostics`: one `{ source_path, code, severity, path, message }` per finding in a file, info included, in the order above. A `skill-ref.dependency` entry also has `dependency`, with the Agent's output path as `source_path`. A finding of level info is in `diagnostics` only, except a `field.unknown` note, which is also in `warnings` as it was before `diagnostics` existed.
+`--json` prints `agents`, `skills`, `errors` and `warnings` (strings, with each warning-level finding of a file among them), and `diagnostics`: one `{ source_path, code, severity, path, message }` per finding in a file, info included, in the order above. A `skill-ref.dependency` entry also has `dependency`, with the Agent's or skill's output path as `source_path`. A finding of level info is in `diagnostics` only, except a `field.unknown` note, which is also in `warnings` as it was before `diagnostics` existed.
 
 ```bash
 mars check                   # Check current directory
@@ -981,7 +983,7 @@ A project whose `min_mars_version` the running Mars does not meet fails with `[c
 | `--network <mode>` | Override shell network mode: `allow`, `deny`, `allowlist`. Built-in web tools remain controlled by `tools: web`. |
 | `--network-allow <host>` | Add an allowed host. Repeatable; accepts exact hosts, IPs, `*.x`, and `**.x`. |
 | `--network-deny <host>` | Add a denied host. Repeatable; uses the same host grammar. |
-| `--skill <name>` | Add extra skills by name. Repeatable; also accepts `--skill a,b`. |
+| `--skill <name>` | Add extra skills by name, with the [companions](../config/skill-compilation.md#skills-and-subagents) they load. Repeatable; also accepts `--skill a,b`. |
 | `--agent-tool-rules <path>` | JSON file (`-` reads stdin) of tool rules that replace the agent's own profile and overlay rules; see below. |
 
 The bundle is JSON, described field by field in [JSON output](json-output.md#the-launch-bundle).
@@ -1017,10 +1019,10 @@ The table shows name, mode or type, `M-INV` (model-invocable), scope (`root` or 
 
 - `native-harnesses`: the harnesses the last `mars sync` installed the agent into natively. Always empty for a `mode: primary` agent (launched as its own session) and for a `fanout` agent (launched by `meridian spawn`), even where `every_agent = true` wrote its file.
 - `fanout`: `true` when `[settings.meridian.fanout].agents` names it: it is launched by `meridian spawn` only.
-- `subagents`: the agents it is offered to start: the profile's list with the config's [`subagents`](../config/mars-toml.md#subagents-in-an-overlay) applied.
+- `subagents`: the agents it is offered to start: the profile's list and those of the skills it loads, with the config's [`subagents`](../config/mars-toml.md#subagents-in-an-overlay) applied.
 - `default` and `models` (`--json` only): what the agent runs on, and every model in its list (`role` `default`, `backup` or `on-request`, with each alias's `description` and `note`), from cached data with no harness probe; see below. A disabled model is in `disabled_models` instead.
 
-`show` prints the same entry for one item, plus `user-invocable` and, for agents, the full launch profile. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
+`show` prints the same entry for one item, plus `user-invocable`, `skills` (as `skills_structured` too, split into `load` and `available`) and `subagents`, and for agents the full launch profile. A skill's lists are its own; an agent's include what the skills it loads bring in. For an agent, `model` is the default of its list of models with the `[agents.<name>]` config applied (empty when there is none).
 
 The JSON of `list` and `show` (the `default` and `selected` routes, each model entry's `role` and `reason` codes) is in [JSON output](json-output.md#what-an-agent-runs-on).
 

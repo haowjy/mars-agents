@@ -1,9 +1,10 @@
+use std::path::Path;
 use std::time::Duration;
 
 use mars_schema::HarnessId;
 use serde::{Deserialize, Serialize};
 
-use super::command::{probe_timeout, resolve_command, run_command, strip_ansi};
+use super::command::{CommandError, probe_timeout, resolve_command, run_command, strip_ansi};
 
 /// Result of probing OpenCode's runtime availability.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -60,11 +61,7 @@ impl super::cache::CachedProbe for OpenCodeProbeResult {
 pub fn probe_with_timeout(timeout: Duration) -> OpenCodeProbeResult {
     let mut result = OpenCodeProbeResult::default();
 
-    match run_command(
-        &resolve_command(HarnessId::OpenCode.as_str()),
-        &["models"],
-        timeout,
-    ) {
+    match list_models(&resolve_command(HarnessId::OpenCode.as_str()), timeout) {
         Ok(stdout) => {
             result.model_slugs = parse_models_output(&stdout);
             result.model_probe_success = true;
@@ -76,6 +73,20 @@ pub fn probe_with_timeout(timeout: Duration) -> OpenCodeProbeResult {
     }
 
     result
+}
+
+/// On OpenCode 2, a plain `opencode models` starts OpenCode's background service, which resumes
+/// every session that was cut off mid-turn. A private server resumes nothing. OpenCode 1 has no
+/// such service and rejects the flag.
+fn list_models(program: &Path, timeout: Duration) -> Result<String, CommandError> {
+    let version = run_command(program, &["--version"], timeout)?;
+    let is_v1 = version.trim().trim_start_matches('v').starts_with("1.");
+    let args: &[&str] = if is_v1 {
+        &["models"]
+    } else {
+        &["models", "--standalone"]
+    };
+    run_command(program, args, timeout)
 }
 
 fn parse_models_output(stdout: &str) -> Vec<String> {

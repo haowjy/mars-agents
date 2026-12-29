@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.10] - 2026-12-29
+
+### Fixed
+- `mars sync` and model refreshes no longer start OpenCode's background service. That service resumed any OpenCode session that had been cut off mid-turn, so a killed agent could start working again on its own.
+
+## [0.56.9] - 2026-12-29
+
+### Fixed
+- After losing the lock, `mars sync` takes over identical hook groups already in Claude or Codex settings instead of adding another copy. It cleans up extra copies, and removing the package removes the hook.
+
 ## [0.56.8] - 2026-12-29
 
 ### Added

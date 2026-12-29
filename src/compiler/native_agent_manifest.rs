@@ -10,7 +10,7 @@ use crate::error::{ConfigError, MarsError};
 use crate::lock::CompiledNativeOutput;
 
 const NATIVE_AGENT_MANIFEST_VERSION: u32 = 1;
-const NATIVE_AGENT_MANIFEST_FILENAME: &str = "native-agents.json";
+pub(crate) const NATIVE_AGENT_MANIFEST: &str = "native-agents.json";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct NativeAgentManifestFile {
@@ -100,7 +100,7 @@ fn manifest_agents_from_records(records: &[CompiledNativeOutput]) -> BTreeMap<St
 }
 
 fn manifest_path(mars_dir: &Path) -> PathBuf {
-    mars_dir.join(NATIVE_AGENT_MANIFEST_FILENAME)
+    mars_dir.join(NATIVE_AGENT_MANIFEST)
 }
 
 fn read_native_agent_manifest_state(mars_dir: &Path) -> NativeAgentManifestRead {
@@ -122,27 +122,34 @@ fn read_native_agent_manifest_state(mars_dir: &Path) -> NativeAgentManifestRead 
 fn write_native_agent_manifest_file(
     layout: &Layout,
     manifest: &NativeAgentManifestFile,
-) -> Result<(), MarsError> {
-    let mars_dir = layout.ensure_store()?;
-    let path = manifest_path(mars_dir);
+    dry_run: bool,
+) -> Result<bool, MarsError> {
+    let path = manifest_path(layout.store());
     let json = serde_json::to_string_pretty(manifest).map_err(|err| {
         MarsError::Config(ConfigError::Invalid {
             message: format!("failed to serialize native agent manifest: {err}"),
         })
     })?;
-    crate::fs::atomic_write_if_changed(&path, json.as_bytes()).map(|_| ())
+    let changed = !crate::fs::holds(&path, json.as_bytes());
+    if changed && !dry_run {
+        layout.ensure_store()?;
+        crate::fs::atomic_write(&path, json.as_bytes())?;
+    }
+    Ok(changed)
 }
 
-/// Write `.mars/native-agents.json` from the authoritative lock native-output set.
-pub fn write_native_agent_manifest_from_lock(
+/// Write `.mars/native-agents.json` from the authoritative lock native-output set. Whether its
+/// content changed, which a `dry_run` answers without writing.
+pub(crate) fn write_native_agent_manifest_from_lock(
     layout: &Layout,
     lock: &crate::lock::LockFile,
-) -> Result<(), MarsError> {
+    dry_run: bool,
+) -> Result<bool, MarsError> {
     let manifest = NativeAgentManifestFile {
         version: NATIVE_AGENT_MANIFEST_VERSION,
         agents: manifest_agents_from_records(&compiled_native_outputs_from_lock(lock)),
     };
-    write_native_agent_manifest_file(layout, &manifest)
+    write_native_agent_manifest_file(layout, &manifest, dry_run)
 }
 
 /// Read `.mars/native-agents.json` for `mars agents` and diagnostics.

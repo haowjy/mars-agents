@@ -42,7 +42,7 @@ stateDiagram-v2
   `load_config`. A write in `build_target` or `create_plan` breaks "resolve first, then act".
 - **The dry-run branch is a mode on each phase, not a separate pipeline.** It skips lock creation
   and cleanup sweeps in `load_config`, applies the plan to a temporary directory (`AppliedStore`), skips
-  `recovery::prepare`, and skips lock write and `recovery::complete` in `finalize`. A new write
+  `recovery::prepare`, and has `recovery::publish` compare its files without writing them or clearing a journal. A new write
   phase that forgets the flag writes in `mars sync --diff`.
 - **The order around `apply_plan` is load-bearing**: `compile` validates every destination and
   persists the user's config mutation, then `apply_plan` saves edits, records what each target skill copy the plan changes was installed with

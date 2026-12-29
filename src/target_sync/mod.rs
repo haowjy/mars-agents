@@ -475,29 +475,38 @@ struct Compare<'a, 'p> {
 
 impl<'a> Compare<'a, '_> {
     /// Every copy, in the order given. Reading and hashing the installed copies is most of a sync
-    /// that changes nothing, and `--diff` runs at every Meridian launch, so threads share it.
+    /// that changes nothing, and `--diff` runs at every Meridian launch, so threads share it. The
+    /// system can refuse a thread: this one then does that share.
     fn all(
         &self,
         copies: Vec<(&'a ActionOutcome, String)>,
     ) -> Vec<Result<Option<Compared<'a>>, MarsError>> {
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
         let share = copies.len().div_ceil(workers).max(1);
+        let compare = |copies: &[(&'a ActionOutcome, String)]| {
+            copies
+                .iter()
+                .map(|(outcome, dest_rel)| self.one(outcome, dest_rel))
+                .collect::<Vec<_>>()
+        };
+        let mut shares = copies.chunks(share);
+        let own = shares.next().unwrap_or_default();
         std::thread::scope(|scope| {
-            let running: Vec<_> = copies
-                .chunks(share)
-                .map(|copies| {
-                    scope.spawn(move || {
-                        copies
-                            .iter()
-                            .map(|(outcome, dest_rel)| self.one(outcome, dest_rel))
-                            .collect::<Vec<_>>()
-                    })
+            let running: Vec<_> = shares
+                .map(|share| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || compare(share))
+                        .map_err(|_| share)
                 })
                 .collect();
-            running
-                .into_iter()
-                .flat_map(|share| share.join().expect("comparing copies does not panic"))
-                .collect()
+            let mut compared = compare(own);
+            for share in running {
+                compared.extend(match share {
+                    Ok(thread) => thread.join().expect("comparing copies does not panic"),
+                    Err(share) => compare(share),
+                });
+            }
+            compared
         })
     }
 

@@ -97,7 +97,7 @@ pub(crate) fn compile_config_entries(
     let emitted_outputs = Vec::new();
     let mut removed_outputs = Vec::new();
     let mut deleted_outputs = Vec::new();
-    let mut rewritten_outputs = Vec::new();
+    let mut merged = MergedHooks::new();
 
     // First lower every target without mutating its config. Stale hook removal
     // is name-based across native events, so it must run before replacement
@@ -353,13 +353,7 @@ pub(crate) fn compile_config_entries(
                     if pending_hooks.contains_key(operation.target_root()) {
                         return RemovalReport::confirmed();
                     }
-                    remove_hooks(
-                        operation,
-                        &ctx.layout,
-                        dry_run,
-                        &mut rewritten_outputs,
-                        diag,
-                    )
+                    remove_hooks(operation, &ctx.layout, dry_run, &mut merged, diag)
                 },
                 files_diag,
             );
@@ -424,8 +418,9 @@ pub(crate) fn compile_config_entries(
         files_diag,
         emitted_outputs,
         removed_outputs,
-        rewritten_outputs,
+        &mut merged,
     );
+    warn_untrusted(&trust_before, &merged, files_diag);
     compiled.config_files_changed = config_files_changed;
     compiled.deleted_outputs = deleted_outputs;
     report_removed(&removed_hooks, &keyed_removed, dry_run, diag);
@@ -436,40 +431,49 @@ pub(crate) fn compile_config_entries(
             .or_default()
             .extend(records);
     }
-    warn_untrusted(&trust_before, &trust_snapshots(ctx, &target_roots), diag);
     compiled
 }
 
-type TrustSnapshots = BTreeMap<String, (String, crate::target::hook_file::TrustPositions)>;
+/// Each merged hook file a run changed, by target root, with where its handlers sit now.
+pub(crate) type MergedHooks = BTreeMap<String, crate::target::hook_file::TrustPositions>;
 
-fn trust_snapshots(ctx: &MarsContext, target_roots: &[String]) -> TrustSnapshots {
+fn trust_snapshots(ctx: &MarsContext, target_roots: &[String]) -> MergedHooks {
     target_roots
         .iter()
         .filter_map(|root| {
-            let target = mars_schema::hooks::targets::target(root)?;
-            let file = target.merge_file().filter(|m| m.trust_gated)?.file;
-            let positions = crate::target::hook_file::trust_positions(
-                &ctx.layout.in_target(root, file),
-                |event| target.reads(event),
-            );
-            Some((root.clone(), (format!("{root}/{file}"), positions)))
+            let file = merge_file(root).filter(|merge| merge.trust_gated)?.file;
+            let path = ctx.layout.in_target(root, file);
+            Some((
+                root.clone(),
+                crate::target::hook_file::trust_positions(&path),
+            ))
         })
         .collect()
 }
 
-fn warn_untrusted(before: &TrustSnapshots, after: &TrustSnapshots, diag: &mut DiagnosticCollector) {
-    for (root, (file, positions)) in after {
-        let Some((_, previous)) = before.get(root) else {
+/// Say which handlers of the trust-gated files in `before` need a review now that the files hold
+/// what `merged` says.
+fn warn_untrusted(before: &MergedHooks, merged: &MergedHooks, diag: &mut DiagnosticCollector) {
+    for (root, previous) in before {
+        let (Some(positions), Some(target)) =
+            (merged.get(root), mars_schema::hooks::targets::target(root))
+        else {
             continue;
         };
-        let changed = crate::target::hook_file::untrusted_positions(previous, positions);
+        let Some(merge) = target.merge_file() else {
+            continue;
+        };
+        let changed = crate::target::hook_file::untrusted_positions(previous, positions, |event| {
+            target.reads(event)
+        });
         if changed.is_empty() {
             continue;
         }
         diag.warn_advisory(
             "codex-hooks-need-trust",
             format!(
-                "`{file}` has {} new or moved hook handler(s) ({}); open Codex and run `/hooks` to review and trust them. Codex skips them until then",
+                "`{root}/{}` has {} new or moved hook handler(s) ({}); open Codex and run `/hooks` to review and trust them. Codex skips them until then",
+                merge.file,
                 changed.len(),
                 changed.join(", ")
             ),
@@ -477,13 +481,13 @@ fn warn_untrusted(before: &TrustSnapshots, after: &TrustSnapshots, diag: &mut Di
     }
 }
 
-/// Remove one target's recorded hook entries from the file they merge into, adding that file to
-/// `rewritten` when it changes.
+/// Remove one target's recorded hook entries from the file they merge into, adding it to `merged`
+/// when it changes.
 pub(crate) fn remove_hooks(
     operation: RemovalOperation<'_>,
     layout: &Layout,
     dry_run: bool,
-    rewritten: &mut Vec<(String, String)>,
+    merged: &mut MergedHooks,
     diag: &mut DiagnosticCollector,
 ) -> RemovalReport {
     let target_root = operation.target_root().to_owned();
@@ -499,10 +503,8 @@ pub(crate) fn remove_hooks(
         )
         .map_or_else(
             |error| RemovalReport::failed(error, removal.prior_records.clone()),
-            |changed| {
-                if changed {
-                    rewritten.push((target_root.clone(), file.to_string()));
-                }
+            |positions| {
+                merged.extend(positions.map(|positions| (target_root.clone(), positions)));
                 RemovalReport::confirmed()
             },
         ),
@@ -625,7 +627,7 @@ fn apply_replacement_writes(
     diag: &mut DiagnosticCollector,
     mut emitted_outputs: Vec<crate::lock::CompiledNativeOutput>,
     removed_outputs: Vec<(String, String)>,
-    mut rewritten_outputs: Vec<(String, String)>,
+    merged: &mut MergedHooks,
 ) -> (ConfigEntryCompilation, BTreeMap<String, Vec<String>>) {
     // A target's recorded hooks are removed and the desired ones appended in `hook_file::replace`,
     // after keyed-entry reconcile, so the file is loaded after every other writer of it is done. A failed
@@ -647,32 +649,36 @@ fn apply_replacement_writes(
         };
         let (target_dir, hooks) = write.into_parts(&ctx.layout);
         let prior = prior_records.get(&target_root);
-        if let Err(error) = crate::target::hook_file::replace(
+        let written = crate::target::hook_file::replace(
             &target_dir.join(merge.file),
             prior.unwrap_or(&BTreeMap::new()),
             &target_root,
             &hooks,
             dry_run,
             diag,
-        ) {
-            diag.error(
-                "config-entry-write",
-                format!("hooks in `{target_root}` were not written: {error}"),
-            );
-            written_records
-                .entry(target_root.clone())
-                .or_default()
-                .extend(
-                    prior
-                        .into_iter()
-                        .flatten()
-                        .filter(|(key, _)| key.starts_with(HOOK_KEY_PREFIX))
-                        .map(|(key, record)| (key.clone(), record.clone())),
+        );
+        let positions = match written {
+            Ok(positions) => positions,
+            Err(error) => {
+                diag.error(
+                    "config-entry-write",
+                    format!("hooks in `{target_root}` were not written: {error}"),
                 );
-            failed_targets.insert(target_root);
-            continue;
-        }
-        rewritten_outputs.push((target_root.clone(), merge.file.to_string()));
+                written_records
+                    .entry(target_root.clone())
+                    .or_default()
+                    .extend(
+                        prior
+                            .into_iter()
+                            .flatten()
+                            .filter(|(key, _)| key.starts_with(HOOK_KEY_PREFIX))
+                            .map(|(key, record)| (key.clone(), record.clone())),
+                    );
+                failed_targets.insert(target_root);
+                continue;
+            }
+        };
+        merged.insert(target_root.clone(), positions);
         written_records
             .entry(target_root.clone())
             .or_default()
@@ -686,6 +692,10 @@ fn apply_replacement_writes(
             );
     }
 
+    let mut rewritten_outputs: Vec<(String, String)> = merged
+        .keys()
+        .filter_map(|root| Some((root.clone(), hook_file(root)?.0.to_string())))
+        .collect();
     for (target_root, files) in pending_file_writes {
         let Some(permit) = retention.write_permit(&target_root) else {
             diag.info(

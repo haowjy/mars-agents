@@ -48,9 +48,10 @@ pub struct SyncReport {
     pub dependency_changes: Vec<DependencyUpsertChange>,
     /// Dependencies this run moved to another version or commit.
     pub dependency_moves: Vec<upgrades::VersionStep>,
-    /// The lock files this run changed (in a dry run, would change), which a sync can do without
-    /// installing anything else: `mars.lock` and the machine-local `machine.lock`.
-    pub lock_files_changed: Vec<String>,
+    /// The files about what is installed that this run changed (in a dry run, would change), which a
+    /// sync can do without installing anything: the lock files, `.mars/native-agents.json`,
+    /// `.mars/ignore-rules.json`, `.mars/.gitignore` and git's `info/exclude`. Relative to the root.
+    pub records_changed: Vec<String>,
     pub target_outcomes: Vec<crate::target_sync::TargetSyncOutcome>,
     pub dry_run: bool,
     /// The targets no config file names, whose Mars-installed content this run removed (in a
@@ -104,11 +105,11 @@ impl SyncReport {
     /// Whether this run changed anything (in a dry run, would). An edited copy left in place is
     /// not a change.
     pub fn has_changes(&self) -> bool {
-        !self.lock_files_changed.is_empty() || self.changes_beyond_lock()
+        !self.records_changed.is_empty() || self.changes_beyond_records()
     }
 
-    /// Whether [`Self::has_changes`] is about more than what the lock records.
-    pub(crate) fn changes_beyond_lock(&self) -> bool {
+    /// Whether [`Self::has_changes`] is about more than [`Self::records_changed`].
+    pub(crate) fn changes_beyond_records(&self) -> bool {
         self.applied.outcomes.iter().any(|outcome| {
             matches!(
                 outcome.action,
@@ -196,6 +197,8 @@ pub(crate) struct LoadedConfig {
     /// Covering ancestor `.gitignore` rules and shipped file lists loaded once from
     /// `.mars/ignore-rules.json` for this sync run.
     pub ignore_rules: crate::fs::ignore::InstalledIgnoreRules,
+    /// The store's `.gitignore`, when it was missing: without it git shows all of `.mars/`.
+    pub store_gitignore_missing: Option<std::path::PathBuf>,
     /// Intentional keepalive — holds the sync file lock for the duration of the pipeline. Dropping this field releases the lock. A dry run holds it only when `.mars/sync.lock` already exists, and never creates it: it mutates nothing the lock guards.
     #[allow(dead_code)]
     pub sync_lock: Option<FileLock>,
@@ -264,7 +267,7 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             diagnostics: diag.drain(),
             dependency_changes: ir.resolved.loaded.dependency_changes,
             dependency_moves: Vec::new(),
-            lock_files_changed: Vec::new(),
+            records_changed: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: request.options.dry_run,
             dropped_targets: Vec::new(),
@@ -304,6 +307,7 @@ pub(crate) fn load_config(
 ) -> Result<LoadedConfig, MarsError> {
     let layout = &ctx.layout;
     let mars_dir = layout.store();
+    let store_gitignore_missing = layout.missing_store_gitignore();
 
     // A dry run is a preview: it must leave the project's files as it found
     // them. It never creates the lock file or runs cleanup sweeps. It still
@@ -426,6 +430,7 @@ pub(crate) fn load_config(
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
 
     Ok(LoadedConfig {
+        store_gitignore_missing,
         config,
         local,
         local_changed,

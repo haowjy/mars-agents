@@ -118,15 +118,20 @@ pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
 }
 
 /// After a sync published its lock: set this work tree's block to `paths` and drop any block
-/// whose work tree is gone.
-pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), MarsError> {
+/// whose work tree is gone. The file, when that changes it, which a `dry_run` answers without
+/// writing.
+pub(crate) fn settle(
+    layout: &Layout,
+    paths: BTreeSet<PathBuf>,
+    dry_run: bool,
+) -> Result<Option<PathBuf>, MarsError> {
     let Some(tree) = work_tree(layout.root()) else {
-        return Ok(());
+        return Ok(None);
     };
     let exclude = tree.exclude();
     // With no file there are no blocks: an empty block needs none.
     if paths.is_empty() && !exclude.is_file() {
-        return Ok(());
+        return Ok(None);
     }
     let lines: BTreeSet<String> = paths
         .iter()
@@ -136,7 +141,10 @@ pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), Ma
     // Checked before the lock: a git directory Mars cannot write (a sandbox's) fails nothing while
     // the file already says this.
     if rewritten(&tree, &lines)?.is_none() {
-        return Ok(());
+        return Ok(None);
+    }
+    if dry_run {
+        return Ok(Some(exclude));
     }
     let info = exclude.parent().expect("info/exclude has a parent");
     std::fs::create_dir_all(info)
@@ -145,7 +153,7 @@ pub(crate) fn settle(layout: &Layout, paths: BTreeSet<PathBuf>) -> Result<(), Ma
     if let Some(content) = rewritten(&tree, &lines)? {
         crate::fs::atomic_write(&exclude, &content)?;
     }
-    Ok(())
+    Ok(Some(exclude))
 }
 
 /// The exclude file with `tree`'s block listing `lines` and no block of a work tree that is gone;

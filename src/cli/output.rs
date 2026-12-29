@@ -484,9 +484,9 @@ fn print_sync_report_human(report: &SyncReport, detail: bool) {
     }
 
     let changed = report.has_changes();
-    if changed && !report.changes_beyond_lock() {
+    if changed && !report.changes_beyond_records() {
         let verb = if dry { "would update" } else { "updated    " };
-        let _ = writeln!(stdout, "  {verb} {}", report.lock_files_changed.join(", "));
+        let _ = writeln!(stdout, "  {verb} {}", report.records_changed.join(", "));
     }
     if !changed && kept == 0 && !report.diagnostics.iter().any(Diagnostic::blocks_up_to_date) {
         let _ = stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)));
@@ -815,7 +815,7 @@ mod tests {
             diagnostics: Vec::new(),
             dependency_changes: Vec::new(),
             dependency_moves: Vec::new(),
-            lock_files_changed: Vec::new(),
+            records_changed: Vec::new(),
             target_outcomes: Vec::new(),
             dry_run: false,
             dropped_targets: Vec::new(),

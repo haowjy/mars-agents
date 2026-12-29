@@ -41,7 +41,9 @@ pub(crate) fn warn_unknown_visibility(
     );
 }
 
-pub use native_agent_manifest::write_native_agent_manifest_from_lock;
+pub(crate) use native_agent_manifest::{
+    NATIVE_AGENT_MANIFEST, write_native_agent_manifest_from_lock,
+};
 pub use native_agents::native_agent_orphan_preserve_paths;
 pub(crate) use native_agents::{
     NativeCompilation, NativeRemovals, effective_native_profile, installed_agent_tools,

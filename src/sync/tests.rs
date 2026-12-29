@@ -200,6 +200,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let resolved = ResolvedState {
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
+            store_gitignore_missing: None,
             config: Config::default(),
             local: LocalConfig::default(),
             local_changed: false,
@@ -264,6 +265,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let resolved = ResolvedState {
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
+            store_gitignore_missing: None,
             config: Config::default(),
             local: LocalConfig::default(),
             local_changed: false,

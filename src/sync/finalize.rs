@@ -151,16 +151,22 @@ pub(crate) fn finalize(
                 .map(|synced| (outcome.target.clone(), synced.dest_path.clone()))
         })
         .collect();
-    let lock_files_changed = crate::lock::changed_files(layout, &new_lock, &project_targets)?;
-    if !dry_run {
-        diag.extend(recovery::publish(
-            layout,
-            &new_lock,
-            &project_targets,
-            &completed,
-        )?);
-        save_installed_ignore_rules(layout.store(), &new_lock, &state.applied.ignore_rules)?;
+    let recovery::Published {
+        changed: mut records_changed,
+        failed,
+    } = recovery::publish(layout, &new_lock, &project_targets, &completed, dry_run)?;
+    if reports {
+        diag.extend(failed);
     }
+    let rules = installed_ignore_rules(&new_lock, &state.applied.ignore_rules);
+    if rules.save(layout.store(), dry_run)? {
+        records_changed.push(
+            layout
+                .store()
+                .join(crate::fs::ignore::IGNORE_RULES_FILENAME),
+        );
+    }
+    records_changed.extend(loaded.store_gitignore_missing.clone());
 
     dropped_outputs.retain(|(root, _)| root != crate::lock::CANONICAL_TARGET_ROOT);
 
@@ -180,7 +186,13 @@ pub(crate) fn finalize(
         diagnostics,
         dependency_changes,
         dependency_moves,
-        lock_files_changed,
+        records_changed: records_changed
+            .iter()
+            .map(|path| {
+                let shown = path.strip_prefix(layout.root()).unwrap_or(path);
+                shown.to_string_lossy().replace('\\', "/")
+            })
+            .collect(),
         target_outcomes: state.target_outcomes,
         dry_run,
         dropped_targets,
@@ -539,11 +551,11 @@ fn retry_tombstone_removals(
     removed
 }
 
-fn save_installed_ignore_rules(
-    mars_dir: &std::path::Path,
+/// The ignore rules of the directories `new_lock` records.
+fn installed_ignore_rules(
     new_lock: &LockFile,
     in_memory_rules: &crate::fs::ignore::InstalledIgnoreRules,
-) -> Result<(), MarsError> {
+) -> crate::fs::ignore::InstalledIgnoreRules {
     let mut new_rules = crate::fs::ignore::InstalledIgnoreRules::default();
     for (dest_path, locked) in new_lock.canonical_flat_items() {
         if locked.kind == ItemKind::Agent {
@@ -555,5 +567,5 @@ fn save_installed_ignore_rules(
                 .insert(dest_path.as_str().to_owned(), meta.clone());
         }
     }
-    new_rules.save(mars_dir)
+    new_rules
 }

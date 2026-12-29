@@ -873,12 +873,12 @@ fn fold_user_level(committed: &mut LockFile, local: &mut LockFile) -> Result<(),
     Ok(())
 }
 
-/// The lock files, by name, whose content [`write`] would change.
+/// The lock files whose content [`write`] would change.
 pub(crate) fn changed_files(
     layout: &Layout,
     lock: &LockFile,
     project_targets: &std::collections::BTreeSet<String>,
-) -> Result<Vec<String>, MarsError> {
+) -> Result<Vec<std::path::PathBuf>, MarsError> {
     let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
     let mut wanted = Vec::new();
     match layout.machine_lock() {
@@ -889,13 +889,11 @@ pub(crate) fn changed_files(
     wanted.insert(0, (layout.lock(), Some(lock_file_text(&committed, false)?)));
     Ok(wanted
         .into_iter()
-        .filter(|(path, text)| std::fs::read_to_string(path).ok() != *text)
-        .map(|(path, _)| {
-            path.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
+        .filter(|(path, text)| match text {
+            Some(text) => !crate::fs::holds(path, text.as_bytes()),
+            None => path.symlink_metadata().is_ok(),
         })
+        .map(|(path, _)| path)
         .collect())
 }
 

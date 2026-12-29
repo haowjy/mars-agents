@@ -76,8 +76,11 @@ dry-run syncs stage into an ephemeral temporary directory outside the project.
 
 Every later phase runs in a dry run too, and each step takes `dry_run` where it would write. The
 plan's items go to a temporary directory instead of `.mars/`, `AppliedStore` gives target sync and
-the compiler the store as the sync would leave it, and `finalize` builds the new lock and compares it
-with the file. So the preview's report and a sync's come from the same code. `mars validate` and the
+the compiler the store as the sync would leave it, and `finalize` builds the new lock and hands it to
+`recovery::publish`, whose writers compare the lock files, `native-agents.json`, `ignore-rules.json`
+and git's `info/exclude` with what is there. The interrupted-write records
+(`pending-canonical.json`, `pending-targets.json`) are not compared: what is left in one after its
+lock is written changes nothing, and anything else in it shows as a write of its own. So the preview's report and a sync's come from the same code. `mars validate` and the
 other checks take the same path and drop the messages about files in the targets.
 
 A `DiagnosticCollector` is threaded through all phases. No `eprintln!` in library code — all warnings/info go through structured diagnostics.

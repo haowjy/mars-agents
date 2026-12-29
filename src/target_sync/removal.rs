@@ -355,7 +355,7 @@ pub(crate) fn remove_served(
                 operation,
                 layout,
                 dry_run,
-                &mut Vec::new(),
+                &mut Default::default(),
                 diagnostics,
             )
         },

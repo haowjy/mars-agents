@@ -1223,7 +1223,7 @@ mod tests {
             "non-conflicting override should be written: {text}"
         );
         assert!(
-            text.contains("mcp__plugin:base__*"),
+            text.contains("mcp__plugin_base__*"),
             "base mcp should project into tools: {text}"
         );
         assert!(

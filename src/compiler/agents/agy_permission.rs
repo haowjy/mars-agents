@@ -37,7 +37,7 @@ pub(crate) enum Translation {
 const BASH_GAPS: &str = "agy matches command words only: `bash -c`, `sh -c`, `$(...)`, `xargs`, absolute paths and options before a subcommand are not caught";
 const FILE_GAPS: &str = "agy blocks its file tools (`write_file`, `edit_file`, `read_file`) only: shell commands, which it also searches and lists with, still reach the files";
 const SKILL_GAPS: &str = "agy stops the skill's SKILL.md from loading by file read: shell commands can still read it, and the skill is still listed";
-const MCP_GAPS: &str = "the rule names the server both as `_agy_<server>` (installed from a plugin, as Mars does) and bare (`agy mcp add`, `.agents/mcp_config.json`), so it also stops a same-named server from the other source; not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well";
+const MCP_GAPS: &str = "the rule names the server both as `_agy_<server>` (installed from a plugin, as Mars does) and bare (`agy mcp add`, `.agents/mcp_config.json`), so it also stops a same-named server from the other source; not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well, or a server or tool whose real name has characters other than letters, digits, `_` and `-`, which the rule writes as `_`";
 const WRAPPER_GAP: &str = "a command behind `env`, `cd`, `timeout`, `nice` or `VAR=value` is a different command to agy, so a prefix that starts with one is not carried";
 const DIR_FORM: &str =
     "the path covers the whole directory tree, where the rule's `*` stops at `/`";
@@ -167,14 +167,11 @@ fn mcp_rule(server: &McpSegment, tool: &McpSegment) -> Translation {
     };
     let tool = match tool {
         McpSegment::Any => "*",
-        McpSegment::Named(tool) if plain(tool, "_.-") => tool,
-        McpSegment::Named(_) | McpSegment::Pattern(_) => {
-            return Translation::NotCarried("agy takes only a plain MCP tool name");
+        McpSegment::Named(tool) => tool,
+        McpSegment::Pattern(_) => {
+            return Translation::NotCarried("agy takes no `*` in part of an MCP tool name");
         }
     };
-    if !plain(server, "_.-") {
-        return Translation::NotCarried("agy takes only a plain MCP server name");
-    }
     let spellings = [
         format!("{AGY_PLUGIN_SERVER_PREFIX}{server}"),
         server.to_string(),

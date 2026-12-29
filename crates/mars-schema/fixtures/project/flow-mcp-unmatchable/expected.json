@@ -4,15 +4,19 @@
   "rules": [
     {
       "rule": {
-        "capability": "mcp__github__repo/delete",
+        "capability": "mcp__github__repo_delete",
         "pattern": null,
         "action": "deny",
         "origin": "profile"
       },
-      "status": "unknown",
-      "native": [],
-      "native_tools": [],
-      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
+      "status": "known",
+      "native": [
+        "mcp(github/repo_delete)"
+      ],
+      "native_tools": [
+        "mcp(github/repo_delete)"
+      ],
+      "note": null,
       "covered_by": null
     },
     {
@@ -45,7 +49,9 @@
   "allow": [],
   "load": [],
   "defer": [],
-  "deny": [],
+  "deny": [
+    "mcp(github/repo_delete)"
+  ],
   "ask": [],
   "available": []
 }

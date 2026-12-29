@@ -370,7 +370,7 @@ stateDiagram-v2
   [*] --> Projected: project_rule, per rule and host
   Projected --> Known: every capability has a native name; on Flow an mcp rule or wire token names mcp(server/tool)
   Projected --> Absent: the host has no such tool
-  Projected --> Unknown: no switch, no table row, a name Mars does not know, or an MCP name Flow cannot match
+  Projected --> Unknown: no switch, no table row, a name Mars does not know, or an MCP wire token with an empty server or tool
   Projected --> Unscopable: a pattern on a host whose tools take no scope, or on an MCP wire token on Flow
   Known --> PartlyBeaten: a stricter rule wins one native name
   PartlyBeaten --> Known: note set, bindings partly survive

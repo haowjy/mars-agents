@@ -50,7 +50,7 @@ Review code changes."#;
     );
     assert_eq!(
         bundle["tools"]["mcp"],
-        serde_json::json!(["mcp__plugin:context7:context7__*"])
+        serde_json::json!(["mcp__plugin_context7_context7__*"])
     );
     for (name, action) in [("custom_tool", "allow"), ("custom_deny", "deny")] {
         let unknown = rule(&bundle, name, None);

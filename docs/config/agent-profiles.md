@@ -541,7 +541,7 @@ tools:                                   # grants and denials
   edit: deny
   "bash(git status *)": allow           # scoped pattern
   mcp(context7): allow                   # MCP grants — see below
-  mcp(plugin:demo/query-docs): allow
+  mcp(plugin_demo/query-docs): allow
   ls: allow
 ```
 
@@ -557,7 +557,7 @@ reported as `unknown` in the launch bundle; Mars never guesses a native spelling
 `ls` and `work` are capabilities too: `ls` lists one folder (OpenCode, Pi and Meridian Flow have
 a tool for it), and `work` is Meridian Flow's work tool.
 
-**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Server and tool names are case-sensitive and kept as written. `*` is the only wildcard: it matches any characters, or none, anywhere in either name.
+**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Names are case-sensitive. `*` is the only wildcard: it matches any characters, or none, anywhere in either name.
 
 | Form | Meaning |
 |---|---|
@@ -574,6 +574,12 @@ tools:
   mcp(memory-bank/store): allow
   mcp(github/delete_repo): deny
 ```
+
+Write a name with `_` for every character that is not a letter, a digit, `_` or `-`, as Claude Code
+shows it: the claude.ai connector `claude.ai Gmail` is `mcp(claude_ai_Gmail)`, and the server `context7` of the
+Claude plugin `context7` is `mcp(plugin_context7_context7)`. Mars turns the real name into that form too, so
+`mcp(claude.ai Gmail)` is the same rule. In a tool's name, write a `/` or a parenthesis as `_` yourself:
+the tool `repo/delete` is `mcp(github/repo_delete)`.
 
 To give an agent a server without its destructive tools, allow the server and deny them by name:
 

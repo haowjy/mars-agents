@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mcp::{
     ForeignMcpDialect, MCP_TOOL_NAME_GRAMMAR, McpRef, parse_foreign_mcp_token,
-    try_parse_mcp_tool_name,
+    try_parse_mcp_tool_name, underscored_wire_token,
 };
 
 const TOOL_NAME_ALLOWED: &str =
@@ -30,8 +30,8 @@ pub enum Capability {
     Mcp(McpRef),
     /// A capability in the vocabulary below.
     Builtin(&'static str),
-    /// The author's spelling of a name Mars has no row for, or an `mcp__…` wire token that
-    /// passes through verbatim. Only a name that parsed gets here.
+    /// The author's spelling of a name Mars has no row for, or an `mcp__…` wire token with its
+    /// names in the form [`crate::mcp`] gives them. Only a name that parsed gets here.
     Unknown(String),
 }
 
@@ -432,8 +432,7 @@ pub fn split_tool_name(value: &str) -> (&str, &str) {
 
 /// Whether `name` is a Claude-style MCP wire token (`mcp__server__tool`, case-insensitive prefix).
 ///
-/// Such a name passes to harnesses verbatim, casing included: the prefix is reserved on the MCP
-/// wire. The server/tool segments are not validated here, so whole-server `mcp__server__*` and
+/// Such a name keeps its casing: the prefix is reserved on the MCP wire. The server/tool segments are not validated here, so whole-server `mcp__server__*` and
 /// global `mcp__*` forms pass through as written.
 pub fn is_mcp_wire_token(name: &str) -> bool {
     name.trim()
@@ -443,7 +442,7 @@ pub fn is_mcp_wire_token(name: &str) -> bool {
 
 pub(crate) fn canonicalize_head(head: &str) -> Capability {
     if is_mcp_wire_token(head) {
-        return Capability::Unknown(head.to_string());
+        return Capability::Unknown(underscored_wire_token(head));
     }
 
     let lowercase = head.to_ascii_lowercase();

@@ -193,7 +193,7 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `skill(name): deny` is `known` and projects as `skill(name)`. Flow removes only the named skill from the Agent’s catalog, including from the profile’s preloads, using the same literal, case-sensitive name matching as `matchToolPattern`. Flow interprets the native `skill` deny as profile-only: explicitly listed skills are still preloaded or available as declared. A nonliteral skill deny has no native names and a note. A scoped allow or ask is `known` but does not grant access under an allow-list that omits `skill`; use the unscoped `skill: allow` to grant the tool. A scoped allow changes nothing if the tool is already available. Flow does not ask before loading a skill.
 
-On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) is named `mcp(server/tool)`, with any `*` kept where it was written (`mcp(github/delete_*)`). The name is in the rule's `native` and in the list for its action:
+On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) is named `mcp(server/tool)`, with any `*` kept where it was written (`mcp(github/delete_*)`) and any character of a name other than an ASCII letter, a digit, `_` or `-` as `_` (`mcp(claude.ai Gmail)` is `mcp(claude_ai_Gmail/*)`). The name is in the rule's `native` and in the list for its action:
 
 ```js
 const p = project([
@@ -224,7 +224,7 @@ action("github/delete_repo");  // "deny"
 action("slack/post");          // "deny", from `default`
 ```
 
-Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`) or a `/` in a wire token's server or tool name; it is `unscopable` for a wire token with a pattern (`mcp__server__tool(x)`).
+Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`); it is `unscopable` for a wire token with a pattern (`mcp__server__tool(x)`).
 
 `allow`, `load` and `defer` all permit a tool, and differ in when its definition is sent:
 
@@ -252,6 +252,8 @@ matchToolPattern("mcp", "github/delete_*", "github/delete_repo"); // true
 matchToolPattern("mcp", "github/delete_*", "github/list_repos");  // false
 matchToolPattern("mcp", "github/*", "github/repo/delete"); // true
 matchToolPattern("mcp", "*/*", "github/repo/delete");      // true
+matchToolPattern("mcp", "github/repo_delete", "github/repo/delete"); // true
+matchToolPattern("mcp", "claude_ai_Gmail", "claude.ai Gmail/send"); // true
 matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
 ```
 
@@ -262,7 +264,8 @@ matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
   portable skill wildcard or escape syntax.
 - **MCP:** Match a concrete, case-sensitive `server/tool` key. The server is
   everything before the first `/` and the tool is everything after it, so a
-  tool name may contain `/`. In a pattern, `*` matches any characters, or none,
+  tool name may contain `/`. Pass the call's real names: both sides are compared with
+  `_` for each character other than an ASCII letter, a digit, `_` or `-`. In a pattern, `*` matches any characters, or none,
   anywhere in the server or the tool name (`github/delete_*`, `git*/search`); a
   pattern with only a server covers all its tools. The result is `undefined` for
   a pattern with parentheses (`github/delete_*(repo:x)`), and for a subject whose

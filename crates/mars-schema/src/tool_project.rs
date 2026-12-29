@@ -57,8 +57,7 @@ impl NativeStatus {
 }
 
 const UNSCOPABLE_NOTE: &str = "this host's tool takes no pattern, so the rule cannot be scoped";
-const MCP_UNREADABLE: &str =
-    "no tool has this MCP name: a server or tool name cannot be empty or contain `/`";
+const MCP_UNREADABLE: &str = "no tool has this MCP name: a server or tool name cannot be empty";
 const CLAUDE_SERVER_GRANT: &str = "Claude allows MCP tools only on a server named in full";
 const OPENCODE_SERVER_GRANT: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this could also allow tools the rule does not name";
 const OPENCODE_SERVER_RESTRICTION: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this can also apply to tools the rule does not name";
@@ -255,7 +254,7 @@ fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
 }
 
 /// A rule that names MCP tools, as `mcp(...)` or as a wire token (`mcp__server__tool`). Names are
-/// kept verbatim, never re-cased.
+/// kept as [`crate::mcp`] reads them, never re-cased.
 ///
 /// Claude and OpenCode match a rule against the server and tool joined into one text, so a `*` in
 /// the server name can run on into the tool's: `git*_issue` matches `github_create_issue`. A grant
@@ -281,10 +280,6 @@ fn project_mcp(rule: &ToolRule, mcp: McpNaming) -> ProjectedRule {
                 note = Some(OPENCODE_SERVER_RESTRICTION);
             }
             format!("{server}_{tool}")
-        }
-        // A wire token with a `/` in its server or tool, which would match no call.
-        McpNaming::Flow if match_tool_pattern("mcp", &mcp_ref.to_pattern(), "a/b").is_none() => {
-            return gap(MCP_UNREADABLE);
         }
         McpNaming::Flow => mcp_ref.to_canonical(),
         // A wire token for one tool is the name Codex gives that tool, so a launcher can match it.

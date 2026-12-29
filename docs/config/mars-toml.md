@@ -762,7 +762,7 @@ model-policies = [{ match = { model-glob = "gpt-5*" }, no-fallback = true }]
 "bash(git *)" = "allow"
 read = "allow"
 write = "allow"
-"mcp(plugin:demo)" = "allow"
+"mcp(plugin_demo)" = "allow"
 agent = "deny"
 ```
 

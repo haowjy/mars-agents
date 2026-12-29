@@ -289,7 +289,7 @@ Claude's valid scoped spelling and stays unchanged.
 
 MCP refs keep their own projection ([below](#mcp-tool-policy-references)). A wire token (`mcp__server__tool`) is
 projected as the `mcp(...)` ref it stands for, except that on Codex and Pi a token for one tool passes
-through verbatim.
+through as its own name.
 
 **The strictest rule keeps a native name.** On every harness, of the rules that match a call
 the strictest action wins (deny, then ask, then defer, then load, then allow), however narrow a key is. Mars applies
@@ -545,7 +545,7 @@ appended to the `note`, and an allow is never carried, because `--settings` repl
 | `mcp(<server>/<tool>)` | `mcp(_agy_<server>/<tool>)` and `mcp(<server>/<tool>)` |
 | `mcp(<server>)`, `mcp(<server>/*)` | the same two with `/*` |
 
-An MCP rule carries both spellings because `agy` names a server from the `.agy/` plugin's `mcp_config.json` `_agy_<server>` (which is where Mars installs servers), and a server from `.agents/mcp_config.json` or `agy mcp add` keeps its bare name; the cost is that it also stops a same-named server from the other source. Not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well.
+An MCP rule carries both spellings because `agy` names a server from the `.agy/` plugin's `mcp_config.json` `_agy_<server>` (which is where Mars installs servers), and a server from `.agents/mcp_config.json` or `agy mcp add` keeps its bare name; the cost is that it also stops a same-named server from the other source. Not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well, and whether `agy` finds a server or tool whose real name has characters other than letters, digits, `_` and `-`: the rule names it with `_` in their place.
 
 A file path is relative, with no `..`, `~` or glob, and a trailing `/` is dropped; `dir/*` and `dir/**` mean the directory and
 everything under it. A permission string never reaches the agent file's `tools:` or the bundle's
@@ -643,8 +643,15 @@ MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `load`, 
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
 [Changing an agent for your project](../agent-settings.md#what-to-write).
 
-Server and tool segments are preserved **verbatim** — no case normalization during parse
-or projection. `*` is the only wildcard and matches any characters, or none, in either name. The forms:
+Names keep their case. Mars gives every server and tool name one form when it reads it, and writes and
+compares that form everywhere, Meridian Flow included: `_` for each character that is not an ASCII
+letter, a digit, `_` or `-` (two for one outside the Basic Multilingual Plane, such as an emoji). In a name that
+starts with `claude.ai `, a run of `_` becomes one and none stays at either end. So `mcp(claude.ai Gmail)` and
+`mcp(claude_ai_Gmail)` are one rule. This is Claude Code's own renaming (checked on 2.1.358), and the one
+OpenCode 2.1.3 uses, except that OpenCode has no `claude.ai ` case: a server you name `claude.ai A & B` there is
+`claude_ai_A___B`, which `mcp(claude_ai_A___B)` matches and `mcp(claude.ai A & B)` does not.
+
+`*` is the only wildcard and matches any characters, or none, in either name. The forms:
 
 | Canonical | Meaning |
 |---|---|

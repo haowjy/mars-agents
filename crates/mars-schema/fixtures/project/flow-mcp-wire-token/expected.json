@@ -63,7 +63,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
+      "note": "no tool has this MCP name: a server or tool name cannot be empty",
       "covered_by": null
     },
     {
@@ -76,7 +76,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
+      "note": "no tool has this MCP name: a server or tool name cannot be empty",
       "covered_by": null
     }
   ],

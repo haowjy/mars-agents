@@ -86,9 +86,11 @@ compare a project rule with an agent's `'*'` by whether that `'*'` is a grant (`
 Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
+An MCP server or tool name has one form, Claude Code's (`mcp::underscored`: `claude.ai Gmail` is `claude_ai_Gmail`), given once where a name is read: rules, wire tokens, imports, and the call `match_tool_pattern` is asked about. Every host is written that form and every comparison uses it, by Jimmy's choice, so never convert a name again for one host.
+
 `project_mcp` gives an `mcp(...)` rule or MCP wire token its name on every host. `*` matches any characters in either name; a name with parentheses is refused at parse, so an argument rule can never match as a name. A grant with a `*` in the server is a gap where the host would ignore it (Claude) or open tools the rule doesn't name (OpenCode matches the joined `server_tool`); a deny or ask is written, since it can only refuse more. What Claude's flags match but its agent file ignores is `claude_file_gap` in the binary's `tool_loss.rs`.
 
-On Flow, that name is `mcp(server/tool)` with any `*` as written, whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`, a wire token with a `/` in a segment. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
+On Flow, that name is `mcp(server/tool)` with any `*` as written, whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
 
 ## Models catalog
 

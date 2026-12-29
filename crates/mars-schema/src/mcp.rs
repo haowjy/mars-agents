@@ -1,9 +1,11 @@
 //! Canonical MCP tool references in `tools:` / `disallowed-tools:` lists.
 //!
 //! Mars expresses per-tool MCP gating with a scoped head `mcp(...)` where the inner
-//! payload names a server and optional tool, `/`-separated. Server and tool segments
-//! are preserved **verbatim** — MCP tool names are case-sensitive on every harness and
-//! must not be normalized during parse or projection.
+//! payload names a server and optional tool, `/`-separated. Names are case-sensitive.
+//!
+//! Every name has one form, [`underscored`], given to it here where it is read: `claude.ai Gmail`
+//! and `claude_ai_Gmail` are one server. It is the form Claude Code and OpenCode match, so nothing
+//! that writes or compares a name converts it again.
 //!
 //! Foreign harness tokens (Claude `mcp__…`, Cursor `Mcp(server:tool)`) are parsed by
 //! [`parse_foreign_mcp_token`] during inbound lift and converted to canonical `mcp(...)`.
@@ -23,6 +25,27 @@
 /// Human-readable grammar for valid `mcp(...)` tool-list entries (used in validation errors).
 pub(crate) const MCP_TOOL_NAME_GRAMMAR: &str = "valid mcp(server), mcp(server/tool), mcp(server/*), mcp(*/tool), or mcp(*/*) reference (* matches any characters and can be part of a name, as in mcp(server/delete_*); names are non-empty and hold no parentheses)";
 
+/// The name Claude Code gives an MCP server or tool, `*` kept: `_` for each UTF-16 unit that is not
+/// an ASCII letter, a digit, `_` or `-`, and in a name that starts with `claude.ai ` (a server's or a
+/// tool's) one `_` for each run of them and none at either end. Checked on Claude Code 2.1.358 by the
+/// tool names it sends. OpenCode 2.1.3 (`packages/core/src/tool/mcp.ts`) has only the first half, so a
+/// server it calls `claude.ai A  B` is `claude_ai_A__B` there; those are Claude's own connectors.
+fn underscored(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '*') {
+            out.push(c);
+        } else {
+            out.extend(std::iter::repeat_n('_', c.len_utf16()));
+        }
+    }
+    if name.starts_with("claude.ai ") {
+        let words: Vec<&str> = out.split('_').filter(|word| !word.is_empty()).collect();
+        out = words.join("_");
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McpSegment {
     /// `*`: every name.
@@ -34,7 +57,7 @@ pub enum McpSegment {
 }
 
 impl McpSegment {
-    /// The segment as written.
+    /// The name, in the form [`underscored`] gives.
     pub fn as_str(&self) -> &str {
         match self {
             Self::Any => "*",
@@ -111,8 +134,7 @@ impl McpRef {
 /// ## Claude wire form (`mcp__` prefix)
 ///
 /// The first `__` after `mcp__` separates server from tool when a tool segment is present;
-/// if there is no further `__`, the remainder names a whole server. Segments are preserved
-/// verbatim (no case change).
+/// if there is no further `__`, the remainder names a whole server.
 ///
 /// | Token | `McpRef` |
 /// |---|---|
@@ -189,7 +211,7 @@ fn parse_cursor_mcp_token(raw: &str) -> Option<McpRef> {
 pub(crate) fn parse_mcp_subject(subject: &str) -> Option<McpRef> {
     let name = |segment: &str| {
         let name = segment.trim();
-        (!name.is_empty() && !name.contains('*')).then(|| McpSegment::Named(name.to_string()))
+        (!name.is_empty() && !name.contains('*')).then(|| McpSegment::Named(underscored(name)))
     };
     let (server, tool) = subject.split_once('/')?;
     Some(McpRef {
@@ -206,12 +228,23 @@ fn parse_segment(segment: &str) -> Result<McpSegment, McpRefParseError> {
     if trimmed.contains(['(', ')']) {
         return Err(McpRefParseError::Parentheses);
     }
-    Ok(if trimmed.chars().all(|c| c == '*') {
+    let name = underscored(trimmed);
+    Ok(if name.chars().all(|c| c == '*') {
         McpSegment::Any
-    } else if trimmed.contains('*') {
-        McpSegment::Pattern(trimmed.to_string())
+    } else if name.contains('*') {
+        McpSegment::Pattern(name)
     } else {
-        McpSegment::Named(trimmed.to_string())
+        McpSegment::Named(name)
+    })
+}
+
+/// A wire token (`mcp__claude.ai Gmail__send`) with its names in the form [`underscored`] gives, and
+/// everything else as written.
+pub(crate) fn underscored_wire_token(token: &str) -> String {
+    let mut parts = token.splitn(3, "__");
+    let prefix = parts.next().unwrap_or_default();
+    parts.fold(prefix.to_owned(), |token, name| {
+        format!("{token}__{}", underscored(name))
     })
 }
 

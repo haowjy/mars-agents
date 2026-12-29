@@ -120,28 +120,6 @@ fn entry_node<R: Read>(entry: &tar::Entry<'_, R>) -> Result<Option<Node>, MarsEr
     })
 }
 
-/// The link rule's tree of the entries of a `git archive` tar at or below `folder`, by path from
-/// `folder`. Nothing is written.
-pub(crate) fn read_tree(tar: impl Read, folder: &str) -> Result<Tree, MarsError> {
-    let mut tree = Tree::default();
-    for entry in Archive::new(tar).entries()? {
-        let entry = entry?;
-        let Some(relative) = entry_relative(&entry.path()?)? else {
-            continue;
-        };
-        let inside = match folder {
-            "" => Some(relative.as_str()),
-            folder => relative
-                .strip_prefix(folder)
-                .and_then(|rest| rest.strip_prefix('/')),
-        };
-        if let (Some(path), Some(node)) = (inside, entry_node(&entry)?) {
-            tree.insert(path, node);
-        }
-    }
-    Ok(tree)
-}
-
 /// Unpack a tar that `git archive` made, here or at GitHub, without its top directory, into
 /// `dest`. Its links are not made: each one that resolves inside the archive is written as a copy
 /// of what it reaches (`links::Tree::copies`), and the rest are returned.

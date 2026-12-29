@@ -413,20 +413,9 @@ pub(crate) fn remove_git_local_env(command: &mut Command) {
 }
 
 pub fn run_git(args: &[&str], cwd: &Path, context: &str) -> Result<String, MarsError> {
-    run_git_with(args, cwd, &[], context)
-}
-
-/// [`run_git`] with `env` set for it, after the repository-scoped variables are removed.
-pub(crate) fn run_git_with(
-    args: &[&str],
-    cwd: &Path,
-    env: &[(&str, &OsStr)],
-    context: &str,
-) -> Result<String, MarsError> {
     let command_display = display_command(args);
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
-    command.envs(env.iter().copied());
     let output = command
         .current_dir(cwd)
         .args(args)
@@ -674,8 +663,46 @@ fn insert_parent_dirs(path: &str, dirs: &mut std::collections::HashSet<String>) 
     }
 }
 
+/// Whether the repository of `dir` checks its links out as links: git for Windows writes each one
+/// as a file that holds its target, unless told otherwise.
+pub(crate) fn git_makes_links(dir: &Path) -> bool {
+    let args = ["config", "--type=bool", "--default=true", "core.symlinks"];
+    run_git(&args, dir, "read how links are checked out").is_ok_and(|value| value == "true")
+}
+
+/// Those of `paths` that carry the git attribute `attribute`, as `.gitattributes` on disk set it.
+/// A folder's path ends in `/`, or a pattern for folders does not match it. `None` when git fails.
+pub(crate) fn git_paths_with_attribute(
+    dir: &Path,
+    attribute: &str,
+    paths: impl Iterator<Item = String>,
+) -> Option<std::collections::HashSet<String>> {
+    // A file, not a pipe: git answers while it reads, and either side could fill its pipe.
+    let mut asked = tempfile::tempfile().ok()?;
+    let list: Vec<u8> = paths.flat_map(|path| (path + "\0").into_bytes()).collect();
+    io::Write::write_all(&mut asked, &list).ok()?;
+    io::Seek::rewind(&mut asked).ok()?;
+    let mut command = Command::new("git");
+    remove_git_local_env(&mut command);
+    let output = command
+        .current_dir(dir)
+        .args(["check-attr", "-z", "--stdin", attribute])
+        .stdin(asked)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // Each answer is the path, the attribute and its value.
+    let answers = String::from_utf8_lossy(&output.stdout);
+    let fields: Vec<&str> = answers.split_terminator('\0').collect();
+    let (answers, _) = fields.as_chunks::<3>();
+    let set = answers.iter().filter(|[_, _, value]| *value == "set");
+    Some(set.map(|[path, ..]| (*path).to_owned()).collect())
+}
+
 /// `git ls-files <args> -z -- .` in `dir`, one entry per path; `None` when git fails.
-fn git_ls_files(dir: &Path, args: &[&str]) -> Option<Vec<String>> {
+pub(crate) fn git_ls_files(dir: &Path, args: &[&str]) -> Option<Vec<String>> {
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
     let output = command

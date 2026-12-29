@@ -1187,7 +1187,7 @@ install on `.agy`: the sync fails and changes nothing until one is renamed, excl
 The first sync that leaves one out warns, and later syncs stay quiet unless the reason changes:
 
 ```
-warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to silence this
+warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to leave it out of every target and silence this
 ```
 
 **Choosing yourself.** Put your own copy in the project's `.mars-src/`, and it is installed

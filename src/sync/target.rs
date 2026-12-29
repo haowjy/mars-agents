@@ -769,7 +769,7 @@ fn keep_or_silence(loser: &Candidate, config: &EffectiveConfig) -> String {
         (_, true, false) => "`rename` it to keep both".to_string(),
         // The bare name would not exclude a server.
         (Candidate::Mcp(server), _, true) => format!(
-            "write `exclude = [\"{}\"]` to silence this",
+            "write `exclude = [\"{}\"]` to leave it out of every target and silence this",
             server.item.package_path()
         ),
         (_, false, true) => "`exclude` it to silence this".to_string(),

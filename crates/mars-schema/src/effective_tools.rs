@@ -21,7 +21,7 @@ use crate::tool_rule_map::ToolRuleMap;
 ///    | project rule | no `'*'` | `'*'` a grant | `'*': ask` | `'*': deny` |
 ///    |---|---|---|---|---|
 ///    | `deny` | joins | joins | joins | joins |
-///    | `ask` | joins | joins | joins | cut down by [`cut_down`] |
+///    | `ask` | joins | joins | joins | cut down by [`cut_down`], or joins if it is on an MCP parameter |
 ///    | `load`, `defer` | joins | joins | cut down | cut down |
 ///    | `allow` | joins | dropped | dropped | dropped |
 ///
@@ -122,8 +122,13 @@ fn join_project(
             // The agent's own default already answers, and an allow is never stricter.
             Some(_) if rule.action == ToolAction::Allow => {}
             // Looser than a default that closes tools: joined as written, it would open them. A
-            // `'*'` that grants closes nothing, whatever it says about loading.
-            Some(star) if !star.is_grant() && rule.action.strictness() < star.strictness() => {
+            // `'*'` that grants closes nothing, whatever it says about loading. A rule on an MCP
+            // parameter opens nothing (`tool_cover::covered` settles it under a `'*': deny`).
+            Some(star)
+                if !star.is_grant()
+                    && !rule.is_mcp_parameter()
+                    && rule.action.strictness() < star.strictness() =>
+            {
                 for cut in cut_down(&rule, &agent_grants) {
                     policy.push_unique(cut);
                 }
@@ -602,6 +607,16 @@ mod tests {
                 "read = 'ask'",
                 "  '*': deny\n  read: defer\n",
                 &["deny:*", "defer:read", "ask:read@project"],
+            ),
+            // Never the whole server, which `cut_down` would ask about beside a wire token.
+            (
+                "'mcp(github/merge(repo:acme*))' = 'ask'",
+                "  '*': deny\n  mcp__github: allow\n",
+                &[
+                    "deny:*",
+                    "allow:mcp__github",
+                    "ask:mcp(github/merge(repo:acme*))@project",
+                ],
             ),
             (
                 "bash = 'defer'",

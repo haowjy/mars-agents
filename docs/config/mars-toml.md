@@ -632,6 +632,7 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   to it, becomes an `ask` on the agent allow's own key (origin `project`). A pattern Mars
   cannot compare (`bash(*--force*)`, anything with a `*` but the last character) puts an `ask`
   on every scoped Bash allow of every allowlist agent, and an `ask` is a refusal in a spawn.
+  An `ask` on an MCP call's parameter joins every agent as written: it never opens a tool.
   A project-wide `load` or `defer` is held to the same limit for an agent with `'*': deny` or
   `'*': ask`: it applies only to tools the agent allows. `"mcp(github)" = "defer"` against an agent's
   `mcp(github/create_issue): allow` defers that one tool. It leaves a scoped allow (`bash(git *)`)

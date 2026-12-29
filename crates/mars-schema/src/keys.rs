@@ -74,8 +74,8 @@ pub struct Gated {
 }
 
 use crate::agent::EffortRequest;
-use crate::mcp::McpSegment;
-use crate::tool_names::parse_mars_tool_name;
+use crate::mcp::{McpSegment, underscored};
+use crate::tool_names::{parse_mars_tool_name, split_tool_name};
 use Surface::*;
 
 fn denies_or_asks(_: &str, action: &str) -> bool {
@@ -102,15 +102,14 @@ fn restricts_by_partial_mcp_name(key: &str, action: &str) -> bool {
 
 /// A rule on an MCP call's parameter, or a name written with characters Mars turns into `_`.
 fn restricts_by_mcp_parameter_or_renamed(key: &str, action: &str) -> bool {
-    let renamed = |segment: &McpSegment| {
-        !matches!(segment, McpSegment::Any) && !key.contains(segment.as_str())
+    let renamed = |name: &str| underscored(name.trim()) != name.trim();
+    let any_renamed = || match split_tool_name(key) {
+        (token, "") => renamed(token),
+        (_, names) => names.trim_matches(['(', ')']).split('/').any(renamed),
     };
     denies_or_asks(key, action)
         && parse_mars_tool_name(key).is_ok_and(|name| {
-            let names = name.capability.mcp_ref();
-            names.is_some_and(|mcp| {
-                name.pattern.is_some() || renamed(&mcp.server) || renamed(&mcp.tool)
-            })
+            name.capability.names_mcp() && (name.pattern.is_some() || any_renamed())
         })
 }
 

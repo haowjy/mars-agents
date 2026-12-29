@@ -40,7 +40,7 @@ pub fn read(
     let (adopted_items, adopted_target_paths) = local_source::discover_adopted_target_agents(
         &ctx.layout,
         &adopt_from,
-        &resolved.loaded.old_lock,
+        &resolved.loaded.old_lock.installed,
         &local_items,
         diag,
     );

@@ -74,7 +74,10 @@ pub fn run(
             ),
         }
     })?;
-    if lock.contains_output(&target_name, target_dest.as_str()) {
+    if lock
+        .installed
+        .contains_output(&target_name, target_dest.as_str())
+    {
         return Err(MarsError::InvalidRequest {
             message: format!(
                 "{source_display} is already managed by Mars (target `{target_name}` item `{}`)",

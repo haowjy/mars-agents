@@ -42,7 +42,7 @@ pub(crate) fn moved_dependencies(
         .nodes
         .values()
         .filter_map(|node| {
-            let old = old_lock.dependencies.get(&node.source_name)?;
+            let old = old_lock.dependency(node.source_name.as_str())?;
             let new_commit = node.resolved_ref.commit.as_ref().map(AsRef::as_ref)?;
             let old_commit = old.commit.as_deref();
             if old_commit == Some(new_commit) {

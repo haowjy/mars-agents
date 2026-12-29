@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -102,6 +103,33 @@ pub(crate) fn compute_dir_hash_with_compiled(
         Some(HashDirFilter::Ignore(compiled)),
     )?;
     Ok(hash_file_manifest(entries))
+}
+
+/// The files in the directory at `dir` that `recorded` covers, when it can be shown from them alone:
+/// all but what `item_ignore` ignores, all but what the directory's own `.gitignore` files ignore,
+/// or all of them. `None` when none of these reproduces it. A checksum says nothing about a file
+/// outside this set.
+pub(crate) fn files_covered(
+    dir: &Path,
+    item_ignore: Option<&InstalledItemIgnore>,
+    recorded: &ContentHash,
+) -> Option<BTreeSet<String>> {
+    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir()) {
+        return None;
+    }
+    let installed = item_ignore.map(|meta| CompiledItemIgnore::for_installed(meta, dir));
+    let on_disk = CompiledItemIgnore::for_disk_fallback(dir);
+    installed
+        .iter()
+        .chain([&on_disk])
+        .map(|rules| Some(HashDirFilter::Ignore(rules)))
+        .chain([None])
+        .find_map(|filter| {
+            let mut files = Vec::new();
+            collect_file_hashes(dir, dir, &mut files, &[], filter).ok()?;
+            let paths = files.iter().map(|(path, _)| path.clone()).collect();
+            (hash_file_manifest(files) == recorded.as_ref()).then_some(paths)
+        })
 }
 
 /// Hash only the entries of `dir` that `compiled.should_project(...)` projects to linked targets.

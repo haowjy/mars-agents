@@ -54,6 +54,17 @@ pub enum LockError {
     #[error("lock file corrupt: {message}")]
     Corrupt { message: String },
 
+    /// A newer Mars wrote the file. It is not damaged, so `mars repair` refuses it too.
+    #[error(
+        "{path} is lock version {version}, written by a newer Mars. This Mars ({}) reads versions up to {newest}. Update Mars, then run the command again",
+        env!("CARGO_PKG_VERSION")
+    )]
+    Newer {
+        path: String,
+        version: i64,
+        newest: u32,
+    },
+
     /// The write journal refuses to recover. `mars repair` refuses the same way and leaves
     /// the journal in place, so it is not a way out; the message says what is.
     #[error("{message}")]

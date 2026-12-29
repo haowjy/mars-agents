@@ -30,7 +30,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layer::{HOST_PREFIX, USER_SELF};
 use crate::layout::Layout;
-use crate::lock::LockFile;
+use crate::lock::{InstalledRecords, Versions};
 use crate::provided::HostRecord;
 use crate::types::SourceName;
 
@@ -57,7 +57,7 @@ pub(crate) struct LayerGraph {
     pub prefix: &'static str,
     pub mode: crate::resolve::ResolveMode,
     pub effective: EffectiveConfig,
-    pub lock: Option<LockFile>,
+    pub lock: Option<Versions>,
     pub source_overrides: IndexMap<SourceName, PathBuf>,
 }
 
@@ -106,7 +106,7 @@ pub(crate) struct Layers {
 pub(crate) struct HostSkills(HashSet<String>);
 
 impl HostSkills {
-    pub(crate) fn new(layout: &Layout, lock: &LockFile, host: Option<&HostRoot>) -> Self {
+    pub(crate) fn new(layout: &Layout, lock: &InstalledRecords, host: Option<&HostRoot>) -> Self {
         let names: HashSet<String> = host_bundles(layout, lock, host)
             .values()
             .flat_map(|bundle| {
@@ -142,7 +142,7 @@ fn bundle_skills(dir: &Path) -> Vec<String> {
 
 pub(crate) fn load(
     layout: &Layout,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     host: Option<&HostRoot>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Layers, MarsError> {
@@ -209,9 +209,9 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
         let settings = crate::config::load_user_config()?;
         let source_overrides = local.source_overrides(user.root());
         let (effective, _) = crate::config::merge_with_root(config, local, &settings, user.root())?;
-        Ok((lock, effective, source_overrides))
+        Ok((lock.versions, effective, source_overrides))
     });
-    let (mut lock, mut effective, source_overrides) = match loaded {
+    let (locked, mut effective, source_overrides) = match loaded {
         Ok(loaded) => loaded,
         Err(err) => {
             skipped(diag, err.to_string());
@@ -222,7 +222,7 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
     let mut dependencies = IndexMap::new();
     for (name, mut dependency) in effective.dependencies {
         if let SourceSpec::Git(git) = &mut dependency.spec {
-            let pin = lock.dependencies.get(&name).filter(|pin| {
+            let pin = locked.get(&name).filter(|pin| {
                 pin.url.as_deref().is_some_and(|url| {
                     mars_schema::git_url::canonicalize_git_url(url)
                         == mars_schema::git_url::canonicalize_git_url(git.url.as_ref())
@@ -252,14 +252,12 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
         );
     }
     if !dependencies.is_empty() {
-        let own = SourceName::from(crate::types::SourceOrigin::LocalPackage.to_string());
-        lock.dependencies.shift_remove(&own);
         effective.dependencies = dependencies;
         layers.graphs.push(LayerGraph {
             prefix: crate::layer::USER_PREFIX,
             mode: crate::resolve::ResolveMode::Frozen,
             effective,
-            lock: Some(lock),
+            lock: Some(locked),
             source_overrides,
         });
     }
@@ -272,12 +270,12 @@ fn user_layer(layers: &mut Layers, diag: &mut DiagnosticCollector) -> Result<(),
 /// the upgrade reads it before `provided::cleanup_legacy_provided` removes that staging.
 fn host_bundles(
     layout: &Layout,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     host: Option<&HostRoot>,
 ) -> BTreeMap<String, HostBundle> {
     let staging = layout.store().join("provided");
     let mut bundles = BTreeMap::new();
-    for (name, row) in &old_lock.dependencies {
+    for (name, row) in &old_lock.layers {
         let (Some(provider), Some(path), Some(version)) = (
             name.as_str().strip_prefix(HOST_PREFIX),
             row.path.as_deref(),

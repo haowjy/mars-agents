@@ -143,7 +143,7 @@ offer `reviewer`, counting copies left out; otherwise nothing says it ever meant
 
 ## Unmanaged File Collisions
 
-A canonical destination is *unmanaged* when `mars.lock` (including `.mars/machine.lock`) does not
+A canonical destination is *unmanaged* when this machine's record (`.mars/machine.lock`) does not
 claim it (see [canonical ownership](lock-file.md#canonical-ownership)).
 
 For dependency items, an unmanaged canonical destination with different bytes is skipped with a warning (unless `--force` is used):
@@ -252,10 +252,32 @@ A file you added inside an installed skill directory, such as `.claude/skills/pl
 is not a local change: Mars never installed it, so every sync leaves it where it is and says
 nothing about it. An update writes the files the package ships and removes the ones a newer
 version no longer ships; when the package drops the skill or you unlink the target, Mars removes
-its own files and leaves yours (the directory stays while it holds them). The exception is a file
-the package starts shipping under the same name as yours: the package's file replaces it, after
-the save above. An edited target copy whose package dropped it is not removed: Mars keeps it with
+its own files and leaves yours (the directory stays while it holds them). When the package starts
+shipping a file under the same name as yours, the skill is not updated there and each sync warns
+until you move your file or run `mars sync --force`, which saves it first. If `.mars/`
+was deleted since, Mars cannot tell your file from its own: it saves the whole copy and installs
+the new version. An edited target copy whose package dropped it is not removed: Mars keeps it with
 an `output-kept` warning, so nothing is saved.
+
+In an installed hook or MCP server directory, such as `.claude/hooks/audit/`, a file of yours that its
+`.gitignore` rules cover, such as `settings.local` or `__pycache__/`, is not a local change either. An
+update moves it into the new version. When the new version ships something at that path, or no longer
+ignores it, the package's version goes in and yours is saved in `.mars/conflicts/` with the warning
+above. Any other file you add makes the directory an edited copy.
+
+When the package drops the hook or server, or you unlink the target, Mars deletes the directory only
+if every file in it is Mars's. If yours are there too, it moves the whole directory:
+
+```
+warning: target `.claude`: moved `hooks/audit` to .mars/conflicts/20261208T101500Z/.claude/ instead of deleting, because it may hold files of yours
+```
+
+To use your files again after you install the hook again, copy them back from that folder. If the move
+fails, the directory stays and the command reports an error. The next sync tries again, and then
+always moves the directory, because Mars no longer knows which of its files are its own.
+
+During an update Mars renames the old directory to `.<name>.old` beside it (`.audit.old`). If something
+of yours has that name, it is moved to `.mars/conflicts/` first, with the same warning.
 
 An edited target copy whose package did not change it is kept, with a warning on each sync that
 it no longer follows Mars:

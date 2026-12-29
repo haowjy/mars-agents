@@ -24,7 +24,8 @@ use crate::{
     error::{LockError, MarsError},
     hash,
     lock::{
-        self, CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItemV2, OutputRecord, OutputState,
+        self, CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockIndex, LockedItemV2,
+        OutputRecord, OutputState,
     },
     resolve::ResolvedGraph,
     types::{ContentHash, DestPath, SourceName},
@@ -271,7 +272,7 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
 /// any interrupted write's ownership folded in. Publish the result with [`publish`].
 pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
     let mut lock = lock::load(layout)?;
-    recover(layout, &mut lock)?;
+    recover(layout, &mut lock.installed)?;
     Ok(lock)
 }
 
@@ -304,13 +305,13 @@ pub(crate) fn publish(
     let failed =
         |message: String| Diagnostic::new(DiagnosticLevel::Error, "recovery-publish", message);
     // A lock that can't be read records nothing: `repair` replaces it.
-    let mut recorded = super::machine_local::recorded(layout, lock);
+    let mut recorded = super::machine_local::recorded(layout, &lock.installed);
     if let Ok(previous) = lock::load(layout) {
-        recorded.extend(super::machine_local::recorded(layout, &previous));
+        recorded.extend(super::machine_local::recorded(layout, &previous.installed));
     }
     match super::exclude::settle(
         layout,
-        super::machine_local::settled(layout, lock, project_targets),
+        super::machine_local::settled(layout, &lock.installed, project_targets),
         &recorded,
         dry_run,
     ) {
@@ -330,18 +331,20 @@ pub(crate) fn publish(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
         ))),
     }
-    changed.extend(lock::changed_files(layout, lock, project_targets)?);
+    changed.extend(lock::changed_files(layout, lock)?);
     if !dry_run {
-        lock::write(layout, lock, project_targets)?;
+        lock::write(layout, lock)?;
     }
-    match crate::compiler::write_native_agent_manifest_from_lock(layout, lock, dry_run) {
+    match crate::compiler::write_native_agent_manifest_from_lock(layout, &lock.installed, dry_run) {
         Ok(true) => changed.push(layout.store().join(crate::compiler::NATIVE_AGENT_MANIFEST)),
         Ok(false) => {}
         Err(error) => diagnostics.push(failed(error.to_string())),
     }
     if !dry_run {
         complete(layout)?;
-        if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
+        if let Err(error) =
+            crate::target_sync::pending_targets::prune(layout, &lock.installed, completed)
+        {
             diagnostics.push(failed(format!(
                 "could not clear the record of finished target writes: {error}"
             )));
@@ -357,7 +360,10 @@ pub(crate) fn publish(
 /// is not compared: matching bytes are exactly what Mars recorded writing, so a changed or
 /// corrupt `mars.lock` doesn't change who wrote them. The caller keeps all changes in memory
 /// until preflight.
-pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize, MarsError> {
+pub(super) fn recover(
+    layout: &Layout,
+    old_lock: &mut InstalledRecords,
+) -> Result<usize, MarsError> {
     let Some(intent) = read(layout)? else {
         return Ok(0);
     };
@@ -424,7 +430,7 @@ pub(super) fn prepare(
     layout: &Layout,
     plan: &SyncPlan,
     graph: &ResolvedGraph,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
 ) -> Result<(), MarsError> {
     let previous = read(layout)?;
     let checksum = lock_checksum(layout)?;

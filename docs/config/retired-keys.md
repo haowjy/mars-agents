@@ -161,7 +161,7 @@ Mars no longer supports Cursor: `cursor` is not a harness and `.cursor` is not a
 
 `mars resolve` is deprecated in 0.39.0 and removed in the next minor release. Until then it works as before and warns on each run (`command.deprecated`).
 
-It set an installed item's recorded hash to what is on disk, to mark a hand edit as resolved. A sync no longer writes conflict markers, and it replaces an edit `mars resolve` recorded on the next `mars sync`, so recording one keeps nothing. To keep a change to an installed item:
+It set an installed item's recorded hash to what is on disk, to mark a hand edit as resolved. After you pull a teammate's `mars.lock`, it records the edit for your machine and leaves what the file says of their version. A sync no longer writes conflict markers, and it replaces an edit `mars resolve` recorded on the next `mars sync`, so recording one keeps nothing. To keep a change to an installed item:
 
 - an overlay: `[agents.<name>]` or `[skills.<name>]` in `mars.toml` ([agents](mars-toml.md#agentsname-overlay), [skills](mars-toml.md#skillsname-overlay));
 - an item of your own in `.mars-src/`, which takes the place of the dependency's item of that name;

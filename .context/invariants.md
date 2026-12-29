@@ -6,8 +6,10 @@ current choices, open to rewriting; the rule is what they serve.
 
 ## Your files stay yours
 
-**How.** Mars owns a file when `mars.lock` (merged with `.mars/machine.lock`) records an
-installed output for it (`LockIndex::contains_installed_output`). In linked
+**How.** Mars owns a file when this machine's record, `.mars/machine.lock`, has an
+installed output for it (`LockIndex::contains_installed_output`). `mars.lock` is shared, so its
+records prove nothing about a file here, except one a pull delivered exactly as they say
+([which file decides what](../src/lock/.context/CONTEXT.md#which-file-decides-what)). In linked
 targets, a copy proceeds only with an installed checksum claim or `--force`, and a
 delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook entries
 that match the desired rendering are adopted; surplus matching hook groups are removed.

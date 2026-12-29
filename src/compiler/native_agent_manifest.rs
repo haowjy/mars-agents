@@ -36,7 +36,9 @@ fn agent_name_from_native_dest(path: &str) -> Option<String> {
 }
 
 /// Native harness outputs recorded in the lock for agent items (canonical + linked targets).
-fn compiled_native_outputs_from_lock(lock: &crate::lock::LockFile) -> Vec<CompiledNativeOutput> {
+fn compiled_native_outputs_from_lock(
+    lock: &crate::lock::InstalledRecords,
+) -> Vec<CompiledNativeOutput> {
     use crate::lock::CANONICAL_TARGET_ROOT;
     use mars_schema::item::ItemKind;
 
@@ -142,7 +144,7 @@ fn write_native_agent_manifest_file(
 /// content changed, which a `dry_run` answers without writing.
 pub(crate) fn write_native_agent_manifest_from_lock(
     layout: &Layout,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     dry_run: bool,
 ) -> Result<bool, MarsError> {
     let manifest = NativeAgentManifestFile {

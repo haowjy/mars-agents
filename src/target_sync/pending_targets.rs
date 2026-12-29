@@ -1,8 +1,8 @@
 //! `.mars/pending-targets.json`: what a target skill held before Mars changed it, kept until the
-//! lock that records the change is published. A skill is written and removed file by file, and
-//! the lock holds one checksum over its shipped files, so without this record a sync killed half
-//! way through (or a target write that failed) looks like a user's edit, and the files the
-//! previous version shipped are no longer known once `.mars` holds the new one.
+//! lock that records the change is published. A skill is written and removed file by file, and the lock holds one checksum over the shipped files,
+//! so without this record a sync killed half way through (or a target write that failed) looks like
+//! a user's edit, and the files the previous version of a skill shipped are no longer known once
+//! `.mars` holds the new one.
 //!
 //! An entry is trusted only while the lock still holds the claim it was made under (`active`), so
 //! an older Mars or `mars repair` that rewrites the lock retires it without knowing about it. Every
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{LockError, MarsError};
 use crate::layout::Layout;
-use crate::lock::{LockFile, OutputRecord};
+use crate::lock::{InstalledRecords, OutputRecord};
 use crate::types::ContentHash;
 
 /// In the store, beside `pending-canonical.json`.
@@ -97,7 +97,11 @@ impl PendingTargetOp {
 }
 
 /// The lock's record for `dest` in `target`.
-pub(crate) fn record<'a>(lock: &'a LockFile, target: &str, dest: &str) -> Option<&'a OutputRecord> {
+pub(crate) fn record<'a>(
+    lock: &'a InstalledRecords,
+    target: &str,
+    dest: &str,
+) -> Option<&'a OutputRecord> {
     lock.items.values().find_map(|item| {
         item.outputs.iter().find(|output| {
             output.target_root == target
@@ -160,7 +164,7 @@ impl PendingTargets {
     /// The entry for `dest` in `target` while `lock` still holds the claim it was made under.
     pub(crate) fn active(
         &self,
-        lock: &LockFile,
+        lock: &InstalledRecords,
         target: &str,
         dest: &str,
     ) -> Option<&PendingTargetOp> {
@@ -228,7 +232,7 @@ impl PendingTargets {
 /// equal the one the entry was made under.
 pub(crate) fn prune(
     layout: &Layout,
-    lock: &LockFile,
+    lock: &InstalledRecords,
     completed: &[(String, String)],
 ) -> Result<(), MarsError> {
     let mut pending = PendingTargets::load(layout)?;
@@ -257,15 +261,18 @@ fn invalid(message: impl std::fmt::Display) -> MarsError {
     .into()
 }
 
-/// A path inside a target or a skill: relative, no `.`/`..`, no drive or stream separator, no
-/// Windows device name, split on either slash.
+/// A path inside a target or a skill: relative, no `.`/`..`, split on either slash, and on
+/// Windows no drive or stream separator and no device name (`aux.md` is a plain file elsewhere).
 fn validate_rel(path: &str) -> Result<(), MarsError> {
     let bad = path.is_empty()
-        || path.contains(':')
+        || (cfg!(windows) && path.contains(':'))
         || Path::new(path).has_root()
-        || path
-            .split(['/', '\\'])
-            .any(|part| part.is_empty() || part == "." || part == ".." || is_device_name(part));
+        || path.split(['/', '\\']).any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || (cfg!(windows) && is_device_name(part))
+        });
     if bad {
         return Err(invalid(format!("`{path}` is not a path inside a target")));
     }

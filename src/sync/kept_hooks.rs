@@ -9,7 +9,7 @@ use mars_schema::item::ItemKind;
 
 use crate::compiler::hooks::HookRank;
 use crate::diagnostic::{DiagnosticCollector, Owner};
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex};
+use crate::lock::{CANONICAL_TARGET_ROOT, InstalledRecords, LockIndex};
 use crate::sync::package_dir::PackageDir;
 use crate::sync::target::TargetItem;
 use crate::types::{DestPath, SourceName};
@@ -57,7 +57,7 @@ pub(crate) fn lock_source_path(package_root: &Path, hook_dir: &Path) -> Option<S
 /// survives a `hook.toml` that no longer says its name; a lock written before the path was
 /// recorded has none, and the file's own names are the fallback.
 fn names_installed_from(
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     source: &SourceName,
     source_path: &str,
 ) -> Vec<String> {
@@ -89,7 +89,7 @@ pub(super) fn settle(
     graph: &crate::resolve::ResolvedGraph,
     invalid_hooks: Vec<InvalidDependencyHook>,
     items: &IndexMap<DestPath, TargetItem>,
-    old_lock: Option<&LockFile>,
+    old_lock: Option<&InstalledRecords>,
     managed_targets: &[String],
     diag: &mut DiagnosticCollector,
 ) -> Vec<KeptHook> {

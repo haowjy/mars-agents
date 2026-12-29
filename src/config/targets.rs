@@ -242,8 +242,8 @@ fn retired_target_diagnostic(retired: &RetiredTarget) -> crate::diagnostic::Diag
     }
 }
 
-/// The targets `mars.toml` names, retired spellings included. Their lock records are committed
-/// in `mars.lock`; a target only `mars.local.toml` names has them in `.mars/machine.lock`.
+/// The targets `mars.toml` names, retired spellings included. `mars.lock` records
+/// what these targets hold; a target only `mars.local.toml` names is in `.mars/machine.lock` alone.
 pub(crate) fn project_targets(config: &super::Config) -> BTreeSet<String> {
     named_in(config.settings.targets.as_deref())
 }

@@ -422,8 +422,9 @@ fn unrelated_malformed_mcp_file_cannot_retain_removed_hook_ownership() {
     project.child(".mcp.json").write_str("{malformed").unwrap();
     sync(&project).success();
 
-    let lock: mars_agents::lock::LockFile =
-        toml::from_str(&fs::read_to_string(project.child("mars.lock").path()).unwrap()).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(
         !lock
             .config_entries

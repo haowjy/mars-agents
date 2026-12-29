@@ -3,7 +3,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::harness::host::{
     CapabilityCollectionOptions, CapabilitySession, ExecutableResolver, ExecutableState,
 };
-use crate::lock::{LockFile, LockedItemV2, OutputRecord};
+use crate::lock::{InstalledRecords, LockedItemV2, OutputRecord};
 use crate::models::ModelSpec;
 use crate::models::{ModelAlias, ModelsCache};
 use indexmap::IndexMap;
@@ -45,8 +45,8 @@ fn test_router<'a>(aliases: &'a Aliases, cache: &'a ModelsCache) -> NativeModelR
     )
 }
 
-fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> LockFile {
-    let mut lock = LockFile::empty();
+fn lock_with_target_outputs(targets: &[&str], dest: &str, checksum: &str) -> InstalledRecords {
+    let mut lock = InstalledRecords::default();
     let mut outputs: Vec<OutputRecord> = vec![OutputRecord::installed(
         ".mars".to_string(),
         dest.into(),
@@ -213,7 +213,7 @@ fn compile_with_policy(
     let adopted_paths = HashSet::new();
     let ctx = NativeAgentCompileCtx {
         layout: &layout,
-        old_lock: &LockFile::empty(),
+        old_lock: &InstalledRecords::default(),
         changed_canonical: &HashSet::new(),
         adopted_paths: &adopted_paths,
         facts: &crate::sync::machine_local::Facts::default(),

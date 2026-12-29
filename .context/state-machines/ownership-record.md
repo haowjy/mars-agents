@@ -3,7 +3,8 @@
 Mars overwrites or deletes only what it installed and recorded; people keep their own files in the
 same directories. So before touching a file or a config entry Mars asks what proves it wrote
 it, and the proof is a record: a lock output record with a checksum, the exact JSON it emitted
-for a config entry, or a hash in the plugin marker.
+for a config entry, or a hash in the plugin marker. The lock's records are this machine's own, in
+`.mars/machine.lock`; the copy in `mars.lock` may be a teammate's.
 
 ```mermaid
 stateDiagram-v2
@@ -16,6 +17,8 @@ stateDiagram-v2
   Owned --> Diverged: bytes differ from the record
   Diverged --> Diverged: skip and warn
   Diverged --> Owned: --force, or the source changed
+  Diverged --> Owned: a pull put there exactly what mars.lock records
+  Unowned --> Owned: a pull put there exactly what mars.lock records
   Owned --> Tombstoned: removal not confirmed
   Tombstoned --> Absent: removal confirmed
   Tombstoned --> Owned: installed again, or --force
@@ -29,6 +32,9 @@ The rules that go wrong in practice:
   confirmed deletion.
 - **A tombstone grants deletion only.** It never authorizes an overwrite, or bytes that appeared
   after a failed removal would be replaced.
+- **A pulled file counts as owned only on an exact match** with the record `mars.lock` holds for
+  the same target and path or entry key, and never in `.mars/` (`src/lock/pulled.rs`). The claim
+  covers what the checksum covers and the hook groups that are there, nothing beside them.
 - **The record is scoped by `(target_root, dest_path)`.** A `.mars` record never authorizes a
   `.claude` change.
 - **Two predicates count different proofs** (`LockIndex` for canonical `.mars` ownership,

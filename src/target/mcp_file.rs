@@ -205,8 +205,8 @@ mod tests {
         let file = crate::target::spec(".codex").unwrap().mcp.unwrap();
         render_all(&file, ".codex", &[server("r", &[("A", "B")])], &mut diag);
         // The loss is held until the sync writes the entry's record.
-        let mut written = crate::lock::LockFile::empty();
-        written.config_entries.insert(
+        let mut written = crate::lock::LockFile::default();
+        written.installed.config_entries.insert(
             ".codex".to_owned(),
             BTreeMap::from([(
                 "mcp:r".to_owned(),
@@ -215,7 +215,7 @@ mod tests {
                 },
             )]),
         );
-        diag.settle(&crate::lock::LockFile::empty(), &written);
+        diag.settle(&crate::lock::LockFile::default(), &written);
         assert_eq!(diag.drain().len(), 1);
 
         write(".codex", tmp.path(), std::slice::from_ref(&entry));

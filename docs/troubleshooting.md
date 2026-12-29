@@ -97,7 +97,7 @@ A generated hook file (`mars-<name>.ts` or `mars-<name>.hooks.ts` under `.pi/ext
 ## `mars repair`
 
 When `mars sync` can't fix the state, `mars repair` runs one forced sync that rebuilds the managed
-files from config and dependencies, and replaces a corrupt `mars.lock`. It overwrites local
+files from config and dependencies, and replaces a corrupt `mars.lock` or `.mars/machine.lock`. It overwrites local
 modifications to managed files, saving each first ([Getting an edit back](#getting-an-edit-back)),
 and fixes no config error. Details are in
 [`mars repair`](cli/commands.md#mars-repair).
@@ -125,7 +125,7 @@ Each dependency must have exactly one source type. Edit `mars.toml` to keep only
 
 Invalid filter combination. A dependency can restrict to skills-only or agents-only, not both. Pick one or remove both for all items.
 
-### "lock file corrupt: failed to parse mars.lock"
+### "lock file corrupt: failed to parse"
 
 Run:
 
@@ -133,9 +133,16 @@ Run:
 mars repair
 ```
 
-Repair rebuilds from config and dependencies. It preserves the corrupt lock
+The error names the file: `mars.lock`, or `.mars/machine.lock`, this machine's record of what Mars
+installed. If `mars.lock` holds git conflict markers, resolve the merge instead, or repair chooses
+every version again. Repair rebuilds the corrupt file from config and dependencies. It preserves the corrupt lock
 bytes until a complete run succeeds, so a recovery halt or other failure
 leaves the original evidence on disk.
+
+### "is lock version N, written by a newer Mars"
+
+Someone on this project uses a newer Mars. Update yours, then run the command again. `mars repair`
+gives the same error and changes nothing.
 
 ### "source `X` collides with 1 unmanaged path"
 

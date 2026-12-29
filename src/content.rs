@@ -83,7 +83,7 @@ pub(crate) struct ContentRoots {
 #[derive(Debug)]
 struct InstalledLayer {
     root: ContentRoot,
-    lock: crate::lock::LockFile,
+    lock: crate::lock::InstalledRecords,
     claims: Claims,
 }
 
@@ -216,10 +216,10 @@ impl ContentRoots {
         };
         let root = match crate::lock::load(&primary_root.layout) {
             Ok(lock) => {
-                let claims = Claims::read(&primary_root, &lock);
+                let claims = Claims::read(&primary_root, &lock.installed);
                 Some(InstalledLayer {
                     root: primary_root,
-                    lock,
+                    lock: lock.installed,
                     claims,
                 })
             }
@@ -378,7 +378,7 @@ impl ContentRoots {
 
 impl Claims {
     /// Host records (`_provided-*`) redirect to `--provided-root` in place.
-    fn read(root: &ContentRoot, lock: &crate::lock::LockFile) -> Self {
+    fn read(root: &ContentRoot, lock: &crate::lock::InstalledRecords) -> Self {
         let mut claims = Self::default();
         let mut owned = HashSet::new();
         let user_level = root.layout.kind() == crate::layout::RootKind::User;

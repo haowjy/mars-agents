@@ -43,7 +43,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             source_name: "resolve".to_string(),
             message: format!("invalid managed item path `{}`: {e}", file.display()),
         })?;
-        if lock.contains_dest_path(&rel) {
+        if lock.installed.contains_dest_path(&rel) {
             vec![rel]
         } else {
             return Err(MarsError::Source {
@@ -52,7 +52,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             });
         }
     } else {
-        lock.all_output_dest_paths().cloned().collect()
+        lock.installed.all_output_dest_paths().cloned().collect()
     };
 
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
@@ -67,30 +67,29 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             continue;
         }
 
-        'outer: for item_v2 in lock.items.values_mut() {
-            for output in &mut item_v2.outputs {
-                if output.target_root == crate::lock::CANONICAL_TARGET_ROOT
-                    && &output.dest_path == dest_path_str
-                {
-                    let new_hash = hash::compute_installed_hash(
-                        dest_path_str.as_str(),
-                        &disk_path,
-                        item_v2.kind,
-                        &ignore_rules,
-                        None,
-                        output.installed_checksum(),
-                    )?;
-                    if output
-                        .installed_checksum()
-                        .is_none_or(|checksum| new_hash != *checksum)
-                    {
-                        output.mark_installed(new_hash);
-                        resolved_files.push(dest_path_str.to_string());
-                    }
-                    break 'outer;
-                }
-            }
+        let Some((kind, output)) = lock.installed.canonical_output_mut(dest_path_str) else {
+            continue;
+        };
+        let before = output.state.clone();
+        let new_hash = hash::compute_installed_hash(
+            dest_path_str.as_str(),
+            &disk_path,
+            kind,
+            &ignore_rules,
+            None,
+            output.installed_checksum(),
+        )?;
+        if output.installed_checksum() == Some(&new_hash) {
+            continue;
         }
+        output.mark_installed(new_hash.clone());
+        // After a pull `mars.lock` can describe a version this machine has yet to install.
+        if let Some((_, shared)) = lock.shared.canonical_output_mut(dest_path_str)
+            && shared.state == before
+        {
+            shared.mark_installed(new_hash);
+        }
+        resolved_files.push(dest_path_str.to_string());
     }
 
     let mut diagnostics = Vec::new();

@@ -308,8 +308,8 @@ fn frozen_mode_errors_when_locked_commit_unreachable() {
     let unreachable_commit = "missing-locked-sha";
     provider.mark_unreachable_commit(unreachable_commit);
 
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),
@@ -563,14 +563,14 @@ fn restart_fresh_context_drops_removed_transitive_dependency_and_lock_entry() {
         &crate::sync::apply::ApplyResult {
             outcomes: Vec::new(),
         },
-        &LockFile::empty(),
+        &Default::default(),
         std::collections::BTreeMap::new(),
         Default::default(),
         &Default::default(),
     )
     .unwrap();
     assert!(
-        !lock.dependencies.contains_key("x"),
+        !lock.versions.contains_key("x"),
         "lock dependencies should not keep removed transitive dep X"
     );
 }
@@ -659,8 +659,8 @@ fn latest_keeps_the_locked_commit_when_the_newest_version_is_the_locked_one() {
     ]);
 
     let locked_commit = "locked-sha-123";
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "shared".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/shared.git".into()),
@@ -702,8 +702,8 @@ fn frozen_rejects_engine_incompatible_lock() {
         "a",
         git_spec("https://example.com/a.git", Some("^1")),
     )]);
-    let mut lock = LockFile::empty();
-    lock.dependencies.insert(
+    let mut lock = Versions::new();
+    lock.insert(
         "a".into(),
         crate::lock::LockedDependency {
             url: Some("https://example.com/a.git".into()),

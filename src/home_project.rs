@@ -108,7 +108,7 @@ impl HomeProject {
         if self.layout.lock().exists()
             && let Ok(lock) = crate::lock::load(&self.layout)
         {
-            let targets = lock.recorded_targets();
+            let targets = lock.installed.recorded_targets();
             if !targets.is_empty() {
                 let dirs: Vec<_> = targets
                     .iter()
@@ -178,6 +178,7 @@ pub(crate) fn store_leftovers(user: &Layout) -> Vec<String> {
         return Vec::new();
     };
     let recorded: Vec<String> = lock
+        .installed
         .canonical_flat_items()
         .into_iter()
         .map(|(dest, _)| dest.to_string())

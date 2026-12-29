@@ -59,7 +59,7 @@ pub(crate) struct NativeCompilation {
 /// Inputs for native harness agent reconcile (removals outside target sync).
 pub(crate) struct NativeAgentReconcileCtx<'a> {
     pub layout: &'a Layout,
-    pub old_lock: &'a crate::lock::LockFile,
+    pub old_lock: &'a crate::lock::InstalledRecords,
     pub dry_run: bool,
 }
 
@@ -74,7 +74,7 @@ pub(crate) struct NativeAgentSurfaceCompileOptions {
 /// Shared inputs for native agent compilation.
 pub(crate) struct NativeAgentCompileCtx<'a> {
     pub layout: &'a Layout,
-    pub old_lock: &'a crate::lock::LockFile,
+    pub old_lock: &'a crate::lock::InstalledRecords,
     /// The canonical paths of the agents this sync installed or changed in `.mars`: a native
     /// file the user edited is replaced only when its package changed it.
     pub changed_canonical: &'a HashSet<String>,
@@ -156,7 +156,7 @@ struct NativeAgentEmit<'a> {
 
 struct NativeAgentEmitCtx<'a> {
     layout: &'a Layout,
-    old_lock: &'a crate::lock::LockFile,
+    old_lock: &'a crate::lock::InstalledRecords,
     changed_canonical: &'a HashSet<String>,
     adopted_paths: &'a HashSet<(String, String)>,
     facts: &'a crate::sync::machine_local::Facts,
@@ -496,7 +496,7 @@ impl<'a> NativeModelRoutingRuntime<'a> {
 
 /// Lock-recorded native agent paths to keep until native-agent reconciliation runs.
 pub fn native_agent_orphan_preserve_paths(
-    old_lock: &crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
     targets: &[String],
 ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
     use std::collections::{HashMap, HashSet};
@@ -652,7 +652,7 @@ pub(crate) fn reconcile_native_agent_surfaces(
 fn desired_native_agent_outputs(
     emitting: &[AgentEmissions],
     failed_canonical_paths: &HashSet<String>,
-    previous_lock: &crate::lock::LockFile,
+    previous_lock: &crate::lock::InstalledRecords,
     ctx: &NativeAgentCompileCtx<'_>,
 ) -> HashSet<(String, String)> {
     let mut desired = HashSet::new();

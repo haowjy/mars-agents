@@ -581,6 +581,8 @@ commit = "abc123"
 "#,
     )
     .expect("failed to write legacy lock fixture");
+    // A Mars that wrote such a lock had no `.mars/machine.lock`.
+    fs::remove_file(project_root.join(".mars/machine.lock")).unwrap();
 
     let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
     cmd.args(["build", "launch-bundle", "--agent", "reviewer"]);

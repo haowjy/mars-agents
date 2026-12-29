@@ -148,7 +148,7 @@ fn resolve_prompt_agent(
     input_ref: &str,
     ctx: &MarsContext,
 ) -> Result<Option<PromptAgent>, MarsError> {
-    let lock = crate::lock::load(&ctx.layout)?;
+    let lock = crate::lock::load(&ctx.layout)?.installed;
     for (dest_path, item) in lock.canonical_flat_items() {
         if item.kind != ItemKind::Agent {
             continue;

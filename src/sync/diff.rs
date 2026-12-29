@@ -6,7 +6,7 @@ use crate::fs::ignore::{
     find_changed_shipped_files, find_unignored_additions,
 };
 use crate::hash;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItem};
+use crate::lock::{CANONICAL_TARGET_ROOT, InstalledRecords, LockIndex, LockedItem};
 use crate::sync::target::{TargetItem, TargetState};
 use crate::types::ContentHash;
 use mars_schema::item::ItemKind;
@@ -42,7 +42,7 @@ pub enum DiffEntry {
 
 pub(crate) fn compute(
     root: &Path,
-    lock: &LockFile,
+    lock: &InstalledRecords,
     target: &TargetState,
     ignore_rules: &InstalledIgnoreRules,
 ) -> Result<SyncDiff, MarsError> {

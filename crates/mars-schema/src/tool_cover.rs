@@ -16,13 +16,15 @@
 //!   OpenCode's `Wildcard.match` agree on once `?` (a wildcard on OpenCode, a literal on
 //!   the others), `\` (OpenCode reads it as `/`) and any other `*` are excluded.
 //! - `skill` names with no wildcard character: two different ones are disjoint.
-//! - An MCP server key covers its tools; `*` is a whole segment.
+//! - MCP names, the server and the tool apart: `*` is any run of characters, and
+//!   [`segment_relation`] decides every pair.
 //!
 //! Path capabilities are always `Unknown` for two different scopes: Pi anchors and
 //! normalizes path patterns, Claude gives `/`, `//`, `./` and `~` different roots, and
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
 use crate::mcp::{McpRef, McpSegment, parse_mcp_ref, parse_mcp_subject};
+use crate::models::glob_match;
 use crate::tool_names::{
     Capability, ParsedToolName, canonicalize_head, is_mcp_wire_token, normalize_bash_pattern,
 };
@@ -179,13 +181,6 @@ pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Opt
     }
     if capability.eq_ignore_ascii_case("mcp") {
         let pattern = parse_mcp_ref(pattern).ok()?;
-        // `*` inside a name (`github/delete_*`) has no meaning Mars defines.
-        if [&pattern.server, &pattern.tool]
-            .iter()
-            .any(|segment| matches!(segment, McpSegment::Named(name) if name.contains('*')))
-        {
-            return None;
-        }
         let subject = parse_mcp_subject(subject)?;
         return Some(matches!(
             mcp_relation(&pattern, &subject),
@@ -205,7 +200,6 @@ fn bash_matches(pattern: &str, command: &str) -> bool {
         BashPattern::Literal(literal) => literal == command,
         BashPattern::Prefix(prefix) => prefix_matches(prefix, command),
         BashPattern::Other => {
-            use crate::models::glob_match;
             glob_match(&pattern, command)
                 || pattern
                     .strip_suffix('*')
@@ -261,14 +255,30 @@ fn mcp_relation(a: &McpRef, b: &McpRef) -> Relation {
     }
 }
 
+/// A pattern that matches another's text holds it whole: only a `*` matches a `*`, and then it
+/// matches whatever that `*` stands for. `Unknown` is two patterns that share some names.
 fn segment_relation(a: &McpSegment, b: &McpSegment) -> Relation {
-    match (a, b) {
-        (McpSegment::Any, McpSegment::Any) => Relation::Equal,
-        (McpSegment::Any, McpSegment::Named(_)) => Relation::Covers,
-        (McpSegment::Named(_), McpSegment::Any) => Relation::CoveredBy,
-        (McpSegment::Named(x), McpSegment::Named(y)) if x == y => Relation::Equal,
-        (McpSegment::Named(_), McpSegment::Named(_)) => Relation::Disjoint,
+    let (a, b) = (a.as_str(), b.as_str());
+    match (glob_match(a, b), glob_match(b, a)) {
+        (true, true) => Relation::Equal,
+        (true, false) => Relation::Covers,
+        (false, true) => Relation::CoveredBy,
+        (false, false) if share_a_name(a, b) => Relation::Unknown,
+        (false, false) => Relation::Disjoint,
     }
+}
+
+/// Whether some name matches both patterns, when neither holds the other. Only the text before
+/// the first `*` and after the last can rule it out: one name has room for the rest of both.
+fn share_a_name(a: &str, b: &str) -> bool {
+    fn ends(pattern: &str) -> Option<(&str, &str)> {
+        Some((pattern.split_once('*')?.0, pattern.rsplit_once('*')?.1))
+    }
+    let (Some((a_start, a_end)), Some((b_start, b_end))) = (ends(a), ends(b)) else {
+        return false;
+    };
+    (a_start.starts_with(b_start) || b_start.starts_with(a_start))
+        && (a_end.ends_with(b_end) || b_end.ends_with(a_end))
 }
 
 /// Each allow, load, defer or ask in `policy`, by index, with the stricter rule that covers it or has its
@@ -445,8 +455,10 @@ mod tests {
             ("mcp", "*/*", "github/repo/delete", Some(true)),
             // The subject's tool is everything after the first `/`; a pattern's grammar is unchanged.
             ("mcp", "github/repo/delete", "github/repo/delete", None),
-            ("mcp", "github/delete_*", "github/delete_repo", None),
-            ("mcp", "git*", "github/delete_repo", None),
+            ("mcp", "github/delete_*", "github/delete_repo", Some(true)),
+            ("mcp", "git*", "github/delete_repo", Some(true)),
+            ("mcp", "github/*", "github/run(fast)", Some(true)),
+            ("mcp", "github/run(fast)", "github/run(fast)", None),
             ("mcp", "github/*", "github", None),
             ("mcp", "github/*", "github/", None),
             ("mcp", "github/*", "github/*", None),

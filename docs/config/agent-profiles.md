@@ -557,13 +557,14 @@ reported as `unknown` in the launch bundle; Mars never guesses a native spelling
 `ls` and `work` are capabilities too: `ls` lists one folder (OpenCode, Pi and Meridian Flow have
 a tool for it), and `work` is Meridian Flow's work tool.
 
-**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Server and tool segments are preserved **verbatim** (case-sensitive). `*` is the only wildcard.
+**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Server and tool names are case-sensitive and kept as written. `*` is the only wildcard: it matches any characters, or none, anywhere in either name.
 
 | Form | Meaning |
 |---|---|
 | `mcp(server)` | Whole server (shorthand for `mcp(server/*)`) |
 | `mcp(server/tool)` | One specific tool |
 | `mcp(server/*)` | All tools on one server |
+| `mcp(server/delete_*)` | The tools of one server whose names start with `delete_` |
 | `mcp(*/tool)` | A tool name across any server |
 | `mcp(*/*)` | All MCP tools |
 
@@ -573,6 +574,34 @@ tools:
   mcp(memory-bank/store): allow
   mcp(github/delete_repo): deny
 ```
+
+To give an agent a server without its destructive tools, allow the server and deny them by name:
+
+```yaml
+tools:
+  mcp(github): allow
+  mcp(github/delete_*): deny      # delete_repo, delete_file, and any the server adds later
+  mcp(github/*_secret): ask       # get_secret, create_secret
+```
+
+The strictest rule wins, so the deny holds beside the allow, and a tool the server gains later is
+covered too. A list of names would miss it.
+
+A pattern doesn't reach every app's own agent file:
+
+- **Claude Code** ignores part of a name in `.claude/agents/`, so Mars leaves the rule out and `mars
+  sync` warns. A launch through Meridian passes it as a permission flag, which Claude does apply.
+  To restrict the agent file itself, name each tool (`mcp(github/delete_repo): deny`) or deny the
+  server.
+- **OpenCode** gets the pattern (`github_delete_*`).
+- **Codex, Pi and Antigravity** hold no `mcp(...)` rule in their agent files, with or without a `*`.
+
+Name the server in full in an `allow`. Claude and OpenCode don't take `mcp(git*): allow` or
+`mcp(git*/search): allow`, and Mars reports them as not carried; a `deny` or `ask` may use `*` in the server name.
+
+A name can't contain parentheses, so a rule can't match a tool's arguments:
+`mcp(github/delete_*(repo:x))` is an error. A package that denies or asks by part of a name sets
+`requires-mars` to `>=0.56.11`, because an older Mars reads the `*` as an ordinary character.
 
 The earlier `mcp-tools:` / `mcp_tools` frontmatter field was **removed**: write the same
 grants as `mcp(server): allow` entries in `tools`. Per-harness projection and lossiness are

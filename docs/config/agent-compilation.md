@@ -287,7 +287,9 @@ names `Write`, scoped `edit` names `Edit`, `Write` and `NotebookEdit`, and scope
 sibling built-in tools. Bare rules keep the table's names. `WebFetch(domain:...)` is already
 Claude's valid scoped spelling and stays unchanged.
 
-MCP refs keep their own projection (below), and `mcp__…` wire tokens pass through verbatim.
+MCP refs keep their own projection ([below](#mcp-tool-policy-references)). A wire token (`mcp__server__tool`) is
+projected as the `mcp(...)` ref it stands for, except that on Codex and Pi a token for one tool passes
+through verbatim.
 
 **The strictest rule keeps a native name.** On every harness, of the rules that match a call
 the strictest action wins (deny, then ask, then defer, then load, then allow), however narrow a key is. Mars applies
@@ -642,13 +644,14 @@ replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examp
 [Changing an agent for your project](../agent-settings.md#what-to-write).
 
 Server and tool segments are preserved **verbatim** — no case normalization during parse
-or projection. `*` is the only wildcard. Five canonical forms:
+or projection. `*` is the only wildcard and matches any characters, or none, in either name. The forms:
 
 | Canonical | Meaning |
 |---|---|
 | `mcp(server)` | Whole server (equivalent to `mcp(server/*)`) |
 | `mcp(server/tool)` | One specific tool |
 | `mcp(server/*)` | All tools on one server |
+| `mcp(server/delete_*)` | The tools of one server whose names match |
 | `mcp(*/tool)` | A tool name across any server |
 | `mcp(*/*)` | All MCP tools |
 
@@ -664,8 +667,21 @@ broaden permissions) and recorded as approximate lossiness.
 |---|---|---|---|---|
 | `mcp(server/tool)` | `mcp__server__tool` | `server_tool` | — | — |
 | `mcp(server)` / `mcp(server/*)` | `mcp__server__*` | `server_*` | — | — |
-| `mcp(*/tool)` | — (lossy) | `*_tool` | — | — |
-| `mcp(*/*)` | `mcp__*` | `*_*` | — | — |
+| `mcp(server/delete_*)` | `mcp__server__delete_*` (launch only) | `server_delete_*` | — | — |
+| `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: deny, ask | `mcp__*__tool`, `mcp__git*__tool`, `mcp__git*__*` (launch only) | `*_tool`, `git*_tool`, `git*_*` | — | — |
+| `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: allow | — (lossy) | — (lossy) | — | — |
+| `mcp(*/*)` | deny, ask: `mcp__*`; allow: — (lossy) | `*_*` | — | — |
+
+**Claude** — an agent file's `tools` and `disallowedTools` take one MCP tool or one whole server, and
+ignore a `*` in any other place without a message (checked on Claude Code 2.1.358). Mars leaves such a
+rule out of the file and reports it as lost. The names marked *launch only* are in the launch bundle, for
+`--allowedTools`, `--disallowedTools` and permission settings, which do match them. An allow there needs the
+server named in full; Claude ignores `mcp__*` as an allow. An allowlist entry that an unwritten deny
+covers is left out too, so the file doesn't open a tool the policy closes.
+
+**OpenCode** — it joins server and tool into one name with `_` and matches the pattern against that, so
+`git*_tool` also matches `github_other_tool`, and `*_prod_*` matches `github_get_prod_data`. A deny or `ask` is written and may refuse such a tool
+as well; the bundle's `note` says so. An allow would open it, so it is not written and is reported.
 
 **Antigravity** — `agy` gives every agent every MCP server and no `tools` entry names one. An `mcp(...)` `allow`, `load` or `defer` writes nothing and loses nothing. A deny or `ask` cannot be applied: it is reported as a lost restriction.
 

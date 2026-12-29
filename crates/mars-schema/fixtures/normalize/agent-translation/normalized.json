@@ -11,6 +11,7 @@
           "agents/denies-only.md",
           "agents/everything.md",
           "agents/list.md",
+          "agents/mcp-parameters.md",
           "agents/spaced.md",
           "agents/untouched.md"
         ]
@@ -24,6 +25,7 @@
             "paths": [
               "agents/denies-only.md",
               "agents/everything.md",
+              "agents/mcp-parameters.md",
               "agents/spaced.md"
             ]
           }
@@ -357,6 +359,108 @@
           },
           {
             "kind": "agent",
+            "slug": "mcp-parameters",
+            "source_path": "agents/mcp-parameters.md",
+            "output_path": "agents/mcp-parameters.md",
+            "reading": {
+              "frontmatter": [
+                [
+                  "name",
+                  "mcp-parameters"
+                ],
+                [
+                  "description",
+                  "Claude ignores the parentheses, so each entry names the whole tool."
+                ],
+                [
+                  "tools",
+                  {
+                    "*": "deny",
+                    "Read": "allow",
+                    "mcp(github/create_issue)": "allow",
+                    "mcp(github/get_*)": "allow",
+                    "mcp(slack/*)": "allow",
+                    "mcp(github/delete_repo)": "deny",
+                    "mcp(jira/move)": "deny"
+                  }
+                ]
+              ],
+              "fields": {
+                "name": "mcp-parameters",
+                "description": "Claude ignores the parentheses, so each entry names the whole tool.",
+                "harness": null,
+                "model": null,
+                "mode": null,
+                "model-invocable": true,
+                "user-invocable": true,
+                "standing-context": true,
+                "approval": null,
+                "sandbox": null,
+                "network": null,
+                "network-allow": [],
+                "network-deny": [],
+                "effort": null,
+                "skills": {
+                  "load": [],
+                  "available": []
+                },
+                "subagents": [],
+                "tools": [
+                  {
+                    "capability": "*",
+                    "pattern": null,
+                    "action": "deny",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "read",
+                    "pattern": null,
+                    "action": "allow",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "mcp",
+                    "pattern": "github/create_issue",
+                    "action": "allow",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "mcp",
+                    "pattern": "github/get_*",
+                    "action": "allow",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "mcp",
+                    "pattern": "slack/*",
+                    "action": "allow",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "mcp",
+                    "pattern": "github/delete_repo",
+                    "action": "deny",
+                    "origin": "profile"
+                  },
+                  {
+                    "capability": "mcp",
+                    "pattern": "jira/move",
+                    "action": "deny",
+                    "origin": "profile"
+                  }
+                ],
+                "harness-overrides": {},
+                "model-policies": []
+              },
+              "body": "Body.\n",
+              "diagnostics": []
+            },
+            "change": {
+              "kind": "fully-rewritten"
+            }
+          },
+          {
+            "kind": "agent",
             "slug": "spaced",
             "source_path": "agents/spaced.md",
             "output_path": "agents/spaced.md",
@@ -500,6 +604,12 @@
               "kind": "agent",
               "slug": "list",
               "output_path": "agents/list.md",
+              "skills": []
+            },
+            {
+              "kind": "agent",
+              "slug": "mcp-parameters",
+              "output_path": "agents/mcp-parameters.md",
               "skills": []
             },
             {

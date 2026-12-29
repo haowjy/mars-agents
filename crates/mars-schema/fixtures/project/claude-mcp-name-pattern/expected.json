@@ -1,0 +1,160 @@
+{
+  "host": "claude",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/get_*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__github__get_*"
+      ],
+      "native_tools": [
+        "mcp__github__get_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/push",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Claude allows MCP tools only on a server named in full",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "*/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "Claude allows MCP tools only on a server named in full",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_*",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__github__delete_*"
+      ],
+      "native_tools": [
+        "mcp__github__delete_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/drop",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__git*__drop"
+      ],
+      "native_tools": [
+        "mcp__git*__drop"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "*/wipe",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__*__wipe"
+      ],
+      "native_tools": [
+        "mcp__*__wipe"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__gitlab__delete_*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__gitlab__delete_*"
+      ],
+      "native_tools": [
+        "mcp__gitlab__delete_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__gitlab__",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "mcp__github__get_*"
+  ],
+  "load": [],
+  "defer": [],
+  "deny": [
+    "mcp__gitlab__delete_*",
+    "mcp__github__delete_*",
+    "mcp__git*__drop"
+  ],
+  "ask": [
+    "mcp__*__wipe"
+  ],
+  "available": [
+    "mcp__github__get_*",
+    "mcp__*__wipe"
+  ]
+}

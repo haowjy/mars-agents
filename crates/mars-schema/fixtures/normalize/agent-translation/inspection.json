@@ -7,6 +7,7 @@
       "paths": [
         "agents/denies-only.md",
         "agents/everything.md",
+        "agents/mcp-parameters.md",
         "agents/spaced.md"
       ]
     }
@@ -31,6 +32,12 @@
       "slug": "list",
       "source_path": "agents/list.md",
       "output_path": "agents/list.md"
+    },
+    {
+      "kind": "agent",
+      "slug": "mcp-parameters",
+      "source_path": "agents/mcp-parameters.md",
+      "output_path": "agents/mcp-parameters.md"
     },
     {
       "kind": "agent",

@@ -117,6 +117,7 @@ that can never apply (`tool-rule-covered`).
 | A tool available, its definition never sent up front | `web: defer` or `mcp(github): defer`, or `'*': defer` with a `load` or `allow` for each tool the agent uses every time | Same permission as `allow`. Only Meridian Flow is given `defer` and `load`; other apps are given `allow`. |
 | A tool's definition always sent up front | `read: load`, `mcp(github/create_issue): load` | Same permission as `allow`. See [when a definition loads](config/agent-profiles.md#when-a-definition-loads-allow-load-and-defer). |
 | One tool of an MCP server sent up front | `mcp(github): allow` with `mcp(github/create_issue): load` | Beside `mcp(github): defer` the `load` would have no effect: `defer` is stricter. |
+| An MCP server without some of its tools | `mcp(github): allow`, `mcp(github/delete_*): deny` | The deny is stricter, and covers tools the server adds later. Claude's own agent file can't hold the pattern; see [MCP grants](config/agent-profiles.md#ask-scopes-and-tool-names). |
 | No file changes | `edit: deny` | It covers `write` and `notebook`; a `write: allow` beside it never applies. |
 | No web access | `web: deny` | It covers `web_search` and `web_fetch`; a `web_fetch: allow` beside it never applies. |
 | One rule in every agent of a package | [`[package.tools]`](config/mars-toml.md#package-tool-rules-packagetools) | A profile's own entry for the same key wins. |

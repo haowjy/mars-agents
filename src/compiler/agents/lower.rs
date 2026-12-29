@@ -31,6 +31,7 @@ use mars_schema::HarnessId;
 use mars_schema::agent::{AgentProfile, LoweredField};
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::ordered::OrderedValue;
+use mars_schema::tool_cover::covered;
 pub use mars_schema::tool_policy::EffectiveToolPolicy;
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{RuleKind, project};
@@ -469,7 +470,25 @@ impl<'a> AgentLoweringCtx<'a> {
     }
 
     fn insert_tools(&mut self) {
-        let projection = project(self.eff.tools, self.harness);
+        // A rule the file cannot hold is left out, and so is a tool that such a deny covers: listed
+        // without the deny, it would be open here and closed by the policy.
+        let covered_by_lost: Vec<usize> = covered(self.eff.tools)
+            .into_iter()
+            .filter(|(_, by)| {
+                by.action == ToolAction::Deny && tool_loss::claude_file_gap(by).is_some()
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let rules = self.eff.tools.rules.iter().enumerate();
+        let tools = EffectiveToolPolicy {
+            rules: rules
+                .filter(|(index, rule)| {
+                    !covered_by_lost.contains(index) && tool_loss::claude_file_gap(rule).is_none()
+                })
+                .map(|(_, rule)| rule.clone())
+                .collect(),
+        };
+        let projection = project(&tools, self.harness);
         let allowed = projection.available();
         let disallowed: Vec<_> = projection
             .natives(ToolAction::Deny, RuleKind::All)

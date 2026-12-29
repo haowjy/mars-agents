@@ -91,10 +91,19 @@ pub(crate) fn lift_foreign_mcp_tokens_in_field(
         Dialect::Codex | Dialect::OpenCode | Dialect::MarsNative => None,
     };
     dialect.is_some_and(|dialect| {
-        rewrite_tool_entries(fm, key, |raw| {
-            parse_foreign_mcp_token(raw, dialect).map(|mcp_ref| mcp_ref.to_canonical())
-        })
+        rewrite_tool_entries(fm, key, |raw| lift_foreign_mcp_name(raw, dialect))
     })
+}
+
+/// The `mcp(...)` spelling of a foreign MCP entry. Claude ignores the parentheses of
+/// `mcp__server__tool(repo:x)` in an agent file: `tools` keeps the tool and `disallowedTools`
+/// removes it whole, so the whole tool is what the entry names.
+pub(crate) fn lift_foreign_mcp_name(raw: &str, dialect: ForeignMcpDialect) -> Option<String> {
+    let name = match dialect {
+        ForeignMcpDialect::Claude => split_tool_name(raw).0,
+        ForeignMcpDialect::Cursor => raw,
+    };
+    parse_foreign_mcp_token(name, dialect).map(|mcp_ref| mcp_ref.to_canonical())
 }
 
 /// What Claude Code made of a tool name in an agent's tool list. `CLAUDE_RENAMED` is Claude

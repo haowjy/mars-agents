@@ -407,7 +407,40 @@ pub(crate) fn prepare_authored(
 ) -> Result<Prepared, MarsError> {
     let source = DiskTreeSource::new_for_context(root, context)?;
     let prepared = mars_schema::prepare::prepare(&source, context, dialect);
-    reported(root, source, prepared, false, FileFindings::Print, diag)
+    let broken_links = source.broken_links();
+    let prepared = reported(root, source, prepared, false, FileFindings::Print, diag)?;
+    report_broken_links(root, &prepared, &broken_links, diag);
+    Ok(prepared)
+}
+
+/// Warn for each broken link that costs the user's own items a file: any in `.mars-src`, and in a
+/// package, whose folder holds more than items, one inside a skill (`mars check` judges the rest).
+fn report_broken_links(
+    root: &Path,
+    prepared: &Prepared,
+    broken_links: &BTreeSet<String>,
+    diag: &mut DiagnosticCollector,
+) {
+    let skills: Vec<&str> = prepared
+        .definitions
+        .iter()
+        .filter_map(|definition| definition.source_path.strip_suffix("SKILL.md"))
+        .collect();
+    let label = source_label(root);
+    for link in broken_links {
+        if prepared.manifest.is_none() || skills.iter().any(|folder| link.starts_with(folder)) {
+            diag.hold_until_written(
+                Owner::Own { dir: root },
+                crate::diagnostic::Diagnostic::warning(
+                    "link-left-out",
+                    format!(
+                        "{} is left out: its link points at something that does not exist; fix the link or delete it",
+                        label(link)
+                    ),
+                ),
+            );
+        }
+    }
 }
 
 fn reported(

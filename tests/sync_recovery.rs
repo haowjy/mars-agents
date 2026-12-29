@@ -202,7 +202,7 @@ fn replaced_lock_still_recovers_matching_outputs() {
     lock::write(
         &mars_agents::layout::Layout::project(dir.path()),
         &lock::LockFile::default(),
-        &Default::default(),
+        &lock::SharedLock::Records(Default::default()),
     )
     .unwrap();
     sync(dir.path()).assert().success();
@@ -378,7 +378,7 @@ fn recovered_install_replaces_pending_deletion_for_the_same_path() {
     lock::write(
         &mars_agents::layout::Layout::project(dir.path()),
         &previous,
-        &previous.installed,
+        &lock::SharedLock::Records(Box::new(previous.installed.clone())),
     )
     .unwrap();
     fs::remove_file(dir.path().join(".mars/agents/muse.md")).unwrap();

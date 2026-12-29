@@ -345,7 +345,7 @@ fn unlink_retires_pending_deletion_output_and_counts_it() {
     mars_agents::lock::write(
         &mars_agents::layout::Layout::project(project.path()),
         &lock,
-        &lock.installed,
+        &mars_agents::lock::SharedLock::Records(Box::new(lock.installed.clone())),
     )
     .unwrap();
 

@@ -1,6 +1,7 @@
 //! `mars upgrade` — upgrade dependencies to newest versions.
 
 use crate::error::MarsError;
+use crate::layout::RootKind;
 use crate::sync::{DependencyUpsertChange, ResolutionMode, SyncOptions, SyncRequest};
 use crate::types::SourceName;
 
@@ -75,6 +76,19 @@ pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         print_bump_messages(&report.dependency_changes);
     }
     output::print_sync_report(&report, json, args.verbose);
+    if !json && report.exit_code() == 0 && ctx.layout.kind() == RootKind::Project {
+        let config = crate::config::load(&ctx.layout)?;
+        if !crate::config::is_portable(&config) {
+            output::print_info(&format!(
+                "to keep mars.lock the same on every machine, set `min_mars_version = \"{}\"` in mars.toml: {}",
+                mars_schema::config::PORTABLE_SINCE,
+                mars_schema::diagnostic::doc_ref(
+                    "config/mars-toml.md",
+                    "Share mars.lock between machines"
+                )
+            ));
+        }
+    }
 
     Ok(report.exit_code())
 }

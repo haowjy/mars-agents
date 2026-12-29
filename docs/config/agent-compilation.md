@@ -594,7 +594,7 @@ Read the diff first, then [the checklist](resources/checklist.md).
   the project's text, while `.agy/skills/<name>/` holds yours. Your own agents get the text of
   your copies.
 - **Edits you make in place** in `.agy/skills/` or `.mars/skills/` do reach the agent file at the next
-  sync, and change its checksum in `mars.lock`. Put a change meant to last in `.mars-src/`.
+  sync, and change its recorded checksum. Put a change meant to last in `.mars-src/`.
 
 #### `agy` model and effort
 

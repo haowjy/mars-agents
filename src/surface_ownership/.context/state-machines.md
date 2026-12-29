@@ -23,7 +23,7 @@ stateDiagram-v2
   Vacuous --> Writable
   Retained --> Suppressed: write_permit is None, entries not rewritten
   Writable --> RecordsUpdated: new entries written, records replaced
-  Suppressed --> RecordsRetained: old records kept in mars.lock
+  Suppressed --> RecordsRetained: old records kept in the lock
 ```
 
 - **A permit is a single-use token bound to one target.** `WritePermit::bind_hooks` and

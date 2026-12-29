@@ -12,7 +12,7 @@ Mars uses three project files plus an optional user file:
 | File | Purpose | Committed? |
 |---|---|---|
 | `mars.toml` | Dependencies, filters, settings | Yes |
-| `mars.lock` | Resolved versions, checksums, ownership | Yes |
+| `mars.lock` | The version of every dependency; below a floor of 0.57.0 also what was installed ([sharing it](#share-marslock-between-machines)) | Yes |
 | `mars.local.toml` | Developer-local overrides | No (add it to `.gitignore` yourself; `mars init` doesn't) |
 | `~/.mars/config.toml` | Your own `[settings]`, `[models]`, `[agents]` and `[skills]` for every root, in the `mars.local.toml` schema | User-owned |
 
@@ -454,7 +454,7 @@ harnesses = ["claude"]
 |---|---|---|---|
 | `targets` | string[] | unset | Managed target directories copied from `.mars/`. A sync writes and removes only what it recorded in these targets. The next sync removes what Mars installed in a target you take out of the list (as `mars unlink <target>` does) when neither `mars.toml` nor `mars.local.toml` names it, except an output you changed after Mars wrote it: that stays, is no longer tracked, and the sync says which; `mars link <target>` installs it again. `mars.local.toml`'s `targets` adds to `mars.toml`'s on this machine (`mars link --local <target>` writes it); a target only the local file names has its lock records in `.mars/machine.lock`, not the committed `mars.lock`. `.cursor` is retired: a sync warns (`retired-target`) while it is listed and writes nothing there ([Cursor](retired-keys.md#cursor)) |
 | `native_agents` | table | unset | Controls which harnesses receive native agent files (`harnesses`) and whether every agent is written (`every_agent`). Also accepted as `native-agents`. Needs Mars 0.50.0 (older Mars ignores it as `field.unknown`). See [`[settings.native_agents]`](#settingsnative_agents) |
-| `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today |
+| `min_mars_version` | string | unset | Minimum Mars binary version required for this project, written as `requires-mars` is (a bare `0.30.0` means that or newer, and a range is accepted); a value that does not parse fails the load of every file that holds it. A Mars older than this fails `mars sync` and `mars build launch-bundle` with `[compat-version]` (exit 2) and changes nothing on disk; `mars validate` reports the same error. `--ignore-requires-mars` does not waive it. It applies from the user config too. `mars sync` and `mars validate` warn, once per file, when a key in that file needs a Mars newer than 0.30.0 and the file's own `min_mars_version` is missing or lower; the warning prints the line to write, and Mars never edits the file. Mars before 0.30.0 does not read this key, so a floor of 0.30.0 or lower protects nothing and gets no warning; no key needs more today. A floor of `0.57.0` or higher in `mars.toml` also makes `mars.lock` [the same on every machine](#share-marslock-between-machines) |
 | `models_cache_ttl_hours` | integer | `24` | models.dev catalog refresh-after interval, not a read expiry. Stale usable data returns immediately while a background refresh runs; `0` makes every normal command eligible to schedule refresh. |
 | `catalog_providers` | string[] | unset | models.dev provider keys this project reads from the shared catalog snapshot (which holds every provider). Unset uses `anthropic`, `openai`, `google`, `meta`, `deepseek`, `xai`, `openrouter`. Set replaces that list. `["*"]` reads every provider. Catalog-only: a pin still works if the harness can resolve the provider, and no alias or agent entry is skipped for it. Where set, `mars models aliases` and `mars models list` hide what is on a provider outside it (`models aliases` ends with a line counting them; `models list --all` shows them). |
 | `default_harness` | string | unset | Harness preference after harness_order; must pass the same route assessment. May name `agy`, which is also last in the default order; target scope and caller exclusions still apply |
@@ -582,7 +582,7 @@ their harness's copy stays loadable for them
   goes on top of its dependencies'. Of two packages that don't depend on each other, the one the
   consumer lists first in `[dependencies]` is on top. With `"..."` in both, the agent gets both.
 - **Where it ends up.** Sync writes the skills into the installed `.mars/agents/<name>.md` and
-  the text into `mars.lock`, so native files, launch bundles, `mars agents show` and `mars build plugin`
+  the text into `.mars/machine.lock` (and `mars.lock`, below a floor of 0.57.0), so native files, launch bundles, `mars agents show` and `mars build plugin`
   all have both. (An `.agy` agent file takes no appended text, a package's or a config file's.)
 - **Your users have the last word.** Their [`[agents.<name>]`](#agentsname-overlay) applies on top: its
   `"..."` includes what you added, and it can drop a skill or clear the text.
@@ -1034,6 +1034,81 @@ Mars uses [semver](https://semver.org/) for version resolution. Sources tag rele
 
 Branch or commit pins (non-semver strings) bypass version resolution entirely and fetch the specified ref directly.
 
+## Share mars.lock between machines
+
+By default `mars.lock` also records which files the last machine to sync installed, with their
+checksums. Two people with different targets, settings or checkout folders therefore write different
+files and get merge conflicts over them. Raise the project's floor and `mars.lock` holds only the
+version of each dependency, so everyone writes the same file and it changes only when a dependency
+does:
+
+```toml
+[settings]
+min_mars_version = "0.57.0"
+```
+
+```bash
+mars sync
+git add mars.toml mars.lock
+git commit -m "Share only versions in mars.lock"
+```
+
+```toml
+# mars.lock afterwards
+version = 4
+
+[dependencies.team-agents]
+url = "github.com/you/team-agents"
+version = "v0.2.0"
+commit = "abc123def456"
+
+[dependencies.local]
+path = "../my-agents"
+```
+
+A project `mars init` or `mars add` creates starts this way. Mars never raises the floor of a
+`mars.toml` you already have; `mars upgrade` ends with a line about it until you do. The line has to
+be in `mars.toml` itself: a floor in `mars.local.toml` or `~/.mars/config.toml` doesn't count.
+
+**Before you switch:**
+
+1. Everyone on the project updates to Mars 0.57.0 or newer. If you launch through Meridian, the Mars
+   it installs has to be 0.57.0 too.
+2. Everyone runs `mars sync` once *before* pulling the switch, if their last sync was with a Mars
+   older than 0.56.9. That Mars recorded what it installed only in `mars.lock`. Whoever pulls first
+   gets an error with two ways out, and nothing is changed
+   ([troubleshooting](../troubleshooting.md#this-machine-was-last-synced-by-a-mars-older-than-0569)).
+
+**What each command does to the file:**
+
+- `mars sync` writes a row only when `mars.toml` asks for something the rows don't satisfy: a
+  dependency you added or removed by hand, or a constraint the locked version no longer meets.
+- `mars add`, `mars remove` and `mars upgrade` write what `mars.toml` resolves to *without* the
+  `[overrides]` in your `mars.local.toml`, then install with them. If a source can't be fetched,
+  nothing is written; make it reachable or turn the override off.
+- `mars sync --frozen` fails only when a row would change. A file you edited in a local `path`
+  package is not a change.
+- An override, a package version that needs a newer Mars, or a locked commit that no longer exists
+  changes what is installed on your machine and not the file. If `mars.toml` also moved on, the
+  sync warns `lock-behind` and names the `mars upgrade` that updates the file.
+
+**`path` dependencies** are written as `mars.toml` spells them, relative to the project folder. One
+that another package declares is the path to that package, followed by the path it wrote: a package
+at `pkgs/one` that depends on `../helper` gives `pkgs/one/../helper`.
+
+**Limits:**
+
+- Taking the floor out of `mars.toml` again stops every command that writes, and the error says
+  which line to put back. To go back for good, delete `mars.lock` too; the next sync resolves
+  every version again.
+- Mars older than 0.56.9 calls the new file corrupt, and its `mars repair` would replace it. The floor
+  stops those versions first, unless someone's `mars.local.toml` states a lower `min_mars_version`.
+- Two people who change `mars.toml` separately can still pick different versions, if a package
+  released in between. Merge `mars.lock` as you would any file, then run `mars sync`.
+- A fresh clone has no package model aliases, and no text that packages append to agents, until its
+  first `mars sync`. Commands that need them say so.
+- The user level's `~/.mars/mars.lock` keeps the old format, because nobody shares it.
+
 ## Dialect
 
 The `dialect` key on `[dependencies.<dep>]` controls how Mars reads a dependency's layout and frontmatter and translates it to schema v1 when the package is prepared (see Preparation and the gate). It accepts: `claude`, `agent-skills`, `codex`, `opencode`, `cursor`, `mars-native`.
@@ -1170,7 +1245,7 @@ An entry that sets none of the routing fields (for example `[models.opus]` with 
 
 ### Persistence
 
-Dependency-sourced alias winners are persisted in committed `mars.lock` under `dependency_model_aliases` during finalize. Consumer aliases are **not** baked into lock state — `mars models aliases` overlays fresh consumer config at read time.
+Dependency-sourced alias winners are persisted under `dependency_model_aliases` during finalize: in `.mars/machine.lock` when the project [shares only versions](#share-marslock-between-machines), otherwise in `mars.lock`. Consumer aliases are **not** baked into lock state — `mars models aliases` overlays fresh consumer config at read time.
 
 ## `mars.local.toml`
 

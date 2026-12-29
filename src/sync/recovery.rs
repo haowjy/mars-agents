@@ -25,7 +25,7 @@ use crate::{
     hash,
     lock::{
         self, CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockIndex, LockedItemV2,
-        OutputRecord, OutputState,
+        OutputRecord, OutputState, SharedLock,
     },
     resolve::ResolvedGraph,
     types::{ContentHash, DestPath, SourceName},
@@ -268,13 +268,23 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
     Ok(true)
 }
 
-/// The open step for commands that write `mars.lock` without a sync: the lock with
-/// any interrupted write's ownership folded in, and the records in `mars.lock`. Publish the result
-/// with [`publish`].
-pub(crate) fn load_lock(layout: &Layout) -> Result<(LockFile, InstalledRecords), MarsError> {
+/// The open step for commands that write the lock without a sync: the lock with any interrupted
+/// write's ownership folded in, and what to do with `mars.lock`. They change what is installed here
+/// and no version, so a `mars.lock` that holds only versions, or is about to, is left alone.
+/// Publish the result with [`publish`].
+pub(crate) fn load_lock(
+    layout: &Layout,
+    config: &crate::config::Config,
+) -> Result<(LockFile, SharedLock), MarsError> {
     let mut read = lock::load_shared(layout, lock::OnCorrupt::Fail)?;
+    let portable = super::shared::check(layout, config, &read, false)?;
     recover(layout, &mut read.lock.installed)?;
-    Ok((read.lock, read.shared))
+    let shared = if portable {
+        SharedLock::Keep
+    } else {
+        SharedLock::Records(Box::new(read.shared))
+    };
+    Ok((read.lock, shared))
 }
 
 /// What [`publish`] did: the files it changed, and a diagnostic for each step that failed or left
@@ -285,8 +295,8 @@ pub(crate) struct Published {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The publish step for every writer of `mars.lock`, given the records that file gets and the targets `mars.toml` names (they
-/// decide which lock file a record goes to). The project's lines in the work tree's exclude block
+/// The publish step for every writer of the lock, given what becomes of `mars.lock` and the targets
+/// `mars.toml` names (they decide which records are this machine's own). The project's lines in the work tree's exclude block
 /// come first (`sync::exclude`): the lock being replaced is what says a dropped path's line was the
 /// project's, so a run killed between the two must leave that lock for the next. Then the lock, then
 /// the journal goes, then the target-write record drops what the lock no longer backs and the target
@@ -297,7 +307,7 @@ pub(crate) struct Published {
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
-    shared: &InstalledRecords,
+    shared: &SharedLock,
     project_targets: &std::collections::BTreeSet<String>,
     completed: &[(String, String)],
     dry_run: bool,

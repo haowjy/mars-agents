@@ -55,7 +55,7 @@ relative `MARS_HOME` is taken from the working directory, and a relative `HOME` 
 | File | What it is |
 |---|---|
 | `~/.mars/mars.toml` | The user level's manifest: a project `mars.toml` (`[dependencies]`, `[local-dependencies]`, `[settings]`, …) with no `targets` |
-| `~/.mars/mars.lock` | Its lock, in the same format as a project's |
+| `~/.mars/mars.lock` | Its lock: the version of each package and what Mars installed ([format](../internals/lock-file.md#format)) |
 | `~/.mars/.mars-src/` | Your own items, written by hand, as in a project's `.mars-src/` (items only; any `[dependencies]` in a `mars.toml` here does nothing) |
 | `~/.mars/config.toml` | The settings layer beneath every root, the user level included ([User config](../config/mars-toml.md#user-config)) |
 | `~/.mars/curated.toml` | The user tier of `mars models list` curation ([Curated model rules](../config/choosing-models.md#curated-model-rules-the-file-format)) |

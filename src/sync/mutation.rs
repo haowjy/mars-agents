@@ -38,8 +38,9 @@ pub enum ConfigMutation {
     SetRename {
         source_name: SourceName,
         kind: ItemKind,
-        /// The item's recorded source checksum.
-        content: ContentHash,
+        /// The item's recorded source checksum; `None` when another layer's item is installed in
+        /// its place, which leaves no record of it here.
+        content: Option<ContentHash>,
         from: DestPath,
         to: DestPath,
     },
@@ -297,7 +298,13 @@ pub(crate) fn check_rename(
                 .as_ref()
                 .is_none_or(|locked| locked.source != item.source_name)
     });
-    if overtaken || winner.is_none_or(|item| item.source_hash != *content) {
+    if overtaken
+        || winner.is_none_or(|item| {
+            content
+                .as_ref()
+                .is_some_and(|content| item.source_hash != *content)
+        })
+    {
         return Err(stale_rename(from));
     }
     Ok(())

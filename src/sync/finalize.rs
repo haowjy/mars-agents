@@ -9,7 +9,7 @@ use mars_schema::names::ItemName;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layer::{ClaimOrder, Layer};
-use crate::lock::{InstalledRecords, PrimaryRecord};
+use crate::lock::{InstalledRecords, LockFile, PrimaryRecord};
 use crate::sync::kept_hooks;
 use crate::sync::{ResolvedState, SyncReport, SyncRequest, SyncedState, TargetedState, recovery};
 use crate::types::{MarsContext, SourceName, SourceOrigin};
@@ -52,14 +52,20 @@ pub(crate) fn finalize(
         owned,
         &state.config_entries,
     );
-    let mut new_lock = crate::lock::build(
+    let resolved = &state.applied.planned.targeted.resolved;
+    let installed = crate::lock::build(
         graph,
         &state.applied.applied,
         owned,
         state.config_entries,
         provided_entries,
-        &state.applied.planned.targeted.resolved.loaded.hosts,
+        &resolved.loaded.hosts,
     )?;
+    let mut new_lock = LockFile {
+        versions: resolved.versions.clone(),
+        installed,
+    };
+    new_lock.installed.stand_ins = stand_ins(resolved);
     new_lock.installed.dependency_model_aliases = dep_model_aliases;
     new_lock.installed.yielded = state
         .applied
@@ -156,12 +162,16 @@ pub(crate) fn finalize(
         .into_iter()
         .partition(|target| remaining.contains(target));
     let project_targets = crate::config::targets::project_targets(&loaded.config);
-    let shared = loaded.shared.records_to_write(
-        &new_lock.installed,
-        &state.applied.planned.targeted.target,
-        graph,
-        &project_targets,
-    )?;
+    let shared = loaded
+        .shared
+        .to_write(loaded, &new_lock.versions, request, |shared| {
+            shared.records_to_write(
+                &new_lock.installed,
+                &state.applied.planned.targeted.target,
+                graph,
+                &project_targets,
+            )
+        })?;
     let completed: Vec<(String, String)> = state
         .target_outcomes
         .iter()
@@ -236,6 +246,22 @@ pub(crate) fn finalize(
         primary_agents,
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })
+}
+
+/// The project's packages whose graph node is not the row `mars.lock` has for them. A path package
+/// is spelled differently there, so an override's name decides for one that has a row.
+fn stand_ins(resolved: &ResolvedState) -> crate::lock::Versions {
+    let mut rows = crate::lock::dependency_rows(&resolved.graph, &BTreeMap::new());
+    rows.retain(|name, row| {
+        !crate::layer::is_machine_local(name.as_ref())
+            && (resolved.versions.get(name)).is_none_or(|shared| {
+                let spelling = row.path.is_some()
+                    && shared.path.is_some()
+                    && !resolved.loaded.local.overrides.contains_key(name);
+                row != shared && !spelling
+            })
+    });
+    rows
 }
 
 /// The installed name of the agent each package names, the project's own package included. The

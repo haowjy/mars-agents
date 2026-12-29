@@ -62,6 +62,7 @@ impl InstalledRecords {
         });
         local.yielded = std::mem::take(&mut shared.yielded);
         local.primary = shared.primary.take();
+        local.stand_ins = std::mem::take(&mut shared.stand_ins);
         (shared, local)
     }
 
@@ -147,6 +148,7 @@ impl InstalledRecords {
         }
         self.items.sort_keys();
         self.layers.extend(rest.layers);
+        self.stand_ins.extend(rest.stand_ins);
         for (target, records) in rest.config_entries {
             self.config_entries
                 .entry(target)

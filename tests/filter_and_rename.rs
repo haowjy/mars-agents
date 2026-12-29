@@ -90,7 +90,7 @@ fn rename_applies_path_mapping_during_sync() {
     assert!(mars_agents_dir.child("coder-renamed.md").exists());
     assert!(!mars_agents_dir.child("coder.md").exists());
 
-    let lock_content = fs::read_to_string(dir.child("project").child("mars.lock").path()).unwrap();
+    let lock_content = fs::read_to_string(dir.child("project/.mars/machine.lock").path()).unwrap();
     let lock: Value = toml::from_str(&lock_content).unwrap();
     assert!(
         lock["items"]

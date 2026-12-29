@@ -41,7 +41,7 @@ Check the result:
 mars list                 # what is installed
 mars why reviewer         # which dependency provides it and who requires it
 mars agents show reviewer # the agent as a launch would see it: model, harness, effort, skills
-mars doctor               # the files on disk against mars.lock
+mars doctor               # the files on disk against what Mars installed
 ```
 
 Mars writes `.mars/.gitignore` (`*`) so git ignores `.mars/` automatically. It leaves your
@@ -66,7 +66,7 @@ mars.curated.local.toml
 |---|---|---|
 | `mars.toml` | Your dependencies and settings | Yes |
 | `.mars-src/` | Agents and skills you wrote for this project ([your own agents](project-items.md)) | Yes |
-| `mars.lock` | The exact version of every dependency, and what the project installs from it | Optional: commit it in a team project so everyone stays on the same versions |
+| `mars.lock` | The exact version of every dependency. A project whose `min_mars_version` is below 0.57.0 also has there what it installed ([share only versions](config/mars-toml.md#share-marslock-between-machines)) | Optional: commit it in a team project so everyone stays on the same versions |
 | `mars.curated.toml` | Models you hide or show in `mars models list` ([choosing models](config/choosing-models.md#curated-model-rules-the-file-format)) | Yes: it is shared by the team |
 | `.mars/` | Mars's own store: every installed item before it is copied to a target. Rebuilt by `mars sync` | No (Mars ignores it for you via `.mars/.gitignore`) |
 | `mars.local.toml`, `mars.curated.local.toml` | Settings that are yours alone on this machine, such as a local path to a package or your own hidden models | No |

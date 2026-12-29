@@ -50,7 +50,21 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             ),
         });
     };
+    let mut source_name = locked_item.source.clone();
+    let mut content = Some(locked_item.source_checksum.clone());
     if crate::layer::is_machine_local(&locked_item.source) {
+        let displaced = read.lock.installed.yielded.iter().find(|other| {
+            other.kind == kind
+                && other.target == crate::lock::CANONICAL_TARGET_ROOT
+                && other.name == from_dest.item_name(kind)
+                && !crate::layer::is_machine_local(&other.source)
+        });
+        if let Some(displaced) = displaced {
+            source_name = displaced.source.clone();
+            content = None;
+        }
+    }
+    if crate::layer::is_machine_local(&source_name) {
         let label = crate::layer::source_label(&locked_item.source);
         if crate::layer::is_host(&locked_item.source) {
             let item_name = from_dest.item_name(locked_item.kind);
@@ -78,9 +92,9 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
         mutation: Some(ConfigMutation::SetRename {
-            source_name: locked_item.source,
-            kind: locked_item.kind,
-            content: locked_item.source_checksum,
+            source_name,
+            kind,
+            content,
             from: from_dest,
             to: to.clone(),
         }),

@@ -183,7 +183,7 @@ stateDiagram-v2
 ```
 
 ### Keyed Entry Reconciliation
-Shared by MCP servers, `.agy` plugin pointer, manifest keys, and keyed hooks (`src/target/keyed_entries.rs:190`). Ownership is exact equality against `ConfigEntryRecord.emitted_json` in `mars.lock`.
+Shared by MCP servers, `.agy` plugin pointer, manifest keys, and keyed hooks (`src/target/keyed_entries.rs:190`). Ownership is exact equality against `ConfigEntryRecord.emitted_json` in `.mars/machine.lock`.
 
 ```mermaid
 stateDiagram-v2

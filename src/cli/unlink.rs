@@ -1,6 +1,7 @@
 //! `mars unlink <target>...` — remove Mars-owned content from managed targets.
 
 use crate::error::MarsError;
+use crate::lock::SharedLock;
 use crate::target_sync::pending_targets::PendingTargets;
 use crate::target_sync::removal::{remove_empty_ancestors, remove_served};
 
@@ -38,7 +39,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
-    let (mut lock, mut shared) = crate::sync::recovery::load_lock(&ctx.layout)?;
+    let (mut lock, mut shared) = crate::sync::recovery::load_lock(&ctx.layout, &config)?;
     let mut pending = PendingTargets::load(&ctx.layout)?;
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, false);
     let mut diagnostics = Vec::new();
@@ -64,7 +65,11 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             let had_dir = target_dir.exists();
             let (kept, served) = (lock.installed).split_targets(|other| other != target);
             lock.installed = kept;
-            shared = shared.split_targets(|other| other != target).0;
+            if let SharedLock::Records(records) = &mut shared {
+                **records = std::mem::take(&mut **records)
+                    .split_targets(|other| other != target)
+                    .0;
+            }
             let removed = remove_served(
                 &ctx.layout,
                 &mut lock.installed,

@@ -28,8 +28,17 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
     };
 
-    let mut lock = match crate::lock::load(&ctx.layout) {
-        Ok(l) => l,
+    let read = crate::lock::load_shared(&ctx.layout, crate::lock::OnCorrupt::Fail);
+    let mut lock = match read {
+        Ok(read) => {
+            if let Some(loaded) = &project_config
+                && let Err(e) =
+                    crate::sync::shared::check(&ctx.layout, &loaded.config, &read, false)
+            {
+                diag.error("lock-error", e.to_string());
+            }
+            read.lock
+        }
         Err(e) => {
             diag.error("lock-error", format!("lock file error: {e}"));
             output::print_doctor(&diag.drain(), json);

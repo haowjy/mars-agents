@@ -743,6 +743,10 @@
             "summary": "Make matching tool calls available."
           },
           {
+            "value": "defer",
+            "summary": "Make a tool available without loading its definition up front."
+          },
+          {
             "value": "deny",
             "summary": "Block matching tool calls."
           },
@@ -755,7 +759,7 @@
     },
     "default": [],
     "status": "current",
-    "summary": "Allow, deny, or ask before using tools that match a rule."
+    "summary": "Allow, defer, deny, or ask before using tools that match a rule."
   },
   {
     "key": "harness-overrides",

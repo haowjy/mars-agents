@@ -82,7 +82,8 @@ struct AgentDetail<'a> {
     network: &'a str,
     effort: &'a str,
     rules: &'a [ToolRule],
-    /// Deprecated: derived from `rules`; cannot carry `ask`, `*` or the capability.
+    /// Deprecated: derived from `rules`; cannot carry `ask`, `*` or the capability, nor tell
+    /// a `defer` from an `allow`.
     tools: Vec<String>,
     #[serde(rename = "disallowed-tools")]
     disallowed_tools: Vec<String>,
@@ -500,8 +501,8 @@ fn run_show(
             network: &network,
             effort: &effort,
             rules: &profile.tools.rules,
-            tools: profile.tools.rendered(ToolAction::Allow),
-            disallowed_tools: profile.tools.rendered(ToolAction::Deny),
+            tools: profile.tools.rendered(ToolAction::is_grant),
+            disallowed_tools: profile.tools.rendered(|action| action == ToolAction::Deny),
             warnings: shown_messages(&warnings),
         });
     } else {

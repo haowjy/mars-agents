@@ -46,6 +46,7 @@
     }
   ],
   "allow": [],
+  "defer": [],
   "deny": [
     "mcp_describe",
     "mcp_call",

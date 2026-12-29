@@ -33,12 +33,12 @@ mars list --json | jq -r '.primary.agent // empty'
 
 | Field | Meaning |
 |---|---|
-| `primary` | `null` when no package supplies a default. Absent from Mars before 0.56.1 |
+| `primary` | `null` when no package supplies a default. Absent from Mars before 0.56.2 |
 | `primary.agent` | The name the agent is installed under, after any `rename`, so it can be passed to a launch as it is |
 | `primary.source` | The package that names it, even when the agent installed under that name is the user's own copy: its name in `mars.toml`, `_self` for the project's own, `team-agents (user level)` for the user level's |
 
 - It is what the last sync worked out, read from `.mars/` with no network, so a fresh clone needs a
-  `mars sync` first. After an upgrade from Mars before 0.56.1 it is `null` until the next sync.
+  `mars sync` first. After an upgrade from Mars before 0.56.2 it is `null` until the next sync.
 - Ask at each launch instead of saving the answer: an upgrade, a `rename` or a removed package
   changes it.
 - `--source` and `--kind` don't change it.
@@ -267,8 +267,8 @@ profile order, for the resolved harness. Read meaning from `capability` and emis
 |---|---|
 | `capability` | Canonical capability (`bash`, `edit`, `web`, …), `*` for "every other tool" (an allowlist; it names no tool, so `native` and `native_tools` are empty and `native_status` is omitted), `mcp` for MCP refs, or the author's spelling when Mars does not recognize the name |
 | `pattern` | Scope inside `capability(...)`, or `null`. A `bash` prefix `X:*` is normalized to `X *`. For `mcp`, the `server/tool` reference |
-| `action` | `allow`, `deny` or `ask` |
-| `origin` | Where the rule came from: `profile` (the agent's own), `overlay` (a rule entry in `[agents.<name>.tools]`), `package` (the package's `[package.tools]`, added to an Agent that does not name the key) or `project` (`[settings.tools]`; also an `ask` cut down to an agent's own allow, when the agent closes `*`). Not part of a rule's identity: a profile rule and a project rule with the same key and action are one rule, and it keeps the profile's origin |
+| `action` | `allow`, `deny` or `ask`. A `defer` rule is `allow` here, with a `note`: no harness Mars launches defers a tool per agent |
+| `origin` | Where the rule came from: `profile` (the agent's own), `overlay` (a rule entry in `[agents.<name>.tools]`), `package` (the package's `[package.tools]`, added to an Agent that does not name the key) or `project` (`[settings.tools]`; also an `ask` or `defer` cut down to an agent's own allow, when the agent closes `*`). Not part of a rule's identity: a profile rule and a project rule with the same key and action are one rule, and it keeps the profile's origin |
 | `native` | The harness's permission names for the rule, after scoped-name and conflict resolution. Empty unless `native_status` is `known`; a known rule is also empty when a stricter rule covers it or owns the shared permission. Already resolved: `edit: deny` + `write: allow` on Claude gives the `edit` deny `Edit`, `Write`, `NotebookEdit` and the `write` allow none, so emit `native` as given |
 | `native_tools` | The unscoped harness tool names concerned by the surviving `native` permissions. Never strip patterns or otherwise derive this field from `native`. For a `*: deny` allowlist, the availability set (such as Claude `--tools`) is the union from known `allow` and `ask` rules; a `deny` rule never grants availability. Empty whenever `native` is empty |
 | `native_permission` | `agy` only: the permission strings (`command(git reset --hard)`) Mars carries for this rule's action, for a launcher to pass in `--settings` `permissions.deny` or `permissions.ask`. Omitted on every other entry and harness. Read it only from entries with no `covered_by`; it does not change `native`, `native_tools` or `native_status` |

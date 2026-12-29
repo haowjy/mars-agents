@@ -1,0 +1,147 @@
+{
+  "host": "meridian-flow",
+  "default": "defer",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "read",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "read"
+      ],
+      "native_tools": [
+        "read"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web",
+        "pattern": null,
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "web_search",
+        "web_fetch"
+      ],
+      "native_tools": [
+        "web_search",
+        "web_fetch"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web_search",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then allow); this rule is left out",
+      "covered_by": {
+        "action": "defer",
+        "key": "web"
+      }
+    },
+    {
+      "rule": {
+        "capability": "work_save",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "no native name known for this tool on this harness; left out",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp_describe",
+        "mcp_call",
+        "mcp_run"
+      ],
+      "native_tools": [
+        "mcp_describe",
+        "mcp_call",
+        "mcp_run"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "agent",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "spawn",
+        "thread_message"
+      ],
+      "native_tools": [
+        "spawn",
+        "thread_message"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "read",
+    "mcp_describe",
+    "mcp_call",
+    "mcp_run"
+  ],
+  "defer": [
+    "web_search",
+    "web_fetch"
+  ],
+  "deny": [
+    "spawn",
+    "thread_message"
+  ],
+  "ask": [],
+  "available": [
+    "read",
+    "web_search",
+    "web_fetch",
+    "mcp_describe",
+    "mcp_call",
+    "mcp_run"
+  ]
+}

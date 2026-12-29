@@ -55,6 +55,7 @@
     }
   ],
   "allow": [],
+  "defer": [],
   "deny": [
     "Bash(git push *)",
     "Write"

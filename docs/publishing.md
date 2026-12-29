@@ -128,7 +128,7 @@ doesn't know which of its agents to open first:
 name = "team-agents"
 version = "0.2.0"
 schema = 1
-requires-mars = ">=0.56.1"
+requires-mars = ">=0.56.2"
 
 [package.primary]
 agent = "lead"
@@ -160,7 +160,7 @@ mars list --json | jq -c '.primary'
 - Mars itself starts nothing. A program that starts agents reads the name from
   [`mars list --json`](cli/json-output.md#the-agent-a-project-starts-with), and the user's own
   setting there comes before any package's.
-- Mars before 0.56.1 ignores the table, so its users get no default. `mars version` writes the
+- Mars before 0.56.2 ignores the table, so its users get no default. `mars version` writes the
   `requires-mars` it needs. The older `primary-agent` key still works and is
   [deprecated](config/retired-keys.md#package-primary-agent).
 

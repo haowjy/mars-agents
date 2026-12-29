@@ -24,13 +24,13 @@ A dependency with no `mars.toml` is not a package of this kind: it is read as th
 
 ## Package primary-agent
 
-`primary-agent = "lead"` under `[package]` is deprecated in 0.56.1. It still works and warns
+`primary-agent = "lead"` under `[package]` is deprecated in 0.56.2. It still works and warns
 (`field.deprecated`) until a later minor release stops reading it. Move the name to its own table, which has the
 shape of `[primary]` in Meridian's `meridian.toml`, and raise `requires-mars`:
 
 ```toml
 [package]
-requires-mars = ">=0.56.1"
+requires-mars = ">=0.56.2"
 
 [package.primary]
 agent = "lead"
@@ -58,7 +58,7 @@ tools:
   bash: deny
 ```
 
-A `tools` list (`tools: [read, grep]`) is an error (`tools.list-form`): schema 1 `tools` is a map of capability to `allow`, `deny` or `ask`. To restrict an Agent to a list, write an allowlist: `"*": deny` plus an `allow` per capability.
+A `tools` list (`tools: [read, grep]`) is an error (`tools.list-form`): schema 1 `tools` is a map of capability to `allow`, `defer`, `deny` or `ask`. To restrict an Agent to a list, write an allowlist: `"*": deny` plus an `allow` per capability.
 
 ## Agent MCP tools
 

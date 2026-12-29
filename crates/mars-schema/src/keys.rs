@@ -53,8 +53,8 @@ impl Release {
 pub enum Gate {
     /// The key's presence: an older Mars misreads how the package reads (`schema`, `plugin`).
     Present,
-    /// The key holds tool rules, and the rule's action decides: an older Mars drops the rule,
-    /// so a restricting one (`deny`, `ask`) must not meet one, and an `allow` loses only a grant.
+    /// The key holds tool rules, and the rule's action decides: an older Mars that drops the rule
+    /// must not meet a restricting one (`deny`, `ask`), while an `allow` loses only a grant.
     Rules(fn(&str) -> bool),
     /// The key's value decides: an older Mars refuses a value it doesn't know and fails the
     /// whole sync, so a file that writes a new value needs the row's `since`.
@@ -77,6 +77,10 @@ use Surface::*;
 
 fn denies_or_asks(action: &str) -> bool {
     matches!(action, "deny" | "ask")
+}
+
+fn defers(action: &str) -> bool {
+    action == "defer"
 }
 
 /// Effort requests Mars before 0.35.0 refuses. `null` is YAML's spelling of `auto`.
@@ -103,7 +107,8 @@ fn any_value(_: &str) -> bool {
 /// `min_mars_version` line could: Mars before it ignores the line.
 pub const MIN_MARS_VERSION_SINCE: Release = Release(0, 30, 0);
 
-/// Keys a Mars release gates; the comment on each says what an older Mars does with it.
+/// Keys a Mars release gates; the comment on each says what an older Mars does with it. A key can
+/// have several rows, each gating other values of it.
 pub static GATED: &[Gated] = &[
     // Mars before 0.20.0 reads a `schema = 1` package as pre-v1 and drops what it cannot place.
     Gated {
@@ -142,6 +147,14 @@ pub static GATED: &[Gated] = &[
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
         since: Release(0, 30, 0),
         gate: Gate::Rules(denies_or_asks),
+    },
+    // `defer` in a tool rule table. Mars before 0.56.1 refuses the value: the Agent is invalid, and
+    // a `mars.toml` that uses it fails to load.
+    Gated {
+        key: "tools",
+        surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
+        since: Release(0, 56, 1),
+        gate: Gate::Rules(defers),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the
     // project's, and under its advised `--force` rewrites the shared lock to match.
@@ -264,12 +277,12 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 9),
         gate: Gate::Present,
     },
-    // `[package.primary]`. Mars before 0.56.1 ignores the table, so the package supplies no
+    // `[package.primary]`. Mars before 0.56.2 ignores the table, so the package supplies no
     // default agent.
     Gated {
         key: "primary",
         surfaces: &[Package],
-        since: Release(0, 56, 1),
+        since: Release(0, 56, 2),
         gate: Gate::Present,
     },
     // `[package] primary-agent`. Mars before 0.55.13 ignores the key, so `mars add --json` names no
@@ -411,7 +424,12 @@ pub enum Document {
 pub fn used(document: &toml::Table, kind: Document) -> Vec<Used> {
     let mut used = Vec::new();
     let mut scan = |surface: Surface, label: String, table: &toml::Table| {
-        for row in GATED.iter().filter(|row| on(row.surfaces, surface)) {
+        let rows = GATED.iter().enumerate().filter(|(index, row)| {
+            // One use per key: `floor` reads every row of it.
+            let named = |earlier: &Gated| earlier.key == row.key && on(earlier.surfaces, surface);
+            on(row.surfaces, surface) && !GATED[..*index].iter().any(named)
+        });
+        for (_, row) in rows {
             let Some(value) = table.get(row.key) else {
                 continue;
             };
@@ -538,21 +556,19 @@ impl Floor {
 pub fn floor(used: impl IntoIterator<Item = Used>) -> Option<Floor> {
     let mut floor: Option<Floor> = None;
     for used in used {
-        let Some(row) = GATED
+        let since = GATED
             .iter()
-            .find(|row| row.key == used.key && on(row.surfaces, used.surface))
-        else {
-            continue;
-        };
-        let holds = match row.gate {
-            Gate::Present => true,
-            Gate::Rules(holds) | Gate::Value(holds) => used.value.as_deref().is_some_and(holds),
-        };
-        if holds && floor.as_ref().is_none_or(|floor| row.since > floor.since) {
-            floor = Some(Floor {
-                since: row.since,
-                at: used.at,
-            });
+            .filter(|row| row.key == used.key && on(row.surfaces, used.surface))
+            .filter(|row| match row.gate {
+                Gate::Present => true,
+                Gate::Rules(holds) | Gate::Value(holds) => used.value.as_deref().is_some_and(holds),
+            })
+            .map(|row| row.since)
+            .max();
+        if let Some(since) = since
+            && floor.as_ref().is_none_or(|floor| since > floor.since)
+        {
+            floor = Some(Floor { since, at: used.at });
         }
     }
     floor
@@ -597,4 +613,38 @@ fn scan_policies(
 
 fn on(surfaces: &[Surface], surface: Surface) -> bool {
     surfaces.contains(&surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deferred_tool_needs_a_newer_mars_than_the_rest_of_its_table() {
+        let floor_of = |toml: &str, kind| {
+            floor(used(&toml.parse().unwrap(), kind)).map(|floor| (floor.since, floor.at))
+        };
+        let defer = Release(0, 56, 1);
+        assert_eq!(
+            floor_of(
+                "[package.tools]\nbash = 'deny'\nedit = 'defer'\n",
+                Document::Package
+            ),
+            Some((defer, "`[package.tools]` `edit` = \"defer\"".into()))
+        );
+        for table in ["settings.tools", "agents.a.tools"] {
+            let (since, _) =
+                floor_of(&format!("[{table}]\nedit = 'defer'\n"), Document::Consumer).unwrap();
+            assert_eq!(since, defer, "{table}");
+        }
+        let (since, _) = floor_of("[settings.tools]\nbash = 'deny'\n", Document::Consumer).unwrap();
+        assert_eq!(since, Release(0, 30, 0));
+        assert_eq!(
+            floor([Used::profile_rule("a", "edit", "defer")])
+                .unwrap()
+                .since,
+            defer
+        );
+        assert!(floor([Used::profile_rule("a", "edit", "allow")]).is_none());
+    }
 }

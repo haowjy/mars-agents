@@ -420,7 +420,13 @@ fn legacy_primary_agent(package: &PackageMetadata) -> Option<SchemaDiagnostic> {
                 "`[package] primary-agent = \"{legacy}\"` and `[package.primary] agent = \"{agent}\"` name different agents; keep the one under `[package.primary]` and delete `primary-agent`"
             ),
         ),
-        _ => SchemaDiagnostic::new(
+        Some(_) => SchemaDiagnostic::new(
+            "field.deprecated",
+            Severity::Warning,
+            path,
+            "`[package] primary-agent` is deprecated and `[package.primary]` already names the agent; delete `primary-agent`".to_string(),
+        ),
+        None => SchemaDiagnostic::new(
             "field.deprecated",
             Severity::Warning,
             path,

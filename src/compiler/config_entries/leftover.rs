@@ -438,7 +438,8 @@ fn absolute_root(before: &str) -> Option<&str> {
         })
         .next_back()?;
     let root = &before[start..];
-    let relative = root.ends_with([' ', '.']) || root.contains(['$', '`', '~']);
+    // A tilde inside an absolute path (including a Windows short name) is literal.
+    let relative = root.ends_with([' ', '.']) || root.contains(['$', '`']);
     (!relative).then_some(root)
 }
 

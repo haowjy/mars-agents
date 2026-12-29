@@ -11,8 +11,8 @@ sync installs: a skill (`skill::classify`, below), a plain-copied agent or a hoo
 (`classify::classify_copy`, which hashes the whole output) and a native agent file
 (`TargetDest::of_whole` in `compiler::native_agents`). `TargetDest::action` maps the state, whether
 the package changed the item this sync (`classify::package_changed`: `Installed` or `Updated`, not
-a kept `.mars` edit) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target`,
-`preview_target_overwrites` (`--diff`), native emission and `doctor` all read the same states.
+a kept `.mars` edit) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target` (a sync and `--diff`), native
+emission and `doctor` all read the same states.
 
 ```mermaid
 stateDiagram-v2

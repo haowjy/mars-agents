@@ -59,17 +59,22 @@ pub(crate) fn write(path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
 /// Remove the entries `records` say mars wrote, then append `hooks`, on one loaded document and
 /// one save. A kill leaves the old file or the new one, never the file between the two, and
 /// nothing else writes it between the load and the save. If the save fails the file is as it was.
+/// Where the document's handlers sit now, which a `dry_run` answers without the save.
 pub(crate) fn replace(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     hooks: &[HookEntry],
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
+) -> Result<TrustPositions, MarsError> {
     let mut doc = load(path)?.unwrap_or_else(|| JsonDoc::new(SECTION));
     let stripped = strip(&mut doc, path, records, target, diag);
     append(&mut doc, path, hooks)?;
-    save_or_delete(&doc, path, &[], stripped)
+    if !dry_run {
+        save_or_delete(&doc, path, &[], stripped)?;
+    }
+    Ok(positions(&doc))
 }
 
 /// Save `doc`, or delete the file when it holds nothing but the `ignored` keys. Only a file
@@ -137,21 +142,20 @@ pub(crate) type TrustPositions = BTreeMap<(String, usize, usize), Value>;
 
 /// Where a handler sits in a hook file and what it is: `(event, matcher group, handler)` →
 /// the group's matcher and the handler. Codex keys its trust on exactly this, so an entry
-/// that moves or changes must be reviewed again. Only events `reads` accepts count: Codex
-/// ignores any other key, so a handler there needs no review. Empty when the file is missing
-/// or unreadable.
-pub(crate) fn trust_positions(path: &Path, reads: impl Fn(&str) -> bool) -> TrustPositions {
-    let Ok(Some(doc)) = load(path) else {
-        return BTreeMap::new();
-    };
+/// that moves or changes must be reviewed again. Empty when the file is missing or unreadable.
+pub(crate) fn trust_positions(path: &Path) -> TrustPositions {
+    match load(path) {
+        Ok(Some(doc)) => positions(&doc),
+        _ => BTreeMap::new(),
+    }
+}
+
+fn positions(doc: &JsonDoc) -> TrustPositions {
     let mut positions = BTreeMap::new();
     for (event, groups) in doc.section().into_iter().flatten() {
         let OrderedValue::Array(groups) = groups else {
             continue;
         };
-        if !reads(event) {
-            continue;
-        }
         for (g, group) in groups.iter().enumerate() {
             let group = group.to_json();
             let handlers = group.get("hooks").and_then(Value::as_array);
@@ -167,10 +171,16 @@ pub(crate) fn trust_positions(path: &Path, reads: impl Fn(&str) -> bool) -> Trus
 }
 
 /// The positions in `after` that hold something `before` did not: a new handler, or one that
-/// moved or changed. A handler that only went away needs no new trust.
-pub(crate) fn untrusted_positions(before: &TrustPositions, after: &TrustPositions) -> Vec<String> {
+/// moved or changed. A handler that only went away needs no new trust. Only events `reads` accepts
+/// count: Codex ignores any other key, so a handler there needs no review.
+pub(crate) fn untrusted_positions(
+    before: &TrustPositions,
+    after: &TrustPositions,
+    reads: impl Fn(&str) -> bool,
+) -> Vec<String> {
     after
         .iter()
+        .filter(|((event, _, _), _)| reads(event))
         .filter(|(position, content)| before.get(*position) != Some(*content))
         .map(|((event, group, handler), _)| format!("{event}[{group}][{handler}]"))
         .collect()
@@ -178,21 +188,26 @@ pub(crate) fn untrusted_positions(before: &TrustPositions, after: &TrustPosition
 
 /// Remove the entries `records` say mars wrote, wherever they still equal what
 /// was recorded. The file is saved only if something went, and deleted if nothing else is left.
+/// Where the handlers left sit, or `None` when nothing went; a `dry_run` answers without saving.
 pub(crate) fn remove_recorded(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     ignored: &[&str],
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<(), MarsError> {
+) -> Result<Option<TrustPositions>, MarsError> {
     let Some(mut doc) = load(path)? else {
-        return Ok(());
+        return Ok(None);
     };
     if !strip(&mut doc, path, records, target, diag) {
-        return Ok(());
+        return Ok(None);
     }
-    doc.drop_section_if_empty();
-    save_or_delete(&doc, path, ignored, true)
+    if !dry_run {
+        doc.drop_section_if_empty();
+        save_or_delete(&doc, path, ignored, true)?;
+    }
+    Ok(Some(positions(&doc)))
 }
 
 /// Remove the recorded entries from `doc` in memory; whether any went. An entry that has
@@ -284,6 +299,7 @@ mod tests {
             &record("SessionStart", "original"),
             ".codex",
             &[],
+            false,
             &mut DiagnosticCollector::new(),
         )
         .unwrap();
@@ -312,6 +328,7 @@ mod tests {
                 &record("SessionStart", "original"),
                 ".claude",
                 &[],
+                false,
                 &mut DiagnosticCollector::new(),
             )
             .unwrap();

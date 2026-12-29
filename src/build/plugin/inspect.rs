@@ -78,8 +78,9 @@ impl PluginInputsState {
         match self {
             Self::Current => None,
             Self::Stale { output } => Some(format!(
-                "plugin output {} is older than its authored sources; rebuild it with `mars build plugin`",
-                output.display()
+                "plugin output {} is older than its authored sources; rebuild it with `{}`",
+                output.display(),
+                crate::types::managed_cmd("mars build plugin")
             )),
         }
     }
@@ -98,8 +99,9 @@ impl PluginBuilderState {
         match self {
             Self::Current => None,
             Self::Other { output, built } => Some(format!(
-                "plugin output {} was built by Mars {built}, and this is Mars {MARS_VERSION}, which may write different files; rebuild it with `mars build plugin`",
-                output.display()
+                "plugin output {} was built by Mars {built}, and this is Mars {MARS_VERSION}, which may write different files; rebuild it with `{}`",
+                output.display(),
+                crate::types::managed_cmd("mars build plugin")
             )),
         }
     }

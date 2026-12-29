@@ -194,3 +194,55 @@ fn a_local_only_target_recorded_in_mars_lock_by_mars_0_38_moves_to_machine_lock(
     assert!(text(&project, ".mars/machine.lock").contains(r#"target_root = ".agy""#));
     assert!(project.child(".agy/skills/review/SKILL.md").exists());
 }
+
+#[test]
+fn projects_in_one_work_tree_keep_their_own_exclude_lines() {
+    let dir = TempDir::new().unwrap();
+    let root = project(&dir, "['.claude']");
+    root.child(".git/info").create_dir_all().unwrap();
+    let nested = root.child("nested");
+    for file in ["mars.toml", ".mars-src/skills/review/SKILL.md"] {
+        nested.child(file).write_str(&text(&root, file)).unwrap();
+    }
+    for project in [&root, &nested] {
+        project
+            .child("mars.local.toml")
+            .write_str("[settings]\ntargets = ['./tools']\n")
+            .unwrap();
+        mars_in(&dir, project, &["sync"]);
+    }
+    let tree = dunce::canonicalize(root.path()).unwrap();
+    let listing = |lines: &str| {
+        format!(
+            "# mine\n# >>> mars: machine-local items of {0}\n{lines}# <<< mars: machine-local items of {0}\n!/mine\n",
+            tree.display()
+        )
+    };
+    // Older versions left only the lines of the project synced last.
+    root.child(".git/info/exclude")
+        .write_str(&listing("/nested/tools/skills/review\n"))
+        .unwrap();
+
+    for _ in 0..2 {
+        for project in [&root, &nested] {
+            mars_in(&dir, project, &["sync"]);
+            assert_eq!(
+                text(&root, ".git/info/exclude"),
+                listing("/nested/tools/skills/review\n/tools/skills/review\n")
+            );
+        }
+    }
+
+    // The root project now commits the target.
+    fs::remove_file(root.child("mars.local.toml").path()).unwrap();
+    root.child("mars.toml")
+        .write_str("[settings]\ntargets = ['.claude', './tools']\n")
+        .unwrap();
+    for project in [&root, &nested, &root] {
+        mars_in(&dir, project, &["sync"]);
+        assert_eq!(
+            text(&root, ".git/info/exclude"),
+            listing("/nested/tools/skills/review\n")
+        );
+    }
+}

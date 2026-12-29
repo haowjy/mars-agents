@@ -327,19 +327,26 @@ impl InstalledIgnoreRules {
         serde_json::from_str(&content).unwrap_or_default()
     }
 
-    pub(crate) fn save(&self, mars_dir: &Path) -> Result<(), MarsError> {
+    /// Whether the file changed, which a `dry_run` answers without writing.
+    pub(crate) fn save(&self, mars_dir: &Path, dry_run: bool) -> Result<bool, MarsError> {
         let path = mars_dir.join(IGNORE_RULES_FILENAME);
         if self.items.is_empty() {
-            if path.exists() {
-                let _ = fs::remove_file(&path);
+            // A directory here is not Mars's to delete.
+            let present = path.symlink_metadata().is_ok_and(|found| !found.is_dir());
+            if present && !dry_run {
+                crate::platform::fs::safe_remove(&path)?;
             }
-            return Ok(());
+            return Ok(present);
         }
         let mut bytes = serde_json::to_vec_pretty(self).map_err(|e| MarsError::InvalidRequest {
             message: format!("serialize ignore-rules.json: {e}"),
         })?;
         bytes.push(b'\n');
-        crate::fs::atomic_write(&path, &bytes)
+        let changed = !crate::fs::holds(&path, &bytes);
+        if changed && !dry_run {
+            crate::fs::atomic_write(&path, &bytes)?;
+        }
+        Ok(changed)
     }
 
     pub(crate) fn get(&self, dest_path: &str) -> Option<&InstalledItemIgnore> {

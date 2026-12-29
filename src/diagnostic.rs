@@ -763,7 +763,7 @@ impl DiagnosticCollector {
         self.diagnostics.extend(crate::compiler::lossiness::render(
             &records,
             self.lossiness_mode,
-            self.rerun_verbose,
+            &crate::types::managed_cmd(self.rerun_verbose),
         ));
         self.held.clear();
         self.held_groups.clear();
@@ -793,7 +793,7 @@ impl DiagnosticCollector {
         crate::compiler::lossiness::render_effort_moves(
             &moves,
             self.lossiness_mode,
-            self.rerun_verbose,
+            &crate::types::managed_cmd(self.rerun_verbose),
             &mut self.diagnostics,
         );
         std::mem::take(&mut self.diagnostics)

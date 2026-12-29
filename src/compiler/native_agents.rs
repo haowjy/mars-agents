@@ -45,7 +45,16 @@ impl NativeRemovals {
     }
 }
 
-pub use crate::lock::CompiledNativeOutput;
+pub use crate::lock::{CompiledNativeOutput, NativeOutputChange};
+
+/// What native agent emission leaves in the targets.
+#[derive(Debug, Default)]
+pub(crate) struct NativeCompilation {
+    /// Every file Mars owns there, for the lock.
+    pub outputs: Vec<CompiledNativeOutput>,
+    /// The files this run wrote (in a dry run, would), by `(target_root, dest_path)`.
+    pub written: BTreeMap<(String, String), NativeOutputChange>,
+}
 
 /// Inputs for native harness agent reconcile (removals outside target sync).
 pub(crate) struct NativeAgentReconcileCtx<'a> {
@@ -85,13 +94,14 @@ pub(crate) struct NativeAgentCompileCtx<'a> {
 /// The `SKILL.md` that goes into an agent's file on a harness whose files hold the text of loaded
 /// skills, or `None` when the file only names the skill.
 ///
-/// It is the copy installed in the target, so it agrees with the folder the file names, on the
+/// It is the copy installed in the target (in a dry run, the one `synced` would install), so it agrees with the folder the file names, on the
 /// harness variant and on a local edit. An agent of the project takes only what the project
 /// supplies, as in [`crate::sync::rewrite::RenameIndex`]: its checksum is in `mars.lock`, so the
 /// file must come out the same whatever this machine's user level or host adds or displaces.
 pub(crate) fn loaded_skill_md(
     target: &crate::sync::target::TargetState,
     layout: &Layout,
+    synced: &[crate::target_sync::TargetSyncOutcome],
     agent_dest_path: &str,
     skill: &str,
     harness: HarnessId,
@@ -120,7 +130,15 @@ pub(crate) fn loaded_skill_md(
         .ok()
         .map(|selected| selected.content);
     }
-    let installed = layout.in_target(&harness.target_dir(), format!("skills/{skill}/SKILL.md"));
+    let (target_dir, folder) = (harness.target_dir(), format!("skills/{skill}"));
+    if let Some(unwritten) = synced
+        .iter()
+        .find(|outcome| outcome.target == target_dir)
+        .and_then(|outcome| outcome.unwritten_skill_md.get(&folder))
+    {
+        return Some(unwritten.clone());
+    }
+    let installed = layout.in_target(&target_dir, format!("{folder}/SKILL.md"));
     std::fs::read_to_string(installed).ok()
 }
 
@@ -507,25 +525,16 @@ fn is_native_agent_dest_path(dest_rel: &str) -> bool {
     name.ends_with(".md") || name.ends_with(".toml")
 }
 
-/// Read the canonical agents `is_installed` accepts, by their path in `.mars/`. Any other file in
-/// `.mars/agents/` is the user's: it is not emitted, and one Mars cannot read fails nothing.
+/// Read the canonical agents `is_installed` accepts, by their path in `.mars/`, from the `files` of
+/// `.mars/agents/`. Any other file there is the user's: it is not emitted, and one Mars cannot read fails nothing.
 pub(crate) fn scan_mars_agents(
-    mars_dir: &Path,
+    files: Vec<std::path::PathBuf>,
     is_installed: impl Fn(&str) -> bool,
     diag: &mut DiagnosticCollector,
 ) -> MarsAgentScan {
-    let agents_dir = mars_dir.join("agents");
-    let Ok(entries) = std::fs::read_dir(&agents_dir) else {
-        return MarsAgentScan {
-            agents: Vec::new(),
-            failed_canonical_paths: HashSet::new(),
-        };
-    };
-
     let mut agents = Vec::new();
     let mut failed_canonical_paths = HashSet::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
+    for path in files {
         if path.extension().is_none_or(|ext| ext != "md") {
             continue;
         }
@@ -616,10 +625,12 @@ pub(crate) fn reconcile_native_agent_surfaces(
             }
             let dest_rel = output.dest_path.as_str().to_string();
             let native_path = ctx.layout.in_target(&output.target_root, &dest_rel);
-            if ctx.dry_run && native_path.symlink_metadata().is_ok() {
-                continue;
-            }
-            match crate::target_sync::removal::remove_recorded(&native_path, item.kind, output) {
+            match crate::target_sync::removal::remove_recorded(
+                &native_path,
+                item.kind,
+                output,
+                ctx.dry_run,
+            ) {
                 Removal::Absent | Removal::Removed => {
                     removed.deleted.push((output.target_root.clone(), dest_rel));
                 }
@@ -694,7 +705,7 @@ pub(crate) fn compile_native_agents(
     emitting: &[AgentEmissions],
     model_router: &NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
-) -> Vec<CompiledNativeOutput> {
+) -> NativeCompilation {
     let emit_ctx = NativeAgentEmitCtx {
         layout: ctx.layout,
         old_lock: ctx.old_lock,
@@ -705,7 +716,7 @@ pub(crate) fn compile_native_agents(
         skill_md: ctx.skill_md,
         options: &ctx.options,
     };
-    let mut records = Vec::new();
+    let mut compiled = NativeCompilation::default();
     let mut project_losses = ProjectLosses::default();
     let mut undescribed: BTreeMap<mars_schema::HarnessId, BTreeSet<String>> = BTreeMap::new();
     let mut codex_emitted = false;
@@ -727,7 +738,7 @@ pub(crate) fn compile_native_agents(
                 },
                 &emit_ctx,
                 diag,
-                &mut records,
+                &mut compiled,
                 &mut project_losses,
                 &mut undescribed,
             );
@@ -775,7 +786,7 @@ pub(crate) fn compile_native_agents(
         );
     }
 
-    records
+    compiled
 }
 
 /// The files of one agent that carry a model token Mars could not check.
@@ -784,8 +795,6 @@ struct UncheckedModel {
     token: String,
     targets: Vec<String>,
     concerns: Vec<RecordRef>,
-    /// A dry run would change one of the files, so there is no lock to compare.
-    news_now: bool,
 }
 
 impl UncheckedModel {
@@ -793,7 +802,6 @@ impl UncheckedModel {
         // Every emission of an agent falls back to the same first unknown candidate.
         self.token = token.to_string();
         self.targets.push(target_dir);
-        self.news_now |= concerns.is_empty();
         self.concerns.extend(concerns);
     }
 
@@ -805,15 +813,13 @@ impl UncheckedModel {
             token,
             targets,
             concerns,
-            news_now,
         } = self;
         let message = format!(
             "{agent_name} asks for model \"{token}\", which Mars doesn't know; it is written as is \
-             to {}, where the harness decides. Define an alias with `mars models alias {token} \
-             <model-id>` to translate it.",
-            targets.join(", ")
+             to {}, where the harness decides. Define an alias with `{}` to translate it.",
+            targets.join(", "),
+            crate::types::managed_cmd(&format!("mars models alias {token} <model-id>"))
         );
-        let concerns = if news_now { Vec::new() } else { concerns };
         diag.hold_any(
             concerns,
             Diagnostic::warning("agent.model-unchecked", message),
@@ -934,7 +940,7 @@ pub(crate) fn plan_agent_emissions(
 }
 
 /// Harnesses the plan gives a declared Agent a file in, or `None` when `.mars/agents/` does not
-/// hold what is declared: a kept edit, a displaced project Agent, a dry run.
+/// hold what is declared: a kept edit, a displaced project Agent.
 pub(crate) fn planned_harnesses(
     planned: &[AgentEmissions],
     item: &crate::sync::target::TargetItem,
@@ -1071,7 +1077,7 @@ fn emit_lowered_native_agent(
     agent: &NativeAgentEmit<'_>,
     ctx: &NativeAgentEmitCtx<'_>,
     diag: &mut DiagnosticCollector,
-    records: &mut Vec<CompiledNativeOutput>,
+    compiled: &mut NativeCompilation,
     project_losses: &mut ProjectLosses,
     undescribed: &mut BTreeMap<mars_schema::HarnessId, BTreeSet<String>>,
 ) -> Option<Vec<RecordRef>> {
@@ -1196,10 +1202,8 @@ fn emit_lowered_native_agent(
         }
     };
     if keeps_edit {
-        if !ctx.options.dry_run
-            && let Some(recorded) = recorded
-        {
-            records.push(CompiledNativeOutput {
+        if let Some(recorded) = recorded {
+            compiled.outputs.push(CompiledNativeOutput {
                 owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
                 target_root: target_dir.to_string(),
                 dest_path: dest_rel,
@@ -1210,13 +1214,8 @@ fn emit_lowered_native_agent(
     }
 
     // Reported only for a file Mars writes: a preserved user file has no loss to report. A
-    // file this run leaves as it was reports it only under `--verbose`. A dry run has no lock
-    // to compare, so a file it would change is news at once.
-    let concerns = if ctx.options.dry_run && !unchanged {
-        Vec::new()
-    } else {
-        vec![RecordRef::output(target_dir, &dest_rel)]
-    };
+    // file this run leaves as it was reports it only under `--verbose`.
+    let concerns = vec![RecordRef::output(target_dir, &dest_rel)];
     diag.record_lossy_fields("agent", agent.agent_name, &lowered.lossy_fields, &concerns);
     if let Some(moved) = agent.effort_moved {
         diag.record_effort_move(agent.agent_name, agent.harness.as_str(), moved, &concerns);
@@ -1233,25 +1232,13 @@ fn emit_lowered_native_agent(
             .insert(agent.agent_name.to_string());
     }
 
-    if unchanged {
-        if !ctx.options.dry_run {
-            records.push(CompiledNativeOutput {
-                owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
-                target_root: target_dir.to_string(),
-                dest_path: dest_rel,
-                installed_checksum: checksum,
-            });
-        }
-        return Some(concerns);
-    }
-
-    if ctx.options.dry_run {
-        return Some(concerns);
-    }
-
-    let written = std::fs::create_dir_all(&native_agents_dir)
-        .map_err(|error| MarsError::io("create directory", &native_agents_dir, error))
-        .and_then(|()| crate::fs::atomic_write(&native_path, &lowered.bytes));
+    let written = if unchanged || ctx.options.dry_run {
+        Ok(())
+    } else {
+        std::fs::create_dir_all(&native_agents_dir)
+            .map_err(|error| MarsError::io("create directory", &native_agents_dir, error))
+            .and_then(|()| crate::fs::atomic_write(&native_path, &lowered.bytes))
+    };
     if let Err(error) = written {
         diag.error_each(
             crate::diagnostic::ItemGroup {
@@ -1261,14 +1248,24 @@ fn emit_lowered_native_agent(
             },
             error.to_string(),
         );
-    } else {
-        records.push(CompiledNativeOutput {
-            owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
-            target_root: target_dir.to_string(),
-            dest_path: dest_rel,
-            installed_checksum: checksum,
-        });
+        return Some(concerns);
     }
+    if !unchanged {
+        let change = if dest_exists {
+            NativeOutputChange::Updated
+        } else {
+            NativeOutputChange::Added
+        };
+        compiled
+            .written
+            .insert((target_dir.to_string(), dest_rel.clone()), change);
+    }
+    compiled.outputs.push(CompiledNativeOutput {
+        owner_canonical_dest_path: agent.canonical_dest_path.to_string(),
+        target_root: target_dir.to_string(),
+        dest_path: dest_rel,
+        installed_checksum: checksum,
+    });
     Some(concerns)
 }
 
@@ -1321,16 +1318,23 @@ pub(crate) fn run_native_agent_post_sync_lifecycle(
     compile_ctx: &NativeAgentCompileCtx<'_>,
     model_router: &NativeModelRoutingRuntime<'_>,
     diag: &mut DiagnosticCollector,
-) -> (Vec<CompiledNativeOutput>, NativeRemovals) {
+) -> (NativeCompilation, NativeRemovals) {
     let desired = desired_native_agent_outputs(
         emitting,
         &scan.failed_canonical_paths,
         reconcile_ctx.old_lock,
         compile_ctx,
     );
-    let removed_native_outputs = reconcile_native_agent_surfaces(reconcile_ctx, &desired, diag);
-    let compiled_native_outputs = compile_native_agents(compile_ctx, emitting, model_router, diag);
-    (compiled_native_outputs, removed_native_outputs)
+    // `--diff` reports what a real sync would do to the files, as the real sync does.
+    let mut muted = DiagnosticCollector::new();
+    let reports = !compile_ctx.options.dry_run || compile_ctx.options.preview_warnings;
+    let removed_native_outputs = reconcile_native_agent_surfaces(
+        reconcile_ctx,
+        &desired,
+        if reports { &mut *diag } else { &mut muted },
+    );
+    let compiled = compile_native_agents(compile_ctx, emitting, model_router, diag);
+    (compiled, removed_native_outputs)
 }
 
 /// Each installed agent's name and effective tool rules, for `mars validate`.
@@ -1339,7 +1343,11 @@ pub(crate) fn installed_agent_tools(
     config: &crate::config::EffectiveProjectConfig,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, mars_schema::tool_policy::EffectiveToolPolicy)> {
-    let scan = scan_mars_agents(mars_dir, |_| true, diag);
+    let scan = scan_mars_agents(
+        crate::sync::apply::files_in(&mars_dir.join("agents")),
+        |_| true,
+        diag,
+    );
     let mut agents: Vec<_> = resolve_native_agent_profiles(&scan.agents, config)
         .into_iter()
         .map(|agent| (agent.agent_name, agent.profile.tools))

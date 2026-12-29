@@ -805,4 +805,11 @@ A native file that cannot be deleted is an `output-remove-failed` error: the syn
 
 ## Dry Run
 
-`mars sync --diff` computes compilation diagnostics (lossiness warnings, validation errors) without writing native artifacts. Use this to preview what would be emitted before running a full sync.
+`mars sync --diff` lists each native agent file a sync would write or remove, with the lossiness warnings and validation errors that sync would print, and writes nothing. It is the way to see what a change to `[settings.native_agents]` does before you make it:
+
+```text
+$ mars sync --diff
+  + .claude/agents/reviewer.md (native agent)
+
+  would emit   1 native agents
+```

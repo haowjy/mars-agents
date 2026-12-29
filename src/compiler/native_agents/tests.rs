@@ -133,7 +133,7 @@ fn pending_deletion_does_not_authorize_native_agent_overwrite() {
         &mut diag,
     );
 
-    assert!(records.is_empty());
+    assert!(records.outputs.is_empty());
     assert_eq!(
         std::fs::read_to_string(native_path).unwrap(),
         "# User replacement\n"
@@ -235,7 +235,7 @@ fn compile_with_policy(
     );
     let mut router = test_router(aliases, &models_cache);
     let emitting = agent_emissions(resolved, policy, configured_harnesses, &mut router);
-    compile_native_agents(&ctx, &emitting, &router, &mut diag)
+    compile_native_agents(&ctx, &emitting, &router, &mut diag).outputs
 }
 
 /// A plugin-hosted harness (`agy`) keeps native agents unless Meridian delivers them,

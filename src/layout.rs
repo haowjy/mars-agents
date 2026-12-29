@@ -210,7 +210,7 @@ impl Layout {
         std::fs::create_dir_all(&self.store)
             .map_err(|error| MarsError::io("create directory", &self.store, error))?;
         if self.kind == RootKind::Project {
-            let gitignore = self.store.join(".gitignore");
+            let gitignore = self.store_gitignore();
             match gitignore.symlink_metadata() {
                 Ok(_) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -220,6 +220,17 @@ impl Layout {
             }
         }
         Ok(&self.store)
+    }
+
+    fn store_gitignore(&self) -> PathBuf {
+        self.store.join(".gitignore")
+    }
+
+    /// The `.gitignore` [`Self::ensure_store`] would write.
+    pub(crate) fn missing_store_gitignore(&self) -> Option<PathBuf> {
+        let gitignore = self.store_gitignore();
+        (self.kind == RootKind::Project && gitignore.symlink_metadata().is_err())
+            .then_some(gitignore)
     }
 
     /// Ensure the store exists and acquire its exclusive `sync.lock`.

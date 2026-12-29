@@ -323,6 +323,15 @@ impl SkillProjection {
         self.overrides.get(rel_path).map(Vec::as_slice)
     }
 
+    /// The text the projection writes at `rel_path`, from the canonical tree at `source` where it
+    /// changes nothing.
+    pub(crate) fn text(&self, rel_path: &str, source: &Path) -> Option<String> {
+        match self.rendered(rel_path) {
+            Some(bytes) => String::from_utf8(bytes.to_vec()).ok(),
+            None => fs::read_to_string(source.join(rel_path)).ok(),
+        }
+    }
+
     /// Record what the projection leaves out. `concerns` are the lock records of the native
     /// copy: a projection the sync leaves as it was is news only under `--verbose`.
     pub(crate) fn record_lossiness(

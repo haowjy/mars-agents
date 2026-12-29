@@ -174,17 +174,18 @@ pub(crate) fn atomic_write_preserving_permissions(
 
 /// are always replaced rather than treated as managed output.
 pub fn atomic_write_if_changed(dest: &Path, content: &[u8]) -> Result<bool, MarsError> {
-    let unchanged = dest
-        .symlink_metadata()
-        .ok()
-        .filter(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-        .and_then(|_| fs::read(dest).ok())
-        .is_some_and(|existing| existing == content);
-    if unchanged {
+    if holds(dest, content) {
         return Ok(false);
     }
     atomic_write(dest, content)?;
     Ok(true)
+}
+
+/// Whether `dest` is a regular file with this `content`.
+pub(crate) fn holds(dest: &Path, content: &[u8]) -> bool {
+    dest.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file())
+        && fs::read(dest).is_ok_and(|existing| existing == content)
 }
 
 /// Atomic directory install: copy source tree to a temp dir in the same

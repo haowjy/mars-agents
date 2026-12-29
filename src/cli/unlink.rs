@@ -1,6 +1,7 @@
 //! `mars unlink <target>...` — remove Mars-owned content from managed targets.
 
 use crate::error::MarsError;
+use crate::target_sync::pending_targets::PendingTargets;
 use crate::target_sync::removal::{remove_empty_ancestors, remove_served};
 
 use super::output;
@@ -38,6 +39,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
     let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
+    let mut pending = PendingTargets::load(&ctx.layout)?;
     let mut diagnostics = Vec::new();
     let mut unlinked = Vec::new();
 
@@ -59,7 +61,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             let had_dir = target_dir.exists();
             let (kept, served) = lock.split_targets(|other| other != target);
             lock = kept;
-            let removed = remove_served(&ctx.layout, &mut lock, served)?;
+            let removed = remove_served(&ctx.layout, &mut lock, served, &mut pending, false)?;
             removed_outputs = removed.outputs.len();
             diagnostics.extend(removed.diagnostics);
             remove_empty_ancestors(&target_dir, &target_dir);
@@ -92,9 +94,10 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             &lock,
             &crate::config::targets::project_targets(&config),
             &[],
+            false,
         )
         .map_err(|error| error.after_saving(saved))?;
-        diagnostics.extend(published);
+        diagnostics.extend(published.diagnostics);
     }
     let exit_code = crate::diagnostic::exit_code(&diagnostics);
 
@@ -170,7 +173,8 @@ impl Unlinked {
         } else if self.project_keeps {
             output::print_info(&format!(
                 "mars.toml links `{target}`, not mars.local.toml: `--local` changes nothing; \
-                 run `mars unlink {target}` to remove it for everyone"
+                 run `{}` to remove it for everyone",
+                crate::types::managed_cmd(&format!("mars unlink {target}"))
             ));
         } else {
             output::print_info(&format!(

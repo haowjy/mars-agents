@@ -200,6 +200,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let resolved = ResolvedState {
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
+            store_gitignore_missing: None,
             config: Config::default(),
             local: LocalConfig::default(),
             local_changed: false,
@@ -264,6 +265,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let resolved = ResolvedState {
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
+            store_gitignore_missing: None,
             config: Config::default(),
             local: LocalConfig::default(),
             local_changed: false,
@@ -492,7 +494,7 @@ fn local_modification_preserved() {
     let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
     let options = SyncOptions::default();
     let sync_plan = plan::create(&sync_diff, &options);
-    let result = apply::execute(fixture.mars_dir(), &sync_plan, &options).unwrap();
+    let result = apply::execute(fixture.mars_dir(), &sync_plan).unwrap();
     let first_lock = crate::lock::build(
         &graph,
         &result,
@@ -536,38 +538,6 @@ fn local_modification_preserved() {
         &sync_plan2.actions[0],
         plan::PlannedAction::KeepLocal { .. }
     ));
-}
-
-#[test]
-fn dry_run_produces_plan_without_changes() {
-    let mut fixture = TestFixture::new();
-    let src_idx = fixture.add_source(&[("coder.md", "# Coder")], &[]);
-
-    let (graph, config) = make_graph_config(&fixture, vec![("base", src_idx, FilterMode::All)]);
-
-    let (target, _, _) = target::build(
-        &graph,
-        &config,
-        &test_local_source(),
-        &mut DiagnosticCollector::new(),
-        |_, _| Ok(Vec::new()),
-    )
-    .unwrap();
-    let lock = LockFile::empty();
-    let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
-
-    let dry_options = SyncOptions {
-        dry_run: true,
-        ..SyncOptions::default()
-    };
-
-    let sync_plan = plan::create(&sync_diff, &dry_options);
-    assert!(!sync_plan.actions.is_empty());
-
-    let result = apply::execute(fixture.mars_dir(), &sync_plan, &dry_options).unwrap();
-    assert!(!result.outcomes.is_empty());
-
-    assert!(!fixture.mars_dir().join("agents/coder.md").exists());
 }
 
 #[test]

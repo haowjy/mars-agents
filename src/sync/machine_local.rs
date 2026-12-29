@@ -12,7 +12,7 @@
 //! - **install and exclude**: sync writes the winning content to every target path and shared
 //!   config file whether or not git tracks it, and [`settled`] lists the machine-local outputs
 //!   outside `.mars/` (plus shared config files holding only machine-local entries) in this work
-//!   tree's block of git's `info/exclude` (`sync::exclude`) after the lock is published, so
+//!   tree's block of git's `info/exclude` (`sync::exclude`) before the lock is published, so
 //!   untracked files stay out of `git status` (git ignores exclude rules for tracked files).
 //!
 //! What this work tree's exclude block lists ([`Facts`]) is read once per sync; without git
@@ -163,16 +163,9 @@ fn locked_files(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// What a published `lock` says the exclude block holds (`exclude::settle`): every machine-local
-/// output outside `.mars/`, plus shared config files that hold only machine-local entries.
-pub(crate) fn settled(
-    layout: &Layout,
-    lock: &LockFile,
-    project_targets: &BTreeSet<String>,
-) -> BTreeSet<PathBuf> {
-    let (committed, local) = crate::lock::machine::split(lock.clone(), project_targets);
-    let mut paths: BTreeSet<PathBuf> = local
-        .items
+/// Where `lock` records an item outside `.mars/`.
+fn installed_paths(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
+    lock.items
         .values()
         .flat_map(|item| &item.outputs)
         .filter(|output| output.target_root != CANONICAL_TARGET_ROOT)
@@ -181,7 +174,25 @@ pub(crate) fn settled(
                 .dest_path
                 .resolve(&layout.target(&output.target_root))
         })
-        .collect();
+        .collect()
+}
+
+/// Every path outside `.mars/` that `lock` says the project writes, for this machine or for all.
+pub(crate) fn recorded(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
+    let mut paths = installed_paths(layout, lock);
+    paths.extend(locked_files(layout, lock));
+    paths
+}
+
+/// What a published `lock` says the exclude block holds (`exclude::settle`): every machine-local
+/// output outside `.mars/`, plus shared config files that hold only machine-local entries.
+pub(crate) fn settled(
+    layout: &Layout,
+    lock: &LockFile,
+    project_targets: &BTreeSet<String>,
+) -> BTreeSet<PathBuf> {
+    let (committed, local) = crate::lock::machine::split(lock.clone(), project_targets);
+    let mut paths = installed_paths(layout, &local);
     let committed_files = locked_files(layout, &committed);
     paths.extend(
         locked_files(layout, &local)

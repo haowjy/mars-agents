@@ -100,7 +100,9 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             &lock,
             &crate::config::targets::project_targets(&crate::config::load(&ctx.layout)?),
             &[],
-        )?;
+            false,
+        )?
+        .diagnostics;
         output::print_diagnostics(&diagnostics, false);
     }
 

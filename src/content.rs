@@ -176,7 +176,8 @@ pub(crate) fn stale_host_not_found(kind: ItemKind, name: &str) -> MarsError {
 pub(crate) fn stale_host_message(kind: ItemKind, name: &str) -> String {
     format!(
         "{kind} `{name}` not found: the last sync installed the host's copy, which is now \
-         excluded or absent; run `mars sync` to update"
+         excluded or absent; run `{}` to update",
+        crate::types::managed_cmd("mars sync")
     )
 }
 

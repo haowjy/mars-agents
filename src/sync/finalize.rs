@@ -16,162 +16,157 @@ use crate::types::{MarsContext, SourceName, SourceOrigin};
 
 pub(crate) fn finalize(
     ctx: &MarsContext,
-    state: SyncedState,
+    mut state: SyncedState,
     request: &SyncRequest,
     diag: &mut DiagnosticCollector,
 ) -> Result<SyncReport, MarsError> {
     let layout = &ctx.layout;
+    // Only `--diff` and a real sync report on the files in the targets.
+    let mut muted = DiagnosticCollector::new();
+    let reports = !request.options.dry_run || request.options.preview_warnings;
     let old_lock = &state.applied.planned.targeted.resolved.loaded.old_lock;
     let graph = &state.applied.planned.targeted.resolved.graph;
-    // Native-agent surface deltas for the summary: removals are unambiguous; emits
-    // are filtered to new/changed outputs so steady-state re-emits stay quiet.
+    let dry_run = request.options.dry_run;
     let native_removed: Vec<(String, String)> = state.native_removals.deleted.clone();
     let native_emitted: Vec<(String, String, crate::lock::NativeOutputChange)> = state
-        .compiled_native_outputs
+        .native
+        .written
         .iter()
-        .filter_map(|out| {
-            crate::lock::native_output_change(old_lock, out)
-                .map(|change| (out.target_root.clone(), out.dest_path.clone(), change))
-        })
+        .map(|((root, dest_path), change)| (root.clone(), dest_path.clone(), *change))
         .collect();
 
     let dropped = &state.applied.planned.targeted.resolved.loaded.dropped;
-    let mut dropped_targets: Vec<String> = dropped.recorded_targets().into_iter().collect();
-    let mut pending_targets = Vec::new();
-    // A dry run names what a real run would delete; a real run, what it did.
-    let mut dropped_outputs = Vec::new();
-    if request.options.dry_run {
-        let preview = crate::target_sync::removal::preview_removal(layout, dropped);
-        dropped_outputs = preview.removed;
-        if request.options.preview_warnings {
-            for (root, dest_path) in &preview.kept {
-                crate::target_sync::removal::report_kept(root, dest_path, diag);
-            }
-        }
-    }
+    let dropped_targets = dropped.recorded_targets();
 
     let mut dep_model_aliases = crate::models::dependency_aliases(
         graph,
         &state.applied.planned.targeted.resolved.loaded.effective,
     );
     dep_model_aliases.sort_keys();
-    let locked_dependencies_changed =
-        crate::lock::dependencies_change(old_lock, graph, &dep_model_aliases)
-            || agent_instructions_change(old_lock, &state.applied.planned.targeted.target);
-
     let primary_agents = primary_agents(&state.applied.planned.targeted);
 
-    // Write lock file (regardless of target sync outcome).
-    if !request.options.dry_run {
-        let provided_entries = provided_entries(
-            &state.applied.planned.targeted.target,
-            old_lock,
-            &state.config_entries,
-        );
-        let mut new_lock = crate::lock::build(
-            graph,
-            &state.applied.applied,
-            old_lock,
-            state.config_entries,
-            provided_entries,
-            &state.applied.planned.targeted.resolved.loaded.hosts,
-        )?;
-        new_lock.dependency_model_aliases = dep_model_aliases;
-        new_lock.displaced_committed =
-            displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
-        new_lock.yielded = state
-            .applied
-            .planned
-            .targeted
-            .target
-            .yielded_items()
-            .to_vec();
-        new_lock.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
-        record_hook_source_paths(&mut new_lock, &state.applied.planned.targeted.target, graph);
-        record_agent_instructions(&mut new_lock, &state.applied.planned.targeted.target);
-        let mut confirmed_output_removals: Vec<(String, String)> = state
-            .target_outcomes
-            .iter()
-            .flat_map(|outcome| {
-                outcome
-                    .removed_dest_paths
-                    .iter()
-                    .map(|dest_path| (outcome.target.clone(), dest_path.clone()))
-            })
-            .collect();
-        confirmed_output_removals.extend(state.removed_config_entry_outputs.iter().cloned());
-        confirmed_output_removals.extend(state.native_removals.dropped_records().cloned());
-        crate::lock::apply_target_sync_outputs(&mut new_lock, &state.target_outcomes);
-        crate::lock::apply_removed_native_outputs(
-            &mut new_lock,
-            &state.removed_config_entry_outputs,
-        );
-        crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.config_entry_outputs)?;
-        crate::lock::apply_removed_native_outputs(
-            &mut new_lock,
-            state.native_removals.dropped_records(),
-        );
-        crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.compiled_native_outputs)?;
-        confirmed_output_removals.extend(retry_tombstone_removals(
-            layout,
-            old_lock,
-            &new_lock,
-            &state.applied.ignore_rules,
-            diag,
-        ));
-        crate::lock::retain_unremoved_noncanonical_outputs(
-            &mut new_lock,
-            old_lock,
-            &confirmed_output_removals,
-        );
-        new_lock.finish(unplaced_hook_records(
-            &state.applied.planned.targeted,
-            &crate::config::targets::managed_targets(
-                &state
-                    .applied
-                    .planned
-                    .targeted
-                    .resolved
-                    .loaded
-                    .effective
-                    .project
-                    .settings,
-            ),
-        )?);
-        diag.settle(old_lock, &new_lock);
-        let loaded = &state.applied.planned.targeted.resolved.loaded;
-        new_lock.join(loaded.carried.clone());
-        let removed = crate::target_sync::removal::remove_served(
-            layout,
-            &mut new_lock,
-            loaded.dropped.clone(),
-        )?;
+    // The lock is built (and, but for a dry run, written) whatever target sync could not do.
+    let provided_entries = provided_entries(
+        &state.applied.planned.targeted.target,
+        old_lock,
+        &state.config_entries,
+    );
+    let mut new_lock = crate::lock::build(
+        graph,
+        &state.applied.applied,
+        old_lock,
+        state.config_entries,
+        provided_entries,
+        &state.applied.planned.targeted.resolved.loaded.hosts,
+    )?;
+    new_lock.dependency_model_aliases = dep_model_aliases;
+    new_lock.displaced_committed =
+        displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
+    new_lock.yielded = state
+        .applied
+        .planned
+        .targeted
+        .target
+        .yielded_items()
+        .to_vec();
+    new_lock.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
+    record_hook_source_paths(&mut new_lock, &state.applied.planned.targeted.target, graph);
+    record_agent_instructions(&mut new_lock, &state.applied.planned.targeted.target);
+    let mut confirmed_output_removals: Vec<(String, String)> = state
+        .target_outcomes
+        .iter()
+        .flat_map(|outcome| {
+            outcome
+                .removed_dest_paths
+                .iter()
+                .map(|dest_path| (outcome.target.clone(), dest_path.clone()))
+        })
+        .collect();
+    confirmed_output_removals.extend(state.removed_config_entry_outputs.iter().cloned());
+    confirmed_output_removals.extend(state.native_removals.dropped_records().cloned());
+    crate::lock::apply_target_sync_outputs(&mut new_lock, &state.target_outcomes);
+    crate::lock::apply_removed_native_outputs(&mut new_lock, &state.removed_config_entry_outputs);
+    crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.config_entry_outputs)?;
+    crate::lock::apply_removed_native_outputs(
+        &mut new_lock,
+        state.native_removals.dropped_records(),
+    );
+    crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.native.outputs)?;
+    let files_diag = if reports { &mut *diag } else { &mut muted };
+    confirmed_output_removals.extend(retry_tombstone_removals(
+        layout,
+        old_lock,
+        &new_lock,
+        &state.applied.pending,
+        &state.applied.ignore_rules,
+        dry_run,
+        files_diag,
+    ));
+    crate::lock::retain_unremoved_noncanonical_outputs(
+        &mut new_lock,
+        old_lock,
+        &confirmed_output_removals,
+    );
+    new_lock.finish(unplaced_hook_records(
+        &state.applied.planned.targeted,
+        &crate::config::targets::managed_targets(
+            &state
+                .applied
+                .planned
+                .targeted
+                .resolved
+                .loaded
+                .effective
+                .project
+                .settings,
+        ),
+    )?);
+    diag.settle(old_lock, &new_lock);
+    let loaded = &state.applied.planned.targeted.resolved.loaded;
+    new_lock.join(loaded.carried.clone());
+    let removed = crate::target_sync::removal::remove_served(
+        layout,
+        &mut new_lock,
+        loaded.dropped.clone(),
+        &mut state.applied.pending,
+        dry_run,
+    )?;
+    if reports {
         diag.extend(removed.diagnostics);
-        dropped_outputs = removed.outputs;
-        // A target whose removal failed keeps its records, and the next sync retries it.
-        let remaining = new_lock.recorded_targets();
-        (pending_targets, dropped_targets) = dropped_targets
-            .into_iter()
-            .partition(|target| remaining.contains(target));
-        let project_targets = crate::config::targets::project_targets(&loaded.config);
-        let completed: Vec<(String, String)> = state
-            .target_outcomes
-            .iter()
-            .flat_map(|outcome| {
-                outcome
-                    .synced_outputs
-                    .iter()
-                    .map(|synced| (outcome.target.clone(), synced.dest_path.clone()))
-            })
-            .collect();
-        diag.extend(recovery::publish(
-            layout,
-            &new_lock,
-            &project_targets,
-            &completed,
-        )?);
-        save_installed_ignore_rules(layout.store(), &new_lock, &state.applied.ignore_rules)?;
     }
+    let mut dropped_outputs = removed.outputs;
+    // A target whose removal failed keeps its records, and the next sync retries it.
+    let remaining = new_lock.recorded_targets();
+    let (pending_targets, dropped_targets): (Vec<_>, Vec<_>) = dropped_targets
+        .into_iter()
+        .partition(|target| remaining.contains(target));
+    let project_targets = crate::config::targets::project_targets(&loaded.config);
+    let completed: Vec<(String, String)> = state
+        .target_outcomes
+        .iter()
+        .flat_map(|outcome| {
+            outcome
+                .synced_outputs
+                .iter()
+                .map(|synced| (outcome.target.clone(), synced.dest_path.clone()))
+        })
+        .collect();
+    let recovery::Published {
+        changed: mut records_changed,
+        diagnostics,
+    } = recovery::publish(layout, &new_lock, &project_targets, &completed, dry_run)?;
+    if reports {
+        diag.extend(diagnostics);
+    }
+    let rules = installed_ignore_rules(&new_lock, &state.applied.ignore_rules);
+    if rules.save(layout.store(), dry_run)? {
+        records_changed.push(
+            layout
+                .store()
+                .join(crate::fs::ignore::IGNORE_RULES_FILENAME),
+        );
+    }
+    records_changed.extend(loaded.store_gitignore_missing.clone());
 
     dropped_outputs.retain(|(root, _)| root != crate::lock::CANONICAL_TARGET_ROOT);
 
@@ -191,9 +186,15 @@ pub(crate) fn finalize(
         diagnostics,
         dependency_changes,
         dependency_moves,
-        locked_dependencies_changed,
+        records_changed: records_changed
+            .iter()
+            .map(|path| {
+                let shown = path.strip_prefix(layout.root()).unwrap_or(path);
+                shown.to_string_lossy().replace('\\', "/")
+            })
+            .collect(),
         target_outcomes: state.target_outcomes,
-        dry_run: request.options.dry_run,
+        dry_run,
         dropped_targets,
         pending_targets,
         dropped_outputs,
@@ -461,19 +462,14 @@ fn retry_tombstone_removals(
     layout: &crate::layout::Layout,
     old_lock: &crate::lock::LockFile,
     current_lock: &crate::lock::LockFile,
+    pending: &crate::target_sync::pending_targets::PendingTargets,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Vec<(String, String)> {
     use crate::target_sync::removal::{self, Removal};
 
     let mut removed = Vec::new();
-    let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
-        Ok(pending) => pending,
-        Err(error) => {
-            diag.error("output-remove-failed", error.to_string());
-            return removed;
-        }
-    };
     for item in old_lock.items.values().filter(|item| {
         !item
             .outputs
@@ -510,10 +506,10 @@ fn retry_tombstone_removals(
                     &output.target_root,
                     item.kind,
                     output,
-                    &pending,
+                    pending,
                     ignore_rules,
                 );
-                match judged.remove() {
+                match judged.remove(dry_run) {
                     Removal::Absent | Removal::Removed => {}
                     Removal::Kept => {
                         removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)
@@ -529,7 +525,9 @@ fn retry_tombstone_removals(
                 ));
                 continue;
             }
-            let result = if matches!(item.kind, ItemKind::Agent)
+            let result = if dry_run {
+                Ok(())
+            } else if matches!(item.kind, ItemKind::Agent)
                 || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str())
             {
                 match std::fs::remove_file(&path) {
@@ -553,11 +551,11 @@ fn retry_tombstone_removals(
     removed
 }
 
-fn save_installed_ignore_rules(
-    mars_dir: &std::path::Path,
+/// The ignore rules of the directories `new_lock` records.
+fn installed_ignore_rules(
     new_lock: &LockFile,
     in_memory_rules: &crate::fs::ignore::InstalledIgnoreRules,
-) -> Result<(), MarsError> {
+) -> crate::fs::ignore::InstalledIgnoreRules {
     let mut new_rules = crate::fs::ignore::InstalledIgnoreRules::default();
     for (dest_path, locked) in new_lock.canonical_flat_items() {
         if locked.kind == ItemKind::Agent {
@@ -569,5 +567,5 @@ fn save_installed_ignore_rules(
                 .insert(dest_path.as_str().to_owned(), meta.clone());
         }
     }
-    new_rules.save(mars_dir)
+    new_rules
 }

@@ -209,7 +209,7 @@ fn action_label(action: &crate::sync::apply::ActionTaken) -> &'static str {
     use crate::sync::apply::ActionTaken;
     match action {
         ActionTaken::Installed => "install",
-        ActionTaken::Updated => "overwrite",
+        ActionTaken::Updated | ActionTaken::Repaired => "overwrite",
         ActionTaken::Removed => "remove",
         ActionTaken::Skipped => "skip",
         ActionTaken::Kept => "skip",

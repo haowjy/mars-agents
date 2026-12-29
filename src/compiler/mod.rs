@@ -41,9 +41,13 @@ pub(crate) fn warn_unknown_visibility(
     );
 }
 
-pub use native_agent_manifest::write_native_agent_manifest_from_lock;
+pub(crate) use native_agent_manifest::{
+    NATIVE_AGENT_MANIFEST, write_native_agent_manifest_from_lock,
+};
 pub use native_agents::native_agent_orphan_preserve_paths;
-pub(crate) use native_agents::{NativeRemovals, effective_native_profile, installed_agent_tools};
+pub(crate) use native_agents::{
+    NativeCompilation, NativeRemovals, effective_native_profile, installed_agent_tools,
+};
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
@@ -206,14 +210,9 @@ fn install(
         &loaded.old_lock,
         &applied.applied.outcomes,
     );
-    let installed_lock = if request.options.dry_run {
-        &loaded.old_lock
-    } else {
-        &ownership_lock
-    };
     let mars_agent_scan = native_agents::scan_mars_agents(
-        mars_dir,
-        |path| installed_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
+        applied.store.agent_files(),
+        |path| ownership_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
         diag,
     )
     .with_package_instructions(&applied.planned.targeted.target);
@@ -327,15 +326,20 @@ fn install(
     );
     synced.config_entries = config_entry_compilation.records;
     synced.config_entry_outputs = config_entry_compilation.emitted_outputs;
+    // A generated hook file is a file in its target, so one deleted counts as those do.
+    for (target, _) in &config_entry_compilation.deleted_outputs {
+        if let Some(outcome) = synced
+            .target_outcomes
+            .iter_mut()
+            .find(|outcome| outcome.target == *target)
+        {
+            outcome.items_removed += 1;
+        }
+    }
     synced.rewritten_hook_files = config_entry_compilation.rewritten_outputs;
     synced.config_files_changed = config_entry_compilation.config_files_changed;
     synced.removed_config_entry_outputs = config_entry_compilation.removed_outputs;
 
-    let native_ownership_lock = if request.options.dry_run {
-        old_lock
-    } else {
-        &ownership_lock
-    };
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
         old_lock,
@@ -351,14 +355,21 @@ fn install(
         .collect();
     let native_compile_ctx = native_agents::NativeAgentCompileCtx {
         layout: &ctx.layout,
-        old_lock: native_ownership_lock,
+        old_lock: &ownership_lock,
         changed_canonical: &changed_canonical,
         adopted_paths: adopted_target_paths,
         facts: &synced.applied.planned.targeted.facts,
         saves: &saves,
         skill_md: &|agent, skill, harness| {
             let target = &synced.applied.planned.targeted.target;
-            native_agents::loaded_skill_md(target, &ctx.layout, agent, skill, harness)
+            native_agents::loaded_skill_md(
+                target,
+                &ctx.layout,
+                &synced.target_outcomes,
+                agent,
+                skill,
+                harness,
+            )
         },
         options: native_agents::NativeAgentSurfaceCompileOptions {
             force: request.options.force,
@@ -366,16 +377,15 @@ fn install(
             preview_warnings: request.options.preview_warnings,
         },
     };
-    let (compiled_native_outputs, native_removals) =
-        native_agents::run_native_agent_post_sync_lifecycle(
-            &native_reconcile_ctx,
-            &mars_agent_scan,
-            &planned_agents,
-            &native_compile_ctx,
-            &native_model_router,
-            diag,
-        );
-    synced.compiled_native_outputs = compiled_native_outputs;
+    let (native, native_removals) = native_agents::run_native_agent_post_sync_lifecycle(
+        &native_reconcile_ctx,
+        &mars_agent_scan,
+        &planned_agents,
+        &native_compile_ctx,
+        &native_model_router,
+        diag,
+    );
+    synced.native = native;
     synced.native_removals = native_removals;
 
     let report = finalize(ctx, synced, request, diag);
@@ -544,10 +554,13 @@ pub(crate) fn sync_targets_under_policy(
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
+    store: &crate::sync::apply::AppliedStore,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
+    dry_run: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     kept_loadable: &skills::kept_loadable::KeptLoadable,
+    pending: &mut crate::target_sync::pending_targets::PendingTargets,
     diag: &mut DiagnosticCollector,
 ) -> Vec<crate::target_sync::TargetSyncOutcome> {
     let mut preserve = config_entries::file_hooks::file_hook_output_preserve_paths(old_lock);
@@ -556,8 +569,10 @@ pub(crate) fn sync_targets_under_policy(
     }
     let ctx = crate::target_sync::TargetSyncContext {
         old_lock,
+        store,
         ignore_rules,
         force,
+        dry_run,
         saves,
         kept_loadable,
         orphan_preserve_paths: (!preserve.is_empty()).then_some(&preserve),
@@ -569,7 +584,7 @@ pub(crate) fn sync_targets_under_policy(
     } else {
         suppress_agent_outcomes(outcomes)
     };
-    crate::target_sync::sync_managed_targets(layout, targets, &target_outcomes, &ctx, diag)
+    crate::target_sync::sync_managed_targets(layout, targets, &target_outcomes, &ctx, pending, diag)
 }
 
 /// Each agent's list of models, as native emission builds it: the scan holds the profiles, and

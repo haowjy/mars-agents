@@ -1194,12 +1194,12 @@ package, in `mars.lock`. On every `mars sync`:
 - If a local (`_self`) entry is removed from `mcp/` or `hooks/`, it is removed
   from target config files.
 
-**Dry run** — `mars sync --diff` reports stale entries as warnings but does not
-remove them:
+**Dry run** — `mars sync --diff` lists each config file it would change. With `--verbose` it also
+names the stale entries it would remove:
 
 ```
-warning[stale-config-entry]: target `.claude` has stale config entries:
-  mcp:context7, hook:tool.pre:audit — run `mars sync` to remove them
+info[stale-config-entry]: would remove stale config entries from `.claude`:
+  mcp:context7, hook:tool.pre:audit
 ```
 
 On a normal `mars sync`, successful removal emits an info diagnostic:

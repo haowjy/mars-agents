@@ -33,7 +33,10 @@ pub(crate) struct ConfigEntryCompilation {
     /// Keyed-entry config files this run wrote or deleted, as `(target_root, file path, what
     /// it holds)`.
     pub config_files_changed: Vec<(String, String, crate::target::KeyedKind)>,
+    /// Generated hook files that lost their record: deleted, already gone, or kept as edited.
     pub removed_outputs: Vec<(String, String)>,
+    /// Those of them this run deleted.
+    pub deleted_outputs: Vec<(String, String)>,
 }
 
 /// The caller owns eligibility checks, including whether an installed MCP
@@ -93,6 +96,8 @@ pub(crate) fn compile_config_entries(
     let mut desired_file_outputs = std::collections::BTreeSet::new();
     let emitted_outputs = Vec::new();
     let mut removed_outputs = Vec::new();
+    let mut deleted_outputs = Vec::new();
+    let mut merged = MergedHooks::new();
 
     // First lower every target without mutating its config. Stale hook removal
     // is name-based across native events, so it must run before replacement
@@ -106,7 +111,7 @@ pub(crate) fn compile_config_entries(
             .targeted
             .target
             .selected_hooks_for_target(target_root)
-            .filter(|hook| emits_installed_copy(&hook.dir, target_outcomes, dry_run))
+            .filter(|hook| emits_installed_copy(&hook.dir, target_outcomes))
             .collect::<Vec<_>>();
         let selected_mcp = applied
             .planned
@@ -116,7 +121,7 @@ pub(crate) fn compile_config_entries(
             .filter(|(dir, item)| {
                 // A server whose `command`/`args` name no directory has nothing
                 // to wait for: its entry is all it installs.
-                !item.uses_dir_token() || emits_installed_copy(dir, target_outcomes, dry_run)
+                !item.uses_dir_token() || emits_installed_copy(dir, target_outcomes)
             })
             .collect::<Vec<_>>();
         let mcp_entries = selected_mcp
@@ -324,75 +329,11 @@ pub(crate) fn compile_config_entries(
             unchanged_records.insert(target_root, desired);
         }
     }
-    if dry_run {
-        for (target_root, records) in previous_records {
-            let stale: Vec<&str> = records
-                .keys()
-                .filter(|key| {
-                    !desired_records
-                        .get(target_root)
-                        .is_some_and(|desired| desired.contains_key(*key))
-                })
-                .map(String::as_str)
-                .collect();
-            if !stale.is_empty() {
-                diag.warn_advisory(
-                    "stale-config-entry",
-                    format!(
-                        "target `{target_root}` has stale config entries: {} — run `{}` to remove them",
-                        stale.join(", "),
-                        ctx.layout.cmd("sync"),
-                    ),
-                );
-            }
-        }
-        // A dry run has no real pass after this one, so its warnings are the ones `--diff` shows;
-        // other dry runs drop them.
-        let mut scratch = DiagnosticCollector::new();
-        let preview_diag = if preview_warnings {
-            &mut *diag
-        } else {
-            &mut scratch
-        };
-        let mut rewritten_outputs = Vec::new();
-        for (target_root, files) in &pending_file_writes {
-            for (_, relative, content) in files {
-                let state = file_hooks::FileState::settle(
-                    &ctx.layout.in_target(target_root, relative),
-                    content,
-                    old_lock,
-                    target_root,
-                    relative,
-                    force,
-                    preview_diag,
-                );
-                if state == file_hooks::FileState::Rewritten {
-                    rewritten_outputs.push((target_root.clone(), relative.clone()));
-                }
-            }
-        }
-        // A merged hook file that is not already as a real sync would leave it is rewritten.
-        rewritten_outputs.extend(pending_hooks.keys().filter_map(|target_root| {
-            merge_file(target_root).map(|merge| (target_root.clone(), merge.file.to_string()))
-        }));
-        // Preview the MCP files a real sync would write.
-        let config_files_changed = reconcile_all_keyed(
-            &ctx.layout,
-            previous_records,
-            &desired_keyed,
-            force,
-            true,
-            preview_diag,
-        )
-        .files_changed;
-        return ConfigEntryCompilation {
-            records: desired_records,
-            emitted_outputs,
-            rewritten_outputs,
-            config_files_changed,
-            removed_outputs,
-        };
-    }
+    // What follows is about the files in the targets. Only `--diff` and a real sync report on
+    // those; another dry run (`mars validate`) goes through the same steps without a word.
+    let mut muted = DiagnosticCollector::new();
+    let muted_run = dry_run && !preview_warnings;
+    let files_diag = if muted_run { &mut muted } else { &mut *diag };
 
     // Codex skips a hook it has not been told to trust, keyed on its position in the file;
     // `hooks.json` before this sync is what the user last reviewed.
@@ -412,9 +353,9 @@ pub(crate) fn compile_config_entries(
                     if pending_hooks.contains_key(operation.target_root()) {
                         return RemovalReport::confirmed();
                     }
-                    remove_hooks(operation, &ctx.layout, diag)
+                    remove_hooks(operation, &ctx.layout, dry_run, &mut merged, diag)
                 },
-                diag,
+                files_diag,
             );
 
     for (target_root, paths) in file_hook_output_preserve_paths(old_lock) {
@@ -433,14 +374,18 @@ pub(crate) fn compile_config_entries(
                 continue;
             };
             let path = ctx.layout.in_target(&target_root, &dest_path);
-            match crate::target_sync::removal::remove_recorded(&path, kind, record) {
-                Removal::Absent | Removal::Removed => removed_outputs.push(pair),
+            match crate::target_sync::removal::remove_recorded(&path, kind, record, dry_run) {
+                Removal::Absent => removed_outputs.push(pair),
+                Removal::Removed => {
+                    deleted_outputs.push(pair.clone());
+                    removed_outputs.push(pair);
+                }
                 Removal::Kept => {
-                    crate::target_sync::removal::report_kept(&target_root, &dest_path, diag);
+                    crate::target_sync::removal::report_kept(&target_root, &dest_path, files_diag);
                     removed_outputs.push(pair);
                 }
                 Removal::Failed(error) => {
-                    crate::target_sync::removal::report_failed(&target_root, &error, diag);
+                    crate::target_sync::removal::report_failed(&target_root, &error, files_diag);
                 }
             }
         }
@@ -455,26 +400,30 @@ pub(crate) fn compile_config_entries(
         previous_records,
         &desired_keyed,
         force,
-        false,
-        diag,
+        dry_run,
+        files_diag,
     );
-    let mut compiled = apply_replacement_writes(
+    let (mut compiled, removed_hooks) = apply_replacement_writes(
         ctx,
         old_lock,
         ownership_lock,
         retention,
         pending_hooks,
         &to_remove,
-        &keyed_removed,
         pending_file_writes,
         &desired_records,
         unchanged_records,
         force,
-        diag,
+        dry_run,
+        files_diag,
         emitted_outputs,
         removed_outputs,
+        &mut merged,
     );
+    warn_untrusted(&trust_before, &merged, files_diag);
     compiled.config_files_changed = config_files_changed;
+    compiled.deleted_outputs = deleted_outputs;
+    report_removed(&removed_hooks, &keyed_removed, dry_run, diag);
     for (target_root, records) in keyed_records {
         compiled
             .records
@@ -482,40 +431,49 @@ pub(crate) fn compile_config_entries(
             .or_default()
             .extend(records);
     }
-    warn_untrusted(&trust_before, &trust_snapshots(ctx, &target_roots), diag);
     compiled
 }
 
-type TrustSnapshots = BTreeMap<String, (String, crate::target::hook_file::TrustPositions)>;
+/// Each merged hook file a run changed, by target root, with where its handlers sit now.
+pub(crate) type MergedHooks = BTreeMap<String, crate::target::hook_file::TrustPositions>;
 
-fn trust_snapshots(ctx: &MarsContext, target_roots: &[String]) -> TrustSnapshots {
+fn trust_snapshots(ctx: &MarsContext, target_roots: &[String]) -> MergedHooks {
     target_roots
         .iter()
         .filter_map(|root| {
-            let target = mars_schema::hooks::targets::target(root)?;
-            let file = target.merge_file().filter(|m| m.trust_gated)?.file;
-            let positions = crate::target::hook_file::trust_positions(
-                &ctx.layout.in_target(root, file),
-                |event| target.reads(event),
-            );
-            Some((root.clone(), (format!("{root}/{file}"), positions)))
+            let file = merge_file(root).filter(|merge| merge.trust_gated)?.file;
+            let path = ctx.layout.in_target(root, file);
+            Some((
+                root.clone(),
+                crate::target::hook_file::trust_positions(&path),
+            ))
         })
         .collect()
 }
 
-fn warn_untrusted(before: &TrustSnapshots, after: &TrustSnapshots, diag: &mut DiagnosticCollector) {
-    for (root, (file, positions)) in after {
-        let Some((_, previous)) = before.get(root) else {
+/// Say which handlers of the trust-gated files in `before` need a review now that the files hold
+/// what `merged` says.
+fn warn_untrusted(before: &MergedHooks, merged: &MergedHooks, diag: &mut DiagnosticCollector) {
+    for (root, previous) in before {
+        let (Some(positions), Some(target)) =
+            (merged.get(root), mars_schema::hooks::targets::target(root))
+        else {
             continue;
         };
-        let changed = crate::target::hook_file::untrusted_positions(previous, positions);
+        let Some(merge) = target.merge_file() else {
+            continue;
+        };
+        let changed = crate::target::hook_file::untrusted_positions(previous, positions, |event| {
+            target.reads(event)
+        });
         if changed.is_empty() {
             continue;
         }
         diag.warn_advisory(
             "codex-hooks-need-trust",
             format!(
-                "`{file}` has {} new or moved hook handler(s) ({}); open Codex and run `/hooks` to review and trust them. Codex skips them until then",
+                "`{root}/{}` has {} new or moved hook handler(s) ({}); open Codex and run `/hooks` to review and trust them. Codex skips them until then",
+                merge.file,
                 changed.len(),
                 changed.join(", ")
             ),
@@ -523,9 +481,13 @@ fn warn_untrusted(before: &TrustSnapshots, after: &TrustSnapshots, diag: &mut Di
     }
 }
 
+/// Remove one target's recorded hook entries from the file they merge into, adding it to `merged`
+/// when it changes.
 pub(crate) fn remove_hooks(
     operation: RemovalOperation<'_>,
     layout: &Layout,
+    dry_run: bool,
+    merged: &mut MergedHooks,
     diag: &mut DiagnosticCollector,
 ) -> RemovalReport {
     let target_root = operation.target_root().to_owned();
@@ -536,11 +498,15 @@ pub(crate) fn remove_hooks(
             &removal.prior_records,
             &target_root,
             ignored,
+            dry_run,
             diag,
         )
         .map_or_else(
             |error| RemovalReport::failed(error, removal.prior_records.clone()),
-            |()| RemovalReport::confirmed(),
+            |positions| {
+                merged.extend(positions.map(|positions| (target_root.clone(), positions)));
+                RemovalReport::confirmed()
+            },
         ),
         None => RemovalReport::confirmed(),
     };
@@ -550,8 +516,10 @@ pub(crate) fn remove_hooks(
 pub(crate) fn report_removed(
     hooks: &BTreeMap<String, Vec<String>>,
     keyed: &BTreeMap<String, Vec<String>>,
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) {
+    let removed = if dry_run { "would remove" } else { "removed" };
     for target_root in hooks.keys().chain(keyed.keys()).collect::<BTreeSet<_>>() {
         let keys: Vec<&str> = [hooks.get(target_root), keyed.get(target_root)]
             .into_iter()
@@ -565,7 +533,7 @@ pub(crate) fn report_removed(
         diag.info(
             "stale-config-entry",
             format!(
-                "removed stale config entries from `{target_root}`: {}",
+                "{removed} stale config entries from `{target_root}`: {}",
                 keys.join(", ")
             ),
         );
@@ -651,21 +619,21 @@ fn apply_replacement_writes(
     retention: crate::surface_ownership::retention::RetentionPlan,
     pending_hooks: BTreeMap<String, Vec<HookEntry>>,
     prior_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
-    keyed_removed: &BTreeMap<String, Vec<String>>,
     pending_file_writes: BTreeMap<String, Vec<(String, String, String)>>,
     desired_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     unchanged_records: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     force: bool,
+    dry_run: bool,
     diag: &mut DiagnosticCollector,
     mut emitted_outputs: Vec<crate::lock::CompiledNativeOutput>,
     removed_outputs: Vec<(String, String)>,
-) -> ConfigEntryCompilation {
+    merged: &mut MergedHooks,
+) -> (ConfigEntryCompilation, BTreeMap<String, Vec<String>>) {
     // A target's recorded hooks are removed and the desired ones appended in `hook_file::replace`,
     // after keyed-entry reconcile, so the file is loaded after every other writer of it is done. A failed
     // write leaves the file as it was, so the target keeps its prior records.
     let mut written_records = unchanged_records;
     let mut failed_targets = BTreeSet::new();
-    let mut rewritten_outputs = Vec::new();
     for (target_root, hooks) in pending_hooks {
         let Some(permit) = retention.write_permit(&target_root) else {
             diag.info(
@@ -681,31 +649,36 @@ fn apply_replacement_writes(
         };
         let (target_dir, hooks) = write.into_parts(&ctx.layout);
         let prior = prior_records.get(&target_root);
-        if let Err(error) = crate::target::hook_file::replace(
+        let written = crate::target::hook_file::replace(
             &target_dir.join(merge.file),
             prior.unwrap_or(&BTreeMap::new()),
             &target_root,
             &hooks,
+            dry_run,
             diag,
-        ) {
-            diag.error(
-                "config-entry-write",
-                format!("hooks in `{target_root}` were not written: {error}"),
-            );
-            written_records
-                .entry(target_root.clone())
-                .or_default()
-                .extend(
-                    prior
-                        .into_iter()
-                        .flatten()
-                        .filter(|(key, _)| key.starts_with(HOOK_KEY_PREFIX))
-                        .map(|(key, record)| (key.clone(), record.clone())),
+        );
+        let positions = match written {
+            Ok(positions) => positions,
+            Err(error) => {
+                diag.error(
+                    "config-entry-write",
+                    format!("hooks in `{target_root}` were not written: {error}"),
                 );
-            failed_targets.insert(target_root);
-            continue;
-        }
-        rewritten_outputs.push((target_root.clone(), merge.file.to_string()));
+                written_records
+                    .entry(target_root.clone())
+                    .or_default()
+                    .extend(
+                        prior
+                            .into_iter()
+                            .flatten()
+                            .filter(|(key, _)| key.starts_with(HOOK_KEY_PREFIX))
+                            .map(|(key, record)| (key.clone(), record.clone())),
+                    );
+                failed_targets.insert(target_root);
+                continue;
+            }
+        };
+        merged.insert(target_root.clone(), positions);
         written_records
             .entry(target_root.clone())
             .or_default()
@@ -719,6 +692,10 @@ fn apply_replacement_writes(
             );
     }
 
+    let mut rewritten_outputs: Vec<(String, String)> = merged
+        .keys()
+        .filter_map(|root| Some((root.clone(), hook_file(root)?.0.to_string())))
+        .collect();
     for (target_root, files) in pending_file_writes {
         let Some(permit) = retention.write_permit(&target_root) else {
             diag.info(
@@ -734,6 +711,7 @@ fn apply_replacement_writes(
             old_lock,
             ownership_lock,
             force,
+            dry_run,
             diag,
             &mut emitted_outputs,
             &mut rewritten_outputs,
@@ -742,7 +720,6 @@ fn apply_replacement_writes(
 
     let mut removed_hooks = retention.removed_keys().clone();
     removed_hooks.retain(|target_root, _| !failed_targets.contains(target_root));
-    report_removed(&removed_hooks, keyed_removed, diag);
 
     let mut records = retention.into_retained_records();
     for (target_root, target_records) in written_records {
@@ -751,13 +728,15 @@ fn apply_replacement_writes(
             .or_default()
             .extend(target_records);
     }
-    ConfigEntryCompilation {
+    let compiled = ConfigEntryCompilation {
         records,
         emitted_outputs,
         rewritten_outputs,
         config_files_changed: Vec::new(),
         removed_outputs,
-    }
+        deleted_outputs: Vec::new(),
+    };
+    (compiled, removed_hooks)
 }
 
 /// Whether target sync installed `dir`'s copy; without one the caller withholds the config entry
@@ -766,12 +745,7 @@ fn apply_replacement_writes(
 fn emits_installed_copy(
     dir: &PackageDir,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
-    dry_run: bool,
 ) -> bool {
-    // A dry run performs no target sync, so there is no install record to read.
-    if dry_run {
-        return true;
-    }
     target_outcomes.iter().any(|outcome| {
         outcome.target == dir.target()
             && outcome.synced_outputs.iter().any(|output| {

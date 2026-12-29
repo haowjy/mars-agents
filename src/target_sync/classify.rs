@@ -103,6 +103,7 @@ pub(crate) fn classify_copy(
     // The update can change what it ignores, and a file of the user's is then no edit.
     if state == TargetDest::Edited
         && kind != ItemKind::Agent
+        && let Some(recorded) = recorded
         && crate::hash::files_covered(dest, item_ignore, recorded).is_some()
     {
         return TargetDest::Stale;

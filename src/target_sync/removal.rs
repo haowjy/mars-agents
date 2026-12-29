@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use mars_schema::item::ItemKind;
 
-use crate::conflict_saves::{ConflictSaves, Loss};
+use crate::conflict_saves::ConflictSaves;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
 use crate::lock::{InstalledRecords, OutputRecord};
@@ -122,15 +122,13 @@ pub(crate) struct Judged {
 }
 
 enum Contents {
-    /// One file, or a skill whose files are unknown.
+    /// One file, a hook or MCP server directory with only Mars's files in it, or a skill whose files
+    /// are unknown.
     Whole,
     /// A skill: the files it shipped, which are all it loses.
     Skill(BTreeSet<String>),
-    /// A hook or MCP server directory, removed whole: where it is, and the user's files in it.
-    Dir {
-        found: PathBuf,
-        user_files: Vec<PathBuf>,
-    },
+    /// A hook or MCP server directory with files that are or may be the user's: moved, not deleted.
+    Mixed,
 }
 
 /// Look at the output `record` names in `target` (rooted at `target_root`), with the files a skill
@@ -185,31 +183,22 @@ pub(crate) fn judge(
     }
 }
 
-/// A hook or MCP server directory is what Mars wrote while `recorded` covers some of its files; the
-/// rest are the user's. One that is only set aside is a replacement or removal that was killed.
+/// A hook or MCP server directory is what Mars wrote while `recorded` covers some of its files. It is
+/// deleted only when that is all of them.
 fn judge_dir(
     path: &Path,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
     recorded: Option<&ContentHash>,
 ) -> (Result<Check, MarsError>, Contents) {
-    let in_place = path.symlink_metadata().is_ok();
-    let found = if in_place {
-        path.to_path_buf()
-    } else {
-        crate::fs::set_aside_path(path)
-    };
-    let covered = crate::hash::files_covered(&found, item_ignore, recorded);
-    let (check, user_files) = match covered {
-        Some(covered) => match user_files::uncovered(&found, &covered) {
-            Ok(files) => (Ok(Check::Own), files),
-            Err(error) => (Err(error), Vec::new()),
-        },
-        None if in_place => (Ok(Check::Changed), Vec::new()),
-        // Partly deleted, and the user's files in it were saved or carried before that began.
-        None if skill::is_real_dir(&found) => (Ok(Check::Own), Vec::new()),
-        None => (Ok(Check::Absent), Vec::new()),
-    };
-    (check, Contents::Dir { found, user_files })
+    if !crate::surface_ownership::target_dest_exists(path) {
+        return (Ok(Check::Absent), Contents::Whole);
+    }
+    match recorded.map(|recorded| user_files::user_files(path, item_ignore, recorded)) {
+        Some(Ok(None)) => (Ok(Check::Changed), Contents::Whole),
+        Some(Ok(Some(files))) if files.is_empty() => (Ok(Check::Own), Contents::Whole),
+        // It holds more, or nothing can tell.
+        _ => (Ok(Check::Own), Contents::Mixed),
+    }
 }
 
 impl Judged {
@@ -223,37 +212,20 @@ impl Judged {
 
     /// Remove the output, unless it is no longer what Mars wrote. A skill whose shipped files are
     /// known loses only those, and the directory with them once nothing else is in it. A hook or
-    /// MCP server directory goes whole, once the user's files in it are saved. A `dry_run` deletes
-    /// nothing and gives the same answer.
+    /// MCP server directory with anything else in it is moved to the save folder. A `dry_run`
+    /// removes nothing and gives the same answer.
     pub(crate) fn remove(
         self,
         dry_run: bool,
         saves: &ConflictSaves,
         diag: &mut DiagnosticCollector,
     ) -> Removal {
-        // `.mars` is Mars's own store: nothing in it is the user's.
-        if let Contents::Dir { found, user_files } = &self.contents
-            && self.target != crate::lock::CANONICAL_TARGET_ROOT
-        {
-            for file in user_files {
-                let dest_rel = format!("{}/{}", self.dest_rel, file.display());
-                let path = found.join(file);
-                // A socket or FIFO, as a server can leave behind, holds nothing to save.
-                if !path.is_symlink() && !path.is_file() {
-                    continue;
-                }
-                if let Err(error) =
-                    saves.save(&self.target, &dest_rel, &path, Loss::WithDirectory, diag)
-                {
-                    let error = std::io::Error::other(error.to_string());
-                    return Removal::Failed(MarsError::io("save your files in", found, error));
-                }
-            }
-        }
+        // A dry run still says what it would move.
+        let dry_run = dry_run && !matches!(self.contents, Contents::Mixed);
         remove_own(self.check, dry_run, || match &self.contents {
             Contents::Whole => crate::platform::fs::safe_remove(&self.path),
             Contents::Skill(shipped) => skill::remove_shipped(&self.path, shipped),
-            Contents::Dir { .. } => crate::fs::remove_dir_aside(&self.path),
+            Contents::Mixed => saves.take(&self.target, &self.dest_rel, &self.path, diag),
         })
     }
 }

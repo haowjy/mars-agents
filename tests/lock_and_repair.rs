@@ -278,11 +278,19 @@ fn a_git_ignored_file_in_a_hook_directory_survives_a_pulled_upgrade_and_unlink()
     installed.child("run.sh").assert("echo two\n");
     installed.child("notes.local").assert("mine");
 
-    mars_in(dir.child("b").path(), &["unlink", ".claude"])
-        .assert()
-        .success();
+    let conflicts = dir.child("b/.mars/conflicts");
+    conflicts.write_str("in the way").unwrap();
+    for args in [&["unlink", ".claude"][..], &["sync"]] {
+        mars_in(dir.child("b").path(), args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("hooks/audit"));
+        installed.child("notes.local").assert("mine");
+    }
+    fs::remove_file(conflicts.path()).unwrap();
+    mars_in(dir.child("b").path(), &["sync"]).assert().success();
     installed.assert(predicate::path::missing());
-    let saved: Vec<_> = fs::read_dir(dir.child("b/.mars/conflicts").path())
+    let saved: Vec<_> = fs::read_dir(conflicts.path())
         .unwrap()
         .map(|folder| folder.unwrap().path())
         .collect();

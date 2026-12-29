@@ -98,7 +98,7 @@ fn on_disk(layout: &Layout, kind: ItemKind, output: &OutputRecord) -> bool {
     };
     let path = layout.in_target(&output.target_root, output.dest_path.as_str());
     if kind == ItemKind::Skill {
-        return hash::files_covered(&path, None, Some(recorded)).is_some();
+        return hash::files_covered(&path, None, recorded).is_some();
     }
     let file = kind == ItemKind::Agent || is_generated_hook_file(kind, output.dest_path.as_str());
     let Ok(metadata) = path.symlink_metadata() else {

@@ -20,10 +20,12 @@ The rules that go wrong in practice:
 - **A kill between the two renames leaves the destination missing**, with the old tree under the
   backup name. The next run deletes the backup and writes again. That is safe only for a destination
   nothing reads between runs. Two swaps restore the backup by renaming it back: the plugin output
-  tree's recovery, and a hook or MCP server directory's when the backup holds files of the user's.
+  tree's recovery, and a hook or MCP server directory's when the recorded checksum shows the backup
+  is Mars's (`user_files::to_carry`).
 - **The temp sits beside the destination, on the same filesystem**, because a rename across
   filesystems is a copy. A publish that copies instead of renaming loses the all-or-nothing.
-- **The backup name must be free before the swap.** A leftover backup is removed or refused first;
+- **The backup name must be free before the swap.** A leftover backup is removed or refused first, or
+  for a hook or MCP server directory moved to `.mars/conflicts/` unless it is all Mars's;
   two backups leave recovery unable to tell which is newer.
 - **A single file is simpler**: `atomic_write` writes a temp file and persists it over the target,
   so a kill leaves the old file. It leaves a `.tmpXXXXXX` file in the parent if killed between

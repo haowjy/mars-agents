@@ -1,8 +1,8 @@
 //! The user's files in a hook or MCP server directory: those its recorded checksum does not cover,
-//! such as a git-ignored `settings.local`. Mars replaces the directory whole, so an update carries
-//! them into the new copy before the swap, and a removal saves them first (`removal::judge`).
+//! such as a git-ignored `settings.local`. An update carries them into the new copy before it
+//! swaps that in. A directory Mars would delete is moved to the save folder instead while it holds
+//! one (`removal::judge`, [`to_carry`]).
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::conflict_saves::ConflictSaves;
@@ -11,8 +11,16 @@ use crate::error::MarsError;
 use crate::fs::ignore::{CompiledItemIgnore, InstalledItemIgnore};
 use crate::types::ContentHash;
 
-/// Everything but directories in `dir` outside `covered`, relative to `dir`.
-pub(crate) fn uncovered(dir: &Path, covered: &BTreeSet<String>) -> Result<Vec<PathBuf>, MarsError> {
+/// Everything but directories in `dir` that `checksum` does not cover, relative to `dir`. `None`
+/// when it does not cover Mars's files there either.
+pub(crate) fn user_files(
+    dir: &Path,
+    item_ignore: Option<&InstalledItemIgnore>,
+    checksum: &ContentHash,
+) -> Result<Option<Vec<PathBuf>>, MarsError> {
+    let Some(covered) = crate::hash::files_covered(dir, item_ignore, checksum) else {
+        return Ok(None);
+    };
     let mut files = Vec::new();
     for entry in walkdir::WalkDir::new(dir) {
         let entry = entry.map_err(|error| MarsError::io("read directory", dir, error.into()))?;
@@ -23,30 +31,47 @@ pub(crate) fn uncovered(dir: &Path, covered: &BTreeSet<String>) -> Result<Vec<Pa
             files.push(relative.expect("walked from `dir`").to_path_buf());
         }
     }
-    Ok(files)
+    Ok(Some(files))
 }
 
-/// The user's files to [`carry`] when the package copy at `source` replaces `dest`, whose own files
-/// `checksum` covers. One with no place in the package copy is saved instead; `None` when that save
-/// failed, and `dest` must stay as it is. A directory `checksum` does not describe has none:
-/// it is saved whole, or `--force` replaces it.
+/// The user's files to [`carry`] when the package copy at `source`, which hashes to `installs`,
+/// replaces `dest`, once a killed update's copy is put back and the name this one sets `dest` aside
+/// under is free. A file with no place in the package copy is saved instead; `None` when that save
+/// failed, and `dest` must stay as it is. A directory the checksum does not describe has none: it is
+/// saved whole, or `--force` replaces it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn to_carry(
     source: &Path,
     dest: &Path,
-    checksum: &ContentHash,
+    recorded: Option<&ContentHash>,
+    installs: &ContentHash,
     item_ignore: Option<&InstalledItemIgnore>,
     target: &str,
     dest_rel: &str,
     saves: &ConflictSaves,
     diag: &mut DiagnosticCollector,
 ) -> Result<Option<Vec<PathBuf>>, MarsError> {
-    let dir = if crate::surface_ownership::target_dest_exists(dest) {
-        dest.to_path_buf()
-    } else {
-        crate::fs::set_aside_path(dest)
-    };
-    let Some(covered) = crate::hash::files_covered(&dir, item_ignore, Some(checksum)) else {
+    let aside = crate::fs::set_aside_path(dest);
+    let in_aside = recorded.map(|recorded| user_files(&aside, item_ignore, recorded));
+    let mut dir = dest;
+    if !crate::surface_ownership::target_dest_exists(dest) {
+        if matches!(in_aside, Some(Ok(Some(_)))) {
+            if saves.dry_run {
+                dir = &aside;
+            } else {
+                std::fs::rename(&aside, dest)
+                    .map_err(|error| MarsError::io("replace", dest, error))?;
+            }
+        }
+    } else if matches!(in_aside, Some(Ok(Some(files))) if files.is_empty()) {
+        if !saves.dry_run {
+            crate::platform::fs::safe_remove(&aside)?;
+        }
+    } else if crate::surface_ownership::target_dest_exists(&aside) {
+        let aside_rel = crate::fs::set_aside_path(Path::new(dest_rel));
+        saves.take(target, aside_rel, &aside, diag)?;
+    }
+    let Some(files) = user_files(dir, item_ignore, recorded.unwrap_or(installs))? else {
         return Ok(Some(Vec::new()));
     };
     let package = match item_ignore {
@@ -54,12 +79,12 @@ pub(crate) fn to_carry(
         None => CompiledItemIgnore::for_disk_fallback(source),
     };
     let mut carried = Vec::new();
-    for file in uncovered(&dir, &covered)? {
+    for file in files {
         if has_place(source, &package, &file) {
             carried.push(file);
         } else if !saves.save_or_keep(
             target,
-            &format!("{dest_rel}/{}", file.display()),
+            Path::new(dest_rel).join(&file),
             &dir.join(&file),
             diag,
         ) {

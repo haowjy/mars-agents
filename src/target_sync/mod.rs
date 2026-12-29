@@ -419,7 +419,8 @@ fn sync_one_target(
             match user_files::to_carry(
                 &copy.source,
                 &copy.dest,
-                copy.recorded.unwrap_or(installs),
+                copy.recorded,
+                installs,
                 copy.item_ignore,
                 target_name,
                 &copy.dest_rel,
@@ -673,15 +674,6 @@ fn write_copy(
                     dry_run,
                 )?
             } else {
-                if !dry_run
-                    && !carried.is_empty()
-                    && !surface_ownership::target_dest_exists(&copy.dest)
-                {
-                    // They are in the copy a killed update set aside.
-                    let set_aside = crate::fs::set_aside_path(&copy.dest);
-                    std::fs::rename(&set_aside, &copy.dest)
-                        .map_err(|error| MarsError::io("replace", &copy.dest, error))?;
-                }
                 copy_item_to_target(
                     &copy.source,
                     &copy.dest,

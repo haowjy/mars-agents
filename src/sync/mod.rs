@@ -1045,16 +1045,9 @@ pub(crate) fn apply_plan(
             _ => continue,
         };
         let path = apply::installed_path(ctx.layout.store(), dest_path, kind);
-        let dest_rel = path
-            .strip_prefix(ctx.layout.store())
-            .unwrap_or(&path)
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
         saves.save(
             crate::lock::CANONICAL_TARGET_ROOT,
-            &dest_rel,
+            path.strip_prefix(ctx.layout.store()).unwrap_or(&path),
             &path,
             loss,
             diag,

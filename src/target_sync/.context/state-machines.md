@@ -53,16 +53,19 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   (`atomic_write`, `atomic_install_dir_projected`) and the lock is written afterwards. Killed between, the
   target holds the new copy with no record: `Unclaimed { matches: true }`, adopted silently.
   Killed between the swap's two renames, the target holds nothing and the old copy waits as
-  `.<name>.old`; the next sync renames it back first when it holds files of the user's
-  (`write_copy`).
+  `.<name>.old`; the next sync renames it back first.
   `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
-- **A hook or MCP directory is removed whole** (`removal::judge_dir`). Its uncovered files are the
-  user's and are saved first (`Loss::WithDirectory`, `conflict-removed`); a failed save fails the
-  removal and the directory stays. It is then renamed to `.<name>.old` and deleted
-  (`fs::remove_dir_aside`), so a kill never leaves part of it in place. The next removal deletes
-  what is still set aside, and an install in its place does too. A complete copy found there, from
-  an update killed between its renames, has its user files saved like any other. In `.mars` nothing
-  is saved: the store is Mars's.
+- **A hook or MCP directory is deleted only when the recorded checksum covers every file in it**
+  (`removal::judge_dir`). With anything else in it, or no checksum (a pending deletion), it is moved
+  whole into `.mars/conflicts/` (`ConflictSaves::take`, `conflict-removed`). One rename is both the
+  save and the removal, so no state lies between them. Across file systems it is a full copy, then a
+  delete. A failed move leaves the directory and a pending deletion.
+- **Only an update uses `.<name>.old`** (`user_files::to_carry`), and the name can be the user's. The
+  directory there is Mars's only when the recorded checksum covers files in it: then it is put back
+  when its place is empty. When the place is taken, the rule above decides whether it is deleted or
+  moved. An update killed after its swap leaves the version before the recorded one there, which the
+  next update therefore moves.
+- **A kill inside a delete leaves part of the directory**, which then reads as edited and is kept.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
   failure leaves the others' writes in place with a single lock write at the end. Each is an `Error`,
   so the sync then exits 3.

@@ -106,7 +106,7 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    crate::hash::files_covered(dest, None, Some(recorded)).unwrap_or(paths)
+    crate::hash::files_covered(dest, None, recorded).unwrap_or(paths)
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error
@@ -304,7 +304,7 @@ pub(crate) fn shipped_for_removal(
     let copy = installed_basis(&store_copy, target_name, item_ignore);
     let dest = target_root.join(dest_rel);
     if copy.is_none() && entry.is_none() {
-        return crate::hash::files_covered(&dest, None, Some(recorded?));
+        return crate::hash::files_covered(&dest, None, recorded?);
     }
     let copy = copy.unwrap_or_else(SkillProjection::empty);
     let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());
@@ -557,7 +557,7 @@ fn through_symlink(dest: &Path, rel: &str) -> bool {
     false
 }
 
-pub(crate) fn is_real_dir(path: &Path) -> bool {
+fn is_real_dir(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.is_dir())
 }

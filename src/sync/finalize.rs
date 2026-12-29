@@ -540,8 +540,8 @@ fn retry_tombstone_removals(
             let is_file = item.kind == ItemKind::Agent
                 || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str());
             if !is_file {
-                // As any removal of one: a skill loses only the files it shipped, and the user's
-                // files in a hook or MCP server directory are saved first.
+                // As any removal of one: a skill loses only the files it shipped. No checksum is left
+                // to tell whose files a hook or MCP server directory holds, so it is moved.
                 let judged = removal::judge(
                     layout.store(),
                     &layout.target(&output.target_root),

@@ -265,15 +265,19 @@ update moves it into the new version. When the new version ships something at th
 ignores it, the package's version goes in and yours is saved in `.mars/conflicts/` with the warning
 above. Any other file you add makes the directory an edited copy.
 
-When the package drops the hook or server, or you unlink the target, Mars removes the whole directory
-and saves your ignored files first:
+When the package drops the hook or server, or you unlink the target, Mars deletes the directory only
+if every file in it is Mars's. If yours are there too, it moves the whole directory:
 
 ```
-warning: target `.claude`: 1 file of yours in a hook or MCP server directory that was removed is saved in .mars/conflicts/20261208T101500Z/.claude/: `hooks/audit/settings.local`
+warning: target `.claude`: moved `hooks/audit` to .mars/conflicts/20261208T101500Z/.claude/ instead of deleting, because it may hold files of yours
 ```
 
-To use them again after you install the hook again, copy them back from that folder. If the save
-fails, the directory stays and the command reports an error; the next sync tries again.
+To use your files again after you install the hook again, copy them back from that folder. If the move
+fails, the directory stays and the command reports an error. The next sync tries again, and then
+always moves the directory, because Mars no longer knows which of its files are its own.
+
+During an update Mars renames the old directory to `.<name>.old` beside it (`.audit.old`). If something
+of yours has that name, it is moved to `.mars/conflicts/` first, with the same warning.
 
 An edited target copy whose package did not change it is kept, with a warning on each sync that
 it no longer follows Mars:

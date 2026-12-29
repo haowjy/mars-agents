@@ -1,5 +1,5 @@
 use mars_schema::version::Constraint;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use indexmap::IndexMap;
@@ -86,6 +86,10 @@ pub struct ResolvedNode {
     pub prepared: std::sync::Arc<mars_schema::prepare::Prepared>,
     pub resolved_ref: ResolvedRef,
     pub manifest: Option<Manifest>,
+    /// For a package read from a folder, each link in it whose target does not exist, by path in
+    /// the package. `None` for a checkout in the cache, which holds no link: its list is beside
+    /// it (`source::archive::left_out`).
+    pub broken_links: Option<BTreeSet<String>>,
 }
 
 impl ResolvedGraph {

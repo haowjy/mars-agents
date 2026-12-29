@@ -46,6 +46,7 @@ fn make_graph_and_config(
         nodes.insert(
             name.into(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: name.into(),
                 source_id: if let Some(u) = url {

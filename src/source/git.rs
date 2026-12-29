@@ -50,11 +50,7 @@ pub fn fetch_content(
         && let Some(bytes) = repo.archive(commit)?
     {
         return archive::publish_archive_entry(&content_path, |staging| {
-            archive::extract_and_strip_archive(
-                GzDecoder::new(&bytes[..]),
-                staging,
-                archive::Symlinks::Drop,
-            )
+            archive::extract_and_strip_archive(GzDecoder::new(&bytes[..]), staging)
         });
     }
     git_cli::fetch_git_content(url, tag, tag.is_none(), commit, cache)

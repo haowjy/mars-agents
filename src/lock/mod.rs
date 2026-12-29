@@ -2597,6 +2597,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             git_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: git_name.clone(),
                 source_id: SourceId::git_with_subpath(
@@ -2623,6 +2624,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             path_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: path_name.clone(),
                 source_id: SourceId::Path {
@@ -2726,6 +2728,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             source_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: source_name.clone(),
                 source_id: SourceId::git_with_subpath("https://example.com/base.git".into(), None),

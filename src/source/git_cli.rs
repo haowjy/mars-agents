@@ -26,7 +26,7 @@ pub(super) fn not_an_option(what: &str, value: &str) -> Result<(), MarsError> {
     Ok(())
 }
 
-/// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>`:
+/// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>/tree`:
 /// the commit's files and nothing else, shared by every dependency on that commit and never
 /// rewritten once published.
 ///
@@ -174,11 +174,7 @@ fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), 
             "export cached git commit",
         )?;
         let file = std::fs::File::open(&tar).map_err(|error| MarsError::io("open", &tar, error))?;
-        super::archive::extract_and_strip_archive(
-            std::io::BufReader::new(file),
-            staging,
-            super::archive::Symlinks::Keep,
-        )
+        super::archive::extract_and_strip_archive(std::io::BufReader::new(file), staging)
     })?;
     Ok(())
 }

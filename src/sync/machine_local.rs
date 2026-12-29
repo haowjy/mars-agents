@@ -191,7 +191,7 @@ pub(crate) fn settled(
     lock: &InstalledRecords,
     project_targets: &BTreeSet<String>,
 ) -> BTreeSet<PathBuf> {
-    let (committed, local) = crate::lock::machine::split(lock.clone(), project_targets);
+    let (committed, local) = lock.clone().split_machine_local(project_targets);
     let mut paths = installed_paths(layout, &local);
     let committed_files = locked_files(layout, &committed);
     paths.extend(

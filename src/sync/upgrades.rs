@@ -1,8 +1,7 @@
 //! Version step summaries for sync reports.
 
 use crate::config::EffectiveConfig;
-use crate::lock::LockFile;
-use crate::resolve::ResolvedGraph;
+use crate::lock::Versions;
 use crate::types::SourceName;
 
 /// A dependency whose version differs from the one the lock had (a move). `from` and `to` are a
@@ -30,26 +29,24 @@ pub(crate) fn short_commit(commit: &str) -> String {
     commit.chars().take(12).collect()
 }
 
-/// The dependencies this run resolved to a different commit than `old_lock` had. A move that
+/// The rows of `new` at a different commit than the same row of `old`. A move that
 /// keeps its version label (a branch that advanced, a tag pointed at a new commit) is labelled
 /// with both commits, so the two sides differ.
 pub(crate) fn moved_dependencies(
-    old_lock: &LockFile,
-    graph: &ResolvedGraph,
+    old: &Versions,
+    new: &Versions,
     effective: &EffectiveConfig,
 ) -> Vec<VersionStep> {
-    graph
-        .nodes
-        .values()
-        .filter_map(|node| {
-            let old = old_lock.dependency(node.source_name.as_str())?;
-            let new_commit = node.resolved_ref.commit.as_ref().map(AsRef::as_ref)?;
+    new.iter()
+        .filter_map(|(name, row)| {
+            let old = old.get(name)?;
+            let new_commit = row.commit.as_deref()?;
             let old_commit = old.commit.as_deref();
             if old_commit == Some(new_commit) {
                 return None;
             }
             let old_version = old.version.as_deref();
-            let new_version = node.resolved_ref.version_tag.as_deref();
+            let new_version = row.version.as_deref();
             let label = |version: Option<&str>, commit: Option<&str>| {
                 let commit = commit.map_or_else(|| "-".to_string(), short_commit);
                 match version {
@@ -59,10 +56,10 @@ pub(crate) fn moved_dependencies(
                 }
             };
             Some(VersionStep {
-                name: node.source_name.clone(),
+                name: name.clone(),
                 from: label(old_version, old_commit),
                 to: label(new_version, Some(new_commit)),
-                transitive: !effective.dependencies.contains_key(&node.source_name),
+                transitive: !effective.dependencies.contains_key(name),
                 optional: None,
             })
         })

@@ -611,15 +611,25 @@ fn refuse(file: &Path, issues: &[mars_schema::config::ConfigIssue]) -> Result<()
     }
 }
 
+/// The `[settings]` of a `mars.toml` that Mars creates for a project: the switch below is on.
+pub(crate) fn new_project_settings() -> Settings {
+    Settings {
+        min_mars_version: Some(mars_schema::config::PORTABLE_SINCE.to_string()),
+        ..Settings::default()
+    }
+}
+
 /// Whether what a sync writes for this project to share is the same on every machine: `mars.lock`
 /// holds versions only, and tool configs name no folder of this machine. The committed
 /// `min_mars_version` alone decides it. No other file here can turn it on, since a teammate's
-/// Mars doesn't see that file, and Mars never raises the floor of a `mars.toml` that exists.
-pub(crate) fn is_portable(config: &Config) -> bool {
-    mars_schema::package::requirement_has_floor(
-        config.settings.min_mars_version.as_deref(),
-        &mars_schema::config::PORTABLE_SINCE,
-    )
+/// Mars doesn't see that file, and Mars never raises the floor of a `mars.toml` that exists. The
+/// user level, which nobody shares, never is.
+pub(crate) fn is_portable(layout: &Layout, config: &Config) -> bool {
+    layout.kind() == crate::layout::RootKind::Project
+        && mars_schema::package::requirement_has_floor(
+            config.settings.min_mars_version.as_deref(),
+            &mars_schema::config::PORTABLE_SINCE,
+        )
 }
 
 /// What a file of the project needs of Mars beyond the `min_mars_version` it states: its own
@@ -721,7 +731,10 @@ pub(crate) fn load_project_config_layers(
 ) -> Result<LoadedProjectConfig, MarsError> {
     let (config, local) = load_config_with_local(layout)?;
     let user = user::load()?;
-    let effective = effective_project_config(&config, &local, &user, Some(layout.root()));
+    let mut effective = effective_project_config(&config, &local, &user, Some(layout.root()));
+    if is_portable(layout, &config) {
+        effective.layers.packages_in(".mars/machine.lock");
+    }
     Ok(LoadedProjectConfig {
         config,
         local,

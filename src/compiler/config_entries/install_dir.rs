@@ -92,7 +92,7 @@ impl<'a> InstallDirs<'a> {
     pub(crate) fn new(layout: &'a Layout, config: &crate::config::Config) -> Self {
         Self {
             layout,
-            portable: crate::config::is_portable(config),
+            portable: crate::config::is_portable(layout, config),
             windows: cfg!(windows),
         }
     }

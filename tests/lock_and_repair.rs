@@ -44,7 +44,7 @@ fn add_second_source_preserves_first_source_items_in_lock() {
         .assert()
         .success();
 
-    let lock_content = fs::read_to_string(dir.child("project").child("mars.lock").path()).unwrap();
+    let lock_content = fs::read_to_string(dir.child("project/.mars/machine.lock").path()).unwrap();
     let lock: Value = toml::from_str(&lock_content).unwrap();
     let items = lock["items"].as_table().unwrap();
 
@@ -153,8 +153,10 @@ fn repair_recovers_from_corrupt_lock() {
             .unwrap()
             .contains_key("base")
     );
+    let machine_lock = fs::read_to_string(mars_dir.child("machine.lock").path()).unwrap();
+    let machine_lock: Value = toml::from_str(&machine_lock).unwrap();
     assert!(
-        lock_value["items"]
+        machine_lock["items"]
             .as_table()
             .unwrap()
             .contains_key("agent/coder")

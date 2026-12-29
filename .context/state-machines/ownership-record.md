@@ -4,7 +4,7 @@ Mars overwrites or deletes only what it installed and recorded; people keep thei
 same directories. So before touching a file or a config entry Mars asks what proves it wrote
 it, and the proof is a record: a lock output record with a checksum, the exact JSON it emitted
 for a config entry, or a hash in the plugin marker. The lock's records are this machine's own, in
-`.mars/machine.lock`; the copy in `mars.lock` may be a teammate's.
+`.mars/machine.lock`; a version 3 `mars.lock` also holds a copy, which may be a teammate's.
 
 ```mermaid
 stateDiagram-v2
@@ -32,8 +32,8 @@ The rules that go wrong in practice:
   confirmed deletion.
 - **A tombstone grants deletion only.** It never authorizes an overwrite, or bytes that appeared
   after a failed removal would be replaced.
-- **A pulled file counts as owned only on an exact match** with the record `mars.lock` holds for
-  the same target and path or entry key, and never in `.mars/` (`src/lock/pulled.rs`). The claim
+- **A pulled file counts as owned only on an exact match** with the record a version 3 `mars.lock` holds for
+  the same target and path or entry key, and never in `.mars/` (`src/lock/v3/pulled.rs`). The claim
   covers what the checksum covers and the hook groups that are there, nothing beside them.
 - **The record is scoped by `(target_root, dest_path)`.** A `.mars` record never authorizes a
   `.claude` change.

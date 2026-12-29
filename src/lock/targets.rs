@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use indexmap::IndexMap;
 
-use super::{CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockedItemV2};
+use super::{CANONICAL_TARGET_ROOT, InstalledRecords, LockedItemV2};
 use crate::sync::package_dir::PackageDir;
 
 /// The target a per-target item (`hook/guard@claude`) serves, whole: its `.mars` copy, its
@@ -18,34 +18,13 @@ fn item_target(key: &str, item: &LockedItemV2) -> Option<String> {
 }
 
 /// What goes to the other half of a split.
-pub(super) struct Away<'a> {
+struct Away<'a> {
     /// A record that serves this target. The canonical store never goes by target.
     pub target: &'a dyn Fn(&str) -> bool,
     /// Every record of this source, the canonical copy included.
     pub source: &'a dyn Fn(&str) -> bool,
     /// A config entry `(target, key)`, and the `provided_entries` mark on it.
     pub entry: &'a dyn Fn(&str, &str) -> bool,
-}
-
-impl LockFile {
-    /// [`InstalledRecords::split_targets`] over this machine's records and the shared ones. The
-    /// versions stay in `kept`.
-    pub fn split_targets(self, keep: impl Fn(&str) -> bool) -> (LockFile, LockFile) {
-        let (installed, rest_installed) = self.installed.split_targets(&keep);
-        let (shared, rest_shared) = self.shared.split_targets(&keep);
-        (
-            LockFile {
-                versions: self.versions,
-                installed,
-                shared,
-            },
-            LockFile {
-                versions: Default::default(),
-                installed: rest_installed,
-                shared: rest_shared,
-            },
-        )
-    }
 }
 
 impl InstalledRecords {
@@ -64,8 +43,31 @@ impl InstalledRecords {
         })
     }
 
+    /// `(the project's, machine-local)`. A record is machine-local when it describes one machine:
+    /// content from a layer other than the project's (the user level's `_user-*`, a host's
+    /// `_provided-*`; `crate::layer`), or anything that serves a target outside `project_targets`,
+    /// the ones `mars.toml` names, because only this machine's `mars.local.toml` asked for it.
+    pub(crate) fn split_machine_local(
+        self,
+        project_targets: &BTreeSet<String>,
+    ) -> (InstalledRecords, InstalledRecords) {
+        let provided = self.provided_entries.clone();
+        let off_project = |target: &str| !project_targets.contains(target);
+        let (mut shared, mut local) = self.split_by(&Away {
+            target: &off_project,
+            source: &crate::layer::is_machine_local,
+            entry: &|target, key| {
+                off_project(target) || provided.contains(&(target.to_string(), key.to_string()))
+            },
+        });
+        local.yielded = std::mem::take(&mut shared.yielded);
+        local.primary = shared.primary.take();
+        local.stand_ins = std::mem::take(&mut shared.stand_ins);
+        (shared, local)
+    }
+
     /// The one split: a per-output and per-entry choice of the half a record goes to.
-    pub(super) fn split_by(mut self, away: &Away) -> (InstalledRecords, InstalledRecords) {
+    fn split_by(mut self, away: &Away) -> (InstalledRecords, InstalledRecords) {
         let target_away = |target: &str| target != CANONICAL_TARGET_ROOT && (away.target)(target);
         let mut rest = InstalledRecords::default();
         let mut kept_items = IndexMap::new();
@@ -146,6 +148,7 @@ impl InstalledRecords {
         }
         self.items.sort_keys();
         self.layers.extend(rest.layers);
+        self.stand_ins.extend(rest.stand_ins);
         for (target, records) in rest.config_entries {
             self.config_entries
                 .entry(target)
@@ -239,5 +242,125 @@ mod tests {
         joined.join(rest);
         assert!(joined.items.keys().eq(whole.items.keys()));
         assert_eq!(joined.items["skill/plan"].outputs.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod machine_local_tests {
+    use super::*;
+    use crate::lock::{ConfigEntryRecord, OutputRecord};
+    use mars_schema::item::ItemKind;
+
+    fn item(source: &str, kind: ItemKind, outputs: &[(&str, &str, &str)]) -> LockedItemV2 {
+        LockedItemV2 {
+            source: source.into(),
+            kind,
+            version: None,
+            source_checksum: "sha256:src".into(),
+            source_path: None,
+            append_instructions: None,
+            outputs: outputs
+                .iter()
+                .map(|(root, dest, sum)| {
+                    OutputRecord::installed(root.to_string(), (*dest).into(), (*sum).into())
+                })
+                .collect(),
+        }
+    }
+
+    fn project(targets: &[&str]) -> BTreeSet<String> {
+        targets.iter().map(|target| target.to_string()).collect()
+    }
+
+    fn shared() -> InstalledRecords {
+        let mut lock = InstalledRecords::default();
+        lock.items.insert(
+            "skill/plan".into(),
+            item(
+                "_self",
+                ItemKind::Skill,
+                &[
+                    (".mars", "skills/plan", "sha256:a"),
+                    (".claude", "skills/plan", "sha256:a"),
+                    (".agy", "skills/plan", "sha256:a"),
+                ],
+            ),
+        );
+        lock.config_entries
+            .entry(".agy".into())
+            .or_default()
+            .insert(
+                "mcp:srv".into(),
+                ConfigEntryRecord {
+                    emitted_json: "{}".into(),
+                },
+            );
+        lock
+    }
+
+    #[test]
+    fn a_shared_item_keeps_its_project_outputs_in_the_committed_lock() {
+        let (committed, local) = shared().split_machine_local(&project(&[".claude"]));
+        let outputs = |lock: &InstalledRecords| {
+            lock.items["skill/plan"]
+                .outputs
+                .iter()
+                .map(|output| output.target_root.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outputs(&committed), [".mars", ".claude"]);
+        assert_eq!(outputs(&local), [".agy"]);
+        assert!(committed.config_entries.is_empty());
+        assert!(local.config_entries.contains_key(".agy"));
+    }
+
+    #[test]
+    fn a_target_the_project_names_has_only_shared_records() {
+        let (committed, local) = shared().split_machine_local(&project(&[".claude", ".agy"]));
+        assert_eq!(local, InstalledRecords::default());
+        assert_eq!(committed.items["skill/plan"].outputs.len(), 3);
+    }
+
+    #[test]
+    fn join_inverts_split_and_the_machine_output_wins_a_duplicate() {
+        let whole = shared();
+        let (committed, local) = whole.clone().split_machine_local(&project(&[".claude"]));
+        let mut joined = committed.clone();
+        joined.join(local.clone());
+        assert_eq!(joined.items["skill/plan"].outputs.len(), 3);
+        assert_eq!(joined.config_entries, whole.config_entries);
+
+        // The same `.agy` output in both files, as after a crash mid-move: one copy, the
+        // machine's.
+        let mut duplicate = committed;
+        duplicate
+            .items
+            .get_mut("skill/plan")
+            .unwrap()
+            .outputs
+            .push(OutputRecord::installed(
+                ".agy".into(),
+                "skills/plan".into(),
+                "sha256:stale".into(),
+            ));
+        duplicate.join(local);
+        let agy: Vec<_> = duplicate.items["skill/plan"]
+            .outputs
+            .iter()
+            .filter(|output| output.target_root == ".agy")
+            .collect();
+        assert_eq!(agy.len(), 1);
+        assert_eq!(agy[0].installed_checksum().unwrap().as_ref(), "sha256:a");
+    }
+
+    #[test]
+    fn the_canonical_store_stays_committed_while_no_target_takes_it_away() {
+        let (committed, _) = shared().split_machine_local(&project(&[]));
+        assert!(
+            committed.items["skill/plan"]
+                .outputs
+                .iter()
+                .any(|output| output.target_root == CANONICAL_TARGET_ROOT)
+        );
     }
 }

@@ -198,6 +198,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        versions: Default::default(),
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             store_gitignore_missing: None,
@@ -208,6 +209,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             old_lock: LockFile::default(),
             carried: Default::default(),
             dropped: Default::default(),
+            shared: shared::Shared::Records(Default::default()),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
@@ -263,6 +265,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        versions: Default::default(),
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             store_gitignore_missing: None,
@@ -273,6 +276,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             old_lock: LockFile::default(),
             carried: Default::default(),
             dropped: Default::default(),
+            shared: shared::Shared::Records(Default::default()),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
@@ -415,7 +419,11 @@ fn planned_bump_entries_preserve_filters_and_renames() {
         targets: HashSet::new(),
         bump: true,
     };
-    let entries = planned_bump_entries(&config, &graph, &mode);
+    let entries = planned_bump_entries(
+        &config,
+        &crate::lock::dependency_rows(&graph, &Default::default()),
+        &mode,
+    );
     let mut mutated = config.clone();
     let changes =
         mutation::apply_mutation(&mut mutated, &ConfigMutation::UpsertDependencies(entries))
@@ -521,7 +529,7 @@ fn local_modification_preserved() {
     .unwrap();
     let sync_diff2 = diff::compute(
         fixture.mars_dir(),
-        &first_lock.installed,
+        &first_lock,
         &target2,
         &Default::default(),
     )

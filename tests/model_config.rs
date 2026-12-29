@@ -136,6 +136,8 @@ fn resolve_dependency_alias_uses_lock_authority_when_mars_cache_is_stale_or_miss
         "lock-authority-alias",
         "openai/gpt-5",
     );
+    // Without a Mars floor, `mars.lock` carries the aliases into a clone that has not synced.
+    fs::write(project_root.join("mars.toml"), "[settings]\n").unwrap();
 
     let mut add_cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
     add_cmd.arg("add").arg(source_root.as_os_str());

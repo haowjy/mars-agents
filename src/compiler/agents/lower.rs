@@ -711,26 +711,21 @@ struct LoweredAgentSkills {
     body: String,
 }
 
+/// `skills` as [`mars_schema::skill_graph::expand`] gives them: no name twice, in one list or both.
 fn lower_agent_skills(
     skills: &SkillsSpec,
     policy: AgentSkillsPolicy,
     body: &str,
     installed: Option<InstalledSkills<'_>>,
 ) -> LoweredAgentSkills {
-    let load = dedupe_skill_names(&skills.load);
     let native_preload = if policy.native_preload() {
-        load.clone()
+        skills.load.clone()
     } else {
         Vec::new()
     };
 
-    // A skill named in both channels is loaded, matching launch-bundle semantics.
-    let available = dedupe_skill_names(&skills.available)
-        .into_iter()
-        .filter(|skill| !load.contains(skill))
-        .collect::<Vec<_>>();
     let mut texts = Vec::new();
-    let mut to_load = load;
+    let mut to_load = skills.load.clone();
     if let (AgentSkillsPolicy::BodyText, Some(installed)) = (policy, installed) {
         to_load.retain(|skill| match installed.body(skill) {
             Some(text) => {
@@ -758,20 +753,14 @@ fn lower_agent_skills(
     // reads as part of it.
     let mut body = body.to_string();
     if !to_load.is_empty() {
-        body = append_guidance(
-            &body,
-            &format!(
-                "Load these skills before starting, unless they are already in your context: {}.",
-                format_skill_references(to_load.iter().map(String::as_str))
-            ),
-        );
+        body = append_guidance(&body, &load_directive(to_load.iter().map(String::as_str)));
     }
-    if !available.is_empty() {
+    if !skills.available.is_empty() {
         body = append_guidance(
             &body,
             &format!(
                 "Additional skills are available if relevant to the task (check their descriptions before loading): {}.",
-                format_skill_references(available.iter().map(String::as_str))
+                format_skill_references(skills.available.iter().map(String::as_str))
             ),
         );
     }
@@ -788,14 +777,12 @@ fn lower_agent_skills(
     }
 }
 
-fn dedupe_skill_names(skills: &[String]) -> Vec<String> {
-    let mut deduped = Vec::with_capacity(skills.len());
-    for skill in skills {
-        if !deduped.contains(skill) {
-            deduped.push(skill.clone());
-        }
-    }
-    deduped
+/// What a native file says to have `skills` loaded, in an agent's file and in a skill's.
+pub(crate) fn load_directive<'a>(skills: impl Iterator<Item = &'a str>) -> String {
+    format!(
+        "Load these skills before starting, unless they are already in your context: {}.",
+        format_skill_references(skills)
+    )
 }
 
 fn append_optional_instructions(body: &str, instructions: Option<&str>) -> String {
@@ -837,7 +824,7 @@ fn append_guidance(body: &str, guidance: &str) -> String {
     lowered
 }
 
-fn body_line_ending(body: &str) -> &'static str {
+pub(crate) fn body_line_ending(body: &str) -> &'static str {
     body.find('\n')
         .map(|newline| {
             if body[..newline].ends_with('\r') {

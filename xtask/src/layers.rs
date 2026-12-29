@@ -154,6 +154,7 @@ const ALLOWED_UPWARD_IMPORTS: &[(&str, &[&str])] = &[
             "src/compiler/config_entries/render.rs",
             "src/compiler/mod.rs",
             "src/compiler/native_agents.rs",
+            "src/compiler/skills/graph.rs",
             "src/compiler/skills/kept_loadable.rs",
         ],
     ),

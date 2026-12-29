@@ -219,7 +219,7 @@ fn install(
         |path| ownership_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
         diag,
     )
-    .with_package_instructions(&applied.planned.targeted.target);
+    .with_installed(&applied.planned.targeted.target);
     // A harness whose one provider is disabled runs a disabled model whatever the file says.
     let mut configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -258,11 +258,13 @@ fn install(
 
     // Plan native agent emissions once before target sync: both `KeptLoadable` and the
     // post-sync lifecycle read this plan, so each Agent is routed once per sync.
+    let skill_graphs = skills::graph::SkillGraphs::new(&applied.planned.targeted.target);
     let planned_agents = native_agents::plan_agent_emissions(
         &mars_agent_scan,
         &native_agents_policy,
         &configured_emit_harnesses,
         effective_project,
+        &skill_graphs,
         &mut native_model_router,
     );
 
@@ -270,6 +272,7 @@ fn install(
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
+        &skill_graphs,
         adopted_target_paths,
         &configured_emit_harnesses,
         effective_project,

@@ -257,7 +257,9 @@ fn visible_agents(
             }
         };
         let name = path_stem(&disk_path);
-        config.apply_agent_lists(&name, &mut profile);
+        config.apply_agent_lists(Some(&name), &mut profile, &[], |skill| {
+            roots.declared(skill)
+        });
         let mode = profile.mode.as_ref().unwrap_or(&AgentMode::Subagent);
         // A primary is launched as its own session and a fan-out agent through `meridian spawn`,
         // never through a harness's agent tool: neither names a native route even where

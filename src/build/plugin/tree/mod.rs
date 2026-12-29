@@ -224,6 +224,7 @@ pub(super) struct TreeInput<'a> {
     pub graph: &'a ResolvedGraph,
     pub target: &'a TargetState,
     pub kept_loadable: &'a crate::compiler::skills::kept_loadable::KeptLoadable,
+    pub skill_graph: &'a crate::compiler::skills::graph::SkillGraph,
     pub rename_index: &'a RenameIndex,
     pub terms: &'a TermSet,
     pub harnesses: &'a [&'static super::spec::PluginHarnessSpec],
@@ -581,6 +582,7 @@ fn lower_agent(
         &profile,
         overlay,
         &crate::config::EffectiveProjectConfig::default(),
+        input.skill_graph,
     );
     let lowering = crate::compiler::lowering::lowering(tree_profile.harness);
     if lowering.needs_description && effective.description.is_none() {

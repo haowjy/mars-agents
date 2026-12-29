@@ -6,7 +6,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::config::ConfigFile;
+use indexmap::IndexMap;
+
+use crate::compiler::skills::graph::SkillGraph;
+use crate::config::{ConfigFile, EffectiveDependency};
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, DiagnosticLevel, Owner};
 use crate::error::MarsError;
 use crate::layer::Layer;
@@ -17,8 +20,10 @@ use crate::sync::LoadedConfig;
 use crate::sync::layers::HostSkills;
 use crate::sync::target::{ExplicitRename, TargetItem, TargetState, default_dest_path};
 use crate::types::{DestPath, SourceName};
+use mars_schema::filter::FilterMode;
 use mars_schema::item::{DefinitionKind, ItemKind};
 use mars_schema::prepare::PreparedDefinition;
+use mars_schema::skill_graph;
 use mars_schema::skill_overlay::AgentSkillsOverlay;
 
 /// The project's own source, whose items are not a graph node: its `[package] uses-providers`
@@ -39,7 +44,7 @@ impl<'a> OwnSource<'a> {
     }
 }
 
-/// The one judge of an Agent's skill refs in a sync and a plugin build, against what is
+/// The one judge of the skill refs of Agents and skills in a sync and a plugin build, against what is
 /// installed, and the only place that combines a package's declaration with this machine:
 /// selection places refs and never judges them, and `provided` (the skills a host makes available
 /// here, whatever the targets; `None` where they must not count, as in plugin builds) is read only
@@ -82,17 +87,28 @@ pub(crate) fn validate_skill_refs(
         .map(|item| (item.id.name.as_str(), item.source_name.as_str()))
         .collect();
 
+    let excluded = excluded_skills(graph, config.dependencies);
     let source = |name: &SourceName| match graph.nodes.get(name) {
         Some(node) => (node.owner(), node.declared()),
         None => (Owner::Own { dir: &own.dir }, own.declared),
     };
-    for item in target.agents() {
+    let skills = (target.items.values()).filter(|item| item.id.kind == ItemKind::Skill);
+    for item in target.agents().chain(skills) {
         let agent = item.id.name.as_str();
-        let installed = mars_schema::agent::read(&item.content())
-            .fields
-            .map(|profile| profile.skills)
-            .unwrap_or_default();
-        let skills = match (config.overlay)(item) {
+        let content = item.content();
+        let (kind, installed) = if item.id.kind == ItemKind::Skill {
+            let skill = mars_schema::skill::read(&content).fields;
+            (DefinitionKind::Skill, skill.map(|skill| skill.skills))
+        } else {
+            let agent = mars_schema::agent::read(&content).fields;
+            (DefinitionKind::Agent, agent.map(|agent| agent.skills))
+        };
+        let installed = installed.unwrap_or_default();
+        let overlay = match kind {
+            DefinitionKind::Agent => (config.overlay)(item),
+            DefinitionKind::Skill => None,
+        };
+        let skills = match overlay {
             Some(overlay) => overlay.apply(&installed),
             None => installed.clone(),
         };
@@ -120,17 +136,22 @@ pub(crate) fn validate_skill_refs(
                     (format!("{table}{}", owner.whose()), "that table")
                 }
                 (None, None) => (
-                    format!("agent `{agent}`{}", owner.whose()),
-                    "the agent's `skills`",
+                    format!("{kind} `{agent}`{}", owner.whose()),
+                    match kind {
+                        DefinitionKind::Agent => "the agent's `skills`",
+                        DefinitionKind::Skill => "the skill's `skills`",
+                    },
                 ),
             };
             let tier = from_config.map(|(tier, _)| tier);
             let reference = SkillRef {
+                kind,
                 named_by: &named_by,
                 listed_in,
                 skill_name,
                 owner,
                 declared,
+                excluded_from: excluded.get(skill_name).map(String::as_str),
                 provided_here: provided.is_some_and(|names| names.contains(skill_name)),
                 // A user's or a machine's own config file is not what anyone else runs with.
                 user_only: user_only
@@ -152,8 +173,105 @@ pub(crate) fn validate_skill_refs(
     }
 }
 
-/// What the config files' `[agents.<name>.skills]` do to the installed agents.
+/// The skills a direct dependency has and its `exclude` leaves out, each with that dependency's
+/// label.
+fn excluded_skills(
+    graph: &ResolvedGraph,
+    dependencies: &IndexMap<SourceName, EffectiveDependency>,
+) -> HashMap<String, String> {
+    let mut excluded = HashMap::new();
+    for (name, dependency) in dependencies {
+        let (FilterMode::Exclude(names), Some(node)) = (&dependency.filter, graph.nodes.get(name))
+        else {
+            continue;
+        };
+        for definition in &node.prepared.definitions {
+            let path = format!("skills/{}", definition.slug);
+            if definition.kind == DefinitionKind::Skill
+                && mars_schema::selection::excludes(names, &definition.slug, &path)
+            {
+                excluded
+                    .entry(definition.slug.clone())
+                    .or_insert_with(|| crate::layer::source_label(name.as_str()).to_string());
+            }
+        }
+    }
+    excluded
+}
+
+/// `skill-ref.self` and `skill-ref.load-cycle` among the installed skills. Neither changes what
+/// loads: a walk ends at a skill it has seen. So each is a warning to whoever can edit one of the
+/// skills, and a note on a dependency's.
+pub(crate) fn report_skill_graph(
+    target: &TargetState,
+    graph: &ResolvedGraph,
+    own_dir: &Path,
+    diag: &mut DiagnosticCollector,
+) {
+    let skills = SkillGraph::of(target.items.values());
+    let owners: HashMap<&str, Owner<'_>> = (target.items.values())
+        .filter(|item| item.id.kind == ItemKind::Skill)
+        .map(|item| {
+            let node = graph.nodes.get(&item.source_name);
+            let owner = node.map_or(Owner::Own { dir: own_dir }, |node| node.owner());
+            (item.id.name.as_str(), owner)
+        })
+        .collect();
+    let mut report = |names: &[String], code: &'static str, message: String| {
+        let editable = (names.iter())
+            .any(|name| !matches!(owners.get(name.as_str()), Some(Owner::Dependency(_))));
+        let level = if editable {
+            DiagnosticLevel::Warning
+        } else {
+            DiagnosticLevel::Info
+        };
+        let records = (names.iter())
+            .map(|name| RecordRef::Item(format!("skill/{name}")))
+            .collect();
+        diag.hold_any(records, Diagnostic::new(level, code, message));
+    };
+    for (name, skill) in skills.iter() {
+        if skill
+            .declared
+            .skills
+            .all()
+            .iter()
+            .any(|named| named == name)
+        {
+            let whose = owners.get(name).map_or_else(String::new, |o| o.whose());
+            report(
+                &[name.to_owned()],
+                "skill-ref.self",
+                format!("skill `{name}`{whose} names itself in `skills`, which does nothing"),
+            );
+        }
+    }
+    let cycles = skill_graph::load_cycles(skills.iter().map(|(name, _)| name), |name| {
+        skills.declared(name)
+    });
+    for cycle in cycles {
+        let mut sources: Vec<String> = (cycle.iter())
+            .filter_map(|name| owners.get(name.as_str()))
+            .map(|owner| owner.whose())
+            .collect();
+        sources.dedup();
+        // One source can be named once; several would need one each.
+        let whose = match sources.as_slice() {
+            [source] => source.as_str(),
+            _ => "",
+        };
+        let message = format!(
+            "skill {}{whose}; loading any of them loads them all",
+            skill_graph::cycle_text(&cycle)
+        );
+        report(&cycle, "skill-ref.load-cycle", message);
+    }
+}
+
+/// What the config files do to the skills of the installed agents: `[agents.<name>.skills]`, and
+/// the `exclude` of a dependency.
 pub(crate) struct ConfigSkills<'a> {
+    pub dependencies: &'a IndexMap<SourceName, EffectiveDependency>,
     pub overlay: &'a dyn Fn(&TargetItem) -> Option<&'a AgentSkillsOverlay>,
     /// The file that adds a skill to an agent, and what to call it.
     pub file: &'a dyn Fn(&str, &str) -> (ConfigFile, String),
@@ -532,21 +650,25 @@ pub(crate) fn report_skill_links(
     }
 }
 
-/// What an Agent's skill ref needs checked: `declared` is the `uses-providers` of the Agent's
-/// source, `Some` exactly when that source has a `[package]` table; a source without one (a
+/// What a skill ref needs checked: `declared` is the `uses-providers` of the source of the Agent
+/// or skill that has it, `Some` exactly when that source has a `[package]` table; a source without one (a
 /// consumer project's own items, the user level's `.mars-src`) needs no declaration.
 /// `provided_here` is whether a host makes the name available on this machine
 /// (`sync::layers::HostSkills`).
 pub(crate) struct SkillRef<'a> {
-    /// The Agent, or the table that gives it the skill, and whose it is.
+    /// What has the ref, or would through the table that `named_by` is.
+    pub kind: DefinitionKind,
+    /// The Agent or skill, or the table that gives an Agent the skill, and whose it is.
     pub named_by: &'a str,
     /// Where to take the name out.
     pub listed_in: &'a str,
     pub skill_name: &'a str,
     pub owner: Owner<'a>,
     pub declared: Option<&'a [String]>,
+    /// The dependency whose `exclude` leaves the skill out.
+    pub excluded_from: Option<&'a str>,
     pub provided_here: bool,
-    /// For a project's Agent, the user-level source of a skill nothing in the project supplies:
+    /// For a project's Agent or skill, the user-level source of a skill nothing in the project supplies:
     /// it is installed here and missing for everyone else.
     pub user_only: Option<&'a str>,
 }
@@ -559,18 +681,24 @@ pub(crate) fn classify_skill_ref(
     available_skills: &HashSet<String>,
 ) -> Option<Diagnostic> {
     let SkillRef {
+        kind,
         named_by,
         listed_in,
         skill_name,
         owner,
         declared,
+        excluded_from,
         provided_here,
         user_only,
     } = *reference;
+    let (others_do, it_does) = match kind {
+        DefinitionKind::Agent => ("runs the agent", "the agent runs"),
+        DefinitionKind::Skill => ("loads the skill", "the skill loads"),
+    };
     if let Some(source) = user_only {
         let edit_agent = match owner {
             Owner::Own { .. } | Owner::Path { .. } => format!(", or remove it from {listed_in}"),
-            // An installer can't edit a package's agent.
+            // An installer can't edit a package's items.
             Owner::Dependency(_) => String::new(),
         };
         return Some(Diagnostic::new(
@@ -578,7 +706,7 @@ pub(crate) fn classify_skill_ref(
             "user-only-skill",
             format!(
                 "{named_by} uses skill `{skill_name}`, which only your {} supplies; anyone \
-                 else runs the agent without it. Add the skill to this project{edit_agent}",
+                 else {others_do} without it. Add the skill to this project{edit_agent}",
                 crate::layer::source_label(source),
             ),
         ));
@@ -604,7 +732,7 @@ pub(crate) fn classify_skill_ref(
                 "provided-skill-unavailable",
                 format!(
                     "{named_by} references skill `{skill_name}`, which provider \
-                     `{provider}` supplies; it is not provided here, so the agent runs without it"
+                     `{provider}` supplies; it is not provided here, so {it_does} without it"
                 ),
             )
         }
@@ -624,6 +752,18 @@ pub(crate) fn classify_skill_ref(
             )
         }
         _ => {
+            let excluded_from =
+                excluded_from.filter(|_| mars_schema::provider::provider_of(skill_name).is_none());
+            if let Some(dependency) = excluded_from {
+                return Some(Diagnostic::new(
+                    DiagnosticLevel::Warning,
+                    "missing-skill",
+                    format!(
+                        "{named_by} references skill `{skill_name}`, which the `exclude` of \
+                         dependency `{dependency}` leaves out; take it off that list to install it"
+                    ),
+                ));
+            }
             let suggestion = find_suggestion(skill_name, available_skills)
                 .map_or(String::new(), |name| format!(" (did you mean `{name}`?)"));
             let fix = match owner {
@@ -650,7 +790,7 @@ pub(crate) fn classify_skill_ref(
                     }
                 }
             };
-            // The agent runs without a skill it declares, so this is a warning whoever shipped it.
+            // It runs or loads without a skill it declares, so this is a warning whoever shipped it.
             Diagnostic::new(
                 DiagnosticLevel::Warning,
                 "missing-skill",

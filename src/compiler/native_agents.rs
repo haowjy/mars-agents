@@ -9,6 +9,7 @@ use super::agents::opencode_permission;
 use super::lossiness::{Lossiness, LossyField, ProjectLoss};
 use crate::build::policy::{ModelList, PolicyInput, ResolvedPolicy, RouteEnv};
 use crate::compiler::agents::lower::NativeModel;
+use crate::compiler::skills::graph::{SkillGraph, SkillGraphs, is_machine_local};
 use crate::config::EffectiveProjectConfig;
 use crate::diagnostic::{Diagnostic, DiagnosticCollector};
 use crate::error::MarsError;
@@ -106,29 +107,26 @@ pub(crate) fn loaded_skill_md(
     skill: &str,
     harness: HarnessId,
 ) -> Option<String> {
-    use crate::layer::is_machine_local;
     use mars_schema::item::ItemKind;
 
-    let machine_agent = target.agents().any(|item| {
-        item.dest_path.as_str() == agent_dest_path && is_machine_local(item.source_name.as_str())
-    });
+    let machine_agent = target
+        .agents()
+        .any(|item| item.dest_path.as_str() == agent_dest_path && is_machine_local(item));
     let allowed = |item: &&crate::sync::target::TargetItem| {
         item.id.kind == ItemKind::Skill
             && item.id.name.as_str() == skill
-            && (machine_agent || !is_machine_local(item.source_name.as_str()))
+            && (machine_agent || !is_machine_local(item))
     };
     if !target.items.values().any(|item| allowed(&item)) {
         if machine_agent {
             return None;
         }
         let displaced = target.displaced_items().iter().find(allowed)?;
-        return crate::compiler::variants::select_skill(
+        return crate::compiler::variants::native_skill_md(
             &displaced.source_path,
             &displaced.content(),
             harness.as_str(),
-        )
-        .ok()
-        .map(|selected| selected.content);
+        );
     }
     let (target_dir, folder) = (harness.target_dir(), format!("skills/{skill}"));
     if let Some(unwritten) = synced
@@ -178,6 +176,8 @@ pub(crate) struct MarsCanonicalAgent {
     pub overlay: Option<crate::config::ComposedOverlay>,
     /// What the packages append for it.
     pub package_instructions: Option<AppendInstructions>,
+    /// Installed by one of this machine's own layers.
+    pub machine_local: bool,
     pub body: String,
 }
 
@@ -195,15 +195,14 @@ impl MarsAgentScan {
         &self.agents
     }
 
-    /// Give each agent what the packages append for it, which its file does not hold.
-    pub(crate) fn with_package_instructions(
-        mut self,
-        target: &crate::sync::target::TargetState,
-    ) -> Self {
+    /// Give each agent what its file does not hold: what the packages append for it, and whose it
+    /// is.
+    pub(crate) fn with_installed(mut self, target: &crate::sync::target::TargetState) -> Self {
         for item in target.agents() {
             for agent in &mut self.agents {
                 if agent.canonical_dest_path == item.dest_path.as_str() {
                     agent.package_instructions = item.packages_add.append_instructions.clone();
+                    agent.machine_local = is_machine_local(item);
                 }
             }
         }
@@ -587,6 +586,7 @@ pub(crate) fn scan_mars_agents(
             profile,
             overlay: None,
             package_instructions: None,
+            machine_local: false,
             body,
         });
     }
@@ -834,11 +834,12 @@ impl UncheckedModel {
 ///
 /// Content/policy: optional overlay fields replace the corresponding profile values;
 /// absent/`None`/empty overlay slots leave the profile unchanged. `config` adds the project-wide
-/// tool rules and `[settings] cross-family`.
+/// tool rules and `[settings] cross-family`, and `skills` what the skills the agent loads bring in.
 pub(crate) fn effective_native_profile(
     profile: &mars_schema::agent::AgentProfile,
     overlay: Option<&crate::config::ComposedOverlay>,
     config: &crate::config::EffectiveProjectConfig,
+    skills: &SkillGraph,
 ) -> mars_schema::agent::AgentProfile {
     let mut effective = profile.clone();
     effective.tools = effective_tools(
@@ -848,13 +849,12 @@ pub(crate) fn effective_native_profile(
     );
     effective.cross_family =
         crate::build::policy::effective_cross_family(profile, overlay, config).categories;
-    let Some(overlay) = overlay else {
-        return effective;
-    };
+    let no_overlay = crate::config::ComposedOverlay::default();
+    let overlay = overlay.unwrap_or(&no_overlay);
     if let Some(description) = &overlay.description {
         effective.description = Some(description.clone());
     }
-    overlay.apply_lists(&mut effective);
+    overlay.apply_lists(&mut effective, &[], |skill| skills.declared(skill));
 
     // Overlay-provided invocation axes must flip the profile presence bits: lowering
     // keys off `had_*_invocable_field` to decide explicit false is warn-dropped vs
@@ -933,9 +933,10 @@ pub(crate) fn plan_agent_emissions(
     policy: &NativeAgentsPolicy,
     harnesses: &[HarnessId],
     config: &EffectiveProjectConfig,
+    skills: &SkillGraphs,
     model_router: &mut NativeModelRoutingRuntime<'_>,
 ) -> Vec<AgentEmissions> {
-    let agents = resolve_native_agent_profiles(&scan.agents, config);
+    let agents = resolve_native_agent_profiles(&scan.agents, config, skills);
     agent_emissions(agents, policy, harnesses, model_router)
 }
 
@@ -956,7 +957,7 @@ pub(crate) fn planned_harnesses(
 }
 
 /// Harnesses a declared Agent the plan does not cover would get a file in. A route that fails is
-/// not reported, because no file is written from it.
+/// not reported, because no file is written from it. Skills decide no route, so none are read.
 pub(crate) fn route_declared(
     item: &crate::sync::target::TargetItem,
     profile: &mars_schema::agent::AgentProfile,
@@ -967,7 +968,7 @@ pub(crate) fn route_declared(
 ) -> Vec<HarnessId> {
     let name = item.id.name.as_str();
     let overlay = config.agents.get(name);
-    let profile = &effective_native_profile(profile, overlay, config);
+    let profile = &effective_native_profile(profile, overlay, config, &SkillGraph::default());
     let agent = AgentRef {
         name,
         profile,
@@ -1348,10 +1349,11 @@ pub(crate) fn installed_agent_tools(
         |_| true,
         diag,
     );
-    let mut agents: Vec<_> = resolve_native_agent_profiles(&scan.agents, config)
-        .into_iter()
-        .map(|agent| (agent.agent_name, agent.profile.tools))
-        .collect();
+    let mut agents: Vec<_> =
+        resolve_native_agent_profiles(&scan.agents, config, &SkillGraphs::default())
+            .into_iter()
+            .map(|agent| (agent.agent_name, agent.profile.tools))
+            .collect();
     agents.sort_by(|a, b| a.0.cmp(&b.0));
     agents
 }
@@ -1362,12 +1364,18 @@ pub(crate) fn installed_agent_tools(
 fn resolve_native_agent_profiles(
     mars_agents: &[MarsCanonicalAgent],
     config: &crate::config::EffectiveProjectConfig,
+    skills: &SkillGraphs,
 ) -> Vec<MarsCanonicalAgent> {
     mars_agents
         .iter()
         .map(|agent| {
             let overlay = config.agents.get(&agent.agent_name);
-            let profile = effective_native_profile(&agent.profile, overlay, config);
+            let profile = effective_native_profile(
+                &agent.profile,
+                overlay,
+                config,
+                skills.settling(agent.machine_local),
+            );
             MarsCanonicalAgent {
                 agent_name: agent.agent_name.clone(),
                 canonical_dest_path: agent.canonical_dest_path.clone(),
@@ -1375,6 +1383,7 @@ fn resolve_native_agent_profiles(
                 profile,
                 overlay: overlay.cloned(),
                 package_instructions: agent.package_instructions.clone(),
+                machine_local: agent.machine_local,
                 body: agent.body.clone(),
             }
         })

@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::error::MarsError;
 use mars_schema::item::ItemKind;
+use mars_schema::skill_graph::Declared;
 
 use super::output;
 
@@ -96,7 +97,7 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
     let required_by = if item.kind == ItemKind::Skill {
         let skill_name = dest_path.item_name(ItemKind::Skill);
         let config = crate::build::load_effective_project_config_or_default(&ctx.layout)?;
-        find_referencing_agents(mars_dir, &lock, &config, &skill_name)
+        naming_items(mars_dir, &lock, &config, &skill_name)
     } else {
         Vec::new()
     };
@@ -129,8 +130,8 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
             println!("  required by: (no dependents)");
         } else {
             println!("  required by:");
-            for agent in &required_by {
-                println!("    {agent}");
+            for item in &required_by {
+                println!("    {item}");
             }
         }
         print_yielded();
@@ -139,7 +140,9 @@ pub fn run(args: &WhyArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, 
     Ok(0)
 }
 
-fn find_referencing_agents(
+/// The installed agents and skills whose own lists name the skill, by path. An agent that has it
+/// only through a skill it loads is not one: that skill is.
+fn naming_items(
     root: &Path,
     lock: &crate::lock::InstalledRecords,
     config: &crate::config::EffectiveProjectConfig,
@@ -148,19 +151,24 @@ fn find_referencing_agents(
     let mut refs = Vec::new();
 
     for (dest_path, item) in lock.canonical_flat_items() {
-        if item.kind != ItemKind::Agent {
-            continue;
-        }
-
-        let agent_path = dest_path.resolve(root);
-        let name = dest_path.item_name(ItemKind::Agent);
-        if let Ok(content) = std::fs::read_to_string(&agent_path)
-            && let Some(mut profile) = mars_schema::agent::read(&content).fields
-        {
-            config.apply_agent_lists(&name, &mut profile);
-            if profile.skills.all().iter().any(|skill| skill == skill_name) {
-                refs.push(dest_path.to_string());
-            }
+        let path = dest_path.resolve(root);
+        let name = dest_path.item_name(item.kind);
+        let skills = match item.kind {
+            ItemKind::Agent => std::fs::read_to_string(path)
+                .ok()
+                .and_then(|content| mars_schema::agent::read(&content).fields)
+                .map(|mut profile| {
+                    config.apply_agent_lists(Some(&name), &mut profile, &[], |_| None::<Declared>);
+                    profile.skills
+                }),
+            ItemKind::Skill if name != skill_name => std::fs::read_to_string(path.join("SKILL.md"))
+                .ok()
+                .and_then(|content| mars_schema::skill::read(&content).fields)
+                .map(|skill| skill.skills),
+            _ => None,
+        };
+        if skills.is_some_and(|skills| skills.all().iter().any(|skill| skill == skill_name)) {
+            refs.push(dest_path.to_string());
         }
     }
 

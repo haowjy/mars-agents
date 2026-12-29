@@ -740,6 +740,7 @@ pub(crate) fn build_target(
         ),
         &held_back_skills,
         &validate::ConfigSkills {
+            dependencies: &resolved.loaded.effective.dependencies,
             overlay: &|item| {
                 let overlay =
                     (resolved.loaded.effective.project.agents).get(item.id.name.as_str())?;
@@ -750,6 +751,12 @@ pub(crate) fn build_target(
         diag,
     );
 
+    validate::report_skill_graph(
+        &target_state,
+        &resolved.graph,
+        &ctx.layout.local_source(),
+        diag,
+    );
     validate::report_skill_links(&target_state, &resolved.graph, &local_items, diag);
     left_out::report(
         &target_state,

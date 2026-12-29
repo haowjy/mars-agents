@@ -82,10 +82,11 @@ pub fn expand<D: Borrow<Declared>>(
     }
 }
 
-/// The skills named, directly or through other skills, by the skills `from`. One of `from` is
-/// among them only when another skill names it.
+/// The skills named, directly or through other skills, by the skills `from`, short of `stop_at`
+/// and what only those lead to. One of `from` is among them only when another skill names it.
 pub fn reachable<'a, D: Borrow<Declared>>(
     from: impl IntoIterator<Item = &'a str>,
+    stop_at: &HashSet<String>,
     mut lookup: impl FnMut(&str) -> Option<D>,
 ) -> IndexSet<String> {
     let mut queue: IndexSet<String> = from.into_iter().map(str::to_owned).collect();
@@ -97,7 +98,7 @@ pub fn reachable<'a, D: Borrow<Declared>>(
             continue;
         };
         for named in skill.borrow().skills.all() {
-            if named != name {
+            if named != name && !stop_at.contains(&named) {
                 reached.insert(named.clone());
                 queue.insert(named);
             }

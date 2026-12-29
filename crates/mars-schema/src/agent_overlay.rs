@@ -4,6 +4,7 @@
 //! `composeAgent`) applies the same fold, the same model list ([`ModelList`]) and the same tool
 //! rules ([`effective_tools`]) to an Agent, so a JavaScript caller never composes a layer itself.
 
+use std::borrow::Borrow;
 use std::path::PathBuf;
 
 use indexmap::IndexMap;
@@ -21,6 +22,7 @@ use crate::model_rules::{MatchedPolicies, Matcher, ModelName, PolicyLayer};
 use crate::name_list::NameList;
 use crate::network::{NetworkHost, NetworkPolicy};
 use crate::permission_set::{PermissionSet, compose_permission_sets};
+use crate::skill_graph::Declared;
 use crate::skill_overlay::AgentSkillsOverlay;
 use crate::tool_policy::{EffectiveToolPolicy, ToolRule};
 use crate::tool_rule_map::ToolRuleMap;
@@ -84,10 +86,18 @@ impl ComposedOverlay {
         }
     }
 
-    /// Puts the files' `skills` and `subagents` on the agent's own.
-    pub fn apply_lists(&self, profile: &mut AgentProfile) {
-        profile.skills = self.skills.apply(&profile.skills);
-        profile.subagents = NameList::apply(self.subagents.as_ref(), &profile.subagents);
+    /// Gives the agent its effective `skills` and `subagents`: its own with the files' `skills` on
+    /// top, then what the skills it loads declare ([`AgentSkillsOverlay::expand`]), then the files'
+    /// `subagents`. That comes last, so `subagents = []` also clears what a skill offers.
+    pub fn apply_lists<D: Borrow<Declared>>(
+        &self,
+        profile: &mut AgentProfile,
+        also_load: &[String],
+        skills: impl FnMut(&str) -> Option<D>,
+    ) {
+        let expanded = (self.skills).expand(&Declared::from(&*profile), also_load, skills);
+        profile.skills = expanded.skills;
+        profile.subagents = NameList::apply(self.subagents.as_ref(), &expanded.subagents);
     }
 }
 

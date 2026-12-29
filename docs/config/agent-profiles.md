@@ -541,7 +541,7 @@ tools:                                   # grants and denials
   edit: deny
   "bash(git status *)": allow           # scoped pattern
   mcp(context7): allow                   # MCP grants — see below
-  mcp(plugin:demo/query-docs): allow
+  mcp(plugin_demo/query-docs): allow
   ls: allow
 ```
 
@@ -557,7 +557,7 @@ reported as `unknown` in the launch bundle; Mars never guesses a native spelling
 `ls` and `work` are capabilities too: `ls` lists one folder (OpenCode, Pi and Meridian Flow have
 a tool for it), and `work` is Meridian Flow's work tool.
 
-**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Server and tool names are case-sensitive and kept as written. `*` is the only wildcard: it matches any characters, or none, anywhere in either name.
+**MCP grants** — inline `mcp(...)` entries in `tools` gate MCP server/tool access. Names are case-sensitive. `*` is the only wildcard: it matches any characters, or none, anywhere in either name.
 
 | Form | Meaning |
 |---|---|
@@ -567,6 +567,7 @@ a tool for it), and `work` is Meridian Flow's work tool.
 | `mcp(server/delete_*)` | The tools of one server whose names start with `delete_` |
 | `mcp(*/tool)` | A tool name across any server |
 | `mcp(*/*)` | All MCP tools |
+| `mcp(server/tool(parameter:value))` | That tool's calls with that value: `deny` and `ask` only, [below](#deny-an-mcp-call-by-its-parameter) |
 
 ```yaml
 tools:
@@ -574,6 +575,12 @@ tools:
   mcp(memory-bank/store): allow
   mcp(github/delete_repo): deny
 ```
+
+Write a name with `_` for every character that is not a letter, a digit, `_` or `-`, as Claude Code
+shows it: the claude.ai connector `claude.ai Gmail` is `mcp(claude_ai_Gmail)`, and the server `context7` of the
+Claude plugin `context7` is `mcp(plugin_context7_context7)`. Mars turns the real name into that form too, so
+`mcp(claude.ai Gmail)` is the same rule. In a tool's name, write a `/` or a parenthesis as `_` yourself:
+the tool `repo/delete` is `mcp(github/repo_delete)`.
 
 To give an agent a server without its destructive tools, allow the server and deny them by name:
 
@@ -599,9 +606,57 @@ A pattern doesn't reach every app's own agent file:
 Name the server in full in an `allow`. Claude and OpenCode don't take `mcp(git*): allow` or
 `mcp(git*/search): allow`, and Mars reports them as not carried; a `deny` or `ask` may use `*` in the server name.
 
-A name can't contain parentheses, so a rule can't match a tool's arguments:
-`mcp(github/delete_*(repo:x))` is an error. A package that denies or asks by part of a name sets
-`requires-mars` to `>=0.56.11`, because an older Mars reads the `*` as an ordinary character.
+A package that denies or asks by part of a name sets `requires-mars` to `>=0.56.11`, because an older
+Mars reads the `*` as an ordinary character. One whose `deny` or `ask` has a character Mars turns into `_`
+(`mcp(claude.ai Gmail)`) needs `>=0.56.13`; the `_` form works in every version.
+
+#### Deny an MCP call by its parameter
+
+To let an agent use a tool but not on certain values, allow the tool and deny (or `ask` about) the calls
+that have them:
+
+```yaml
+tools:
+  mcp(github): allow
+  "mcp(github/create_pull_request(repo:acme-private*))": deny
+  "mcp(github/merge_pull_request(repo:acme*))": ask
+```
+
+The agent can open a pull request anywhere except in repositories whose name starts with `acme-private`, and
+merging into an `acme` repository asks first. Every other call is decided as if the rule weren't there, so a
+parameter rule only tightens: it never makes a tool available. Under `"*": deny` with no rule that allows
+the tool, an `ask` on its parameter does nothing.
+
+**Before you rely on one:**
+
+- **It matches only when the call gives the parameter.** If the tool falls back to a default repository when
+  `repo` is left out, the deny doesn't stop that call. For a hard limit, deny the whole tool.
+- **Check the parameter's name against the tool's inputs** (`/mcp` in Claude Code lists them). Mars can't know them,
+  so nothing reports a misspelled one: the rule just never matches.
+- **Only Meridian Flow and Claude Code 2.1.352 or later launched by Meridian apply it.** Claude Code reading only
+  `.claude/agents/`, Codex, OpenCode, Pi and Antigravity do not: `mars sync` warns, and the calls go through. To
+  hold it there, deny the whole tool: `mcp(github/create_pull_request): deny`.
+- **It guards against mistakes, not against an agent set on getting around it.** Another tool, or `bash` with `gh`, can
+  reach the same place.
+
+How a value is compared, the same in both apps:
+
+- `*` matches any characters, line breaks included. Without one the whole value must match. A backslash is an
+  ordinary character, and the value may hold `:`, `/` and parentheses.
+- Letter case is ignored in the parameter's name and in the value, and so are spaces around the value.
+- `(repo:*)` matches any call that gives `repo`, an empty one included. `null` counts as not given.
+- For a list, one matching element is enough. An object, or a list that holds one, always matches.
+- Numbers are compared as JavaScript writes them: `1.0` is `1`.
+- The parameter is a direct field of the call's input, not one inside an object. Its name has only letters, digits,
+  `_`, `-` and `.`.
+
+Name one server and one tool in full: `mcp(github/create_*(repo:x))` is an error, because Claude Code accepts such a
+rule and never applies it. So is `allow`, `load` or `defer`. One rule holds one parameter: `(a:1, b:2)` is parameter
+`a` with the value `1, b:2`, so write two rules to refuse either.
+
+Quote the key. In YAML it also works bare unless it holds `: ` or ` #`; in `mars.toml` a key with parentheses is always
+quoted (`"mcp(github/merge_pull_request(repo:acme*))" = "ask"`). A package with such a rule sets `requires-mars` to
+`>=0.56.13`.
 
 The earlier `mcp-tools:` / `mcp_tools` frontmatter field was **removed**: write the same
 grants as `mcp(server): allow` entries in `tools`. Per-harness projection and lossiness are

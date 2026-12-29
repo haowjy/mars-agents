@@ -328,7 +328,8 @@ fn collision_message(item: &str, source_a: &str, source_b: &str) -> String {
     if source_a == source_b {
         format!(
             "two items of `{source_a}` install as {item}; if a `rename` in mars.toml gives one that \
-             name, change it, or else the package has to rename one"
+             name, change it, or else the package has to rename one; for a dependency, `exclude` \
+             leaves one out"
         )
     } else {
         format!(

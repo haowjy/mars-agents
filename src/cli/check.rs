@@ -382,12 +382,21 @@ pub(crate) fn package_floor(
             let Reading::Agent(reading) = &definition.reading else {
                 continue;
             };
-            for rule in reading.fields.iter().flat_map(|agent| &agent.tools.rules) {
-                uses.push(keys::Used::profile_rule(
-                    &definition.slug,
-                    &rule.render(),
-                    rule.action.as_str(),
-                ));
+            // Each rule as its author wrote it: the reading has already turned an MCP name into the
+            // form older versions need, and a floor message quotes the file.
+            let rules = reading
+                .frontmatter
+                .iter()
+                .filter(|(key, _)| key == "tools")
+                .filter_map(|(_, value)| match value {
+                    OrderedValue::Object(rules) => Some(rules),
+                    _ => None,
+                })
+                .flatten();
+            for (rule, action) in rules {
+                if let OrderedValue::String(action) = action {
+                    uses.push(keys::Used::profile_rule(&definition.slug, rule, action));
+                }
             }
         }
     }

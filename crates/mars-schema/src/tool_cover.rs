@@ -16,6 +16,8 @@
 //!   OpenCode's `Wildcard.match` agree on once `?` (a wildcard on OpenCode, a literal on
 //!   the others), `\` (OpenCode reads it as `/`) and any other `*` are excluded.
 //! - `skill` names with no wildcard character: two different ones are disjoint.
+//! - A rule on one MCP tool covers that tool's parameter rules, and never the reverse; two
+//!   different parameter rules on one tool are `Unknown`, because one call can match both.
 //! - MCP names, the server and the tool apart: `*` is any run of characters, and
 //!   [`segment_relation`] decides every pair.
 //!
@@ -24,9 +26,11 @@
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
 use crate::mcp::{McpRef, McpSegment, parse_mcp_ref, parse_mcp_subject};
+use crate::mcp_parameter::McpParameter;
 use crate::models::glob_match;
 use crate::tool_names::{
     Capability, ParsedToolName, canonicalize_head, is_mcp_wire_token, normalize_bash_pattern,
+    parse_mars_tool_name,
 };
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
 
@@ -85,7 +89,14 @@ pub fn relation(a: ToolKey<'_>, b: ToolKey<'_>) -> Relation {
     match (a.capability, b.capability) {
         // `*` names the tools no other rule names, not a set a key can be measured against.
         (Capability::Any, _) | (_, Capability::Any) => Relation::Unknown,
-        (Capability::Mcp(x), Capability::Mcp(y)) => mcp_relation(x, y),
+        (Capability::Mcp(x), Capability::Mcp(y)) => {
+            match (mcp_relation(x, y), a.pattern, b.pattern) {
+                (names, None, None) | (names @ Relation::Disjoint, _, _) => names,
+                (Relation::Equal | Relation::Covers, None, Some(_)) => Relation::Covers,
+                (Relation::Equal | Relation::CoveredBy, Some(_), None) => Relation::CoveredBy,
+                _ => Relation::Unknown,
+            }
+        }
         // An `mcp__server__tool` wire token may name the same tool as an `mcp(...)` key.
         (Capability::Mcp(_), Capability::Unknown(name))
         | (Capability::Unknown(name), Capability::Mcp(_)) => {
@@ -180,7 +191,10 @@ pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Opt
         return None;
     }
     if capability.eq_ignore_ascii_case("mcp") {
-        let pattern = parse_mcp_ref(pattern).ok()?;
+        // A parameter is not a name: `match_mcp_call` matches those.
+        let (pattern, None) = parse_mcp_ref(pattern).ok()? else {
+            return None;
+        };
         let subject = parse_mcp_subject(subject)?;
         return Some(matches!(
             mcp_relation(&pattern, &subject),
@@ -192,6 +206,29 @@ pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Opt
         Capability::Builtin("skill") if is_plain(pattern) => Some(pattern == subject),
         _ => None,
     }
+}
+
+/// Whether a call of the MCP tool `tool` (`server/tool`, by its real names) with `input` matches a
+/// rule on one parameter, `mcp(server/tool(repo:acme*))`. An argument that can't be read is an error,
+/// because `false` would let the call through.
+pub fn match_mcp_call(
+    rule: &str,
+    tool: &str,
+    input: &serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, &'static str> {
+    let rule = parse_mars_tool_name(rule).ok();
+    let (names, parameter) = rule
+        .as_ref()
+        .and_then(|rule| {
+            let Capability::Mcp(names) = &rule.capability else {
+                return None;
+            };
+            Some((names, McpParameter::parse(rule.pattern.as_deref()?)?))
+        })
+        .ok_or("the rule must be a rule on one MCP parameter, as in mcp(server/tool(repo:x))")?;
+    let called = parse_mcp_subject(tool)
+        .ok_or("the tool must be `server/tool`, with neither name empty and no `*`")?;
+    Ok(*names == called && parameter.matches(input))
 }
 
 fn bash_matches(pattern: &str, command: &str) -> bool {
@@ -283,8 +320,8 @@ fn share_a_name(a: &str, b: &str) -> bool {
 
 /// Each allow, load, defer or ask in `policy`, by index, with the stricter rule that covers it or has its
 /// key: a call it matches also matches that rule, so under strictest-wins it never applies.
-/// `*` takes no part, and a pair [`relation`] cannot decide is left out: the enforcer matches
-/// the real call.
+/// `*` takes part only through [`closed_parameter`], and a pair [`relation`] cannot decide is left out:
+/// the enforcer matches the real call.
 pub fn covered(policy: &EffectiveToolPolicy) -> Vec<(usize, &ToolRule)> {
     policy
         .rules
@@ -304,16 +341,44 @@ pub fn covered(policy: &EffectiveToolPolicy) -> Vec<(usize, &ToolRule)> {
                     )
                 })
                 .min_by_key(|other| std::cmp::Reverse(other.action.strictness()))
+                .or_else(|| closed_parameter(policy, rule))
                 .map(|other| (index, other))
         })
         .collect()
+}
+
+/// The `'*': deny` that refuses every call an `ask` on an MCP parameter could match, when no rule
+/// opens the tool. Such an ask doesn't name the tool, so by itself it must not make an app offer the
+/// matching calls to a person who could then allow them.
+fn closed_parameter<'p>(policy: &'p EffectiveToolPolicy, rule: &ToolRule) -> Option<&'p ToolRule> {
+    if !rule.is_mcp_parameter() {
+        return None;
+    }
+    // The joined name, because `mcp__a__b__c` can be tool `b__c` of `a` or tool `c` of `a__b`.
+    let joined = |rule: &ToolRule| {
+        let names = rule.capability.mcp_ref()?;
+        Some(format!(
+            "{}__{}",
+            names.server.as_str(),
+            names.tool.as_str()
+        ))
+    };
+    let tool = joined(rule)?;
+    let opened = policy.rules.iter().any(|other| {
+        other.action != ToolAction::Deny
+            && !other.is_mcp_parameter()
+            && joined(other).is_some_and(|names| glob_match(&names, &tool))
+    });
+    policy
+        .rules
+        .iter()
+        .find(|other| !opened && other.is_wildcard() && other.action == ToolAction::Deny)
 }
 
 #[cfg(test)]
 mod tests {
     use super::Relation::*;
     use super::*;
-    use crate::tool_names::parse_mars_tool_name;
 
     fn rel(a: &str, b: &str) -> Relation {
         let (a, b) = (

@@ -59,6 +59,8 @@
   "ask": [
     "ask_user"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "bash",
     "ask_user"

@@ -229,7 +229,8 @@ stateDiagram-v2
 ```
 
 - **`Unknown` must be read as "keep", not "nothing selected".** The config-entry phase re-inserts
-  every recorded `mcp:` entry from the old lock that the run did not render. Without it, one
+  every recorded `mcp:` entry from the old lock that the run did not render, under its old key or
+  the one the target gives that name now (`McpFile::server_name`). Without it, one
   unreadable package deletes servers other packages installed.
 - The bool is run state, so it can never justify a durable claim; it only suppresses removal for
   this run.

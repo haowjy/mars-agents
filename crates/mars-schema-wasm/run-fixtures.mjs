@@ -258,6 +258,27 @@ for (const name of cases("selection")) {
 // vocabulary
 check(wasm.vocabulary(), json("vocabulary", "expected.json"), "vocabulary");
 
+// matchMcpCall: the calls a rule on an MCP parameter matches
+const mcpCalls = JSON.parse(text("match-mcp-call", "cases.json")); // numbers as an app parses them
+for (const [cases, args] of [
+  [mcpCalls.rules, (input) => [mcpCalls.tool, input]],
+  [mcpCalls.tools, (tool) => [tool, { to: "x" }]],
+]) {
+  for (const { rule, matches, misses } of cases) {
+    for (const [calls, expected] of [[matches, true], [misses, false]]) {
+      for (const call of calls) {
+        assert.equal(wasm.matchMcpCall(rule, ...args(call)), expected, `matchMcpCall ${rule} ${JSON.stringify(call)}`);
+      }
+    }
+  }
+}
+for (const { rule, tool } of mcpCalls.invalid) {
+  assert.equal(attempt(() => wasm.matchMcpCall(rule, tool, {})).error?.code, "input.invalid", `matchMcpCall ${rule} ${tool}`);
+}
+for (const input of [undefined, null, [], "x"]) {
+  assert.equal(attempt(() => wasm.matchMcpCall("mcp(a/b(c:d))", "a/b", input)).error?.code, "input.invalid", `matchMcpCall input ${input}`);
+}
+
 // project: one rule list lowered onto one host
 for (const name of cases("project")) {
   const { host, rules } = json("project", name, "request.json");

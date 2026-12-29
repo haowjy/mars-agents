@@ -539,14 +539,15 @@ export interface ProjectedRule {
    * none. `null` for `*`, which names no tool.
    *
    * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens name the tool as `mcp(server/tool)`
-   * (any `*` as written), with or without an allow-list. A name `matchToolPattern`
-   * cannot match (`mcp__server__`) is `unknown` with a `note` saying why,
-   * and a wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`.
+   * (any `*` as written, and `_` for each character other than an ASCII letter, a digit, `_` or `-`),
+   * with or without an allow-list. A name with an empty part (`mcp__server__`) is `unknown` with a `note`.
+   * A rule on an MCP call's parameter is `known` there and on `claude`, and `unknown` elsewhere.
    */
   status: "known" | "absent" | "unknown" | "unscopable" | null;
   /** The permission names the rule keeps. Empty for a gap, and when a stricter rule won every name. */
   native: string[];
-  /** The unscoped tool names behind `native`. */
+  /** The unscoped tool names behind `native`. Empty for a rule on an MCP call's parameter, which makes no tool
+   * available and removes none. */
   native_tools: string[];
   /** Why the rule is not applied as written: the gap's reason, the overlap with a stricter rule, or a
    * `load` or `defer` this host is given as `allow`; joined with `; `. */
@@ -570,6 +571,12 @@ export interface ToolProjection {
   defer: string[];
   deny: string[];
   ask: string[];
+  /** Rules on one parameter of an MCP tool's calls, as `mcp(server/tool(parameter:value))`: refuse a call that
+   * `matchMcpCall` matches, whatever the lists above say of its tool. They are in none of those lists.
+   * Empty except on `meridian-flow`. */
+  deny_calls: string[];
+  /** The same for `ask`. */
+  ask_calls: string[];
   /** Every allow, load, defer and ask rule's names before conflicts were resolved: what an allowlist keeps available. */
   available: string[];
 }
@@ -577,7 +584,7 @@ export interface ToolProjection {
 /**
  * Lower tool rules (an Agent's `tools` as `prepare` reports it) onto a host, the way `mars sync`
  * does for a harness. Throws `input.invalid` for an unknown host, a rule that does not parse or a
- * `load` or `defer` with a pattern.
+ * `load` or `defer` with a pattern, or a grant on an MCP call's parameter.
  * A consumer must refuse a rule whose `status` is `unscopable` or `unknown` rather than read only
  * `allow`/`load`/`defer`/`deny`/`ask`: an unscopable `read(src/**): deny` leaves `allow: ["read"]` granting every read.
  * When a tool is in both `available` and `deny`, `deny` wins.
@@ -585,11 +592,20 @@ export interface ToolProjection {
 export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: ToolAction; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
 /**
+ * Whether one MCP call matches `rule`, an entry of `deny_calls` or `ask_calls`, as Claude Code matches it.
+ * `tool` is the call's real `server/tool`; another tool is `false`. `input` is the call's arguments, an object:
+ * `{}` when it has none. A parameter that is absent or `null` never matches. Throws `input.invalid` for a rule
+ * with no parameter, an unreadable `tool` or an `input` that is not an object; refuse the call then.
+ */
+export function matchMcpCall(rule: string, tool: string, input: Record<string, unknown>): boolean;
+
+/**
  * Match a concrete simple command, skill name, or MCP `server/tool` key. Capability names
  * accept Mars aliases. For MCP, the server is everything before the first `/` and the tool is
- * the rest, so a tool name may contain `/`; a `*` in the pattern matches any characters of
+ * the rest, so a tool name may contain `/`. Both sides are compared with `_` for each character
+ * other than an ASCII letter, a digit, `_` or `-`, so pass the call's real names; a `*` in the pattern matches any characters of
  * either name (`github/delete_*`). Returns undefined for inputs without a defined meaning,
- * including path scopes, nonliteral skill patterns, invalid MCP patterns, and MCP subjects
+ * including path scopes, nonliteral skill patterns, invalid MCP patterns and those with a parameter, and MCP subjects
  * with a segment that is empty or holds a `*`.
  */
 export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;

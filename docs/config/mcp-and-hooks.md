@@ -1081,7 +1081,11 @@ own environment, and substitutes `${PLUGIN_ROOT}` in `args` and `env`; it was no
 in `command`. So `${MARS_MCP_DIR}` becomes `${PLUGIN_ROOT}/mcp/<name>` in `args` and the
 installed project path in `command`, as for every harness: an absolute path such as
 `/home/me/proj/.agy/mcp/<name>/server.sh`, which `.agy/` (ignored, like `hooks.json`) can hold
-because it is machine-local. A `command` the author wrote as a path of their own (`./server.sh`)
+because it is machine-local. `<name>` here and the key in `mcp_config.json` are the server's name in the
+form [`mcp(...)` rules](agent-profiles.md#ask-scopes-and-tool-names) use, with `_` for a dot, a space or any other
+character except letters, digits, `_` and `-`: `dot.srv` is `dot_srv`. That way a rule finds the server by name. Every
+other harness's file keeps the real name. After an upgrade, the next sync moves an entry an older Mars wrote under the
+real name; one you edited stays, with a warning, beside the new one. A `command` the author wrote as a path of their own (`./server.sh`)
 is relative to the project root for every other harness, but `agy` runs it from `.agy/`, so Mars
 writes it one level up (`../server.sh`); a bare name (`node`) stays. An `env` entry that passes a variable through under its own
 name is left out: the server inherits it. A renamed one (`KEY = { var = "OTHER" }`) has no
@@ -1179,10 +1183,15 @@ Each target is decided alone. If two packages offer `context7` to `.claude` and 
 offers it to `.codex`, `.codex` gets it from that one, whichever wins in `.claude`. A hook's identity is
 its name, whatever its events, because a target holds one `hooks/<name>/` directory.
 
+On `.agy`, two servers whose names differ only in characters [Mars writes as `_`](#antigravity-agy) (`dot.srv` and
+`dot_srv`) are one name too, so one is left out there and both install elsewhere. One package that ships both can't
+install on `.agy`: the sync fails and changes nothing until one is renamed, excluded, or kept off `.agy` with its
+`targets`.
+
 The first sync that leaves one out warns, and later syncs stay quiet unless the reason changes:
 
 ```
-warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to silence this
+warning: MCP server `context7` on `.claude` from acme-agents is not installed here: `meridian-base` also provides it. Under `[dependencies.acme-agents]` in mars.toml, write `exclude = ["mcp/context7"]` to leave it out of every target and silence this
 ```
 
 **Choosing yourself.** Put your own copy in the project's `.mars-src/`, and it is installed

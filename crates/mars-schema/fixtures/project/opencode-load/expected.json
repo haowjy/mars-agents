@@ -205,6 +205,8 @@
     "linear_delete"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "read",
     "websearch",

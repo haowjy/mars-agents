@@ -1,0 +1,102 @@
+{
+  "tool": "github/create_issue",
+  "rules": [
+    {
+      "rule": "mcp(github/create_issue(repo:acme*))",
+      "matches": [
+        {"repo": "acme-x"}, {"repo": "ACME-x"}, {"repo": " acme"}, {"repo": "\u00a0\ufeffacme"}, {"repo": "acme\nline2"},
+        {"repo": ["other", "acme-y"]}, {"repo": ["other", " acme "]},
+        {"repo": {}}, {"repo": {"name": "other"}}, {"repo": [{}]}, {"repo": [[]]}, {"repo": ["other", ["other"]]},
+        {"Repo": "acme"}, {"repo": "other", "Repo": "acme"}, {"repo": null, "REPO": "acme"}
+      ],
+      "misses": [
+        {}, {"repo": null}, {"repo": "other"}, {"repo": ""}, {"repo": []}, {"repo": [null]}, {"repo": "x acme"},
+        {"repo": "\u0085acme"}, {"repo": "\u200bacme"}, {"repository": "acme"}, {" repo": "acme"}, {"issue": {"repo": "acme"}}
+      ]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:*))",
+      "matches": [
+        {"repo": "other"}, {"repo": ""}, {"repo": "  "}, {"repo": []}, {"repo": [null]}, {"repo": [""]}, {"repo": 0}, {"repo": false}, {"repo": {}}
+      ],
+      "misses": [{}, {"repo": null}, {"other": "x"}]
+    },
+    {
+      "rule": "mcp( github / create_issue ( REPO : Acme ) )",
+      "matches": [{"repo": "acme"}, {"repo": "ACME"}, {"repo": ["other", "acme"]}],
+      "misses": [{"repo": "acme-x"}, {"repo": "acm"}, {"repo": "other,acme"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:a*b*c))",
+      "matches": [{"repo": "abc"}, {"repo": "aXbYc"}, {"repo": "a/b/c"}],
+      "misses": [{"repo": "acb"}, {"repo": "abcd"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:acme/x:y(z)))",
+      "matches": [{"repo": "acme/x:y(z)"}],
+      "misses": [{"repo": "acme/x"}, {"repo": "acme/x:y(z"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:a\\b))",
+      "matches": [{"repo": "a\\b"}],
+      "misses": [{"repo": "a\\\\b"}, {"repo": "ab"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:a\\\\b))",
+      "matches": [{"repo": "a\\\\b"}],
+      "misses": [{"repo": "a\\b"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:a\\(b))",
+      "matches": [{"repo": "a\\(b"}],
+      "misses": [{"repo": "a(b"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:c:\\*))",
+      "matches": [{"repo": "C:\\temp"}, {"repo": "c:\\"}],
+      "misses": [{"repo": "c:*"}, {"repo": "c:temp"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:c:\\))",
+      "matches": [{"repo": "C:\\"}],
+      "misses": [{"repo": "c:"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(repo:acme?x))",
+      "matches": [{"repo": "acme?x"}],
+      "misses": [{"repo": "acme-x"}]
+    },
+    {
+      "rule": "mcp(github/create_issue(a.b-c_1:1, d:2))",
+      "matches": [{"a.b-c_1": "1, d:2"}],
+      "misses": [{"a.b-c_1": 1, "d": 2}]
+    },
+    {"rule": "mcp(github/create_issue(n:1))", "matches": [{"n": 1}, {"n": 1.0}, {"n": "1"}, {"n": [2, 1]}], "misses": [{"n": 10}, {"n": true}, {"n": 1.5}]},
+    {"rule": "mcp(github/create_issue(n:0))", "matches": [{"n": 0}, {"n": -0.0}], "misses": [{"n": "-0"}, {"n": false}]},
+    {"rule": "mcp(github/create_issue(n:-1.5))", "matches": [{"n": -1.5}], "misses": [{"n": 1.5}]},
+    {"rule": "mcp(github/create_issue(n:1e21))", "matches": [{"n": "1e21"}], "misses": [{"n": 1e21}]},
+    {"rule": "mcp(github/create_issue(n:1e+21))", "matches": [{"n": 1e21}], "misses": [{"n": 1e20}]},
+    {"rule": "mcp(github/create_issue(n:100000000000000000000))", "matches": [{"n": 1e20}, {"n": 100000000000000000001}], "misses": [{"n": 1e21}]},
+    {"rule": "mcp(github/create_issue(n:9007199254740992))", "matches": [{"n": 9007199254740993}], "misses": [{"n": 9007199254740991}]},
+    {"rule": "mcp(github/create_issue(n:0.000001))", "matches": [{"n": 1e-6}], "misses": [{"n": 1e-7}]},
+    {"rule": "mcp(github/create_issue(n:1.5e-7))", "matches": [{"n": 0.00000015}], "misses": [{"n": 1e-7}]},
+    {"rule": "mcp(github/create_issue(n:-1.7976931348623157e+308))", "matches": [{"n": -1.7976931348623157e308}], "misses": [{"n": 1.7976931348623157e308}]},
+    {"rule": "mcp(github/create_issue(on:true))", "matches": [{"on": true}, {"on": "TRUE"}, {"on": [false, true]}], "misses": [{"on": 1}, {"on": false}]},
+    {"rule": "mcp(github/create_issue(on:null))", "matches": [{"on": "null"}, {"on": [null]}], "misses": [{"on": null}]},
+    {"rule": "mcp(github/create_issue(repo:straße*))", "matches": [{"repo": "STRASSEN"}, {"repo": "Straße"}, {"repo": "ſtraße"}], "misses": [{"repo": "strase"}]},
+    {"rule": "mcp(github/create_issue(repo:k))", "matches": [{"repo": "K"}], "misses": [{"repo": "\u212a"}]}
+  ],
+  "tools": [
+    {"rule": "mcp(claude.ai Gmail/send(to:*))", "matches": ["claude.ai Gmail/send", "claude_ai_Gmail/send"], "misses": ["claude_ai_gmail/send", "Gmail/send", "claude.ai Gmail/send_all"]},
+    {"rule": "mcp__claude_ai_A_B__repo_delete(to:*)", "matches": ["claude.ai A  (B)/repo/delete", "claude_ai_A_B/repo.delete"], "misses": ["claude_ai_A__B/repo_delete"]},
+    {"rule": "mcp(a__b_/c___d(to:*))", "matches": ["a  b./c(😀d"], "misses": ["a b/c_d"]}
+  ],
+  "invalid": [
+    {"rule": "mcp(github/create_issue)", "tool": "github/create_issue"},
+    {"rule": "bash(git *)", "tool": "github/create_issue"},
+    {"rule": "mcp(github/create_issue(repo))", "tool": "github/create_issue"},
+    {"rule": "mcp(github/create_issue(repo:x))", "tool": "github"},
+    {"rule": "mcp(github/create_issue(repo:x))", "tool": "github/"},
+    {"rule": "mcp(github/create_issue(repo:x))", "tool": "github/*"}
+  ]
+}

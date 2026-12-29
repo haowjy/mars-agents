@@ -44,10 +44,11 @@ pub(super) struct Carries {
 
 /// Why a Claude agent file cannot hold an MCP rule that Claude's permission flags can. Its `tools`
 /// and `disallowedTools` take one tool or one whole server, and ignore any other `*` without a
-/// word; only `disallowedTools` takes every server (`mcp__*`). Checked on Claude Code 2.1.358.
+/// word; only `disallowedTools` takes every server (`mcp__*`), and it drops the whole tool for a parameter rule. Checked on Claude Code 2.1.358.
 pub(super) fn claude_file_gap(rule: &ToolRule) -> Option<&'static str> {
     let mcp = rule.capability.mcp_ref()?;
     let held = match (&mcp.server, &mcp.tool) {
+        _ if rule.is_mcp_parameter() => false,
         (McpSegment::Named(_), McpSegment::Named(_) | McpSegment::Any) => true,
         (McpSegment::Any, McpSegment::Any) => rule.action == ToolAction::Deny,
         _ => false,

@@ -79,6 +79,7 @@ A finding is here when it is true of the package wherever it runs. What one harn
 | `tool_names` | the capability vocabulary and the `capability(pattern)` grammar; `capabilities()` lists them with their aliases |
 | `tool_natives` | per-host native tool tables as data (Claude, Codex, OpenCode, Pi, Antigravity, and the `meridian-flow` table); `vocabulary()` returns the published whole |
 | `tool_policy`, `mcp` | the tool rules of an Agent and the `mcp(server/tool)` reference grammar |
+| `tool_cover` | which rule covers which, `match_tool_pattern`, and `match_mcp_call` for a rule on an MCP call's parameter |
 | `mcp_server`, `mcp_servers`, `visibility` | an `mcp.toml` server definition, the one codec for the Claude `mcpServers` entry (read and rendered for Claude, Pi and a plugin tree), and `Visibility` |
 | `model_policy` | the `model-policies` rule and its validator |
 | `harness` | `HarnessId` and the reserved consumer namespaces (`meridian-flow`, `meridian-cli`) |

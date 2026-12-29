@@ -289,7 +289,7 @@ Claude's valid scoped spelling and stays unchanged.
 
 MCP refs keep their own projection ([below](#mcp-tool-policy-references)). A wire token (`mcp__server__tool`) is
 projected as the `mcp(...)` ref it stands for, except that on Codex and Pi a token for one tool passes
-through verbatim.
+through as its own name.
 
 **The strictest rule keeps a native name.** On every harness, of the rules that match a call
 the strictest action wins (deny, then ask, then defer, then load, then allow), however narrow a key is. Mars applies
@@ -545,7 +545,7 @@ appended to the `note`, and an allow is never carried, because `--settings` repl
 | `mcp(<server>/<tool>)` | `mcp(_agy_<server>/<tool>)` and `mcp(<server>/<tool>)` |
 | `mcp(<server>)`, `mcp(<server>/*)` | the same two with `/*` |
 
-An MCP rule carries both spellings because `agy` names a server from the `.agy/` plugin's `mcp_config.json` `_agy_<server>` (which is where Mars installs servers), and a server from `.agents/mcp_config.json` or `agy mcp add` keeps its bare name; the cost is that it also stops a same-named server from the other source. Not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well.
+An MCP rule carries both spellings because `agy` names a server from the `.agy/` plugin's `mcp_config.json` `_agy_<server>` (which is where Mars installs servers), and a server from `.agents/mcp_config.json` or `agy mcp add` keeps its bare name; the cost is that it also stops a same-named server from the other source. Not verified: whether a top-level `mcp_<server>_<tool>` call is stopped as well, and whether `agy` finds a name that has characters other than letters, digits, `_` and `-`, which the rule writes as `_`. A server Mars installs is safe, because Mars [gives it the same form](mcp-and-hooks.md#antigravity-agy) in `.agy/mcp_config.json`. A tool with such a name, and a server you added with `agy mcp add` or in `.agents/mcp_config.json`, may not be stopped; for the server, use letters, digits, `_` and `-` in the name you give it.
 
 A file path is relative, with no `..`, `~` or glob, and a trailing `/` is dropped; `dir/*` and `dir/**` mean the directory and
 everything under it. A permission string never reaches the agent file's `tools:` or the bundle's
@@ -643,8 +643,15 @@ MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `load`, 
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
 [Changing an agent for your project](../agent-settings.md#what-to-write).
 
-Server and tool segments are preserved **verbatim** — no case normalization during parse
-or projection. `*` is the only wildcard and matches any characters, or none, in either name. The forms:
+Names keep their case. Mars gives every server and tool name one form when it reads it, and writes and
+compares that form everywhere, Meridian Flow included: `_` for each character that is not an ASCII
+letter, a digit, `_` or `-` (two for one outside the Basic Multilingual Plane, such as an emoji). In a name that
+starts with `claude.ai `, a run of `_` becomes one and none stays at either end. So `mcp(claude.ai Gmail)` and
+`mcp(claude_ai_Gmail)` are one rule. This is Claude Code's own renaming (checked on 2.1.358), and the one
+OpenCode 2.1.3 uses, except that OpenCode has no `claude.ai ` case: a server you name `claude.ai A & B` there is
+`claude_ai_A___B`, which `mcp(claude_ai_A___B)` matches and `mcp(claude.ai A & B)` does not.
+
+`*` is the only wildcard and matches any characters, or none, in either name. The forms:
 
 | Canonical | Meaning |
 |---|---|
@@ -654,6 +661,7 @@ or projection. `*` is the only wildcard and matches any characters, or none, in 
 | `mcp(server/delete_*)` | The tools of one server whose names match |
 | `mcp(*/tool)` | A tool name across any server |
 | `mcp(*/*)` | All MCP tools |
+| `mcp(server/tool(parameter:value))` | The tool's calls with that value; `deny` and `ask` only |
 
 ### Per-harness projection
 
@@ -671,6 +679,7 @@ broaden permissions) and recorded as approximate lossiness.
 | `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: deny, ask | `mcp__*__tool`, `mcp__git*__tool`, `mcp__git*__*` (launch only) | `*_tool`, `git*_tool`, `git*_*` | — | — |
 | `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: allow | — (lossy) | — (lossy) | — | — |
 | `mcp(*/*)` | deny, ask: `mcp__*`; allow: — (lossy) | `*_*` | — | — |
+| `mcp(server/tool(repo:x*))`: deny, ask | `mcp__server__tool(repo:x*)` (launch only) | — (lossy) | — | — |
 
 **Claude** — an agent file's `tools` and `disallowedTools` take one MCP tool or one whole server, and
 ignore a `*` in any other place without a message (checked on Claude Code 2.1.358). Mars leaves such a
@@ -678,6 +687,14 @@ rule out of the file and reports it as lost. The names marked *launch only* are 
 `--allowedTools`, `--disallowedTools` and permission settings, which do match them. An allow there needs the
 server named in full; Claude ignores `mcp__*` as an allow. An allowlist entry that an unwritten deny
 covers is left out too, so the file doesn't open a tool the policy closes.
+
+**A rule on a call's parameter** ([what it matches](agent-profiles.md#deny-an-mcp-call-by-its-parameter)) is
+applied by Claude Code 2.1.352 and later, from permission settings, and by Meridian Flow. A backslash in the value is
+doubled in Claude's name, which reads `\\` as one. An entry with parentheses in a Claude agent file's
+`disallowedTools` removes the whole tool, so Mars leaves the rule out of the file and reports it. No other app can
+match a parameter: the rule is `native_status: unknown` with a `note`, and Mars never widens it to the whole tool.
+Its `native_tools` is empty, because an `ask` on a parameter must not put the tool on an allowlist; an `ask` whose tool
+only `'*': deny` decides has no native name, with `covered_by` set to that rule.
 
 **OpenCode** — it joins server and tool into one name with `_` and matches the pattern against that, so
 `git*_tool` also matches `github_other_tool`, and `*_prod_*` matches `github_get_prod_data`. A deny or `ask` is written and may refuse such a tool

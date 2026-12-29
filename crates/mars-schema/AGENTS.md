@@ -86,9 +86,13 @@ compare a project rule with an agent's `'*'` by whether that `'*'` is a grant (`
 Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
-`project_mcp` gives an `mcp(...)` rule or MCP wire token its name on every host. `*` matches any characters in either name; a name with parentheses is refused at parse, so an argument rule can never match as a name. A grant with a `*` in the server is a gap where the host would ignore it (Claude) or open tools the rule doesn't name (OpenCode matches the joined `server_tool`); a deny or ask is written, since it can only refuse more. What Claude's flags match but its agent file ignores is `claude_file_gap` in the binary's `tool_loss.rs`.
+An MCP server or tool name has one form, Claude Code's (`mcp::underscored`: `claude.ai Gmail` is `claude_ai_Gmail`), given once where a name is read: rules, wire tokens, imports, and the call `match_tool_pattern` is asked about. Every host is written that form and every comparison uses it, by Jimmy's choice, so never convert a name again for one host. Where a harness matches the real name (`agy`), the server is installed under this form instead.
 
-On Flow, that name is `mcp(server/tool)` with any `*` as written, whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`, a wire token with a `/` in a segment. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
+`project_mcp` gives an `mcp(...)` rule or MCP wire token its name on every host. `*` matches any characters in either name. A grant with a `*` in the server is a gap where the host would ignore it (Claude) or open tools the rule doesn't name (OpenCode matches the joined `server_tool`); a deny or ask is written, since it can only refuse more. What Claude's flags match but its agent file ignores is `claude_file_gap` in the binary's `tool_loss.rs`.
+
+On Flow, that name is `mcp(server/tool)` with any `*` as written, whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
+
+A rule on one parameter of an MCP tool's calls (`mcp(server/tool(repo:acme*))`, `ToolRule::is_mcp_parameter`) has the names as its capability and `repo:acme*` as its `pattern`; a wire token with parentheses parses to the same rule. It only restricts, and three things keep it from widening anything: `project_rule` refuses it on every host whose `McpNaming::matches_parameters` is false before the host names the tool; its `native_tools` is empty and `available` skips it, because a launcher keeps the tools an `ask` names; and `tool_cover::closed_parameter` lets `'*': deny` cover an `ask` on a tool no other rule opens. On Flow it is in `deny_calls` and `ask_calls` and never in `deny`, `ask` or `available`. `mcp_parameter.rs` holds what it matches, which is Claude Code's behaviour: change it only with a run of Claude Code, and add the case to `fixtures/match-mcp-call/`. Claude skips a rule it can't read, so whatever it refuses must be an error at parse.
 
 ## Models catalog
 
@@ -211,7 +215,7 @@ does, and `mars check` and `mars version` both call it); the consumer reader
 (`config::read`) calls `used` with `Document::Consumer`. A gated row is `Gate::Present` (the
 key's presence) or `Gate::Rules` (each rule whose key and action the row names).
 A key can have several rows, and the floor is the highest that applies: `tools` has one for `deny` and
-`ask`, which an older Mars drops, one for a `deny` or `ask` on part of an MCP name, which it takes as a literal, and two for what it refuses: `defer`, and later `load` anywhere or `defer`
+`ask`, which an older Mars drops, one for a `deny` or `ask` on part of an MCP name, which it takes as a literal, one for a `deny` or `ask` on an MCP call's parameter or a name Mars rewrites, and two for what it refuses: `defer`, and later `load` anywhere or `defer`
 on an MCP key. `Gate::Rules` sees the rule's key and its action. A consumer floor is reported only above `MIN_MARS_VERSION_SINCE`, since a Mars older
 than that ignores `min_mars_version`.
 

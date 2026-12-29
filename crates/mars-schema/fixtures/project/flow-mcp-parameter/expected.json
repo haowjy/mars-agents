@@ -1,0 +1,133 @@
+{
+  "host": "meridian-flow",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/*)"
+      ],
+      "native_tools": [
+        "mcp(github/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/create_issue(repo:acme*)",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/create_issue(repo:acme*))"
+      ],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/merge(repo:acme\\x)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/merge(repo:acme\\x))"
+      ],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_repo",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/delete_repo)"
+      ],
+      "native_tools": [
+        "mcp(github/delete_repo)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_repo(repo:acme)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": {
+        "action": "deny",
+        "key": "mcp(github/delete_repo)"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "claude_ai_Gmail/send(to:acme)",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": {
+        "action": "deny",
+        "key": "*"
+      }
+    }
+  ],
+  "allow": [
+    "mcp(github/*)"
+  ],
+  "load": [],
+  "defer": [],
+  "deny": [
+    "mcp(github/delete_repo)"
+  ],
+  "ask": [],
+  "deny_calls": [
+    "mcp(github/create_issue(repo:acme*))"
+  ],
+  "ask_calls": [
+    "mcp(github/merge(repo:acme\\x))"
+  ],
+  "available": [
+    "mcp(github/*)"
+  ]
+}

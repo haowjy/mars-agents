@@ -62,6 +62,8 @@
   ],
   "deny": [],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "web_search",
     "web_fetch",

@@ -125,7 +125,7 @@
         "tools",
         "mcp__pubmed__search(x)"
       ],
-      "message": "agent field `tools.mcp__pubmed__search(x)` has invalid value `mcp__pubmed__search(x)`; allowed: `load` or `defer` on a whole tool, an MCP server or an MCP tool, with no pattern: a tool's definition loads whole"
+      "message": "agent field `tools.mcp__pubmed__search(x)` has invalid value `mcp__pubmed__search(x)`; allowed: mcp(server/tool(parameter:value)) with one server and one tool named in full, one parameter (letters, digits, `_`, `-` and `.`) and a value, where `*` matches any characters; write one rule per parameter, and write any other character in a server or tool name as `_`"
     }
   ]
 }

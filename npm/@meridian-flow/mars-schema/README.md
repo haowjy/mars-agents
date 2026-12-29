@@ -56,6 +56,7 @@ If your bundler sets `workerd` but cannot import a `.wasm` as a `WebAssembly.Mod
 | `rewriteBlock(frontmatter)` | The whole frontmatter block between the `---` fences for ordered `[key, value]` pairs. |
 | `vocabulary()` | The tool capabilities, their aliases, and the native tools of each host. |
 | `project(rules, host)` | Lowers an Agent's tool rules (a `capability` may be a whole key such as `bash(git *)`) onto a host with the code `mars sync` uses: the native names each action ends with, each rule's gap or stricter rule, and how the host handles `ask`. |
+| `matchMcpCall(rule, tool, input)` | Whether one MCP call matches a rule on its parameter, from `project`'s `deny_calls` or `ask_calls`. |
 | `matchToolPattern(capability, pattern, subject)` | Matches a simple shell command, literal skill name, or concrete MCP key against a Mars tool pattern. |
 | `prepare({files, context?, declaredDialect?})` | Reads one root held in memory: classifies it, translates it if it is foreign, and returns each definition's normalized bytes, typed reading and change record. Each Agent's `fields.tools` also holds the package's `[package.tools]` rules for keys the Agent does not name, with `origin: "package"`, as `mars sync` writes them. |
 | `check({files, context?, declaredDialect?, dependencies?})` | What is wrong with a package, per file: what `prepare` returns for each file plus the check's own findings (names, duplicates, skill refs, a skill folder with no `SKILL.md`, requirement syntax), each with a level. See [`check`](#check). |
@@ -193,7 +194,7 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `skill(name): deny` is `known` and projects as `skill(name)`. Flow removes only the named skill from the Agent’s catalog, including from the profile’s preloads, using the same literal, case-sensitive name matching as `matchToolPattern`. Flow interprets the native `skill` deny as profile-only: explicitly listed skills are still preloaded or available as declared. A nonliteral skill deny has no native names and a note. A scoped allow or ask is `known` but does not grant access under an allow-list that omits `skill`; use the unscoped `skill: allow` to grant the tool. A scoped allow changes nothing if the tool is already available. Flow does not ask before loading a skill.
 
-On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) is named `mcp(server/tool)`, with any `*` kept where it was written (`mcp(github/delete_*)`). The name is in the rule's `native` and in the list for its action:
+On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) is named `mcp(server/tool)`, with any `*` kept where it was written (`mcp(github/delete_*)`) and any character of a name other than an ASCII letter, a digit, `_` or `-` as `_` (`mcp(claude.ai Gmail)` is `mcp(claude_ai_Gmail/*)`). The name is in the rule's `native` and in the list for its action:
 
 ```js
 const p = project([
@@ -224,7 +225,31 @@ action("github/delete_repo");  // "deny"
 action("slack/post");          // "deny", from `default`
 ```
 
-Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`) or a `/` in a wire token's server or tool name; it is `unscopable` for a wire token with a pattern (`mcp__server__tool(x)`).
+Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`).
+
+A rule on one parameter of a tool's calls, `mcp(github/create_issue(repo:acme*))`, is in `deny_calls` or `ask_calls` and in no other list. `deny`, `ask` and `available` hold whole tools only, so code that decides which tools to show never meets one: some calls of the tool are still allowed. Decide the tool as above, then refuse a call that matches an entry:
+
+```js
+const p = project([
+  { capability: "mcp(github)", action: "allow" },
+  { capability: "mcp(github/create_issue(repo:acme*))", action: "deny" },
+  { capability: "mcp(github/merge(repo:*))", action: "ask" },
+], "meridian-flow");
+p.deny;       // []
+p.deny_calls; // ["mcp(github/create_issue(repo:acme*))"]
+p.ask_calls;  // ["mcp(github/merge(repo:*))"]
+
+const decide = (tool, input) => {
+  const whole = action(tool); // as above
+  if (whole === "deny" || p.deny_calls.some((rule) => matchMcpCall(rule, tool, input))) return "deny";
+  if (whole === "ask" || p.ask_calls.some((rule) => matchMcpCall(rule, tool, input))) return "ask";
+  return whole;
+};
+decide("github/create_issue", { repo: "acme/site" }); // "deny"
+decide("github/create_issue", { repo: "other" });     // "allow"
+```
+
+On `claude` these rules are in `deny` and `ask`, as Claude Code's own `mcp__github__create_issue(repo:acme*)`; on any other host they are `unknown`. Both new lists are empty except on `meridian-flow`.
 
 `allow`, `load` and `defer` all permit a tool, and differ in when its definition is sent:
 
@@ -233,6 +258,24 @@ Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot 
 - **`defer`:** never send it up front; send it when the Agent asks.
 
 A name in `load` or `defer` is a grant even though it is not in `allow`, so code that reads only `allow` refuses tools the Agent may use. `default` is `"load"` or `"defer"` for `{"*": load}` or `{"*": defer}`, and neither is an allow-list. Only `meridian-flow` keeps the two actions: every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
+
+### `matchMcpCall`
+
+Pass an entry of `deny_calls` or `ask_calls`, the call's real `server/tool`, and its input. It answers as Claude Code
+does for the same rule:
+
+```js
+const rule = "mcp(github/create_issue(repo:acme*))";
+matchMcpCall(rule, "github/create_issue", { repo: "ACME/site" });          // true: letter case is ignored
+matchMcpCall(rule, "github/create_issue", { repo: ["other", "acme/x"] });  // true: any element
+matchMcpCall(rule, "github/create_issue", { repo: { name: "other" } });    // true: an object always matches
+matchMcpCall(rule, "github/create_issue", { repo: "other" });              // false
+matchMcpCall(rule, "github/create_issue", {});                             // false: not given, or null
+matchMcpCall(rule, "github/list_issues", { repo: "acme/x" });              // false: another tool
+```
+
+It throws `input.invalid` for a rule with no parameter, a tool that isn't `server/tool`, and an input that isn't an
+object (pass `{}` for a call with none). Refuse the call then: `false` would let it through.
 
 ### `matchToolPattern`
 
@@ -252,6 +295,8 @@ matchToolPattern("mcp", "github/delete_*", "github/delete_repo"); // true
 matchToolPattern("mcp", "github/delete_*", "github/list_repos");  // false
 matchToolPattern("mcp", "github/*", "github/repo/delete"); // true
 matchToolPattern("mcp", "*/*", "github/repo/delete");      // true
+matchToolPattern("mcp", "github/repo_delete", "github/repo/delete"); // true
+matchToolPattern("mcp", "claude_ai_Gmail", "claude.ai Gmail/send"); // true
 matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
 ```
 
@@ -262,10 +307,12 @@ matchToolPattern("read", "src/**", "src/chapter.md");      // undefined
   portable skill wildcard or escape syntax.
 - **MCP:** Match a concrete, case-sensitive `server/tool` key. The server is
   everything before the first `/` and the tool is everything after it, so a
-  tool name may contain `/`. In a pattern, `*` matches any characters, or none,
+  tool name may contain `/`. Pass the call's real names: both sides are compared with
+  `_` for each character other than an ASCII letter, a digit, `_` or `-`. In a pattern, `*` matches any characters, or none,
   anywhere in the server or the tool name (`github/delete_*`, `git*/search`); a
   pattern with only a server covers all its tools. The result is `undefined` for
-  a pattern with parentheses (`github/delete_*(repo:x)`), and for a subject whose
+  a pattern with a parameter (`github/delete_repo(repo:x)`), which
+  [`matchMcpCall`](#matchmcpcall) takes, and for a subject whose
   server or tool is empty or holds a `*`.
 - **Other capabilities:** Mars leaves their scope meaning undefined. In
   particular, harnesses disagree about path roots and whether a wildcard

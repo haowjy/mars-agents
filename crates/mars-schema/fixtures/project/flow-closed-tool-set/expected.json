@@ -90,6 +90,8 @@
     "mcp(github/x)"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "bash",
     "mcp(github/*)"

@@ -1,0 +1,33 @@
+{
+  "host": "meridian-flow",
+  "default": null,
+  "rules": [
+    {
+      "rule": {
+        "capability": "mcp__github__repo_delete",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/repo_delete)"
+      ],
+      "native_tools": [
+        "mcp(github/repo_delete)"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [],
+  "load": [],
+  "defer": [],
+  "deny": [
+    "mcp(github/repo_delete)"
+  ],
+  "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
+  "available": []
+}

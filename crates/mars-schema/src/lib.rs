@@ -43,6 +43,7 @@ pub mod links;
 pub mod markdown;
 
 pub mod mcp;
+pub(crate) mod mcp_parameter;
 pub mod mcp_server;
 pub mod mcp_servers;
 pub mod provider;

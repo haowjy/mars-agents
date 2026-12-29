@@ -64,6 +64,8 @@
   "ask": [
     "Edit(src/**)"
   ],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "Edit(src/**)"
   ]

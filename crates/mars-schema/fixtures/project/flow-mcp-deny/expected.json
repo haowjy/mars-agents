@@ -82,6 +82,8 @@
     "mcp(*/delete_repo)"
   ],
   "ask": [],
+  "deny_calls": [],
+  "ask_calls": [],
   "available": [
     "read",
     "mcp(pubmed/*)"

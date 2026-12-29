@@ -1,0 +1,6 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    {"capability": "mcp__github__repo/delete", "pattern": null, "action": "deny"}
+  ]
+}

@@ -90,7 +90,11 @@ fn compile_inner(
         request.options.no_refresh_models,
     )?;
     if !request.options.dry_run {
-        crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
+        crate::provided::cleanup_legacy_provided(
+            &ctx.layout,
+            &ir.resolved.loaded.old_lock.installed,
+            diag,
+        )?;
     }
     let adopted_target_paths = ir.adopted_target_paths;
     let native_agents_policy = native_agents_policy(
@@ -204,10 +208,10 @@ fn install(
         effective_project.clone(),
     );
     let loaded = &applied.planned.targeted.resolved.loaded;
-    let mut ownership_lock = loaded.old_lock.clone();
+    let mut ownership_lock = loaded.old_lock.installed.clone();
     crate::lock::apply_apply_outcomes_to_lock(
         &mut ownership_lock,
-        &loaded.old_lock,
+        &loaded.old_lock.installed,
         &applied.applied.outcomes,
     );
     let mars_agent_scan = native_agents::scan_mars_agents(
@@ -307,7 +311,14 @@ fn install(
         &saves,
         diag,
     );
-    let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
+    let old_lock = &synced
+        .applied
+        .planned
+        .targeted
+        .resolved
+        .loaded
+        .old_lock
+        .installed;
     let outcomes = &synced.applied.applied.outcomes;
     crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
@@ -553,7 +564,7 @@ pub(crate) fn sync_targets_under_policy(
     targets: &[String],
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
-    old_lock: &crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
     store: &crate::sync::apply::AppliedStore,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,

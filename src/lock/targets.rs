@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use indexmap::IndexMap;
 
-use super::{CANONICAL_TARGET_ROOT, LockFile, LockedItemV2, record_local_dependency};
+use super::{CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockedItemV2};
 use crate::sync::package_dir::PackageDir;
 
 /// The target a per-target item (`hook/guard@claude`) serves, whole: its `.mars` copy, its
@@ -28,10 +28,34 @@ pub(super) struct Away<'a> {
 }
 
 impl LockFile {
-    /// `(kept, rest)`: `rest` holds every record that serves a target `keep` refuses, and `kept`
-    /// everything else. The canonical store always stays in `kept`. [`LockFile::join`] is the
-    /// inverse.
+    /// [`InstalledRecords::split_targets`] over this machine's records and the shared ones. The
+    /// versions stay in `kept`.
     pub fn split_targets(self, keep: impl Fn(&str) -> bool) -> (LockFile, LockFile) {
+        let (installed, rest_installed) = self.installed.split_targets(&keep);
+        let (shared, rest_shared) = self.shared.split_targets(&keep);
+        (
+            LockFile {
+                versions: self.versions,
+                installed,
+                shared,
+            },
+            LockFile {
+                versions: Default::default(),
+                installed: rest_installed,
+                shared: rest_shared,
+            },
+        )
+    }
+}
+
+impl InstalledRecords {
+    /// `(kept, rest)`: `rest` holds every record that serves a target `keep` refuses, and `kept`
+    /// everything else. The canonical store always stays in `kept`. [`InstalledRecords::join`] is
+    /// the inverse.
+    pub fn split_targets(
+        self,
+        keep: impl Fn(&str) -> bool,
+    ) -> (InstalledRecords, InstalledRecords) {
         let target = |target: &str| !keep(target);
         self.split_by(&Away {
             target: &target,
@@ -41,10 +65,9 @@ impl LockFile {
     }
 
     /// The one split: a per-output and per-entry choice of the half a record goes to.
-    pub(super) fn split_by(mut self, away: &Away) -> (LockFile, LockFile) {
+    pub(super) fn split_by(mut self, away: &Away) -> (InstalledRecords, InstalledRecords) {
         let target_away = |target: &str| target != CANONICAL_TARGET_ROOT && (away.target)(target);
-        let mut rest = LockFile::empty();
-        rest.version = self.version;
+        let mut rest = InstalledRecords::default();
         let mut kept_items = IndexMap::new();
         for (key, mut item) in std::mem::take(&mut self.items) {
             let source_away = (away.source)(item.source.as_ref());
@@ -75,11 +98,9 @@ impl LockFile {
             }
         }
         self.items = kept_items;
-        let (gone, stay) = std::mem::take(&mut self.dependencies)
+        (rest.layers, self.layers) = std::mem::take(&mut self.layers)
             .into_iter()
             .partition(|(name, _)| (away.source)(name.as_ref()));
-        self.dependencies = stay;
-        rest.dependencies = gone;
         let entry_away =
             |target: &str, key: &str| target != CANONICAL_TARGET_ROOT && (away.entry)(target, key);
         for (target, records) in std::mem::take(&mut self.config_entries) {
@@ -105,7 +126,7 @@ impl LockFile {
     /// same source takes the `rest` value, which describes the file written last; an item in
     /// `rest` from a different source never displaces `self`'s record. A record in both halves is
     /// what a crash mid-move leaves, and joining collapses it.
-    pub fn join(&mut self, rest: LockFile) {
+    pub fn join(&mut self, rest: InstalledRecords) {
         for (key, item) in rest.items {
             match self.items.get_mut(&key) {
                 Some(mine) if mine.source == item.source => {
@@ -124,9 +145,7 @@ impl LockFile {
             }
         }
         self.items.sort_keys();
-        self.displaced_committed.extend(rest.displaced_committed);
-        self.displaced_committed.sort_keys();
-        self.dependencies.extend(rest.dependencies);
+        self.layers.extend(rest.layers);
         for (target, records) in rest.config_entries {
             self.config_entries
                 .entry(target)
@@ -138,8 +157,6 @@ impl LockFile {
         if rest.primary.is_some() {
             self.primary = rest.primary;
         }
-        record_local_dependency(&self.items, &mut self.dependencies);
-        self.dependencies.sort_keys();
     }
 
     /// The targets this lock holds records for, each once.
@@ -180,8 +197,8 @@ mod tests {
         }
     }
 
-    fn lock() -> LockFile {
-        let mut lock = LockFile::empty();
+    fn lock() -> InstalledRecords {
+        let mut lock = InstalledRecords::default();
         lock.items.insert(
             "hook/audit@claude".into(),
             item(

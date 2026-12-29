@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::config::EffectiveConfig;
 use crate::error::MarsError;
-use crate::lock::LockFile;
+use crate::lock::Versions;
 use crate::resolve::{ResolveMode, ResolveOptions, SourceProvider};
 use crate::types::{SourceName, SourceUrl};
 
@@ -100,7 +100,7 @@ impl SourceProvider for TagCachingProvider<'_> {
 }
 
 pub fn run(_args: &OutdatedArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let lock = crate::lock::load(&ctx.layout)?;
+    let lock = crate::lock::load(&ctx.layout)?.versions;
     let config = crate::config::load(&ctx.layout)?;
     let local = crate::config::load_local(&ctx.layout)?;
     let user = crate::config::load_user_config()?;
@@ -133,7 +133,7 @@ pub fn run(_args: &OutdatedArgs, ctx: &super::MarsContext, json: bool) -> Result
 
 fn collect_outdated_entries(
     effective: &EffectiveConfig,
-    lock: &LockFile,
+    lock: &Versions,
     source_overrides: IndexMap<SourceName, PathBuf>,
     provider: &dyn SourceProvider,
     progress: Option<SharedProgress>,
@@ -198,7 +198,7 @@ fn collect_outdated_entries(
             }
         };
 
-        let old_lock_dep = lock.dependencies.get(name);
+        let old_lock_dep = lock.get(name);
         let old_version = old_lock_dep.and_then(|s| s.version.as_deref());
         let old_commit = old_lock_dep.and_then(|s| s.commit.as_deref());
         let new_version = node.resolved_ref.version_tag.as_deref();
@@ -490,8 +490,8 @@ mod tests {
             project: Default::default(),
         };
 
-        let mut lock = LockFile::empty();
-        lock.dependencies.insert(
+        let mut lock = Versions::new();
+        lock.insert(
             SourceName::from("app"),
             LockedDependency {
                 url: Some(app_url.to_string()),
@@ -504,7 +504,7 @@ mod tests {
                 exclude: Vec::new(),
             },
         );
-        lock.dependencies.insert(
+        lock.insert(
             SourceName::from("lib"),
             LockedDependency {
                 url: Some(lib_url.to_string()),
@@ -617,8 +617,8 @@ mod tests {
             project: Default::default(),
         };
 
-        let mut lock = LockFile::empty();
-        lock.dependencies.insert(
+        let mut lock = Versions::new();
+        lock.insert(
             SourceName::from("moved"),
             LockedDependency {
                 url: Some(moved_url.to_string()),
@@ -631,7 +631,7 @@ mod tests {
                 exclude: Vec::new(),
             },
         );
-        lock.dependencies.insert(
+        lock.insert(
             SourceName::from("steady"),
             LockedDependency {
                 url: Some(steady_url.to_string()),

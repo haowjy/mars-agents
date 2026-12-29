@@ -51,14 +51,14 @@ Candidates tried in a documented precedence order with explicit rules for reject
 - File: .context/state-machines/fallback-walk.md:1
 
 ### Ownership Record {#pat-ownership .accent} [Safety]
-The durable record in `mars.lock` (checksum or `emitted_json`), `.mars/machine.lock`, or a plugin marker that proves Mars wrote a file or config entry before Mars will overwrite or delete it.
+The durable record in `.mars/machine.lock` (checksum or `emitted_json`) or a plugin marker that proves Mars wrote a file or config entry before Mars will overwrite or delete it.
 - Doc: `.context/state-machines/ownership-record.md`
 - File: .context/state-machines/ownership-record.md:1
 :::
 
 ## Cross-Cutting Anchor: Lock Output Record
 
-`OutputState` (`src/lock/mod.rs:368`) is the foundation of Mars's ownership model across target sync, native agent compilation, and orphan cleanup. A `PendingDeletion` tombstone authorizes **deletion only** — never an overwrite — until the path is confirmed gone or re-installed.
+`OutputState` (`src/lock/mod.rs:348`) is the foundation of Mars's ownership model across target sync, native agent compilation, and orphan cleanup. A `PendingDeletion` tombstone authorizes **deletion only** — never an overwrite — until the path is confirmed gone or re-installed.
 
 ```mermaid
 stateDiagram-v2
@@ -102,8 +102,8 @@ Transaction phases, crash journals, and lock schema.
 | Per-path classification | One canonical destination through diff, plan, and apply | `src/sync/.context/state-machines.md` |
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
 | MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |
-| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:368` · `src/lock/.context/state-machines.md` |
-| `mars.lock` schema lifecycle | Accepted lock versions (`v3`, `v2` fallback, `Corrupt`, `Repair`) | `src/lock/mod.rs:573` · `src/lock/.context/state-machines.md` |
+| Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` · `src/lock/.context/state-machines.md` |
+| Lock file schema lifecycle | Accepted versions of `mars.lock` and `machine.lock` (`v3`, `v4` in `mars.lock`, `v2` fallback, `Newer`, `Corrupt`, `Repair`), and whether `machine.lock` is complete | `src/lock/mod.rs:744` · `src/lock/.context/state-machines.md` |
 | Hook-entry removal | Recorded hook entries: confirmed removed or retained | `src/surface_ownership/.context/state-machines.md` |
 | `.mars/sync.lock` | Exclusive project mutation flock | `src/fs/.context/state-machines.md` |
 | Latched read error | Failed read inside `TreeSource` (no error channel) | `src/package_prepare/.context/state-machines.md` |
@@ -113,7 +113,7 @@ Native agent lowering, shared config merging, plugin publication, and launch bun
 
 | Machine | State Of | Source / Doc |
 | --- | --- | --- |
-| Native agent files | Harness-native agent file claimed by `mars.lock` | `src/compiler/native_agents.rs:1318` |
+| Native agent files | Harness-native agent file claimed by `.mars/machine.lock` | `src/compiler/native_agents.rs:1318` |
 | Native model decision | Model string in a native agent file (`Set`, `Unchecked`, `Clear`) | `src/compiler/.context/state-machines.md` |
 | Hook and MCP config entries | Shared harness config file with Mars entries merged in | `src/compiler/config_entries/mod.rs:54` |
 | Plugin output tree | Directory written by `mars build plugin` (`.mars-new`/`.mars-old`) | `src/build/.context/state-machines.md` |
@@ -137,7 +137,7 @@ Project commands, target directory projection, per-file skill writes, and keyed/
 | Target destination | Managed target path classification (`TargetDest` / `TargetAction`) | `src/target_sync/mod.rs:64` |
 | Target skill | Shipped skill files written/removed around user files | `src/target_sync/skill.rs:27` |
 | Target-write record | `.mars/pending-targets.json` (`BeforeApply` / `InFlight`) | `src/target_sync/.context/state-machines.md` |
-| MCP / keyed server entry | Keyed entry in `.mcp.json`, `config.toml`, `.agy` plugin files | `src/target/keyed_entries.rs:173` |
+| MCP / keyed server entry | Keyed entry in `.mcp.json`, `config.toml`, `.agy` plugin files | `src/target/keyed_entries.rs:190` |
 | Hook entry | Unkeyed array element in `settings.local.json` / `hooks.json` | `src/target/.context/state-machines.md` |
 | Codex hook trust | Positional diff inferring handlers needing `/hooks` trust | `src/target/.context/state-machines.md` |
 

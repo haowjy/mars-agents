@@ -25,7 +25,7 @@ pub struct ListArgs {
 }
 
 pub fn run(args: &ListArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let lock = crate::lock::load(&ctx.layout)?;
+    let lock = crate::lock::load(&ctx.layout)?.installed;
 
     let mars_dir = ctx.layout.store();
     if args.status {
@@ -214,7 +214,7 @@ fn path_to_name(path: &Path) -> String {
 fn run_status(
     args: &ListArgs,
     root: &Path,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     json: bool,
 ) -> Result<i32, MarsError> {
     let mut entries = Vec::new();

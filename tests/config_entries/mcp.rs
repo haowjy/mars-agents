@@ -333,21 +333,18 @@ fn unlink_retires_pending_deletion_output_and_counts_it() {
 
     let mut lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
-    let pending = lock
-        .items
-        .values_mut()
-        .flat_map(|item| &mut item.outputs)
-        .find(|output| {
-            output.target_root == ".claude" && output.dest_path.as_str() == "agents/owned.md"
-        })
-        .expect("native output");
-    pending.mark_pending_deletion();
-    mars_agents::lock::write(
-        &mars_agents::layout::Layout::project(project.path()),
-        &lock,
-        &lock.recorded_targets(),
-    )
-    .unwrap();
+    for records in [&mut lock.installed, &mut lock.shared] {
+        records
+            .items
+            .values_mut()
+            .flat_map(|item| &mut item.outputs)
+            .find(|output| {
+                output.target_root == ".claude" && output.dest_path.as_str() == "agents/owned.md"
+            })
+            .expect("native output")
+            .mark_pending_deletion();
+    }
+    mars_agents::lock::write(&mars_agents::layout::Layout::project(project.path()), &lock).unwrap();
 
     mars()
         .args([
@@ -365,8 +362,9 @@ fn unlink_retires_pending_deletion_output_and_counts_it() {
     project
         .child(".claude/agents/owned.md")
         .assert(predicate::path::missing());
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(
         !lock.contains_output(".claude", "agents/owned.md"),
         "unlink must retire confirmed deletion authority"

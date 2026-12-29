@@ -57,7 +57,7 @@ pub(crate) fn lower_mcp_servers(mcp: &[(McpDirs, &ParsedMcpItem)]) -> Vec<McpSer
 pub(crate) fn compile_config_entries(
     ctx: &MarsContext,
     applied: &AppliedState,
-    ownership_lock: &mut crate::lock::LockFile,
+    ownership_lock: &mut crate::lock::InstalledRecords,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
     rendered_hooks: &RenderedHooks,
     dry_run: bool,
@@ -70,7 +70,7 @@ pub(crate) fn compile_config_entries(
     let effective = &applied.planned.targeted.resolved.loaded.effective;
     let target_roots: Vec<String> =
         crate::config::targets::managed_targets(&effective.project.settings);
-    let old_lock = &applied.planned.targeted.resolved.loaded.old_lock;
+    let old_lock = &applied.planned.targeted.resolved.loaded.old_lock.installed;
 
     // Env ref preflight (non-strict by default). A server selected for several
     // targets is one server to check.
@@ -298,6 +298,7 @@ pub(crate) fn compile_config_entries(
         .resolved
         .loaded
         .old_lock
+        .installed
         .config_entries;
 
     // A target whose hook entries equal what the lock records, and whose file still holds
@@ -614,8 +615,8 @@ pub(crate) fn reconcile_all_keyed(
 #[allow(clippy::too_many_arguments)]
 fn apply_replacement_writes(
     ctx: &MarsContext,
-    old_lock: &crate::lock::LockFile,
-    ownership_lock: &mut crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
+    ownership_lock: &mut crate::lock::InstalledRecords,
     retention: crate::surface_ownership::retention::RetentionPlan,
     pending_hooks: BTreeMap<String, Vec<HookEntry>>,
     prior_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,

@@ -320,7 +320,7 @@ fn default_options() -> ResolveOptions {
 fn resolve(
     config: &EffectiveConfig,
     provider: &MockProvider,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
 ) -> Result<ResolvedGraph, MarsError> {
     resolve_with_diagnostics(config, provider, locked, options).0
@@ -329,7 +329,7 @@ fn resolve(
 fn resolve_with_diagnostics(
     config: &EffectiveConfig,
     provider: &MockProvider,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
 ) -> (
     Result<ResolvedGraph, MarsError>,

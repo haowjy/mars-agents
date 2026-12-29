@@ -12,7 +12,7 @@ use mars_schema::item::ItemKind;
 /// item on such a target except its directory copy, which target sync owns. A hook may own
 /// several files on one target; none is derived from its name.
 pub(crate) fn file_hook_output_preserve_paths(
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
 ) -> HashMap<String, std::collections::HashSet<String>> {
     let mut preserve = HashMap::<String, std::collections::HashSet<String>>::new();
     for item in lock
@@ -29,7 +29,10 @@ pub(crate) fn file_hook_output_preserve_paths(
 
 /// The files, relative to `dir`'s target root, that the hook which installed `dir` owns
 /// there. A kept hook's outputs stay as they were.
-pub(super) fn kept_file_outputs(lock: &crate::lock::LockFile, dir: &PackageDir) -> Vec<String> {
+pub(super) fn kept_file_outputs(
+    lock: &crate::lock::InstalledRecords,
+    dir: &PackageDir,
+) -> Vec<String> {
     let canonical = dir.canonical();
     lock.items
         .values()
@@ -98,7 +101,7 @@ impl FileState {
     pub(super) fn settle(
         path: &std::path::Path,
         content: &str,
-        old_lock: &crate::lock::LockFile,
+        old_lock: &crate::lock::InstalledRecords,
         target_root: &str,
         relative: &str,
         force: bool,
@@ -147,8 +150,8 @@ impl FileState {
 pub(super) fn write_file_hook_outputs(
     write: crate::surface_ownership::retention::FileHookWrite<'_>,
     ctx: &MarsContext,
-    old_lock: &crate::lock::LockFile,
-    ownership_lock: &mut crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
+    ownership_lock: &mut crate::lock::InstalledRecords,
     force: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,

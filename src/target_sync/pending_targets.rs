@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{LockError, MarsError};
 use crate::layout::Layout;
-use crate::lock::{LockFile, OutputRecord};
+use crate::lock::{InstalledRecords, OutputRecord};
 use crate::types::ContentHash;
 
 /// In the store, beside `pending-canonical.json`.
@@ -97,7 +97,11 @@ impl PendingTargetOp {
 }
 
 /// The lock's record for `dest` in `target`.
-pub(crate) fn record<'a>(lock: &'a LockFile, target: &str, dest: &str) -> Option<&'a OutputRecord> {
+pub(crate) fn record<'a>(
+    lock: &'a InstalledRecords,
+    target: &str,
+    dest: &str,
+) -> Option<&'a OutputRecord> {
     lock.items.values().find_map(|item| {
         item.outputs.iter().find(|output| {
             output.target_root == target
@@ -160,7 +164,7 @@ impl PendingTargets {
     /// The entry for `dest` in `target` while `lock` still holds the claim it was made under.
     pub(crate) fn active(
         &self,
-        lock: &LockFile,
+        lock: &InstalledRecords,
         target: &str,
         dest: &str,
     ) -> Option<&PendingTargetOp> {
@@ -228,7 +232,7 @@ impl PendingTargets {
 /// equal the one the entry was made under.
 pub(crate) fn prune(
     layout: &Layout,
-    lock: &LockFile,
+    lock: &InstalledRecords,
     completed: &[(String, String)],
 ) -> Result<(), MarsError> {
     let mut pending = PendingTargets::load(layout)?;

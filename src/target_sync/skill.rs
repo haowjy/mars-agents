@@ -345,7 +345,7 @@ pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<
 pub(crate) fn classify_installed(
     layout: &crate::layout::Layout,
     pending: &super::pending_targets::PendingTargets,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     target_name: &str,
     dest_rel: &str,

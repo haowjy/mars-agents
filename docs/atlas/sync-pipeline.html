@@ -75,7 +75,7 @@ Builds the settled target catalog across layers (project own > user own > host >
 - File: src/sync/mod.rs:612
 
 ## plan
-Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:890`) verifies `--frozen` would not change `mars.lock` (machine-local sources never trip the gate).
+Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:962`) verifies `--frozen` would not change `mars.lock` (machine-local sources never trip the gate).
 - Output: `PlannedState` (`TargetedState` + `SyncPlan`)
 - File: src/sync/mod.rs:829
 
@@ -95,7 +95,7 @@ First `plan_agent_emissions` applies `[settings.native_agents]` (`NativeAgentsPo
 - File: src/compiler/native_agents.rs:1318
 
 ## fin
-Constructs the new `mars.lock` (v3, sorted keys) regardless of per-target sync errors (each is an `Error`, so `SyncReport::exit_code` is 3), persists `dependency_model_aliases`, records the default agent the packages supply (`default_primary`, in `.mars/machine.lock`), joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `mars.lock`, `.mars/machine.lock`, and `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.
+Constructs the new lock (v3, sorted keys) regardless of per-target sync errors (each is an `Error`, so `SyncReport::exit_code` is 3), persists `dependency_model_aliases`, records the default agent the packages supply (`default_primary`, in `.mars/machine.lock`), joins `loaded.carried` back and tears down `loaded.dropped`, settles once-per-change diagnostics (`DiagnosticCollector::settle`), calls `recovery::publish` — which writes `.mars/machine.lock`, then `mars.lock`, then `.mars/native-agents.json`, deletes `.mars/pending-canonical.json`, prunes `.mars/pending-targets.json`, and updates git's `info/exclude` for machine-local outputs (`machine_local::settled`) — and writes `.mars/ignore-rules.json` once from the in-memory rules pruned to `new_lock`.
 - File: src/sync/finalize.rs:15
 :::
 
@@ -150,7 +150,7 @@ stateDiagram-v2
 Mars can be killed at any instant during apply or target sync. Two on-disk crash journals keep partial writes recoverable without ever claiming user files, while projected package trees live strictly in an ephemeral `TempDir`.
 
 ### Canonical Write Journal
-`.mars/pending-canonical.json` (`src/sync/recovery.rs:278`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes `mars.lock` **before** deleting the journal.
+`.mars/pending-canonical.json` (`src/sync/recovery.rs:278`) records every planned `Install` / `Overwrite` in `.mars/` **before** canonical bytes are written. On startup, every lock writer (`sync`, `link`, `unlink`, `resolve`) calls `recovery::load_lock` to fold verified matching bytes into `old_lock`, and `recovery::publish` writes the lock files **before** deleting the journal.
 
 ```mermaid
 stateDiagram-v2

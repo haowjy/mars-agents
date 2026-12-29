@@ -52,7 +52,9 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         // A kill before unlink's lock write leaves a claim in the lock that no settings file
         // lists; the lock is what `unlink` has to clean up.
         let was_managed = !project_keeps
-            && (settings_updated || local_updated || super::target::lock_claims(&lock, &target));
+            && (settings_updated
+                || local_updated
+                || super::target::lock_claims(&lock.installed, &target));
 
         let mut removed_outputs = 0;
         let mut removed_dir = false;
@@ -61,7 +63,13 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
             let had_dir = target_dir.exists();
             let (kept, served) = lock.split_targets(|other| other != target);
             lock = kept;
-            let removed = remove_served(&ctx.layout, &mut lock, served, &mut pending, false)?;
+            let removed = remove_served(
+                &ctx.layout,
+                &mut lock.installed,
+                served.installed,
+                &mut pending,
+                false,
+            )?;
             removed_outputs = removed.outputs.len();
             diagnostics.extend(removed.diagnostics);
             remove_empty_ancestors(&target_dir, &target_dir);

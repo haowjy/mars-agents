@@ -9,7 +9,7 @@ use mars_schema::names::ItemName;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layer::{ClaimOrder, Layer};
-use crate::lock::{LockFile, PrimaryRecord};
+use crate::lock::{InstalledRecords, PrimaryRecord};
 use crate::sync::kept_hooks;
 use crate::sync::{ResolvedState, SyncReport, SyncRequest, SyncedState, TargetedState, recovery};
 use crate::types::{MarsContext, SourceName, SourceOrigin};
@@ -25,6 +25,7 @@ pub(crate) fn finalize(
     let mut muted = DiagnosticCollector::new();
     let reports = !request.options.dry_run || request.options.preview_warnings;
     let old_lock = &state.applied.planned.targeted.resolved.loaded.old_lock;
+    let owned = &old_lock.installed;
     let graph = &state.applied.planned.targeted.resolved.graph;
     let dry_run = request.options.dry_run;
     let native_removed: Vec<(String, String)> = state.native_removals.deleted.clone();
@@ -36,7 +37,7 @@ pub(crate) fn finalize(
         .collect();
 
     let dropped = &state.applied.planned.targeted.resolved.loaded.dropped;
-    let dropped_targets = dropped.recorded_targets();
+    let dropped_targets = dropped.installed.recorded_targets();
 
     let mut dep_model_aliases = crate::models::dependency_aliases(
         graph,
@@ -48,30 +49,35 @@ pub(crate) fn finalize(
     // The lock is built (and, but for a dry run, written) whatever target sync could not do.
     let provided_entries = provided_entries(
         &state.applied.planned.targeted.target,
-        old_lock,
+        owned,
         &state.config_entries,
     );
     let mut new_lock = crate::lock::build(
         graph,
         &state.applied.applied,
-        old_lock,
+        owned,
         state.config_entries,
         provided_entries,
         &state.applied.planned.targeted.resolved.loaded.hosts,
     )?;
-    new_lock.dependency_model_aliases = dep_model_aliases;
-    new_lock.displaced_committed =
-        displaced_committed_records(&state.applied.planned.targeted.target, graph)?;
-    new_lock.yielded = state
+    new_lock.installed.dependency_model_aliases = dep_model_aliases;
+    new_lock.installed.yielded = state
         .applied
         .planned
         .targeted
         .target
         .yielded_items()
         .to_vec();
-    new_lock.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
-    record_hook_source_paths(&mut new_lock, &state.applied.planned.targeted.target, graph);
-    record_agent_instructions(&mut new_lock, &state.applied.planned.targeted.target);
+    new_lock.installed.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
+    record_hook_source_paths(
+        &mut new_lock.installed,
+        &state.applied.planned.targeted.target,
+        graph,
+    );
+    record_agent_instructions(
+        &mut new_lock.installed,
+        &state.applied.planned.targeted.target,
+    );
     let mut confirmed_output_removals: Vec<(String, String)> = state
         .target_outcomes
         .iter()
@@ -84,30 +90,36 @@ pub(crate) fn finalize(
         .collect();
     confirmed_output_removals.extend(state.removed_config_entry_outputs.iter().cloned());
     confirmed_output_removals.extend(state.native_removals.dropped_records().cloned());
-    crate::lock::apply_target_sync_outputs(&mut new_lock, &state.target_outcomes);
-    crate::lock::apply_removed_native_outputs(&mut new_lock, &state.removed_config_entry_outputs);
-    crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.config_entry_outputs)?;
+    crate::lock::apply_target_sync_outputs(&mut new_lock.installed, &state.target_outcomes);
     crate::lock::apply_removed_native_outputs(
-        &mut new_lock,
+        &mut new_lock.installed,
+        &state.removed_config_entry_outputs,
+    );
+    crate::lock::apply_compiled_native_outputs(
+        &mut new_lock.installed,
+        &state.config_entry_outputs,
+    )?;
+    crate::lock::apply_removed_native_outputs(
+        &mut new_lock.installed,
         state.native_removals.dropped_records(),
     );
-    crate::lock::apply_compiled_native_outputs(&mut new_lock, &state.native.outputs)?;
+    crate::lock::apply_compiled_native_outputs(&mut new_lock.installed, &state.native.outputs)?;
     let files_diag = if reports { &mut *diag } else { &mut muted };
     confirmed_output_removals.extend(retry_tombstone_removals(
         layout,
-        old_lock,
-        &new_lock,
+        owned,
+        &new_lock.installed,
         &state.applied.pending,
         &state.applied.ignore_rules,
         dry_run,
         files_diag,
     ));
     crate::lock::retain_unremoved_noncanonical_outputs(
-        &mut new_lock,
-        old_lock,
+        &mut new_lock.installed,
+        owned,
         &confirmed_output_removals,
     );
-    new_lock.finish(unplaced_hook_records(
+    new_lock.installed.finish(unplaced_hook_records(
         &state.applied.planned.targeted,
         &crate::config::targets::managed_targets(
             &state
@@ -123,11 +135,11 @@ pub(crate) fn finalize(
     )?);
     diag.settle(old_lock, &new_lock);
     let loaded = &state.applied.planned.targeted.resolved.loaded;
-    new_lock.join(loaded.carried.clone());
+    new_lock.installed.join(loaded.carried.installed.clone());
     let removed = crate::target_sync::removal::remove_served(
         layout,
-        &mut new_lock,
-        loaded.dropped.clone(),
+        &mut new_lock.installed,
+        loaded.dropped.installed.clone(),
         &mut state.applied.pending,
         dry_run,
     )?;
@@ -136,11 +148,17 @@ pub(crate) fn finalize(
     }
     let mut dropped_outputs = removed.outputs;
     // A target whose removal failed keeps its records, and the next sync retries it.
-    let remaining = new_lock.recorded_targets();
+    let remaining = new_lock.installed.recorded_targets();
     let (pending_targets, dropped_targets): (Vec<_>, Vec<_>) = dropped_targets
         .into_iter()
         .partition(|target| remaining.contains(target));
     let project_targets = crate::config::targets::project_targets(&loaded.config);
+    new_lock.shared = shared_records(
+        &new_lock.installed,
+        displaced_records(&state.applied.planned.targeted.target, graph)?,
+        loaded.carried.shared.clone(),
+        &project_targets,
+    );
     let completed: Vec<(String, String)> = state
         .target_outcomes
         .iter()
@@ -158,7 +176,7 @@ pub(crate) fn finalize(
     if reports {
         diag.extend(diagnostics);
     }
-    let rules = installed_ignore_rules(&new_lock, &state.applied.ignore_rules);
+    let rules = installed_ignore_rules(&new_lock.installed, &state.applied.ignore_rules);
     if rules.save(layout.store(), dry_run)? {
         records_changed.push(
             layout
@@ -261,9 +279,28 @@ fn default_primary(
         })
 }
 
-/// Build the committed `mars.lock` records for project-package items displaced on this machine
-/// by a machine-local layer, with their canonical `.mars` output only.
-fn displaced_committed_records(
+/// The records `mars.lock` gets: what is installed here for the project, the project-package items
+/// this machine's layers displaced, and what the file already said of a target the config names
+/// and the sync does not manage (`carried`). Without the displaced ones `mars.lock` would lack an
+/// item every other machine installs, and `mars sync --frozen` would fail there.
+fn shared_records(
+    installed: &InstalledRecords,
+    displaced: IndexMap<String, crate::lock::LockedItemV2>,
+    carried: InstalledRecords,
+    project_targets: &std::collections::BTreeSet<String>,
+) -> InstalledRecords {
+    let (mut shared, _) = crate::lock::machine::split(installed.clone(), project_targets);
+    for (key, item) in displaced {
+        shared.items.entry(key).or_insert(item);
+    }
+    let (carried, _) = carried.split_targets(|target| project_targets.contains(target));
+    shared.join(carried);
+    shared
+}
+
+/// The records of the project-package items displaced on this machine by a machine-local layer,
+/// with their canonical `.mars` output only: their other outputs were never written.
+fn displaced_records(
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
 ) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
@@ -304,7 +341,10 @@ fn displaced_committed_records(
 
 /// Record what the packages append for each installed agent. No file of `.mars/` holds it, so a
 /// sync that changes nothing else writes it too.
-fn record_agent_instructions(lock: &mut LockFile, target: &crate::sync::target::TargetState) {
+fn record_agent_instructions(
+    lock: &mut InstalledRecords,
+    target: &crate::sync::target::TargetState,
+) {
     for item in target.agents() {
         if let Some(locked) = lock.items.get_mut(&crate::lock::item_key(&item.id))
             && locked.source == item.source_name
@@ -317,7 +357,7 @@ fn record_agent_instructions(lock: &mut LockFile, target: &crate::sync::target::
 /// Whether the sync changes what `mars.lock` says the packages append for an agent, including a
 /// project agent displaced on this machine by a user-level or host agent.
 pub(super) fn agent_instructions_change(
-    old: &LockFile,
+    shared: &InstalledRecords,
     target: &crate::sync::target::TargetState,
 ) -> bool {
     target
@@ -328,14 +368,9 @@ pub(super) fn agent_instructions_change(
         })
         .any(|item| {
             let key = crate::lock::item_key(&item.id);
-            let previous = old
-                .displaced_committed
+            let previous = shared
+                .items
                 .get(&key)
-                .or_else(|| {
-                    old.items
-                        .get(&key)
-                        .filter(|locked| !crate::layer::is_machine_local(locked.source.as_str()))
-                })
                 .and_then(|locked| locked.append_instructions.as_ref());
             previous != item.packages_add.append_instructions.as_ref()
         })
@@ -345,7 +380,7 @@ pub(super) fn agent_instructions_change(
 /// of a hook whose `hook.toml` stops reading (`kept_hooks::settle`). Every sync stamps them,
 /// which also upgrades a lock that has none.
 fn record_hook_source_paths(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
 ) {
@@ -374,7 +409,7 @@ fn record_hook_source_paths(
 /// selection names (a hook kept as the last sync installed it) stays where the last sync had it.
 fn provided_entries(
     target: &crate::sync::target::TargetState,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     records: &BTreeMap<String, BTreeMap<String, crate::lock::ConfigEntryRecord>>,
 ) -> std::collections::BTreeSet<(String, String)> {
     use crate::target::HookEntry;
@@ -430,7 +465,7 @@ fn provided_entries(
 }
 
 /// A hook on a target that takes none of it has no output to hang an item on. Its record has
-/// none either, and `LockFile::finish` keeps it: the next sync tells a new or changed hook, or
+/// none either, and `InstalledRecords::finish` keeps it: the next sync tells a new or changed hook, or
 /// a new target, from a loss it has already reported by this record.
 fn unplaced_hook_records(
     targeted: &crate::sync::TargetedState,
@@ -460,8 +495,8 @@ fn unplaced_hook_records(
 
 fn retry_tombstone_removals(
     layout: &crate::layout::Layout,
-    old_lock: &crate::lock::LockFile,
-    current_lock: &crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
+    current_lock: &crate::lock::InstalledRecords,
     pending: &crate::target_sync::pending_targets::PendingTargets,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     dry_run: bool,
@@ -553,7 +588,7 @@ fn retry_tombstone_removals(
 
 /// The ignore rules of the directories `new_lock` records.
 fn installed_ignore_rules(
-    new_lock: &LockFile,
+    new_lock: &InstalledRecords,
     in_memory_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> crate::fs::ignore::InstalledIgnoreRules {
     let mut new_rules = crate::fs::ignore::InstalledIgnoreRules::default();

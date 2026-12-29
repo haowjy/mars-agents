@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
 use crate::layout::Layout;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, LockIndex};
+use crate::lock::{CANONICAL_TARGET_ROOT, InstalledRecords, LockIndex};
 use crate::types::DestPath;
 
 pub(crate) use source::{display_path, source_name};
@@ -63,7 +63,7 @@ struct LegacyProviderRecord {
 /// warning.
 pub(crate) fn cleanup_legacy_provided(
     layout: &Layout,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     diag: &mut DiagnosticCollector,
 ) -> Result<(), MarsError> {
     let Some(lock_path) = layout.provided_lock() else {

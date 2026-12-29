@@ -74,7 +74,7 @@ bundle_schema -> build : "wire types & read"
 - File: src/target_sync/mod.rs:64
 
 ## targets
-Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:173`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`).
+Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:190`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`).
 - File: src/target/table.rs:28
 
 ## own
@@ -183,7 +183,7 @@ stateDiagram-v2
 ```
 
 ### Keyed Entry Reconciliation
-Shared by MCP servers, `.agy` plugin pointer, manifest keys, and keyed hooks (`src/target/keyed_entries.rs:173`). Ownership is exact equality against `ConfigEntryRecord.emitted_json` in `mars.lock`.
+Shared by MCP servers, `.agy` plugin pointer, manifest keys, and keyed hooks (`src/target/keyed_entries.rs:190`). Ownership is exact equality against `ConfigEntryRecord.emitted_json` in `mars.lock`.
 
 ```mermaid
 stateDiagram-v2

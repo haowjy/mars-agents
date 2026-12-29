@@ -143,7 +143,7 @@ offer `reviewer`, counting copies left out; otherwise nothing says it ever meant
 
 ## Unmanaged File Collisions
 
-A canonical destination is *unmanaged* when `mars.lock` (including `.mars/machine.lock`) does not
+A canonical destination is *unmanaged* when this machine's record (`.mars/machine.lock`) does not
 claim it (see [canonical ownership](lock-file.md#canonical-ownership)).
 
 For dependency items, an unmanaged canonical destination with different bytes is skipped with a warning (unless `--force` is used):

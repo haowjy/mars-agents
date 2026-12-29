@@ -10,10 +10,10 @@
 use crate::config::targets::{named_targets, normalize_link};
 use crate::error::MarsError;
 use crate::layout::Layout;
-use crate::lock::LockFile;
+use crate::lock::InstalledRecords;
 
 /// Whether the lock records outputs or config entries for `target`, whatever settings say.
-pub fn lock_claims(lock: &LockFile, target: &str) -> bool {
+pub fn lock_claims(lock: &InstalledRecords, target: &str) -> bool {
     lock.recorded_targets().contains(target)
 }
 

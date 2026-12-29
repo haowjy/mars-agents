@@ -43,7 +43,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             source_name: "resolve".to_string(),
             message: format!("invalid managed item path `{}`: {e}", file.display()),
         })?;
-        if lock.contains_dest_path(&rel) {
+        if lock.installed.contains_dest_path(&rel) {
             vec![rel]
         } else {
             return Err(MarsError::Source {
@@ -52,7 +52,7 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             });
         }
     } else {
-        lock.all_output_dest_paths().cloned().collect()
+        lock.installed.all_output_dest_paths().cloned().collect()
     };
 
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
@@ -67,29 +67,29 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             continue;
         }
 
-        'outer: for item_v2 in lock.items.values_mut() {
-            for output in &mut item_v2.outputs {
-                if output.target_root == crate::lock::CANONICAL_TARGET_ROOT
-                    && &output.dest_path == dest_path_str
-                {
-                    let new_hash = hash::compute_installed_hash(
-                        dest_path_str.as_str(),
-                        &disk_path,
-                        item_v2.kind,
-                        &ignore_rules,
-                        None,
-                        output.installed_checksum(),
-                    )?;
-                    if output
-                        .installed_checksum()
-                        .is_none_or(|checksum| new_hash != *checksum)
-                    {
-                        output.mark_installed(new_hash);
-                        resolved_files.push(dest_path_str.to_string());
-                    }
-                    break 'outer;
-                }
+        let mut changed = false;
+        for records in [&mut lock.installed, &mut lock.shared] {
+            let Some((kind, output)) = records.canonical_output_mut(dest_path_str) else {
+                continue;
+            };
+            let new_hash = hash::compute_installed_hash(
+                dest_path_str.as_str(),
+                &disk_path,
+                kind,
+                &ignore_rules,
+                None,
+                output.installed_checksum(),
+            )?;
+            if output
+                .installed_checksum()
+                .is_none_or(|checksum| new_hash != *checksum)
+            {
+                output.mark_installed(new_hash);
+                changed = true;
             }
+        }
+        if changed {
+            resolved_files.push(dest_path_str.to_string());
         }
     }
 

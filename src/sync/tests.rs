@@ -205,9 +205,9 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             local: LocalConfig::default(),
             local_changed: false,
             effective,
-            old_lock: LockFile::empty(),
-            carried: crate::lock::LockFile::empty(),
-            dropped: crate::lock::LockFile::empty(),
+            old_lock: LockFile::default(),
+            carried: Default::default(),
+            dropped: Default::default(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
@@ -270,9 +270,9 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             local: LocalConfig::default(),
             local_changed: false,
             effective,
-            old_lock: LockFile::empty(),
-            carried: crate::lock::LockFile::empty(),
-            dropped: crate::lock::LockFile::empty(),
+            old_lock: LockFile::default(),
+            carried: Default::default(),
+            dropped: Default::default(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
@@ -490,7 +490,7 @@ fn local_modification_preserved() {
         |_, _| Ok(Vec::new()),
     )
     .unwrap();
-    let lock = LockFile::empty();
+    let lock = crate::lock::InstalledRecords::default();
     let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
     let options = SyncOptions::default();
     let sync_plan = plan::create(&sync_diff, &options);
@@ -521,7 +521,7 @@ fn local_modification_preserved() {
     .unwrap();
     let sync_diff2 = diff::compute(
         fixture.mars_dir(),
-        &first_lock,
+        &first_lock.installed,
         &target2,
         &Default::default(),
     )

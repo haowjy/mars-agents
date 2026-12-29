@@ -132,7 +132,7 @@ pub(crate) fn own_package_facts(
 pub(crate) fn discover_adopted_target_agents(
     layout: &Layout,
     targets: &[String],
-    old_lock: &crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
     already_selected: &[LocalDiscoveredItem],
     diag: &mut DiagnosticCollector,
 ) -> (Vec<LocalDiscoveredItem>, HashSet<(String, String)>) {

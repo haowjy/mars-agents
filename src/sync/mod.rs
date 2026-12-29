@@ -388,21 +388,13 @@ pub(crate) fn load_config(
         crate::resolve::check_consumer_package_requirements(package, &options)?;
     }
 
-    let (mut old_lock, lock_diagnostics) = match crate::lock::load_with_diagnostics(layout) {
-        Ok(loaded) => loaded,
-        Err(MarsError::Lock(crate::error::LockError::Corrupt { message }))
-            if request.recovery == RecoveryPolicy::Repair =>
-        {
-            diag.warn(
-                "corrupt-lock-rebuild",
-                format!("{message}; lock is corrupt, rebuilding from mars.toml + dependencies"),
-            );
-            (LockFile::empty(), Vec::new())
-        }
-        Err(err) => return Err(err),
+    let on_corrupt = match request.recovery {
+        RecoveryPolicy::Repair => crate::lock::OnCorrupt::Rebuild,
+        RecoveryPolicy::Strict | RecoveryPolicy::DeferOnUnreadable => crate::lock::OnCorrupt::Fail,
     };
+    let (mut old_lock, lock_diagnostics) = crate::lock::load_with_diagnostics(layout, on_corrupt)?;
     diag.extend(lock_diagnostics);
-    let recovered = recovery::recover(layout, &mut old_lock)?;
+    let recovered = recovery::recover(layout, &mut old_lock.installed)?;
     if recovered > 0 && request.options.frozen {
         return Err(MarsError::FrozenViolation {
             message: "interrupted canonical writes require ownership recovery; run sync without --frozen first".into(),
@@ -421,12 +413,18 @@ pub(crate) fn load_config(
     // Loaded here, not in `merge_with_root`, which publish and the plugin build also call: the
     // user level's and a host's content belong to this machine's sync and to nothing it builds
     // or publishes.
-    let layers = layers::load(layout, &old_lock, request.options.host.as_ref(), diag)?;
+    let layers = layers::load(
+        layout,
+        &old_lock.installed,
+        request.options.host.as_ref(),
+        diag,
+    )?;
     let (old_lock, unmanaged) =
         old_lock.split_targets(|target| managed.iter().any(|m| m == target));
     let named = crate::config::targets::named_targets(&config, &local);
     let (carried, dropped) = unmanaged.split_targets(|target| named.contains(target));
-    let host_skills = layers::HostSkills::new(layout, &old_lock, request.options.host.as_ref());
+    let host_skills =
+        layers::HostSkills::new(layout, &old_lock.installed, request.options.host.as_ref());
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
 
     Ok(LoadedConfig {
@@ -465,7 +463,7 @@ pub(crate) fn resolve_graph(
         crate::resolve::Resolver::new(&source_provider, resolve_options.progress.as_deref());
     let mut graph = resolver.resolve(
         &loaded.effective,
-        Some(&loaded.old_lock),
+        Some(&loaded.old_lock.versions),
         &resolve_options,
         None,
         diag,
@@ -480,7 +478,11 @@ pub(crate) fn resolve_graph(
             Some(if moves.is_empty() {
                 BTreeSet::new()
             } else {
-                resolver.kept_by_sync(&loaded.effective, &loaded.old_lock, &resolve_options)
+                resolver.kept_by_sync(
+                    &loaded.effective,
+                    &loaded.old_lock.versions,
+                    &resolve_options,
+                )
             })
         }
         _ => None,
@@ -589,7 +591,7 @@ pub(crate) fn build_target_state(
     graph: &crate::resolve::ResolvedGraph,
     effective: &EffectiveConfig,
     local_source: &SourceName,
-    old_lock: Option<&crate::lock::LockFile>,
+    old_lock: Option<&crate::lock::InstalledRecords>,
     diag: &mut DiagnosticCollector,
     own: impl FnOnce(
         &mut target::Offered,
@@ -656,7 +658,7 @@ pub(crate) fn build_target(
         &resolved.graph,
         &resolved.loaded.effective,
         &local_source,
-        Some(&resolved.loaded.old_lock),
+        Some(&resolved.loaded.old_lock.installed),
         diag,
         |offered, diag| {
             local_items::offer_local_items(ctx, &resolved, &local_items, request, offered, diag)
@@ -668,7 +670,7 @@ pub(crate) fn build_target(
     // references, so a pruned item is neither referenced nor installed. A pruned skill still
     // exists on disk, and the collision says why it is not Mars's: an agent that names it is
     // not also reported as missing it.
-    let old_lock_index = crate::lock::LockIndex::new(&resolved.loaded.old_lock);
+    let old_lock_index = crate::lock::LockIndex::new(&resolved.loaded.old_lock.installed);
     let mut held_back_skills = HashSet::new();
     for collision in target::check_unmanaged_collisions(
         mars_dir,
@@ -681,6 +683,7 @@ pub(crate) fn build_target(
         if resolved
             .loaded
             .old_lock
+            .installed
             .canonical_flat_items()
             .iter()
             .any(|(recorded, _)| recorded.as_str().starts_with(&inside))
@@ -905,7 +908,7 @@ pub(crate) fn create_plan(
 
     let sync_diff = diff::compute(
         mars_dir,
-        &targeted.resolved.loaded.old_lock,
+        &targeted.resolved.loaded.old_lock.installed,
         &targeted.target,
         &targeted.resolved.loaded.ignore_rules,
     )?;
@@ -949,46 +952,45 @@ pub(crate) fn create_plan(
     })
 }
 
-/// Refuses only a sync that would change `mars.lock`. An `Install` of an item the lock already
-/// records unchanged (a fresh clone, a deleted `.mars/`) restores files and leaves the lock as
-/// it is.
+/// Refuses only a sync that would change `mars.lock`, so it asks what that file records and not
+/// what is installed here: a fresh clone, a deleted `.mars/`, and files behind a pulled lock are
+/// brought up to it.
 ///
 /// A host's hooks and MCP servers change with the host, not with the lock a team commits, so
 /// they never trip the gate: a CI machine without the host has none, and one with it is not
 /// asking for a lock change.
 pub(crate) fn check_frozen_gate(planned: &PlannedState) -> Result<(), MarsError> {
-    let dropped = &planned.targeted.resolved.loaded.dropped;
-    if !dropped.recorded_targets().is_empty() {
+    let TargetedState {
+        resolved, target, ..
+    } = &planned.targeted;
+    let loaded = &resolved.loaded;
+    if !loaded.dropped.shared.recorded_targets().is_empty() {
         return Err(MarsError::FrozenViolation {
             message: "sync would remove what Mars installed in a target `targets` no longer names, but --frozen is set".into(),
         });
     }
-    let lock_index = crate::lock::LockIndex::new(&planned.targeted.resolved.loaded.old_lock);
-    let has_changes = planned.plan.actions.iter().any(|a| {
-        if crate::layer::is_machine_local(a.source_name().as_ref()) {
-            return false;
-        }
-        match a {
-            plan::PlannedAction::Skip { .. } | plan::PlannedAction::KeepLocal { .. } => false,
-            plan::PlannedAction::Install { target } => {
-                let recorded = lock_index
-                    .find_output(crate::lock::CANONICAL_TARGET_ROOT, &target.dest_path)
-                    .zip(target.expected_installed_hash().ok());
-                !recorded.is_some_and(|(locked, installed)| {
-                    locked.source == target.source_name
-                        && locked.source_checksum == target.source_hash
-                        && locked.installed_checksum == installed
-                })
-            }
-            plan::PlannedAction::Overwrite { .. } | plan::PlannedAction::Remove { .. } => true,
-        }
-    });
-    if has_changes
-        || finalize::agent_instructions_change(
-            &planned.targeted.resolved.loaded.old_lock,
-            &planned.targeted.target,
-        )
-    {
+    let shared = &loaded.old_lock.shared;
+    let recorded = crate::lock::LockIndex::new(shared);
+    let kept: HashSet<_> = target.kept_dirs().map(|dir| dir.canonical()).collect();
+    let adds_or_changes = target
+        .items
+        .values()
+        .filter(|item| !crate::layer::is_machine_local(item.source_name.as_ref()))
+        .any(|item| {
+            let locked = recorded
+                .find_output(crate::lock::CANONICAL_TARGET_ROOT, &item.dest_path)
+                .zip(item.expected_installed_hash().ok());
+            !locked.is_some_and(|(locked, installed)| {
+                locked.source == item.source_name
+                    && locked.source_checksum == item.source_hash
+                    && locked.installed_checksum == installed
+            })
+        });
+    let removes = shared
+        .canonical_flat_items()
+        .iter()
+        .any(|(dest, _)| !target.items.contains_key(dest) && !kept.contains(dest));
+    if adds_or_changes || removes || finalize::agent_instructions_change(shared, target) {
         return Err(MarsError::FrozenViolation {
             message: "lock file would change but --frozen is set".into(),
         });
@@ -1046,7 +1048,11 @@ pub(crate) fn apply_plan(
     crate::target_sync::before_apply(
         &ctx.layout,
         &planned.plan,
-        &[&loaded.old_lock, &loaded.carried, &loaded.dropped],
+        &[
+            &loaded.old_lock.installed,
+            &loaded.carried.installed,
+            &loaded.dropped.installed,
+        ],
         &loaded.ignore_rules,
         &mut pending,
     );
@@ -1056,7 +1062,7 @@ pub(crate) fn apply_plan(
             &ctx.layout,
             &planned.plan,
             &planned.targeted.resolved.graph,
-            &loaded.old_lock,
+            &loaded.old_lock.installed,
         )?;
     }
     let applied = apply::execute(store.root(), &planned.plan)?;
@@ -1132,7 +1138,7 @@ pub(crate) fn sync_targets(
         &targets,
         &applied.applied.outcomes,
         &native_agents_policy,
-        &applied.planned.targeted.resolved.loaded.old_lock,
+        &applied.planned.targeted.resolved.loaded.old_lock.installed,
         &applied.store,
         &applied.ignore_rules,
         request.options.force,

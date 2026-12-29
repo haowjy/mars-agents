@@ -1,39 +1,39 @@
 # Lock File
 
-`mars.lock` is the ownership registry for the items packages install. It records what Mars installed, where it came from, and what the content looked like. This file is committed to version control.
-
-## Canonical Ownership
-
-A destination under `.mars/` is **Mars-owned** when the loaded lock (`mars.lock` merged with
-`.mars/machine.lock`) has an `installed` output row with `target_root = ".mars"` and that
-`dest_path` (`LockIndex::contains_installed_output`).
-
-This is the one rule every canonical "may Mars overwrite or delete this?" decision applies —
-dependency collisions and project-local (`_self`) items. Sync's side is described in
-`src/sync/AGENTS.md`. Ownership is about who may act, not about what the bytes are: a directory a
-package replaced and a crash left before the lock write is still Mars-owned.
-
-Linked targets have their own per-target records (below).
+Mars keeps two lock files in a project. `mars.lock` is committed, so everyone who shares the project installs the same version of each package. `.mars/machine.lock` stays on your machine and records what Mars installed there, so that Mars overwrites and deletes only its own files.
 
 ## Two files
 
-`mars.lock` is committed and shared. `.mars/machine.lock` (the same schema, never committed) holds
-what only this machine has: every record of a source from another layer (the user level's
-`_user-*`, a host's `_provided-*`; see [The user level](../cli/user-level.md#in-a-project)),
-and every record that serves a target `mars.toml` does not name, which only this machine's `mars.local.toml` asked for. A teammate
-never sees those records, so their sync neither warns about nor removes them.
+| | `mars.lock` | `.mars/machine.lock` |
+|---|---|---|
+| Shared through git | Yes | No |
+| Decides | Which version of each package to install | Which files and config entries here are Mars's |
+| `[dependencies.*]` | Every package of the project | Only what your [user level](../cli/user-level.md#in-a-project) (`_user-*`) and a host program (`_provided-*`) add |
+| Items and config entries | What the project installs, as the machine that last wrote the file had it | Everything installed on this machine |
 
-- **Which file.** A record goes to `mars.lock` when it is shared (a shared item's `.mars` output,
-  dependencies, records of a target `mars.toml` names) and to `machine.lock` otherwise: an item
-  installed once per target, such as `hook/x@agy`, goes whole to its target's file, `.mars` copy
-  included. Every writer (`sync`,
-  `link`, `unlink`, `resolve`) writes through `lock::write`, given the targets `mars.toml` names.
-- **Joining.** Loading joins the files per output and per config entry, not per item: a skill's
-  `.mars` output stays in `mars.lock` and its output on a local-only target is in `machine.lock`.
-  A record both files hold takes the `machine.lock` value, and the next write collapses the pair.
-- **Moving.** Naming a target in `mars.toml` moves its records to `mars.lock` on the next write,
-  and naming it only in `mars.local.toml` moves them back. The write is ordered so a kill leaves a
-  record in both files, never in neither.
+After you pull a teammate's `mars.lock`, the next `mars sync` installs the versions it names. Your
+installed files still match `machine.lock`, so Mars knows they are its own and replaces them. A file
+you edited no longer matches, so Mars [saves your copy](conflicts.md#saved-copies) before a package
+update replaces it.
+
+`mars.lock` still holds item records because Mars before this one reads them from there. For a file
+on your machine they count in one case: your project commits a target directory or an MCP file, and
+a pull put there exactly what `mars.lock` records for that path or entry. Mars then treats it as its
+own, and the next sync writes your version of it, with your paths. Any difference makes it yours.
+This never applies inside `.mars/`.
+
+The user level has one file, `~/.mars/mars.lock`, for both jobs, because nobody shares it.
+
+- **`complete`.** `machine.lock` has `complete = true` at the top when it holds every record of this
+  machine. An older Mars drops the key when it rewrites the file. Without the key, or without the
+  file, Mars reads the two files together, as older versions do, and the next sync writes a complete
+  file. If you pull an upgrade in between, that one sync can report your installed files as locally
+  modified and keep the old version; `mars sync --force` installs the new one.
+- **What `mars.lock` leaves out.** Items from the user level or a host, and anything that serves a
+  target only your `mars.local.toml` names. When a host's item takes the place of a package's,
+  `mars.lock` records the package's and `machine.lock` the one installed.
+- **Write order.** Mars writes `machine.lock` first. If it is killed between the two, every
+  installed file is still recorded, and the next sync finishes.
 - **`provided_entries`.** `machine.lock` lists the config entries the user level's or a host's
   content wrote (the name predates the user level), because
   a local-only target's entries sit in the same file and must follow their target when it moves.
@@ -53,12 +53,23 @@ never sees those records, so their sync neither warns about nor removes them.
   can differ, and `mars sync --frozen` has nothing to compare. The user level's own is in its
   `mars.lock`. An older Mars ignores the table and drops it when it rewrites the file, and the next
   sync of this version writes it again.
-- **Older Mars.** Mars 0.38.0 reads `machine.lock` too, but replaces a whole item with the
-  machine file's copy. A skill that has a local-only output then loses its `.mars` output in memory,
-  and 0.38.0's sync stops with `blocked by unmanaged destination` until `mars sync --force`.
-  Nothing on disk is lost, and the next sync of this version restores the two files. Mars 0.40.0
+- **Older Mars.** People on this version and older ones can share a project: `mars.lock` is written
+  the same way. If you also run two versions of Mars on one machine, Mars 0.38 and later reads a
+  complete `machine.lock` correctly and writes it back without `complete`. Mars 0.40.0
   does not know the user level: its sync of a project removes the `_user-*` items as orphans
   (only what Mars installed, unedited), and the next sync of this version installs them again.
+
+## Canonical Ownership
+
+A destination under `.mars/` is **Mars-owned** when this machine's record has an `installed` output
+row with `target_root = ".mars"` and that `dest_path` (`LockIndex::contains_installed_output`).
+
+This is the one rule every canonical "may Mars overwrite or delete this?" decision applies —
+dependency collisions and project-local (`_self`) items. Sync's side is described in
+`src/sync/AGENTS.md`. Ownership is about who may act, not about what the bytes are: a directory a
+package replaced and a crash left before the lock write is still Mars-owned.
+
+Linked targets have their own per-target records (below).
 
 ## `.mars/ignore-rules.json`
 
@@ -72,15 +83,15 @@ canonical destination path (`skills/<name>`, `hooks/<target>/<name>`, `mcp/<targ
 - `shipped`: the sorted list of item-relative POSIX paths the package shipped for that item.
 
 Sync reads the sidecar once at startup, carries updates in memory through target sync, and writes it
-atomically once during finalization alongside `mars.lock`, pruning entries for removed items.
+atomically once during finalization alongside the lock files, pruning entries for removed items.
 `list`, `doctor`, `resolve`, and target removal read it to evaluate the same ignore rules. Installs
-without `.mars/ignore-rules.json` first hash the whole installed directory against `mars.lock`; if
+without `.mars/ignore-rules.json` first hash the whole installed directory against its lock record; if
 that differs, Mars falls back to `.gitignore` files inside the installed directory and writes the
 sidecar on the next sync.
 
 ## Format
 
-The rest of this page describes `mars.lock`. TOML format with deterministically sorted keys for clean git diffs.
+The rest of this page describes `mars.lock`; the item and config-entry tables of `machine.lock` have the same shape. TOML format with deterministically sorted keys for clean git diffs.
 
 ```toml
 version = 3
@@ -143,7 +154,7 @@ installed_checksum = "sha256:eee555..."
 
 | Field | Type | Description |
 |---|---|---|
-| `version` | integer | Schema version (`3` is current; a `2` is read for its dependencies only) |
+| `version` | integer | Schema version (`3` is what Mars writes; a `2` is read for its dependencies only, and a `4` holds only dependencies) |
 | `dependencies` | table | Resolved source entries |
 | `dependency_model_aliases` | table | Dependency-only model alias winners (declaration-order merge) |
 | `items` | table | Logical items with source checksums and per-target output records |
@@ -255,6 +266,18 @@ removes nothing. Installed files then count as local content until `mars sync --
 adopts them. A config-entry record without `emitted_json` is dropped the same way
 (`lock-config-entries-dropped`).
 
+A version 4 `mars.lock` has `[dependencies.*]` and nothing else. Mars reads it and writes the file
+back as version 3, so `mars sync --frozen` refuses it. A relative `path` in it starts at the project
+root.
+
+A version newer than Mars knows, in either file, fails every command that reads the lock and leaves
+the file alone. `mars repair` refuses it too, because rebuilding would lose what the newer Mars
+recorded. Update Mars, then run the command again:
+
+```text
+error: lock error: /home/you/project/mars.lock is lock version 5, written by a newer Mars. This Mars (0.56.8) reads versions up to 4. Update Mars, then run the command again
+```
+
 ## Building the Lock
 
 The lock is rebuilt on every sync from two inputs:
@@ -274,15 +297,15 @@ Items are categorized by their apply action:
 
 ## Absent Lock File
 
-When `mars.lock` doesn't exist, Mars treats it as empty. The first `mars sync` or `mars add` creates it. A missing lock is not an error.
+When `mars.lock` doesn't exist, Mars treats it as empty. The first `mars sync` or `mars add` creates it. A missing lock is not an error. If `machine.lock` is still there, Mars still knows which files are its own. If `.mars/` was deleted, Mars goes by the records in `mars.lock`.
 
 ## Corrupt Lock File
 
-If `mars.lock` fails to parse, Mars reports a `LockError::Corrupt` and suggests running `mars repair`. Repair treats the lock as empty in memory and rebuilds from `mars.toml` plus dependencies. The corrupt on-disk bytes remain untouched unless the complete pipeline succeeds and atomically finalizes the rebuilt lock; a recovery halt or other failure preserves them for diagnosis.
+If either file fails to parse, Mars reports a `LockError::Corrupt` and suggests running `mars repair`. Repair reads a corrupt file as empty in memory and rebuilds it. For `mars.lock` it resolves every version again from `mars.toml`. For `machine.lock` it starts from the records in `mars.lock`, so versions stay as they are; a file that only the corrupt `machine.lock` recorded and that the repair does not install again (say, from a package you have since removed) stays on disk and is yours to delete. The corrupt on-disk bytes remain untouched unless the complete pipeline succeeds and atomically finalizes the rebuilt lock; a recovery halt or other failure preserves them for diagnosis.
 
 ## Atomic Writes
 
-The lock file is written atomically via tmp+rename to prevent corruption from interrupted writes. Keys are sorted (by `IndexMap` insertion order, which the build function ensures is sorted) for deterministic output.
+Each lock file is written atomically via tmp+rename to prevent corruption from interrupted writes. Keys are sorted (by `IndexMap` insertion order, which the build function ensures is sorted) for deterministic output.
 
 ## Interrupted Canonical Installs
 

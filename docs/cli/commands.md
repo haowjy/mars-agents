@@ -198,7 +198,7 @@ mars sync [--force] [--diff] [--frozen]
 |---|---|
 | `--force` | Overwrite local modifications for managed files, saving each in `.mars/conflicts/` first |
 | `--diff` | Dry run: show what the sync would write, replace and remove, in `.mars/` and in every target, without writing anything |
-| `--frozen` | Error if lock file would change (CI mode). Installing what `mars.lock` already records, as on a fresh clone with no `.mars/` or target directories, is allowed |
+| `--frozen` | Error if `mars.lock` would change (CI mode). Installing what it already records, as on a fresh clone or after pulling a teammate's upgrade, is allowed |
 | `--refresh-models` | Refresh the models.dev catalog and harness probes now and wait, before the sync |
 | `--no-refresh-models` | Read the catalog and probes from disk only; start no background refresh |
 | `--no-upgrade-hint` | Deprecated no-op (kept for compatibility; `mars sync` no longer checks remote upgrades) |
@@ -444,10 +444,10 @@ Separate several targets with spaces or commas: `mars link claude codex pi` and 
 | Flag | Description |
 |---|---|
 | `--force` | Same as `mars sync --force`: adopt colliding paths in every target, not only the ones named, and reset local edits to managed items under `.mars/` |
-| `--local` | Add every named target to `mars.local.toml` instead of `mars.toml`: only this machine syncs them, and their lock records go to `.mars/machine.lock`, so `mars.toml` and the committed `mars.lock` do not change |
+| `--local` | Add every named target to `mars.local.toml` instead of `mars.toml`: only this machine syncs them, and their lock records are only in `.mars/machine.lock`, so `mars.toml` and the committed `mars.lock` do not change |
 
 **Behavior:**
-- Adds each `<target>` to `mars.toml [settings] targets` and runs one sync, so each gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and its records move from `.mars/machine.lock` to `mars.lock`
+- Adds each `<target>` to `mars.toml [settings] targets` and runs one sync, so each gets everything a sync installs there: skills, agents, hooks, MCP servers and their config entries. Linking a target `mars.local.toml` names moves it: it leaves `mars.local.toml`, and `mars.lock` records it too
 - With `--local`, a target `mars.toml` already names stays a project target, nothing is written for it, and the command says so; any other is added to `mars.local.toml` and `min_mars_version = "0.39.0"` is written there unless the project's effective floor is already that high, so Mars 0.38.0 stops with `compat-version` instead of misreading the list; its records go to `.mars/machine.lock` (lock files)
 - If a path in the target exists on disk without an installed-content claim for that `target_root` (no output record, or a pending-deletion record), Mars preserves it and warns `target-unmanaged-collision`, as a sync does. `mars link <target> --force` is `mars sync --force`: it adopts colliding paths in every target, not only this one, and resets local edits to managed items under `.mars/`, which a plain sync keeps with a `disk-lock-divergent` warning
 - A harness target is named by its directory (`.agy`) or its harness (`agy`); either form is saved as the directory and reads back as the harness. `.agy` is not a copy of `.mars/` but an `agy` plugin: skills, agents, hooks and MCP servers under `.agy/`, plus `.agents/plugins.json` (a `{"path": ".agy"}` entry, appended after the user's) and `.agy/plugin.json`. See [Antigravity](../config/mcp-and-hooks.md#antigravity-agy). Linking `.agents` beside `.agy` warns, because `agy` reads `.agents/skills/` too and sees each skill twice.
@@ -686,9 +686,12 @@ mars repair [--ignore-requires-mars] [--ignore-requires-meridian]
 
 It also takes `--provided-root` and `--exclude-provided`, as [`mars sync`](#mars-sync) does.
 
-Runs one forced sync. If the lock file is corrupt, repair treats it as empty in
-memory and rebuilds from config plus dependencies. The corrupt on-disk bytes
-are replaced only when the full pipeline finalizes successfully. If recovery
+Runs one forced sync. If `mars.lock` or `.mars/machine.lock` is corrupt, repair rebuilds
+that file: `mars.lock` from config plus dependencies, resolving every version again, and
+`machine.lock` from `mars.lock` and what the repair installs, so versions stay as they are.
+It refuses a lock file a newer Mars wrote, because rebuilding would lose what that Mars
+recorded; update Mars instead ([lock versions](../internals/lock-file.md#lock-v3-lifecycle-and-per-target-outputs)).
+The corrupt on-disk bytes are replaced only when the full pipeline finalizes successfully. If recovery
 encounters unreadable removed-schema hooks, it halts before materialization
 and leaves the corrupt lock untouched.
 

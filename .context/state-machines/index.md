@@ -44,12 +44,12 @@ it:
 | Machine | State of | Page |
 |---|---|---|
 | Sync pipeline phases | One `mars sync`, from config load to the written lock | [sync](../../src/sync/.context/state-machines.md) |
-| Canonical write journal | A canonical write that may have landed but is not in `mars.lock` | [sync](../../src/sync/.context/state-machines.md) |
+| Canonical write journal | A canonical write that may have landed but is not in the lock | [sync](../../src/sync/.context/state-machines.md) |
 | Per-path classification | One destination path through diff, plan and apply | [sync](../../src/sync/.context/state-machines.md) |
 | Invalid dependency hook | One dependency hook whose `hook.toml` stopped validating | [sync](../../src/sync/.context/state-machines.md) |
 | MCP scan failed | Whether the MCP servers of a dependency are known this run | [sync](../../src/sync/.context/state-machines.md) |
 | Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | [lock](../../src/lock/.context/state-machines.md) |
-| `mars.lock` schema lifecycle | Which shapes of the lock file Mars accepts | [lock](../../src/lock/.context/state-machines.md) |
+| Lock file schema lifecycle | Which shapes of `mars.lock` and `machine.lock` Mars accepts, and whether `machine.lock` is the whole record | [lock](../../src/lock/.context/state-machines.md) |
 | Hook-entry removal | A target's recorded hook entries: confirmed removed or retained | [surface_ownership](../../src/surface_ownership/.context/state-machines.md) |
 | `.mars/sync.lock` | Whether a Mars process is changing this project | [fs](../../src/fs/.context/state-machines.md) |
 | Latched read error | A failed read inside a call with no error channel | [package_prepare](../../src/package_prepare/.context/state-machines.md) |

@@ -9,7 +9,7 @@ use mars_schema::item::ItemKind;
 
 use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
-use crate::lock::{LockFile, OutputRecord};
+use crate::lock::{InstalledRecords, OutputRecord};
 
 use super::pending_targets::{PendingFile, PendingTargetOp, PendingTargets};
 use super::skill;
@@ -274,8 +274,8 @@ pub(crate) struct Removed {
 /// `pending` is the run's record of unfinished target writes; a `dry_run` deletes nothing.
 pub(crate) fn remove_served(
     layout: &Layout,
-    lock: &mut LockFile,
-    mut served: LockFile,
+    lock: &mut InstalledRecords,
+    mut served: InstalledRecords,
     pending: &mut PendingTargets,
     dry_run: bool,
 ) -> Result<Removed, MarsError> {
@@ -330,8 +330,10 @@ pub(crate) fn remove_served(
             }
         }
     }
-    let mut unremoved = LockFile::empty();
-    unremoved.items = std::mem::take(&mut served.items);
+    let mut unremoved = InstalledRecords {
+        items: std::mem::take(&mut served.items),
+        ..Default::default()
+    };
     unremoved.items.retain(|_, item| {
         item.outputs.retain_mut(|output| {
             let failed =

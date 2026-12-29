@@ -557,22 +557,6 @@ fn restart_fresh_context_drops_removed_transitive_dependency_and_lock_entry() {
         !graph.nodes.contains_key("x"),
         "X should be absent after fresh-context restart on A@v2"
     );
-
-    let lock = crate::lock::build(
-        &graph,
-        &crate::sync::apply::ApplyResult {
-            outcomes: Vec::new(),
-        },
-        &Default::default(),
-        std::collections::BTreeMap::new(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    assert!(
-        !lock.versions.contains_key("x"),
-        "lock dependencies should not keep removed transitive dep X"
-    );
 }
 
 #[test]

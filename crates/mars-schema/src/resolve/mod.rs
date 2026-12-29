@@ -40,6 +40,7 @@ pub use engine::{BadVersion, Engine, EngineFailure};
 pub use failure::{BoundsLimit, Failure, Identity, PluginDetail, Requester, Step, SubpathDetail};
 pub use lock::{LockedContent, LockedDependency, PluginRoot};
 pub use package::sort_tags;
+pub use version::row_satisfies;
 
 /// A tag of a repository and the commit it points at, peeled for an annotated tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +293,15 @@ pub struct Request {
     /// Local overrides by name: the path that replaces the source of every entry of that name.
     pub overrides: BTreeMap<String, String>,
     pub locked: BTreeMap<String, LockedDependency>,
+    /// What this machine took before in place of a `locked` row it could not follow (its engine
+    /// is too old, the commit is gone, an override asks for another version). Each is tried after
+    /// that row and before the tags, so the replacement stays put. `--frozen` reads none.
+    pub stand_ins: BTreeMap<String, LockedDependency>,
     pub mode: Mode,
+    /// The outcome becomes the lock other machines follow, so what only this one can't do changes
+    /// no row: a locked commit is kept whatever engine it needs ([`Resolved::kept`]), and one that
+    /// is gone stops the run instead of being resolved again.
+    pub for_everyone: bool,
     pub engine: Engine,
     pub bounds: Bounds,
 }
@@ -393,6 +402,8 @@ pub struct Resolved {
     pub constraints: BTreeMap<String, Vec<(String, Constraint)>>,
     pub engine_fallbacks: Vec<EngineFallback>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The packages kept at a locked commit this engine can't run ([`Request::for_everyone`]).
+    pub kept: BTreeSet<String>,
 }
 
 pub struct Failed {

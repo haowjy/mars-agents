@@ -236,7 +236,9 @@ impl<'a> Run<'a> {
         }
         let replay = self
             .locked_row(pending)
-            .filter(|row| row.commit == marketplace.commit)
+            .into_iter()
+            .chain(self.stand_in(pending))
+            .find(|row| row.commit == marketplace.commit)
             .and_then(|row| row.content.as_ref())
             .filter(|content| {
                 content.url.as_ref().is_some_and(|locked_url| {
@@ -275,7 +277,7 @@ impl<'a> Run<'a> {
             if self.tree(repository, &commit, path)?.is_some() {
                 return Ok(commit);
             }
-            if self.req.mode.version_mode(&dep.name) == VersionMode::Frozen {
+            if self.keeps_locked_commits(self.req.mode.version_mode(&dep.name)) {
                 return self.missing_commit(repository, &commit, path);
             }
             self.note(

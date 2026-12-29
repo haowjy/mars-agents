@@ -81,18 +81,23 @@ stateDiagram-v2
   Checked --> Excluded: requires-* not met, exclusion recorded, advisory warning
   Excluded --> Proposed: next pass, the exclusion steers selection away
   Excluded --> FrozenRefused: --frozen
+  Checked --> Kept: requires-* not met by a locked commit, resolving for everyone
   Excluded --> NoVersionToExclude: the candidate has no semver version
   Proposed --> Unsatisfiable: a VersionConflict after at least one exclusion
   Proposed --> Failed: any other error
   Accepted --> [*]
   Unsatisfiable --> [*]
   FrozenRefused --> [*]
+  Kept --> [*]
   NoVersionToExclude --> [*]
   Failed --> [*]
 ```
 
 An instance of [an ordered fallback walk](../../../.context/state-machines/fallback-walk.md).
 
+- **`Kept` is only for the rows of a version 4 `mars.lock`** (`Request::for_everyone`): another machine may run
+  the version, so this one leaves the row and lists it in `Resolved::kept`. The caller resolves again
+  without the flag for what to install here.
 - **The exclusions outlive the pass**, so a version refused in one pass is not re-fetched in the
   next.
 - **`Accepted` after a refusal is sticky.** `self.overrides.insert` stores it, so a restart
@@ -123,7 +128,11 @@ stateDiagram-v2
   LockConsulted --> LockedReplay: keeps_lock says the lock still applies
   LockConsulted --> TagScan: otherwise
   LockedReplay --> Resolved: the lock's tree exists (the content tree for a kept named plugin in the wire API)
-  LockedReplay --> TagScan: unreachable, warned, not frozen
+  LockedReplay --> StandIn: unreachable, warned, not frozen
+  LockedReplay --> Failed: unreachable, resolving for everyone
+  LockConsulted --> StandIn: the row can't be followed and this machine has a stand-in
+  StandIn --> Resolved: it still satisfies every constraint and its tree exists
+  StandIn --> TagScan: otherwise
   TagScan --> TagSelected: select() picks an allowed version
   TagScan --> Untagged: no selectable tag
   TagSelected --> Resolved: the tag's commit is asked for as a tree
@@ -139,6 +148,9 @@ An instance of [an ordered fallback walk](../../../.context/state-machines/fallb
 - **A fallback is a warning, not a failure, except under `--frozen`**, where every fallback rung
   is an error. Codes: `locked-commit-unreachable`, `locked-ref-selector-mismatch`,
   `stale-lock-source-identity`, and `potential-version-drift` (settled graph only: the core adds it after the last pass).
+- **A stand-in comes after the shared row and before the tags** (`Request::stand_ins`, from
+  `machine.lock`). Before the row, it would beat a pulled upgrade; after the tags, each sync could
+  move the machine to another version.
 - **Only `Missing` drops a lock.** `CliAnswers` answers a tree `Missing` when the fetches succeeded
   and `git rev-parse --verify --quiet <commit>^{commit}` finds no such commit in the clone (the
   one exit, 1 with no output, git gives for an absent object); an export that fails on a commit

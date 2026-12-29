@@ -576,6 +576,8 @@ pub fn run(input: Input) -> Result<Output, InputError> {
         supplied: BTreeMap::new(),
         overrides: BTreeMap::new(),
         locked: input.locked,
+        stand_ins: BTreeMap::new(),
+        for_everyone: false,
         mode: match input.refresh {
             Refresh::None => Mode::Sync,
             Refresh::All(_) => Mode::Upgrade {

@@ -204,12 +204,12 @@ pub static GATED: &[Gated] = &[
     },
     // A `deny` or `ask` on an MCP call's parameter (`mcp(github/create_issue(repo:x))`): Mars before
     // 0.56.11 reads it as a tool's name, so nothing applies it and nothing says so, and 0.56.11 refuses
-    // it. On a name with a character Mars turns into `_` (`mcp(claude.ai Gmail)`): Mars before 0.56.12
+    // it. On a name with a character Mars turns into `_` (`mcp(claude.ai Gmail)`): Mars before 0.56.13
     // writes the name as typed, which Claude Code ignores.
     Gated {
         key: "tools",
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
-        since: Release(0, 56, 12),
+        since: Release(0, 56, 13),
         gate: Gate::Rules(restricts_by_mcp_parameter_or_renamed),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the

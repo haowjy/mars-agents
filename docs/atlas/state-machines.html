@@ -135,7 +135,7 @@ Project commands, target directory projection, per-file skill writes, and keyed/
 | Release | One `mars version` run from bump to tag and push | `src/cli/.context/state-machines.md` |
 | Project scaffold | Directory becoming a Mars project (`mars init`) | `src/cli/.context/state-machines.md` |
 | Target destination | Managed target path classification (`TargetDest` / `TargetAction`) | `src/target_sync/mod.rs:64` |
-| Target skill | Shipped skill files written/removed around user files | `src/target_sync/skill.rs:27` |
+| Target directory | Shipped files of a skill, hook or MCP server directory written/removed around user files | `src/target_sync/dir_copy.rs:1` |
 | Target-write record | `.mars/pending-targets.json` (`BeforeApply` / `InFlight`) | `src/target_sync/.context/state-machines.md` |
 | MCP / keyed server entry | Keyed entry in `.mcp.json`, `config.toml`, `.agy` plugin files | `src/target/keyed_entries.rs:190` |
 | Hook entry | Whole matcher group in `settings.local.json` / `hooks.json`: adopted by equality, surplus copies pruned | `src/target/.context/state-machines.md` |

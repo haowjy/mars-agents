@@ -3,87 +3,90 @@
 //! `mars.lock`, pulled with it, does. What is on disk exactly as `mars.lock` records it for that
 //! target is Mars's, whoever's Mars wrote it. Anything else is judged by `machine.lock` alone,
 //! and so is the `.mars/` store, which nobody commits.
+//!
+//! A claim is of what the record covers and no more: in a directory the files its checksum
+//! reproduces (`dir_copy::files_covered`), and of a hook the groups that are there.
+
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
 use super::{
-    CANONICAL_TARGET_ROOT, ConfigEntryRecord, InstalledRecords, LockedItemV2, OutputRecord,
-    is_generated_hook_file, normalize_dest_path,
+    CANONICAL_TARGET_ROOT, ConfigEntryRecord, InstalledRecords, LockIndex, LockedItemV2,
+    OutputRecord,
 };
 use crate::hash;
 use crate::layout::Layout;
 use crate::target::{HookEntry, hook_file, keyed_entries};
-use crate::types::ContentHash;
+use crate::target_sync::dir_copy;
 use mars_schema::item::ItemKind;
 
 /// Take into `installed` each record of `shared` that describes what is on disk. Only a record
 /// `installed` does not hold already is looked at, so a lock with nothing new in it reads no file.
 pub(super) fn claim(layout: &Layout, installed: &mut InstalledRecords, shared: &InstalledRecords) {
-    for (key, item) in &shared.items {
-        for output in &item.outputs {
-            if output.target_root != CANONICAL_TARGET_ROOT
-                && installed.recorded(output) != Some(output)
-                && on_disk(layout, item.kind, output)
+    claim_outputs(layout, installed, shared);
+    let mut sections = keyed_entries::Sections::default();
+    for (target, theirs) in &shared.config_entries {
+        let mine = installed.config_entries.entry(target.clone()).or_default();
+        claim_hooks(layout, target, mine, theirs);
+        for (key, record) in theirs {
+            if HookEntry::parse_key(key).is_none()
+                && mine.get(key) != Some(record)
+                && sections.hold(layout, target, key, record)
             {
-                installed.take_output(key, item, output);
+                mine.insert(key.clone(), record.clone());
             }
         }
     }
-    for (target, records) in &shared.config_entries {
-        for (key, record) in records {
-            let mine = installed
-                .config_entries
-                .get(target)
-                .and_then(|records| records.get(key));
-            if mine == Some(record) {
-                continue;
-            }
-            if let Some(claimed) = claimed_entry(layout, target, key, mine, record) {
-                installed
-                    .config_entries
-                    .entry(target.clone())
-                    .or_default()
-                    .insert(key.clone(), claimed);
-            }
-        }
-    }
+    installed
+        .config_entries
+        .retain(|_, records| !records.is_empty());
 }
 
-impl InstalledRecords {
-    fn recorded(&self, output: &OutputRecord) -> Option<&OutputRecord> {
-        self.items
-            .values()
-            .flat_map(|item| &item.outputs)
-            .find(|mine| same_place(mine, output))
-    }
-
-    /// Records `output` where this machine records that path, whichever item it is under; else
-    /// under `key`, which is `item` without its other outputs when it is new here.
-    fn take_output(&mut self, key: &str, item: &LockedItemV2, output: &OutputRecord) {
-        let mine = self
-            .items
-            .values_mut()
-            .flat_map(|item| &mut item.outputs)
-            .find(|mine| same_place(mine, output));
+fn claim_outputs(layout: &Layout, installed: &mut InstalledRecords, shared: &InstalledRecords) {
+    let index = LockIndex::new(installed);
+    // Each with the item this machine records that path under, whichever it is.
+    let claimed: Vec<(&String, &LockedItemV2, &OutputRecord, Option<String>)> = shared
+        .items
+        .iter()
+        .flat_map(|(key, item)| item.outputs.iter().map(move |output| (key, item, output)))
+        .filter(|(_, _, output)| output.target_root != CANONICAL_TARGET_ROOT)
+        .filter_map(|(key, item, output)| {
+            let mine = index.item_for_output(&output.target_root, &output.dest_path);
+            (mine.is_none_or(|(_, _, mine)| mine.state != output.state)
+                && on_disk(layout, item.kind, output))
+            .then(|| (key, item, output, mine.map(|(key, ..)| key.to_string())))
+        })
+        .collect();
+    let mut added = false;
+    for (key, item, output, mine) in claimed {
         if let Some(mine) = mine {
-            mine.state = output.state.clone();
-            return;
+            for record in &mut installed.items[&mine].outputs {
+                if record.target_root == output.target_root
+                    && crate::target::dest_paths_equivalent(
+                        record.dest_path.as_str(),
+                        output.dest_path.as_str(),
+                    )
+                {
+                    record.state = output.state.clone();
+                }
+            }
+            continue;
         }
-        self.items
-            .entry(key.to_string())
+        added = true;
+        installed
+            .items
+            .entry(key.clone())
             .or_insert_with(|| LockedItemV2 {
                 outputs: Vec::new(),
                 ..item.clone()
             })
             .outputs
             .push(output.clone());
-        self.items.sort_keys();
     }
-}
-
-fn same_place(a: &OutputRecord, b: &OutputRecord) -> bool {
-    a.target_root == b.target_root
-        && normalize_dest_path(a.dest_path.as_str()) == normalize_dest_path(b.dest_path.as_str())
+    if added {
+        installed.items.sort_keys();
+    }
 }
 
 /// Whether the file or directory `output` names holds what it records. Mars writes no links there,
@@ -92,51 +95,74 @@ fn on_disk(layout: &Layout, kind: ItemKind, output: &OutputRecord) -> bool {
     let Some(recorded) = output.installed_checksum() else {
         return false;
     };
-    let dest = output.dest_path.as_str();
-    let path = layout.in_target(&output.target_root, dest);
-    let Ok(metadata) = path.symlink_metadata() else {
-        return false;
-    };
-    let actual = if metadata.is_dir() {
-        let dir = hash::normalize_item_dir(&path, kind);
-        hash::compute_installed_dir_hash(dir, None, Some(recorded))
-    } else if metadata.is_file() && (kind == ItemKind::Agent || is_generated_hook_file(kind, dest))
-    {
-        hash::hash_file(&path).map(ContentHash::from)
-    } else {
-        return false;
-    };
-    actual.is_ok_and(|actual| actual == *recorded)
+    let path = layout.in_target(&output.target_root, output.dest_path.as_str());
+    if dir_copy::is_dir_copy(kind, output.dest_path.as_str()) {
+        return dir_copy::files_covered(&path, recorded).is_some();
+    }
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file())
+        && hash::hash_file(&path).is_ok_and(|actual| actual == recorded.as_ref())
 }
 
-/// The record to keep for a config entry when the file holds `shared` exactly.
-fn claimed_entry(
+/// Hooks are array elements, so a merge can leave this machine's groups beside the teammate's. The
+/// two differ by path, and the next sync takes out only what is recorded: a record gets both.
+fn claim_hooks(
     layout: &Layout,
     target: &str,
-    key: &str,
-    mine: Option<&ConfigEntryRecord>,
-    shared: &ConfigEntryRecord,
-) -> Option<ConfigEntryRecord> {
-    let Some((event, _)) = HookEntry::parse_key(key) else {
-        return keyed_entries::holds(layout, target, key, shared).then(|| shared.clone());
+    mine: &mut BTreeMap<String, ConfigEntryRecord>,
+    theirs: &BTreeMap<String, ConfigEntryRecord>,
+) {
+    let new: Vec<_> = theirs
+        .iter()
+        .filter_map(|(key, record)| Some((key, HookEntry::parse_key(key)?.0, record)))
+        .filter(|(key, _, record)| mine.get(*key) != Some(*record))
+        .collect();
+    let Some(file) = mars_schema::hooks::targets::target(target)
+        .and_then(|target| target.merge_file())
+        .filter(|_| !new.is_empty())
+    else {
+        return;
     };
-    let file = mars_schema::hooks::targets::target(target)?
-        .merge_file()?
-        .file;
-    let on_disk = hook_file::groups(&layout.in_target(target, file), event);
-    let groups = |record: &ConfigEntryRecord| {
-        serde_json::from_str::<Vec<Value>>(&record.emitted_json).unwrap_or_default()
-    };
-    let theirs = groups(shared);
-    if theirs.is_empty() || !theirs.iter().all(|group| on_disk.contains(group)) {
-        return None;
+    let mut on_disk = hook_file::Groups::load(&layout.in_target(target, file.file));
+    // This machine's first, so a group is a teammate's only when this machine's records leave it.
+    let mut kept: HashMap<String, Vec<Value>> = HashMap::new();
+    for (key, record) in mine.iter() {
+        if let Some((event, _)) = HookEntry::parse_key(key) {
+            let mut groups = groups(record);
+            groups.retain(|group| on_disk.take(event, group));
+            kept.insert(key.clone(), groups);
+        }
     }
-    // Hooks are array elements, so a merge can leave this machine's beside the teammate's. The two
-    // differ by path, so the next sync takes out only what is recorded: record both.
-    let mut all = mine.map(groups).unwrap_or_default();
-    all.retain(|group| on_disk.contains(group) && !theirs.contains(group));
-    all.extend(theirs);
-    Some(ConfigEntryRecord {
-        emitted_json: Value::Array(all).to_string(),
-    })
+    for (key, event, record) in new {
+        let mut all = kept.remove(key).unwrap_or_default();
+        let mut unmatched = all.clone();
+        let theirs: Vec<Value> = groups(record)
+            .into_iter()
+            .filter(
+                |group| match unmatched.iter().position(|mine| mine == group) {
+                    Some(same) => {
+                        unmatched.swap_remove(same);
+                        false
+                    }
+                    None => true,
+                },
+            )
+            .collect();
+        // Those edited since stay in the record, so that the sync says so.
+        let present = theirs.iter().filter(|group| on_disk.take(event, group));
+        if present.count() == 0 {
+            continue;
+        }
+        all.extend(theirs);
+        mine.insert(
+            key.clone(),
+            ConfigEntryRecord {
+                emitted_json: Value::Array(all).to_string(),
+            },
+        );
+    }
+}
+
+fn groups(record: &ConfigEntryRecord) -> Vec<Value> {
+    serde_json::from_str(&record.emitted_json).unwrap_or_default()
 }

@@ -508,7 +508,8 @@ JSON `null`, which TOML cannot hold: drop it.
 
 A hook needs `[hooks]`, a [target table](#native-hooks), or both. Mars
 copies the whole directory to `<target>/hooks/<name>/` for each target that
-receives the hook, so the scripts sit beside the generated entry.
+receives the hook, so the scripts sit beside the generated entry. A file the
+scripts write there stays through updates and removal.
 
 **Events.** The event set is Claude's. An event Mars does not know is an error
 in your own project's hooks. A hook may set `unchecked = true` at the top level

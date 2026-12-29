@@ -67,30 +67,29 @@ pub fn run(args: &ResolveArgs, ctx: &super::MarsContext, json: bool) -> Result<i
             continue;
         }
 
-        let mut changed = false;
-        for records in [&mut lock.installed, &mut lock.shared] {
-            let Some((kind, output)) = records.canonical_output_mut(dest_path_str) else {
-                continue;
-            };
-            let new_hash = hash::compute_installed_hash(
-                dest_path_str.as_str(),
-                &disk_path,
-                kind,
-                &ignore_rules,
-                None,
-                output.installed_checksum(),
-            )?;
-            if output
-                .installed_checksum()
-                .is_none_or(|checksum| new_hash != *checksum)
-            {
-                output.mark_installed(new_hash);
-                changed = true;
-            }
+        let Some((kind, output)) = lock.installed.canonical_output_mut(dest_path_str) else {
+            continue;
+        };
+        let before = output.state.clone();
+        let new_hash = hash::compute_installed_hash(
+            dest_path_str.as_str(),
+            &disk_path,
+            kind,
+            &ignore_rules,
+            None,
+            output.installed_checksum(),
+        )?;
+        if output.installed_checksum() == Some(&new_hash) {
+            continue;
         }
-        if changed {
-            resolved_files.push(dest_path_str.to_string());
+        output.mark_installed(new_hash.clone());
+        // After a pull `mars.lock` can describe a version this machine has yet to install.
+        if let Some((_, shared)) = lock.shared.canonical_output_mut(dest_path_str)
+            && shared.state == before
+        {
+            shared.mark_installed(new_hash);
         }
+        resolved_files.push(dest_path_str.to_string());
     }
 
     let mut diagnostics = Vec::new();

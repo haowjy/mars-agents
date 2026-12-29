@@ -296,6 +296,8 @@ git add mars.lock
 git commit -m "Update lock file"
 ```
 
+What it compares: [Fail CI when the lock is out of date](packages.md#fail-ci-when-the-lock-is-out-of-date).
+
 ### A hook does not fire
 
 Run `mars sync` and read its warnings (with `--json`, the `diagnostics[]` array). Each code

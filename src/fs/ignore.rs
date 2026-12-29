@@ -352,23 +352,6 @@ impl InstalledIgnoreRules {
     pub(crate) fn get(&self, dest_path: &str) -> Option<&InstalledItemIgnore> {
         self.items.get(dest_path)
     }
-
-    /// Look up the ignore metadata for a target-relative output path (translating per-target
-    /// hook/MCP paths like `hooks/h` in `.claude` back to their canonical `hooks/claude/h` key).
-    pub(crate) fn get_for_target(
-        &self,
-        kind: mars_schema::item::ItemKind,
-        target_name: &str,
-        dest_rel: &str,
-    ) -> Option<&InstalledItemIgnore> {
-        if let Some(dir) =
-            crate::sync::package_dir::PackageDir::from_native(kind, target_name, dest_rel)
-        {
-            self.get(dir.canonical().as_str())
-        } else {
-            self.get(dest_rel)
-        }
-    }
 }
 
 /// Ignore context for one installed directory item (skill, hook, MCP server, or bootstrap doc).

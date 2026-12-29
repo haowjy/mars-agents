@@ -33,7 +33,8 @@ The rules that go wrong in practice:
 - **A tombstone grants deletion only.** It never authorizes an overwrite, or bytes that appeared
   after a failed removal would be replaced.
 - **A pulled file counts as owned only on an exact match** with the record `mars.lock` holds for
-  the same target and path or entry key, and never in `.mars/` (`src/lock/pulled.rs`).
+  the same target and path or entry key, and never in `.mars/` (`src/lock/pulled.rs`). The claim
+  covers the files the checksum covers and the hook groups that are there, nothing beside them.
 - **The record is scoped by `(target_root, dest_path)`.** A `.mars` record never authorizes a
   `.claude` change.
 - **Two predicates count different proofs** (`LockIndex` for canonical `.mars` ownership,

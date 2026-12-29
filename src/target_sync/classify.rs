@@ -6,8 +6,6 @@
 
 use std::path::Path;
 
-use mars_schema::item::ItemKind;
-
 use crate::sync::apply::ActionTaken;
 use crate::types::ContentHash;
 
@@ -64,8 +62,7 @@ impl TargetDest {
         }
     }
 
-    /// The state of a destination Mars writes whole (one file, or a directory it replaces as a
-    /// unit), from the hash of what is there (`None` when something is there that is not the
+    /// The state of a destination Mars writes as one file, from the hash of what is there (`None` when something is there that is not the
     /// kind Mars writes, or cannot be read).
     pub(crate) fn of_whole(
         exists: bool,
@@ -86,41 +83,19 @@ impl TargetDest {
     }
 }
 
-/// [`TargetDest::of_whole`] for a plain-copied agent file or a hook or MCP server directory at
-/// `dest`: a symlink, or an entry of the other kind, is never Mars's copy.
-pub(crate) fn classify_copy(
+/// [`TargetDest::of_whole`] for a plain-copied agent file at `dest`: a symlink or a directory is
+/// never Mars's copy.
+pub(crate) fn classify_agent(
     dest: &Path,
-    kind: ItemKind,
     desired: &ContentHash,
     recorded: Option<&ContentHash>,
-    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> TargetDest {
     let exists = crate::surface_ownership::target_dest_exists(dest);
-    let actual = exists
-        .then(|| whole_hash(dest, kind, item_ignore, recorded))
-        .flatten();
+    let actual = dest
+        .symlink_metadata()
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|_| crate::hash::hash_file(dest).ok())
+        .map(ContentHash::from);
     TargetDest::of_whole(exists, actual.as_ref(), desired, recorded)
-}
-
-fn whole_hash(
-    dest: &Path,
-    kind: ItemKind,
-    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
-    recorded: Option<&ContentHash>,
-) -> Option<ContentHash> {
-    let metadata = dest.symlink_metadata().ok()?;
-    let right_kind = match kind {
-        ItemKind::Agent => metadata.is_file(),
-        _ => metadata.is_dir(),
-    };
-    if !right_kind {
-        return None;
-    }
-    if kind == ItemKind::Agent {
-        return crate::hash::compute_hash(dest, kind)
-            .ok()
-            .map(ContentHash::from);
-    }
-    let dir = crate::hash::normalize_item_dir(dest, kind);
-    crate::hash::compute_installed_dir_hash(dir, item_ignore, recorded).ok()
 }

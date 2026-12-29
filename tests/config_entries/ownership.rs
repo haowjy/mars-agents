@@ -141,7 +141,7 @@ fn unmanaged_target_hook_directory_warns_and_withholds_entry() {
         .create_dir_all()
         .unwrap();
     project
-        .child(".claude/hooks/audit/user.sh")
+        .child(".claude/hooks/audit/run.sh")
         .write_str("user")
         .unwrap();
     project
@@ -156,7 +156,7 @@ fn unmanaged_target_hook_directory_warns_and_withholds_entry() {
     project
         .child(".claude/settings.local.json")
         .assert(r#"{"sentinel":true}"#);
-    project.child(".claude/hooks/audit/user.sh").assert("user");
+    project.child(".claude/hooks/audit/run.sh").assert("user");
     project
         .child(".mars/hooks/claude/audit")
         .assert(predicate::path::is_dir());
@@ -266,7 +266,7 @@ fn stale_managed_hook_recovers_after_transient_copy_failure() {
         .child("hooks/audit/run.sh")
         .write_str("#!/bin/sh\nprintf new\n")
         .unwrap();
-    let hooks_dir = project.child(".claude/hooks");
+    let hooks_dir = project.child(".claude/hooks/audit");
     let original_permissions = fs::metadata(hooks_dir.path()).unwrap().permissions();
     fs::set_permissions(hooks_dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
     let failed = sync(&project);

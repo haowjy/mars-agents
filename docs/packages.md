@@ -187,6 +187,8 @@ $ mars upgrade --diff
 
 `mars sync --diff` does the same for a sync, such as after you edit `mars.toml`.
 
+### Fail CI when the lock is out of date
+
 In CI, install exactly what the lock says, fail if it would change, and fail on warnings:
 
 ```bash
@@ -195,7 +197,20 @@ mars validate --strict
 ```
 
 `--frozen` still installs on a fresh clone with no `.mars/`, because that changes nothing in the
-lock. Without `--strict`, [`mars validate`](troubleshooting.md#mars-validate) exits 0 on warnings,
+lock. It stops with exit 2 and installs nothing when `mars.lock` no longer matches your config:
+
+- a package would resolve to a version other than the locked one, or has none
+- an item (agent, skill, hook or MCP server) would be added, removed, or installed with other content
+- `mars.toml` no longer names a target Mars installed in. This includes a hook's or MCP server's
+  target you moved to `mars.local.toml`
+
+It does not compare the copies in each target, or the hook and MCP entries in their config files,
+because those can differ from one machine to the next. So a target you add to `mars.toml` can pass:
+the run installs into it and updates `mars.lock`. Run `mars sync` after you change `targets` and
+commit the lock. If the run fails, do the same: see
+[Stale lock after dependency changes](troubleshooting.md#stale-lock-after-dependency-changes).
+
+Without `--strict`, [`mars validate`](troubleshooting.md#mars-validate) exits 0 on warnings,
 such as an agent naming a skill that nothing ships.
 
 ## Remove a package

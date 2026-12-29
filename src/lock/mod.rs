@@ -584,6 +584,8 @@ struct Loaded {
 fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
     let Some(machine_path) = layout.machine_lock() else {
         let own = read_lock_file(layout, &layout.lock(), LockKind::User, on_corrupt)?;
+        let mut diagnostics = own.diagnostics;
+        diagnostics.extend(own.records_diagnostics);
         let mut installed = own.records;
         settle_shared_agent_files(layout, &mut installed);
         return Ok(Loaded {
@@ -592,7 +594,7 @@ fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
                 shared: installed.clone(),
                 installed,
             },
-            diagnostics: own.diagnostics,
+            diagnostics,
             aliases_recorded: own.aliases_recorded,
         });
     };
@@ -600,6 +602,7 @@ fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
     let machine = read_lock_file(layout, &machine_path, LockKind::Machine, on_corrupt)?;
     settle_shared_agent_files(layout, &mut shared.records);
     let mut diagnostics = machine.diagnostics;
+    diagnostics.extend(machine.records_diagnostics);
     diagnostics.extend(shared.diagnostics);
     let mut installed = if machine.complete {
         let mut installed = machine.records;
@@ -754,7 +757,7 @@ fn parse_lock_file(
             let wire: LockFileWire = value
                 .try_into()
                 .map_err(|error| corrupt(" lock version 3", &error))?;
-            Ok(LockFileRead::from_wire(wire, kind))
+            Ok(LockFileRead::from_wire(wire, path, kind))
         }
         Ok(2) => {
             let wire: LockFileV2Wire = value
@@ -767,7 +770,7 @@ fn parse_lock_file(
                     dependency_model_aliases: wire.dependency_model_aliases.unwrap_or_default(),
                     ..Default::default()
                 },
-                records_diagnostics: vec![v2_lock_dropped_warning(layout)],
+                records_diagnostics: vec![v2_lock_dropped_warning(layout, path)],
                 ..Default::default()
             })
         }
@@ -787,7 +790,7 @@ fn parse_lock_file(
 }
 
 impl LockFileRead {
-    fn from_wire(wire: LockFileWire, kind: LockKind) -> Self {
+    fn from_wire(wire: LockFileWire, path: &Path, kind: LockKind) -> Self {
         let (config_entries, orphaned) = split_unrecorded(wire.config_entries);
         let provided_entries = match wire.provided_entries {
             Some(entries) => entries,
@@ -823,7 +826,9 @@ impl LockFileRead {
             },
             complete: wire.complete && kind == LockKind::Machine,
             diagnostics: Vec::new(),
-            records_diagnostics: orphaned_entries_warning(&orphaned).into_iter().collect(),
+            records_diagnostics: orphaned_entries_warning(path, &orphaned)
+                .into_iter()
+                .collect(),
         }
     }
 }
@@ -866,7 +871,7 @@ fn lock_warning(code: &'static str, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-fn orphaned_entries_warning(orphaned: &[(String, String)]) -> Option<Diagnostic> {
+fn orphaned_entries_warning(path: &Path, orphaned: &[(String, String)]) -> Option<Diagnostic> {
     if orphaned.is_empty() {
         return None;
     }
@@ -878,24 +883,26 @@ fn orphaned_entries_warning(orphaned: &[(String, String)]) -> Option<Diagnostic>
     Some(lock_warning(
         "lock-config-entries-dropped",
         format!(
-            "mars.lock holds config entries written by mars 0.23 or earlier that this mars cannot recognize: {list}. \
+            "{} holds config entries written by mars 0.23 or earlier that this mars cannot recognize: {list}. \
              Mars forgot them and removed nothing. If one is unwanted, delete it by hand from the target's MCP or hook \
              config file (older mars wrote MCP servers to `.claude/.mcp.json`, `.codex/codex_mcp.json` and `.cursor/mcp.json`, \
-             hooks to `.codex/codex_hooks.json` and `.opencode/opencode.json`); mars 0.24 would have cleaned them up"
+             hooks to `.codex/codex_hooks.json` and `.opencode/opencode.json`); mars 0.24 would have cleaned them up",
+            path.display()
         ),
     ))
 }
 
-fn v2_lock_dropped_warning(layout: &Layout) -> Diagnostic {
+fn v2_lock_dropped_warning(layout: &Layout, path: &Path) -> Diagnostic {
     lock_warning(
         "lock-v2-dropped",
         format!(
-            "mars.lock is version 2, written by mars 0.11 or earlier. This mars kept its dependency versions \
+            "{} is version 2, written by mars 0.11 or earlier. This mars kept its dependency versions \
              but forgot which files and config entries it installed, and removed nothing. Installed files now \
              count as local content: sync keeps them with a warning, and `{}` adopts them, \
              overwriting any local edits at those paths. Files of items no longer wanted, and MCP or hook \
              entries in target config files, stay behind; delete them by hand. Syncing once with any mars \
              from 0.12 to 0.24 first would have migrated the lock",
+            path.display(),
             layout.cmd("sync --force")
         ),
     )

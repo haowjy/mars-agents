@@ -764,7 +764,7 @@ pub(crate) fn build_target(
         .iter()
         .filter_map(|target| {
             Some((
-                crate::target_sync::skill::skill_variant_key(target)?,
+                crate::target_sync::dir_copy::skill_variant_key(target)?,
                 Some(target.as_str()),
             ))
         })
@@ -952,45 +952,17 @@ pub(crate) fn create_plan(
     })
 }
 
-/// Refuses only a sync that would change `mars.lock`, so it asks what that file records and not
-/// what is installed here: a fresh clone, a deleted `.mars/`, and files behind a pulled lock are
-/// brought up to it.
-///
-/// A host's hooks and MCP servers change with the host, not with the lock a team commits, so
-/// they never trip the gate: a CI machine without the host has none, and one with it is not
-/// asking for a lock change.
+/// Refuses only a sync that would change what `mars.lock` says the project installs
+/// (`finalize::changes_shared_store`), not one that changes what is installed here: a fresh clone, a
+/// deleted `.mars/`, and files behind a pulled lock are brought up to it.
 pub(crate) fn check_frozen_gate(planned: &PlannedState) -> Result<(), MarsError> {
-    let TargetedState {
-        resolved, target, ..
-    } = &planned.targeted;
-    let loaded = &resolved.loaded;
+    let loaded = &planned.targeted.resolved.loaded;
     if !loaded.dropped.shared.recorded_targets().is_empty() {
         return Err(MarsError::FrozenViolation {
             message: "sync would remove what Mars installed in a target `targets` no longer names, but --frozen is set".into(),
         });
     }
-    let shared = &loaded.old_lock.shared;
-    let recorded = crate::lock::LockIndex::new(shared);
-    let kept: HashSet<_> = target.kept_dirs().map(|dir| dir.canonical()).collect();
-    let adds_or_changes = target
-        .items
-        .values()
-        .filter(|item| !crate::layer::is_machine_local(item.source_name.as_ref()))
-        .any(|item| {
-            let locked = recorded
-                .find_output(crate::lock::CANONICAL_TARGET_ROOT, &item.dest_path)
-                .zip(item.expected_installed_hash().ok());
-            !locked.is_some_and(|(locked, installed)| {
-                locked.source == item.source_name
-                    && locked.source_checksum == item.source_hash
-                    && locked.installed_checksum == installed
-            })
-        });
-    let removes = shared
-        .canonical_flat_items()
-        .iter()
-        .any(|(dest, _)| !target.items.contains_key(dest) && !kept.contains(dest));
-    if adds_or_changes || removes || finalize::agent_instructions_change(shared, target) {
+    if finalize::changes_shared_store(&planned.targeted)? {
         return Err(MarsError::FrozenViolation {
             message: "lock file would change but --frozen is set".into(),
         });

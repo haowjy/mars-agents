@@ -322,6 +322,10 @@ fn check_target_divergence(
     targets: &[String],
     diag: &mut DiagnosticCollector,
 ) -> TargetDivergence {
+    use crate::target_sync::classify::TargetDest;
+    use crate::target_sync::dir_copy;
+    use mars_schema::item::ItemKind;
+
     let mut divergence = TargetDivergence::default();
     let pending = match crate::target_sync::pending_targets::PendingTargets::load(layout) {
         Ok(pending) => pending,
@@ -336,81 +340,51 @@ fn check_target_divergence(
             let target_path = layout.in_target(target_name, dest_path.as_str());
             let shown = format!("{target_name}/{}", dest_path.as_str());
 
-            // A skill is judged as a sync judges it: by the files its package ships there (not
+            // What plain sync does with the edit, by kind (see `target_sync` for skills,
+            // `compiler::native_agents` for agents, `file_hooks` for hooks).
+            let mut edited = |divergence: &mut TargetDivergence| {
+                let replaced = matches!(item.kind, ItemKind::Agent | ItemKind::Skill);
+                let outcome = if replaced {
+                    divergence.overwritten += 1;
+                    "kept until the package changes them"
+                } else {
+                    divergence.kept += 1;
+                    "sync keeps them"
+                };
+                diag.warn(
+                    "target-divergent",
+                    format!("divergent in target: {shown} (local modifications; {outcome})"),
+                );
+            };
+            // A directory is judged as a sync judges it: by the files its package ships there (not
             // files the user added beside them), and as Mars's own while a write Mars began is
             // unfinished.
-            if item.kind == mars_schema::item::ItemKind::Skill
-                && let Some((state, in_flight)) = crate::target_sync::skill::classify_installed(
+            if dir_copy::is_dir_copy(item.kind, dest_path.as_str())
+                && dir_copy::is_real_dir(&target_path)
+            {
+                let (state, in_flight) = dir_copy::classify_installed(
                     layout,
                     &pending,
                     lock,
                     ignore_rules,
+                    item.kind,
                     target_name,
                     dest_path.as_str(),
-                )
-            {
-                use crate::target_sync::classify::TargetDest;
-                match state {
-                    TargetDest::Current | TargetDest::Stale if in_flight => {
-                        diag.warn(
-                            "target-interrupted",
-                            format!("unfinished write in target: {shown} (a sync was interrupted)"),
-                        );
-                        divergence.interrupted += 1;
-                        continue;
-                    }
-                    TargetDest::Current | TargetDest::Stale => continue,
-                    TargetDest::Edited => {
-                        diag.warn(
-                            "target-divergent",
-                            format!(
-                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
-                            ),
-                        );
-                        divergence.overwritten += 1;
-                        continue;
-                    }
-                    TargetDest::Absent | TargetDest::Unclaimed { .. } => {}
+                );
+                if state == TargetDest::Edited {
+                    edited(&mut divergence);
+                } else if in_flight {
+                    diag.warn(
+                        "target-interrupted",
+                        format!("unfinished write in target: {shown} (a sync was interrupted)"),
+                    );
+                    divergence.interrupted += 1;
                 }
+                continue;
             }
-            let target_hash_result = if item.kind != mars_schema::item::ItemKind::Agent
-                && !crate::lock::is_generated_hook_file(item.kind, dest_path.as_str())
-                && target_path.is_dir()
-            {
-                let item_ignore =
-                    ignore_rules.get_for_target(item.kind, target_name, dest_path.as_str());
-                let dir = hash::normalize_item_dir(&target_path, item.kind);
-                hash::compute_installed_dir_hash(dir, item_ignore, Some(&item.installed_checksum))
-                    .map(|hash| hash.to_string())
-            } else {
-                hash::compute_output_hash(&target_path, item.kind, dest_path.as_str())
-            };
-            match target_hash_result {
+            match hash::compute_output_hash(&target_path, item.kind, dest_path.as_str()) {
                 Ok(target_hash) if target_hash == item.installed_checksum => {}
-                Ok(_) => {
-                    // What plain sync does with the edit, by kind (see `target_sync` for
-                    // skills, `compiler::native_agents` for agents, `file_hooks` for hooks).
-                    if matches!(
-                        item.kind,
-                        mars_schema::item::ItemKind::Agent | mars_schema::item::ItemKind::Skill
-                    ) {
-                        diag.warn(
-                            "target-divergent",
-                            format!(
-                                "divergent in target: {shown} (local modifications; kept until the package changes them)"
-                            ),
-                        );
-                        divergence.overwritten += 1;
-                    } else {
-                        diag.warn(
-                            "target-divergent",
-                            format!(
-                                "divergent in target: {shown} (local modifications; sync keeps them)"
-                            ),
-                        );
-                        divergence.kept += 1;
-                    }
-                }
+                Ok(_) => edited(&mut divergence),
                 // The error kind alone says nothing about the item's own path (a tree walk can
                 // fail on something inside it), so look at the item itself.
                 Err(error) => match target_path.symlink_metadata() {

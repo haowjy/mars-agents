@@ -3,9 +3,11 @@
 //!
 //! Git reads only the common directory's `info/exclude`, so every linked work tree of a
 //! repository shares the file, and git applies every pattern in it relative to each work tree's
-//! root. Each work tree has its own block, keyed by its canonical path, and `settle` rewrites
-//! only its own block from the published lock, under a lock file beside it, by tmp+rename. A
-//! block whose work tree is gone is dropped by the next sync of any work tree. Lines outside the
+//! root. Each project has its own block, keyed by its root's canonical path, so projects in one
+//! work tree keep theirs apart, and `settle` rewrites only its own block from the published lock,
+//! under a lock file beside it, by tmp+rename. A block whose project is gone is dropped by the next
+//! sync of any. Mars 0.56 keyed the block by the work tree's root: a project below that root takes
+//! its lines out of that block. Lines outside the
 //! blocks are the user's and stay as they are.
 //!
 //! This is a sync output, not how Mars finds a project: without git, or outside a work tree,
@@ -21,10 +23,11 @@ use crate::layout::Layout;
 const BEGIN: &str = "# >>> mars: machine-local items of ";
 const END: &str = "# <<< mars: machine-local items of ";
 
-/// The git work tree holding `root`, and its repository's common directory.
-pub(crate) struct WorkTree {
-    pub root: PathBuf,
+/// The git work tree holding `project`, and its repository's common directory.
+struct WorkTree {
+    root: PathBuf,
     common_dir: PathBuf,
+    project: PathBuf,
 }
 
 impl WorkTree {
@@ -33,13 +36,26 @@ impl WorkTree {
     }
 
     fn key(&self) -> String {
-        self.root.to_string_lossy().into_owned()
+        self.project.to_string_lossy().into_owned()
+    }
+
+    /// Take this project's lines out of `owners`: its own block's, and what an older Mars listed for
+    /// it in the block of the work tree's root.
+    fn take_lines(&self, owners: &mut BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+        let mut own = owners.remove(&self.key()).unwrap_or_default();
+        if let Some(shared) = owners.get_mut(&*self.root.to_string_lossy()) {
+            let in_project = |line: &String| {
+                unpattern(line).is_some_and(|path| self.root.join(path).starts_with(&self.project))
+            };
+            own.extend(shared.extract_if(.., |line| in_project(line)));
+        }
+        own
     }
 }
 
 fn work_tree(root: &Path) -> Option<WorkTree> {
-    let root = dunce::canonicalize(root).ok()?;
-    let top = root.ancestors().find(|dir| dir.join(".git").exists())?;
+    let project = dunce::canonicalize(root).ok()?;
+    let top = project.ancestors().find(|dir| dir.join(".git").exists())?;
     let dot_git = top.join(".git");
     let git_dir = if dot_git.is_dir() {
         dot_git
@@ -55,6 +71,7 @@ fn work_tree(root: &Path) -> Option<WorkTree> {
     Some(WorkTree {
         root: top.to_path_buf(),
         common_dir: dunce::canonicalize(&common_dir).unwrap_or(common_dir),
+        project,
     })
 }
 
@@ -98,28 +115,26 @@ fn read_blocks(exclude: &Path) -> Result<Blocks, MarsError> {
     Ok(blocks)
 }
 
-/// The paths this work tree's block lists, as absolute paths. Empty without a work tree or an
+/// The paths listed for this project, as absolute paths. Empty without a work tree or an
 /// unreadable file: a path that is not listed is only one Mars does not take for its own.
 pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
     let Some(tree) = work_tree(layout.root()) else {
         return BTreeSet::new();
     };
-    let Ok(blocks) = read_blocks(&tree.exclude()) else {
+    let Ok(mut blocks) = read_blocks(&tree.exclude()) else {
         return BTreeSet::new();
     };
-    blocks
-        .owners
-        .get(&tree.key())
-        .into_iter()
-        .flatten()
+    tree.take_lines(&mut blocks.owners)
+        .iter()
         .filter_map(|pattern| unpattern(pattern))
         .map(|relative| tree.root.join(relative))
         .collect()
 }
 
-/// After a sync published its lock: set this work tree's block to `paths` and drop any block
-/// whose work tree is gone. The file, when that changes it, which a `dry_run` answers without
-/// writing.
+/// After a sync published its lock: set this project's block to `paths` and drop any block
+/// whose project is gone. The file, when this project's lines
+/// change, which a `dry_run` answers without writing. Dropping a gone project's block is not a
+/// change to this one.
 pub(crate) fn settle(
     layout: &Layout,
     paths: BTreeSet<PathBuf>,
@@ -140,34 +155,45 @@ pub(crate) fn settle(
         .collect();
     // Checked before the lock: a git directory Mars cannot write (a sandbox's) fails nothing while
     // the file already says this.
-    if rewritten(&tree, &lines)?.is_none() {
+    let Some(rewrite) = rewritten(&tree, &lines)? else {
         return Ok(None);
-    }
+    };
+    let changed = rewrite.own_changed.then(|| exclude.clone());
     if dry_run {
-        return Ok(Some(exclude));
+        return Ok(changed);
     }
     let info = exclude.parent().expect("info/exclude has a parent");
     std::fs::create_dir_all(info)
         .map_err(|error| MarsError::io("create directory", info, error))?;
     let _lock = crate::fs::FileLock::acquire(&tree.common_dir.join("mars-exclude.lock"))?;
-    if let Some(content) = rewritten(&tree, &lines)? {
-        crate::fs::atomic_write(&exclude, &content)?;
+    if let Some(rewrite) = rewritten(&tree, &lines)? {
+        crate::fs::atomic_write(&exclude, &rewrite.content)?;
     }
-    Ok(Some(exclude))
+    Ok(changed)
 }
 
-/// The exclude file with `tree`'s block listing `lines` and no block of a work tree that is gone;
+struct Rewrite {
+    content: Vec<u8>,
+    /// This project's lines are among what differs.
+    own_changed: bool,
+}
+
+/// The exclude file with the project's block listing `lines` and no block of a project that is gone;
 /// `None` when it is so already.
-fn rewritten(tree: &WorkTree, lines: &BTreeSet<String>) -> Result<Option<Vec<u8>>, MarsError> {
+fn rewritten(tree: &WorkTree, lines: &BTreeSet<String>) -> Result<Option<Rewrite>, MarsError> {
     let key = tree.key();
     let Blocks {
         kept: mut content,
         mut owners,
     } = read_blocks(&tree.exclude())?;
-    let listed = owners.remove(&key).unwrap_or_default();
+    let listed = tree.take_lines(&mut owners);
     let found = owners.len();
-    owners.retain(|owner, _| Path::new(owner).join(".git").exists());
-    if listed == *lines && owners.len() == found {
+    owners.retain(|owner, _| {
+        let owner = Path::new(owner);
+        owner.join("mars.toml").exists() || owner.join(".git").exists()
+    });
+    let own_changed = listed != *lines;
+    if !own_changed && owners.len() == found {
         return Ok(None);
     }
     owners.insert(key, lines.clone());
@@ -182,7 +208,10 @@ fn rewritten(tree: &WorkTree, lines: &BTreeSet<String>) -> Result<Option<Vec<u8>
         }
         content.extend_from_slice(format!("{END}{owner}\n").as_bytes());
     }
-    Ok(Some(content))
+    Ok(Some(Rewrite {
+        content,
+        own_changed,
+    }))
 }
 
 fn slash(relative: &Path) -> String {

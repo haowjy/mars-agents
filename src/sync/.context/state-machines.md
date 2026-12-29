@@ -72,6 +72,9 @@ and the graph is what this machine installs.
 stateDiagram-v2
   [*] --> Failed: --frozen, and mars.lock is not version 4 yet
   [*] --> Everyone: resolve without overrides
+  [*] --> Needed: plain sync, override active
+  Needed --> Everyone: what to install here is known
+  Needed --> Failed: it could not be resolved
   Everyone --> Failed: --frozen, and a row would change
   Everyone --> Same: this machine follows every row
   Everyone --> Differs: an override, or a row kept that this engine refuses
@@ -85,11 +88,13 @@ stateDiagram-v2
 
 - **The first resolution never sees this machine.** Overrides are off, and a locked row is kept
   whatever engine it needs (`ResolveOptions::for_everyone`), so no machine writes what only it needs.
-- **Every command starts with that resolution**, `--frozen` too, so a removed row or a lost parent is
+- **Every command makes that resolution**, `--frozen` too, so a removed row or a lost parent is
   found by comparing the rows it gives and by no other check.
 - **A plain sync with an override can do without it** (`Resolver::try_versions`), because the original
-  source may be unreachable: that is often why the override exists. It asks for no password, and drops
-  its failed lookups so the installing resolution makes its own and reports its own error.
+  source may be unreachable: that is often why the override exists. Its lookups ask for no password and
+  wait 10 seconds, so what this machine installs is resolved first (`Needed`), with the usual patience.
+  Its answers are reused, and only the originals of overridden packages are left to look up. The other
+  way round, a slow server or a login would keep a package that is needed out of `mars.lock`.
 - **`behind` compares paths as written.** A folder missing here says nothing about the row.
 - **`KeepRows` never fails for the rows' sake**, or a launch would stop on a machine that can't fix it.
 

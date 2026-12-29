@@ -21,6 +21,9 @@ pub trait SourceProvider: Sync {
     /// Whether the lookups from here on may ask the user for a password.
     fn ask_for_passwords(&self, _ask: bool) {}
 
+    /// Make a lookup that failed again when it is next asked for.
+    fn forget_failures(&self) {}
+
     /// Every tag of the repository, with the commit it points at (peeled for an annotated tag).
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError>;
 
@@ -81,6 +84,10 @@ impl SourceProvider for RealSourceProvider<'_> {
 
     fn ask_for_passwords(&self, ask: bool) {
         self.asks.store(ask, Ordering::Relaxed);
+    }
+
+    fn forget_failures(&self) {
+        self.remote.forget_silent();
     }
 
     fn list_tags(&self, url: &SourceUrl) -> Result<Vec<Tag>, MarsError> {

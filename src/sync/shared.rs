@@ -220,8 +220,12 @@ impl Run<'_, '_> {
         };
         let overridden = !self.options.source_overrides.is_empty();
         let (effective, locked) = (&basis.effective, Some(&basis.locked));
+        // A plain sync can do without the rows: an override is there to use another copy. What it
+        // installs it needs all the same, so that is asked for first, and the lookups left for the
+        // rows are only those of what the overrides replace.
+        let mut here = None;
         let resolved = if overridden && !publishes && !frozen {
-            // A plain sync can do without the rows: an override is there to use another copy.
+            here = Some(self.versions_here(&basis.locked, false)?);
             (self.resolver).try_versions(effective, locked, &basis.options)
         } else {
             (self.resolver).versions(effective, locked, &basis.options)
@@ -234,9 +238,12 @@ impl Run<'_, '_> {
                     return Err(self.unresolved(failed, gone, overridden));
                 }
                 self.warn_behind(&failed.error, gone)?;
-                let locked = self.locked.clone();
+                let here = match here {
+                    Some(here) => here,
+                    None => self.versions_here(&basis.locked, false)?,
+                };
                 return Ok(Project {
-                    graph: self.install_here(&locked, None)?,
+                    graph: self.install_here(here, None)?,
                     versions: self.loaded.old_lock.versions.clone(),
                     basis,
                 });
@@ -260,7 +267,8 @@ impl Run<'_, '_> {
                 .any(|name| everyone.nodes.contains_key(name.as_str()));
         let graph = if differs {
             let locked = path_rows::located(&versions, self.root);
-            self.install_here(&locked, Some(everyone))?
+            let here = self.versions_here(&locked, everyone.kept.is_empty())?;
+            self.install_here(here, Some(everyone))?
         } else {
             self.resolver
                 .finish(&basis.effective, self.options, everyone, None, self.diag)?
@@ -335,14 +343,9 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// The graph to install here, which follows `locked` wherever this machine can, and under
-    /// `--frozen` everywhere but in the overridden packages. What `everyone`'s resolution found is
-    /// said too, once.
-    fn install_here(
-        &mut self,
-        locked: &Versions,
-        everyone: Option<Resolved>,
-    ) -> Result<ResolvedGraph, MarsError> {
+    /// The versions to install here, which follow `locked` wherever this machine can, and under
+    /// `--frozen` everywhere but in the overridden packages. `runs`: this engine can run every row.
+    fn versions_here(&mut self, locked: &Versions, runs: bool) -> Result<Resolved, MarsError> {
         let frozen = self.request.options.frozen;
         let effective = self.effective(&self.loaded.local)?;
         let options = ResolveOptions {
@@ -361,10 +364,9 @@ impl Run<'_, '_> {
                 "the `[overrides]` in mars.local.toml change more than the packages they name: {message}"
             ),
         };
-        let mut resolved = match self.resolver.versions(&effective, Some(locked), &options) {
+        let resolved = match self.resolver.versions(&effective, Some(locked), &options) {
             Ok(resolved) => resolved,
             Err(failed) => {
-                let runs = everyone.is_some_and(|everyone| everyone.kept.is_empty());
                 return Err(match failed.report(None, self.diag) {
                     MarsError::FrozenViolation { message } if runs => theirs(message),
                     error => error,
@@ -383,6 +385,17 @@ impl Run<'_, '_> {
                 )));
             }
         }
+        Ok(resolved)
+    }
+
+    /// The graph of `resolved`, from [`Self::versions_here`]. What `everyone`'s resolution found is
+    /// said too, once.
+    fn install_here(
+        &mut self,
+        mut resolved: Resolved,
+        everyone: Option<Resolved>,
+    ) -> Result<ResolvedGraph, MarsError> {
+        let effective = self.effective(&self.loaded.local)?;
         if let Some(everyone) = everyone {
             let mut notes: Vec<Note> = everyone.diagnostics;
             notes.retain(|note| matches!(note, Note::Note { .. }));

@@ -144,6 +144,7 @@ impl<'a> CliAnswers<'a> {
         self.trees.get_mut().retain(keep);
         self.paths.get_mut().retain(keep);
         self.errors.get_mut().clear();
+        self.provider.forget_failures();
     }
 
     fn has(&self, need: &Need) -> bool {

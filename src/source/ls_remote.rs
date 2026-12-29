@@ -59,6 +59,12 @@ impl LsRemote {
         lock(&self.early).stop();
     }
 
+    /// Ask a remote that stayed silent again when it is next needed: a lookup Mars could do without
+    /// waits less long than one it needs.
+    pub(crate) fn forget_silent(&self) {
+        self.listings.git.retain(|answer| answer.is_ok());
+    }
+
     /// The commit a ref names: a ref to an annotated tag is peeled, as the tag listing does, so a
     /// new pin records the commit and not the tag object.
     pub(crate) fn reference(
@@ -195,6 +201,14 @@ impl<T> Default for AskOnce<T> {
 }
 
 impl<T> AskOnce<T> {
+    /// Drop the answers `keep` refuses. One still being asked for stays.
+    fn retain(&self, keep: impl Fn(&T) -> bool) {
+        lock(&self.0).retain(|_, slot| {
+            slot.try_lock()
+                .map_or(true, |answer| answer.as_deref().is_none_or(&keep))
+        });
+    }
+
     fn get(
         &self,
         key: &str,

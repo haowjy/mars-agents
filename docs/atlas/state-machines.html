@@ -138,7 +138,7 @@ Project commands, target directory projection, per-file skill writes, and keyed/
 | Target skill | Shipped skill files written/removed around user files | `src/target_sync/skill.rs:27` |
 | Target-write record | `.mars/pending-targets.json` (`BeforeApply` / `InFlight`) | `src/target_sync/.context/state-machines.md` |
 | MCP / keyed server entry | Keyed entry in `.mcp.json`, `config.toml`, `.agy` plugin files | `src/target/keyed_entries.rs:190` |
-| Hook entry | Unkeyed array element in `settings.local.json` / `hooks.json` | `src/target/.context/state-machines.md` |
+| Hook entry | Whole matcher group in `settings.local.json` / `hooks.json`: adopted by equality, surplus copies pruned | `src/target/.context/state-machines.md` |
 | Codex hook trust | Positional diff inferring handlers needing `/hooks` trust | `src/target/.context/state-machines.md` |
 
 ### Resolution, Models & Harnesses (12)

@@ -298,14 +298,15 @@ that never names the token has no directory and needs none.
    [Validation by origin](../config/mcp-and-hooks.md#validation-by-origin).
 8. Lower desired entries and derive native lock keys such as
    `hook:PreToolUse:audit`.
-9. Compare desired entries against the previous lock and remove stale entries
-   before writing replacements. Hook removal is ownership-gated. MCP
-   servers skip this step: step 10 removes and writes them in one pass.
+9. Compare desired entries against the previous lock. Remove prior hook groups
+   that still match their records for targets without desired merge hooks. MCP
+   servers and targets with desired merge hooks reconcile in step 10.
 10. Write desired entries to target config files: MCP through each target's
     `McpFile` spec (`.mcp.json`, `.codex/config.toml`, etc.), reconciled in one
     pass per file (`keyed_entries::reconcile`: stale owned entries removed, desired
-    ones written, one save), hooks through the adapter (`settings.local.json`,
-    `hooks.json`) and, for OpenCode and Pi, as generated files
+    ones written, at most one save), hooks through the adapter (`settings.local.json`,
+    `hooks.json`: remove obsolete recorded groups, adopt identical desired groups,
+    prune surplus copies and append missing groups) and, for OpenCode and Pi, as generated files
     (`.opencode/plugins/mars-<name>.hooks.ts`, `.pi/extensions/mars-<name>.hooks.ts`). A same-named MCP entry the lock does not own is kept.
     A failure is an `Error`, and the other targets still finish.
 

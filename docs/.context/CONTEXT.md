@@ -11,6 +11,8 @@ the product is shaped as it is lives here and in each source directory's `.conte
   `mars sync` leaves the previous state, and `mars repair` is a forced sync, not a special path.
 - **The lock is the authority on what Mars owns.** Mars overwrites or deletes only paths it
   recorded; that is why `.claude/` can hold your own files and why `--force` is a deliberate act.
+  A config entry identical to what sync would write is taken over; extra matching merge hook
+  groups are removed.
 - **Intent comes from flags and arguments, not heuristics.** A target Mars creates only because you
   linked it, a filter that replaces rather than adds: both follow from this.
 - **A lost restriction is shown by default; every other lost field needs `--verbose`.** A

@@ -117,32 +117,25 @@ fn claimed_entry(
     mine: Option<&ConfigEntryRecord>,
     shared: &ConfigEntryRecord,
 ) -> Option<ConfigEntryRecord> {
-    let Some((event, name)) = HookEntry::parse_key(key) else {
+    let Some((event, _)) = HookEntry::parse_key(key) else {
         return keyed_entries::holds(layout, target, key, shared).then(|| shared.clone());
     };
     let file = mars_schema::hooks::targets::target(target)?
         .merge_file()?
         .file;
-    let path = layout.in_target(target, file);
+    let on_disk = hook_file::groups(&layout.in_target(target, file), event);
     let groups = |record: &ConfigEntryRecord| {
-        let entries: Vec<Value> = serde_json::from_str(&record.emitted_json).ok()?;
-        let hook = HookEntry {
-            name: name.to_string(),
-            native_event: event.to_string(),
-            entries: entries.clone(),
-        };
-        (!entries.is_empty() && hook_file::holds_recorded(&path, &[hook])).then_some(entries)
+        serde_json::from_str::<Vec<Value>>(&record.emitted_json).unwrap_or_default()
     };
-    let theirs = groups(shared)?;
-    // Hooks are array elements, so a merge can leave this machine's beside the teammate's. Both
-    // are Mars's, and the next sync replaces the two with one.
-    let mut all = mine.and_then(groups).unwrap_or_default();
-    all.extend(
-        theirs
-            .into_iter()
-            .filter(|entry| !all.contains(entry))
-            .collect::<Vec<_>>(),
-    );
+    let theirs = groups(shared);
+    if theirs.is_empty() || !theirs.iter().all(|group| on_disk.contains(group)) {
+        return None;
+    }
+    // Hooks are array elements, so a merge can leave this machine's beside the teammate's. The two
+    // differ by path, so the next sync takes out only what is recorded: record both.
+    let mut all = mine.map(groups).unwrap_or_default();
+    all.retain(|group| on_disk.contains(group) && !theirs.contains(group));
+    all.extend(theirs);
     Some(ConfigEntryRecord {
         emitted_json: Value::Array(all).to_string(),
     })

@@ -193,7 +193,32 @@ p.rules[0].status;          // "known" | "absent" | "unknown" | "unscopable" | n
 
 On `meridian-flow`, `skill(name): deny` is `known` and projects as `skill(name)`. Flow removes only the named skill from the Agent’s catalog, including from the profile’s preloads, using the same literal, case-sensitive name matching as `matchToolPattern`. Flow interprets the native `skill` deny as profile-only: explicitly listed skills are still preloaded or available as declared. A nonliteral skill deny has no native names and a note. A scoped allow or ask is `known` but does not grant access under an allow-list that omits `skill`; use the unscoped `skill: allow` to grant the tool. A scoped allow changes nothing if the tool is already available. Flow does not ask before loading a skill.
 
-On `meridian-flow`, `mcp(...)` rules and MCP wire tokens (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) name the tool as `mcp(server/tool)` (`*` for a whole segment) in `native`, `native_tools` and the `allow`, `deny`, `ask` and `available` lists, with or without an allow-list. A name `matchToolPattern` cannot match is `unknown` with a `note` saying why: an empty server or tool (`mcp__server__`), a `*` inside a name (`mcp(github/delete_*)`), or an extra `/` in a wire token. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Flow applies these names to its calls: match each call with `matchToolPattern("mcp", pattern, "server/tool")`, where the strictest matching rule wins (`deny`, then `ask`, then `defer`, then `allow`), and a call no rule matches gets `default`. A consumer that does not read `mcp(...)` names drops those denies.
+On `meridian-flow`, an `mcp(...)` rule or an MCP wire token (`mcp__server__tool`, `mcp__server`, `mcp__server__*`) is named `mcp(server/tool)`, with `*` for a whole server or tool name. The name is in the rule's `native` and in the list for its action:
+
+```js
+const p = project([
+  { capability: "*", action: "deny" },
+  { capability: "mcp(github)", action: "allow" },
+  { capability: "mcp(github/delete_repo)", action: "deny" },
+], "meridian-flow");
+p.allow;   // ["mcp(github/*)"]
+p.deny;    // ["mcp(github/delete_repo)"]
+p.default; // "deny"
+```
+
+Apply the names to each call. `matchToolPattern` takes the part inside the parentheses:
+
+```js
+const names = (list, call) => list.some((name) =>
+  name.startsWith("mcp(") && matchToolPattern("mcp", name.slice(4, -1), call));
+const action = (call) =>
+  names(p.deny, call) ? "deny" : names(p.ask, call) ? "ask" : names(p.allow, call) ? "allow" : p.default;
+action("github/list_issues"); // "allow"
+action("github/delete_repo"); // "deny"
+action("pubmed/search");      // "deny", from `default`
+```
+
+Code that skips the `mcp(...)` names ignores every MCP deny. A rule Mars cannot name for Flow is in none of the lists, a deny included, so read `rules[].status` too. It is `unknown`, with the reason in `note`, for an empty server or tool (`mcp__server__`), a `*` inside a name (`mcp(github/delete_*)`) or a `/` in a wire token's server or tool name; it is `unscopable` for a wire token with a pattern (`mcp__server__tool(x)`).
 
 `defer` permits a tool and leaves its definition out until the Agent asks for it. Only `meridian-flow` keeps it: the deferred names are in `defer` (never also in `allow`), and `default` is `"defer"` for `{"*": defer}`, which is not an allow-list. Every other host is given `allow` instead, with a `note` on the rule. A tool Mars has no name for on `meridian-flow` is `unknown` whatever its action, so read a rule for one of Flow's own tools from `rules`, where `rule.capability` is the name as written.
 

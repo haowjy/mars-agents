@@ -83,7 +83,7 @@ scope (`ToolAction::accepts`), because a host given `allow` for `bash(git push *
 that command under `'*': deny`. Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
-On Flow, `mcp(...)` rules and MCP wire tokens project through `McpNaming::Format` to the canonical `mcp(server/tool)` name (`*` for a whole segment), with or without an allow-list. Flow applies the name with `match_tool_pattern`, so one it cannot match (`mcp__server__`, `delete_*`, a wire token with an extra `/`) is `unknown` with a note, and a wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Strictest-wins and coverage decide overlaps as on any host, and other hosts' MCP lowering must not change when Flow's does.
+On Flow, `project_flow_mcp` names an `mcp(...)` rule or MCP wire token `mcp(server/tool)` (`*` for a whole segment), whatever the `*` rule says. Flow applies the name with `match_tool_pattern`, so a rule whose name that function could never match gets status `unknown` and a note, because a deny given as `known` would refuse nothing and say so nowhere: `mcp__server__`, `mcp(github/delete_*)`, a wire token with a `/` in a segment. A wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`. Never name Flow's own tools or groups here: Flow decides which of them an MCP grant opens. Overlaps go through `keep_strictest_per_native` and `tool_cover::covered` as on any host, and other hosts' MCP lowering must not change when Flow's does.
 
 ## Models catalog
 

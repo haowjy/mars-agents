@@ -168,10 +168,15 @@ Or run `mars sync --force`, which installs everything again. It saves the edited
 
 ### `lock-behind`: "mars.lock is behind mars.toml"
 
-`mars.toml` asks for something `mars.lock` doesn't have, and this machine can't tell what the file
-should say: an `[overrides]` entry in `mars.local.toml` is active, or a locked commit is gone from its
-repository. The sync installed what it could and left `mars.lock` alone. Run the `mars upgrade` the
-warning names and commit `mars.lock`.
+`mars.toml` asks for something `mars.lock` doesn't have, and this machine can't work out what the file
+should say. The sync installed what it could and left `mars.lock` alone. The warning says why:
+
+- **"without the `[overrides]` in mars.local.toml the dependencies could not be resolved":** the
+  package you override can't be read from where `mars.toml` says it is, and the warning ends with the
+  error. Make that source reachable and run `mars sync`, or let a teammate who can reach it do so,
+  and commit `mars.lock`.
+- **"at a commit that is gone":** the package's repository no longer has the locked commit. Run the
+  `mars upgrade` the warning names and commit `mars.lock`.
 
 ### "source `X` collides with 1 unmanaged path"
 
@@ -277,6 +282,10 @@ error: source error: git.example.com/team/agents: the server stopped answering (
 Only silence counts. A large first download over a slow connection finishes, however long it takes,
 and so does a command where you take your time over a password, a passphrase or a security key.
 While Mars waits, a terminal shows which source it is waiting for, and Ctrl-C stops it.
+
+In a project whose `mars.lock` [holds only versions](config/mars-toml.md#share-marslock-between-machines),
+`mars sync` also asks for the original of a package you override, until it has fetched it once. If
+that server never answers, each sync waits 60 seconds and then goes on without it.
 
 To see whether the server answers at all, ask it with git, as Mars does:
 

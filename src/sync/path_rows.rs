@@ -11,7 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
 use mars_schema::dependency::{RawEntry, Source};
-use mars_schema::resolve::{Origin, Resolved, SourceId as CoreId, locked_dependency};
+use mars_schema::resolve::{
+    LockedDependency, Node, Origin, Resolved, SourceId as CoreId, locked_dependency,
+};
 
 use crate::config::Config;
 use crate::error::MarsError;
@@ -24,12 +26,7 @@ pub(super) fn versions(config: &Config, resolved: &Resolved) -> Result<Versions,
     let places = places(config, resolved);
     (resolved.nodes.iter())
         .map(|(name, node)| {
-            let mut row = locked_dependency(
-                &node.id,
-                node.resolved.tag.as_deref(),
-                node.resolved.commit.as_deref(),
-                node.plugin.as_ref(),
-            );
+            let mut row = row(node);
             if matches!(node.id, CoreId::Path { .. }) {
                 let place = places.get(name.as_str()).ok_or_else(|| {
                     MarsError::Internal(format!("no manifest declares the path of `{name}`"))
@@ -39,6 +36,16 @@ pub(super) fn versions(config: &Config, resolved: &Resolved) -> Result<Versions,
             Ok((SourceName::from(name.as_str()), row))
         })
         .collect()
+}
+
+/// The row of `node`, with a path as this machine finds it.
+pub(super) fn row(node: &Node) -> LockedDependency {
+    locked_dependency(
+        &node.id,
+        node.resolved.tag.as_deref(),
+        node.resolved.commit.as_deref(),
+        node.plugin.as_ref(),
+    )
 }
 
 /// `rows` with each path as this machine finds it, which is how the resolver names a package.
@@ -89,7 +96,7 @@ fn places<'a>(config: &'a Config, resolved: &'a Resolved) -> HashMap<&'a str, St
 }
 
 /// `path` as declared in the folder `base`.
-fn place(base: &str, path: &str) -> String {
+pub(super) fn place(base: &str, path: &str) -> String {
     let path = slashed(path);
     if Path::new(&path).is_absolute() {
         return path;

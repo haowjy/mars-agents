@@ -20,7 +20,8 @@ use mars_schema::git_url::canonicalize_git_url;
 use wait_timeout::ChildExt;
 
 use super::process::{
-    ProcessTreeGuard, display_command, git_config, git_result, remove_git_local_env,
+    BackgroundGroup, ProcessTreeGuard, display_command, git_config, git_result,
+    remove_git_local_env,
 };
 use crate::error::{MarsError, SilentRemote};
 
@@ -30,6 +31,33 @@ const SILENCE_LIMIT_SECS: u64 = 60;
 
 /// How often the wait for a first HTTP answer looks at the trace.
 const TRACE_POLL: Duration = Duration::from_millis(250);
+
+/// Whether a git command may ask the user for a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Login {
+    Ask,
+    /// One that needs a password fails.
+    Never,
+}
+
+impl Login {
+    /// Run a git command that contacts `url`.
+    pub(crate) fn run(
+        self,
+        args: &[&str],
+        cwd: &Path,
+        url: &str,
+        context: &str,
+    ) -> Result<String, MarsError> {
+        match self {
+            Self::Ask => run_remote_git(args, cwd, url, context),
+            Self::Never => {
+                let mut group = BackgroundGroup::new()?;
+                run_background_remote_git(args, cwd, url, context, |command| group.spawn(command))
+            }
+        }
+    }
+}
 
 /// Run a git command that contacts `url`. It may ask the user for a password on the terminal.
 pub(crate) fn run_remote_git(

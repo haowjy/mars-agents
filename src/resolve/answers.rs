@@ -128,6 +128,24 @@ impl<'a> CliAnswers<'a> {
         self.provider.stop_early();
     }
 
+    pub(crate) fn ask_for_passwords(&self, ask: bool) {
+        self.provider.ask_for_passwords(ask);
+    }
+
+    /// Drop every lookup that failed, so the next resolution makes it again and has its error to
+    /// report.
+    pub(crate) fn forget_failures(&mut self) {
+        fn keep<K, T>(_: &K, answer: &mut Answer<T>) -> bool {
+            !matches!(answer, Answer::Failed(_))
+        }
+        self.tags.retain(keep);
+        self.refs.retain(keep);
+        self.content.get_mut().retain(keep);
+        self.trees.get_mut().retain(keep);
+        self.paths.get_mut().retain(keep);
+        self.errors.get_mut().clear();
+    }
+
     fn has(&self, need: &Need) -> bool {
         match need {
             Need::Tags { url } => self.tags.contains_key(url),

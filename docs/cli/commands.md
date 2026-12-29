@@ -198,7 +198,7 @@ mars sync [--force] [--diff] [--frozen]
 |---|---|
 | `--force` | Overwrite local modifications for managed files, saving each in `.mars/conflicts/` first |
 | `--diff` | Dry run: show what the sync would write, replace and remove, in `.mars/` and in every target, without writing anything |
-| `--frozen` | Error if an item in `mars.lock` would be added, changed or removed, or, where `mars.lock` holds only versions, a dependency's row (CI mode). Installing what it already records, as on a fresh clone or after pulling a teammate's upgrade, is allowed. [What it compares](../packages.md#pin-update-and-bump-versions) |
+| `--frozen` | Error if an item in `mars.lock` would be added, changed or removed, or, where `mars.lock` holds only versions, a dependency's row, or that file isn't written yet (CI mode). Installing what it already records, as on a fresh clone or after pulling a teammate's upgrade, is allowed. [What it compares](../packages.md#pin-update-and-bump-versions) |
 | `--refresh-models` | Refresh the models.dev catalog and harness probes now and wait, before the sync |
 | `--no-refresh-models` | Read the catalog and probes from disk only; start no background refresh |
 | `--no-upgrade-hint` | Deprecated no-op (kept for compatibility; `mars sync` no longer checks remote upgrades) |

@@ -7,8 +7,8 @@
 //! and records it in `machine.lock` as a stand-in. So up to two resolutions run: the versions for
 //! everyone, and, only where this machine differs, what to install here.
 
-use mars_schema::dependency::{Entry, Strictness};
-use mars_schema::resolve::{Diagnostic as Note, Resolved, Spec, row_satisfies};
+use mars_schema::dependency::{Entry, Source, Strictness};
+use mars_schema::resolve::{Diagnostic as Note, Resolved, SourceId, Spec, row_satisfies};
 use mars_schema::version::Constraint;
 
 use crate::config::{Config, EffectiveConfig, LocalConfig};
@@ -16,7 +16,7 @@ use crate::diagnostic::DiagnosticCollector;
 use crate::error::{ConfigError, LockError, MarsError};
 use crate::layout::Layout;
 use crate::lock::{Loaded, SharedLock, Versions, dependency_rows};
-use crate::resolve::{ResolveMode, ResolveOptions, ResolvedGraph, Resolver};
+use crate::resolve::{ResolveMode, ResolveOptions, ResolvedGraph, Resolver, Unresolved};
 use crate::sync::{
     ConfigMutation, LoadedConfig, PlannedState, ResolutionMode, SyncRequest, bump, path_rows,
     recovery, v3, validate_targets,
@@ -133,30 +133,11 @@ pub(crate) fn resolve(
 
 impl Shared {
     pub(crate) fn check_frozen(&self, planned: &PlannedState) -> Result<(), MarsError> {
-        let written = match self {
-            Self::Records(records) => return records.check_frozen(planned),
-            Self::Versions { written } => *written,
-        };
-        let resolved = &planned.targeted.resolved;
-        let same = |old: &Versions, new: &Versions| {
-            old.len() == new.len() && old.iter().all(|(name, row)| new.get(name) == Some(row))
-        };
-        let (mut old, mut new) = (
-            resolved.loaded.old_lock.versions.clone(),
-            resolved.versions.clone(),
-        );
-        if !written {
-            // A version 3 file spells a path as the machine that wrote it does.
-            for row in old.values_mut().chain(new.values_mut()) {
-                row.path = row.path.take().map(|_| String::new());
-            }
+        match self {
+            Self::Records(records) => records.check_frozen(planned),
+            // Its rows were compared when they were resolved.
+            Self::Versions { .. } => Ok(()),
         }
-        if same(&old, &new) {
-            return Ok(());
-        }
-        Err(MarsError::FrozenViolation {
-            message: "a dependency in mars.lock would change but --frozen is set".into(),
-        })
     }
 
     /// What the sync does to `mars.lock`, whose rows would be `versions`.
@@ -207,11 +188,15 @@ struct Run<'r, 'a> {
 
 impl Run<'_, '_> {
     fn project(mut self, written: bool) -> Result<Project, MarsError> {
-        let overridden = self.options.source_overrides.keys().any(|name| {
-            self.loaded.effective.dependencies.contains_key(name)
-                || self.locked.contains_key(name)
-                || (self.loaded.old_lock.installed.stand_ins).contains_key(name)
-        });
+        let frozen = self.request.options.frozen;
+        if frozen && !written {
+            return Err(MarsError::FrozenViolation {
+                message: format!(
+                    "mars.toml asks for a mars.lock that holds only versions, and there is none yet; run `{}` without --frozen and commit mars.lock",
+                    crate::layout::root_cmd("sync")
+                ),
+            });
+        }
         // Only these may change a row that `mars.toml` is satisfied with, or drop one.
         let publishes = !written
             || matches!(self.request.resolution, ResolutionMode::Maximize { .. })
@@ -233,60 +218,42 @@ impl Run<'_, '_> {
                 ..self.options.clone()
             },
         };
-        if self.request.options.frozen {
-            return self.frozen(basis, overridden);
-        }
-        if overridden && !publishes {
-            let behind = self.behind()?;
-            if !behind.is_empty() {
-                self.warn_behind(
-                    &format!("mars.lock is behind mars.toml for {}", quoted(&behind)),
-                    "because an override in mars.local.toml is active",
-                    &behind,
-                );
-            }
-            return self.keep_rows(basis);
-        }
-        let everyone = match self.resolver.versions(
-            &basis.effective,
-            Some(&basis.locked),
-            &basis.options,
-        ) {
+        let overridden = !self.options.source_overrides.is_empty();
+        let (effective, locked) = (&basis.effective, Some(&basis.locked));
+        let resolved = if overridden && !publishes && !frozen {
+            // A plain sync can do without the rows: an override is there to use another copy.
+            (self.resolver).try_versions(effective, locked, &basis.options)
+        } else {
+            (self.resolver).versions(effective, locked, &basis.options)
+        };
+        let everyone = match resolved {
             Ok(resolved) => resolved,
             Err(failed) => {
                 let gone = self.gone(&failed.error);
-                if !publishes && let Some(name) = gone {
-                    let mut behind = self.behind()?;
-                    behind.insert(0, name.to_string());
-                    self.warn_behind(
-                        &format!("mars.lock has `{name}` at a commit that is gone"),
-                        "and installed the nearest version instead",
-                        &behind,
-                    );
-                    return self.keep_rows(basis);
+                if publishes || frozen || (gone.is_none() && !overridden) {
+                    return Err(self.unresolved(failed, gone, overridden));
                 }
-                let error = failed.report(None, self.diag);
-                return Err(if let Some(name) = gone {
-                    MarsError::Layer {
-                        message: format!(
-                            "nothing was written: mars.lock has `{name}` at a commit that is gone, so it has to move for everyone; run `{}` first. {error}",
-                            crate::layout::root_cmd(&format!("upgrade {name}"))
-                        ),
-                        source: Box::new(error),
-                    }
-                } else if overridden {
-                    MarsError::Layer {
-                        message: format!(
-                            "nothing was written: mars.lock gets what mars.toml asks for without the `[overrides]` in mars.local.toml, and that could not be resolved. Make the source reachable, or turn the override off, and run the command again. {error}"
-                        ),
-                        source: Box::new(error),
-                    }
-                } else {
-                    error
+                self.warn_behind(&failed.error, gone)?;
+                let locked = self.locked.clone();
+                return Ok(Project {
+                    graph: self.install_here(&locked, None)?,
+                    versions: self.loaded.old_lock.versions.clone(),
+                    basis,
                 });
             }
         };
         let versions = path_rows::versions(&self.loaded.config, &everyone)?;
+        if frozen {
+            let changed = changed(&self.loaded.old_lock.versions, &versions);
+            if !changed.is_empty() {
+                return Err(MarsError::FrozenViolation {
+                    message: format!(
+                        "mars.lock would change for {}, but --frozen is set",
+                        quoted(&changed)
+                    ),
+                });
+            }
+        }
         settle(self.loaded, &versions, self.request)?;
         let differs = !everyone.kept.is_empty()
             || (self.options.source_overrides.keys())
@@ -305,91 +272,117 @@ impl Run<'_, '_> {
         })
     }
 
-    /// `--frozen` replays the rows. Overrides change what is installed here and no row, so with one
-    /// active it asks only whether `mars.toml` wants a row changed.
-    fn frozen(self, basis: Basis, overridden: bool) -> Result<Project, MarsError> {
-        if overridden {
-            let behind = self.behind()?;
-            if !behind.is_empty() {
-                return Err(MarsError::FrozenViolation {
+    /// The error of a command that can't do without the rows.
+    fn unresolved(
+        &mut self,
+        failed: Unresolved,
+        gone: Option<SourceName>,
+        overridden: bool,
+    ) -> MarsError {
+        let error = failed.report(None, self.diag);
+        if let Some(name) = gone {
+            let upgrade = crate::layout::root_cmd(&format!("upgrade {name}"));
+            if self.request.options.frozen {
+                return MarsError::FrozenViolation {
                     message: format!(
-                        "mars.lock has no version that mars.toml accepts for {}, but --frozen is set",
-                        quoted(&behind)
+                        "mars.lock has `{name}` at a commit that is gone; run `{upgrade}` to move it for everyone"
                     ),
-                });
+                };
             }
-            return self.keep_rows(basis);
+            return MarsError::Layer {
+                message: format!(
+                    "nothing was written: mars.lock has `{name}` at a commit that is gone, so it has to move for everyone; run `{upgrade}` first. {error}"
+                ),
+                source: Box::new(error),
+            };
         }
-        let resolved = match self.resolver.versions(
-            &basis.effective,
-            Some(&basis.locked),
-            self.options,
-        ) {
-            Ok(resolved) => resolved,
-            Err(failed) => {
-                let gone = self.gone(&failed.error);
-                let error = failed.report(None, self.diag);
-                return Err(match gone {
-                    Some(name) => MarsError::FrozenViolation {
-                        message: format!(
-                            "mars.lock has `{name}` at a commit that is gone; run `{}` to move it for everyone",
-                            crate::layout::root_cmd(&format!("upgrade {name}"))
-                        ),
-                    },
-                    None => error,
-                });
-            }
-        };
-        let versions = path_rows::versions(&self.loaded.config, &resolved)?;
-        let graph =
-            self.resolver
-                .finish(&basis.effective, self.options, resolved, None, self.diag)?;
-        Ok(Project {
-            graph,
-            versions,
-            basis,
-        })
-    }
-
-    /// A plain sync on a machine that can't tell what `mars.lock` should say: it installs what it
-    /// can and leaves every row alone.
-    fn keep_rows(mut self, basis: Basis) -> Result<Project, MarsError> {
-        let locked = self.locked.clone();
-        let graph = self.install_here(&locked, None)?;
-        Ok(Project {
-            graph,
-            versions: self.loaded.old_lock.versions.clone(),
-            basis,
-        })
-    }
-
-    fn warn_behind(&mut self, what: &str, why: &str, names: &[String]) {
-        self.diag.warn(
-            "lock-behind",
-            format!(
-                "{what}. This sync left mars.lock alone {why}; run `{}` to update it for everyone",
-                crate::layout::root_cmd(&format!("upgrade {}", names.join(" "))),
+        if !overridden || matches!(error, MarsError::FrozenViolation { .. }) {
+            return error;
+        }
+        MarsError::Layer {
+            message: format!(
+                "nothing was written: mars.lock holds what mars.toml asks for without the `[overrides]` in mars.local.toml, and that could not be resolved. {error}"
             ),
-        );
+            source: Box::new(error),
+        }
     }
 
-    /// The graph to install here, which follows `locked` wherever this machine can. What
-    /// `everyone`'s resolution found is said too, once.
+    /// Says that a plain sync left `mars.lock` alone, when it can be seen to need a change.
+    fn warn_behind(
+        &mut self,
+        error: &MarsError,
+        gone: Option<SourceName>,
+    ) -> Result<(), MarsError> {
+        let message = if let Some(name) = gone {
+            format!(
+                "mars.lock has `{name}` at a commit that is gone. This sync left mars.lock alone; run `{}` to move it for everyone",
+                crate::layout::root_cmd(&format!("upgrade {name}"))
+            )
+        } else {
+            let behind = self.behind()?;
+            if behind.is_empty() {
+                return Ok(());
+            }
+            let error = error.to_string();
+            format!(
+                "mars.lock is behind mars.toml for {}. This sync left mars.lock alone, because without the `[overrides]` in mars.local.toml the dependencies could not be resolved; run `{}` again when they can be. {}",
+                quoted(&behind),
+                crate::layout::root_cmd("sync"),
+                error.lines().next().unwrap_or_default()
+            )
+        };
+        self.diag.warn("lock-behind", message);
+        Ok(())
+    }
+
+    /// The graph to install here, which follows `locked` wherever this machine can, and under
+    /// `--frozen` everywhere but in the overridden packages. What `everyone`'s resolution found is
+    /// said too, once.
     fn install_here(
         &mut self,
         locked: &Versions,
         everyone: Option<Resolved>,
     ) -> Result<ResolvedGraph, MarsError> {
+        let frozen = self.request.options.frozen;
         let effective = self.effective(&self.loaded.local)?;
         let options = ResolveOptions {
-            mode: ResolveMode::Sync,
+            mode: if frozen {
+                ResolveMode::Frozen
+            } else {
+                ResolveMode::Sync
+            },
             stand_ins: self.loaded.old_lock.installed.stand_ins.clone(),
             ..self.options.clone()
         };
-        let mut resolved = self
-            .resolver
-            .versions(&effective, Some(locked), &options)
-            .map_err(|failed| failed.report(None, self.diag))?;
+        // Every row replayed without the overrides, so what stops this one is theirs, except a row
+        // this engine can't run.
+        let theirs = |message: String| MarsError::FrozenViolation {
+            message: format!(
+                "the `[overrides]` in mars.local.toml change more than the packages they name: {message}"
+            ),
+        };
+        let mut resolved = match self.resolver.versions(&effective, Some(locked), &options) {
+            Ok(resolved) => resolved,
+            Err(failed) => {
+                let runs = everyone.is_some_and(|everyone| everyone.kept.is_empty());
+                return Err(match failed.report(None, self.diag) {
+                    MarsError::FrozenViolation { message } if runs => theirs(message),
+                    error => error,
+                });
+            }
+        };
+        if frozen {
+            // The resolver holds a git package to its row, and a path to none.
+            let moved = resolved.nodes.iter().find(|(name, node)| {
+                !options.source_overrides.contains_key(name.as_str())
+                    && locked.get(name.as_str()) != Some(&path_rows::row(node))
+            });
+            if let Some((name, _)) = moved {
+                return Err(theirs(format!(
+                    "`{name}` would not come from its row in mars.lock, but --frozen is set"
+                )));
+            }
+        }
         if let Some(everyone) = everyone {
             let mut notes: Vec<Note> = everyone.diagnostics;
             notes.retain(|note| matches!(note, Note::Note { .. }));
@@ -428,23 +421,40 @@ impl Run<'_, '_> {
         Some(name.clone())
     }
 
-    /// The dependencies `mars.toml` declares that no row of `mars.lock` satisfies.
+    /// The dependencies `mars.toml` declares that no row of `mars.lock` satisfies. Paths compare as
+    /// written, since a folder that is missing here says nothing about the row.
     fn behind(&self) -> Result<Vec<String>, MarsError> {
         let config = &self.loaded.config;
         let mut behind = Vec::new();
         for (name, entry) in config.dependencies.iter().chain(&config.local_dependencies) {
             let (entry, _) = Entry::read(name.as_ref(), entry.clone(), Strictness::Consumer)
                 .map_err(ConfigError::from)?;
-            let id = crate::config::entry_source(&entry, self.root, None).declared_source_id;
+            let mut id =
+                (&crate::config::entry_source(&entry, self.root, None).declared_source_id).into();
+            if let (SourceId::Path { canonical, .. }, Source::Path { path }) =
+                (&mut id, &entry.source)
+            {
+                *canonical = path_rows::place("", &path.to_string_lossy());
+            }
             let constraint: Constraint = Spec::of(&entry).constraint();
-            if !(self.locked.get(name))
-                .is_some_and(|row| row_satisfies(row, &(&id).into(), &constraint))
+            if !(self.loaded.old_lock.versions.get(name))
+                .is_some_and(|row| row_satisfies(row, &id, &constraint))
             {
                 behind.push(name.to_string());
             }
         }
         Ok(behind)
     }
+}
+
+/// The packages whose row `new` adds, drops or changes.
+fn changed(old: &Versions, new: &Versions) -> Vec<String> {
+    let dropped = old.keys().filter(|name| !new.contains_key(*name));
+    let other = new
+        .iter()
+        .filter(|(name, row)| old.get(*name) != Some(row))
+        .map(|(name, _)| name);
+    dropped.chain(other).map(ToString::to_string).collect()
 }
 
 fn quoted(names: &[String]) -> String {

@@ -138,8 +138,10 @@ Mars never picks the oldest version that satisfies the constraints. A sync keeps
 **Two resolutions.** Where `mars.lock` [holds only versions](lock-file.md#version-4-only-versions), its rows
 are what `mars.toml` resolves to without this machine's `[overrides]`, engine limits or missing
 commits (`sync::shared`). A machine that one of these affects resolves a second time, with them,
-for what to install; the versions it takes instead are `stand_ins` in `machine.lock`. Nothing is
-written if the first resolution fails.
+for what to install; the versions it takes instead are `stand_ins` in `machine.lock`. With
+`--frozen`, the first has to give exactly the rows in the file, and the second takes everything but
+the overridden packages from them. If the first fails, nothing is written, except by a plain sync
+with an override active or a locked commit gone: that one keeps the rows and installs.
 
 **Lock replay:** When a lock file exists, the resolver tries to reuse locked commits for sources whose version constraints haven't changed. This makes locked `mars sync` deterministic and offline after the first install (no remote upgrade-hint scan runs during `mars sync`; `--no-upgrade-hint` is kept as a deprecated no-op). `mars outdated` and `mars upgrade [--diff] [name...]` resolve with `Mode::Upgrade`, and a finished sync or upgrade reports each dependency whose version or commit moved (`moved_dependencies`). In `--frozen` mode, lock replay failures become hard errors (the lock must fully reproduce the previous state).
 

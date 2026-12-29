@@ -114,6 +114,23 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// [`Self::versions`] for an answer the caller can do without: it asks the user for no password,
+    /// and a lookup that failed is made again by whoever needs it next.
+    pub(crate) fn try_versions(
+        &mut self,
+        config: &EffectiveConfig,
+        locked: Option<&Versions>,
+        options: &ResolveOptions,
+    ) -> Result<Resolved, Unresolved> {
+        self.answers.ask_for_passwords(false);
+        let resolved = self.versions(config, locked, options);
+        self.answers.ask_for_passwords(true);
+        if resolved.is_err() {
+            self.answers.forget_failures();
+        }
+        resolved
+    }
+
     /// Select what the packages of `resolved` install, and say what resolving and reading them
     /// found.
     pub(crate) fn finish(

@@ -1084,16 +1084,22 @@ be in `mars.toml` itself: a floor in `mars.local.toml` or `~/.mars/config.toml` 
 
 **What each command does to the file:**
 
+- Every command works out the rows from `mars.toml` *without* the `[overrides]` in your
+  `mars.local.toml`. An override only decides what is installed on your machine.
 - `mars sync` writes a row only when `mars.toml` asks for something the rows don't satisfy: a
   dependency you added or removed by hand, or a constraint the locked version no longer meets.
-- `mars add`, `mars remove` and `mars upgrade` write what `mars.toml` resolves to *without* the
-  `[overrides]` in your `mars.local.toml`, then install with them. If a source can't be fetched,
-  nothing is written; make it reachable or turn the override off.
-- `mars sync --frozen` fails only when a row would change. A file you edited in a local `path`
-  package is not a change.
-- An override, a package version that needs a newer Mars, or a locked commit that no longer exists
-  changes what is installed on your machine and not the file. If `mars.toml` also moved on, the
-  sync warns `lock-behind` and names the `mars upgrade` that updates the file.
+- When you override a package whose own source is missing or can't be fetched, `mars sync` still
+  installs and leaves the file alone. It warns `lock-behind` if a dependency in `mars.toml` has no
+  row that fits. Until the source has been fetched once, each sync asks for it again. `mars add`,
+  `mars remove` and `mars upgrade` need that source, and write nothing without it.
+- `mars sync --frozen` fails when a row would be added, changed or removed, and when the rows can't be
+  worked out because a source is out of reach. Everything but the packages you override is installed
+  from its row, so it also fails when a package needs a newer Mars, or when your copy of a package
+  asks for another version of a dependency. A file you edited in a local `path` package is not a change.
+- `mars sync --frozen` also fails until the switch is done: run `mars sync` and commit `mars.lock` first.
+- A package version that needs a newer Mars, or a locked commit that no longer exists, changes what
+  `mars sync` installs on your machine and not the file. For a missing commit it warns `lock-behind`
+  and names the `mars upgrade` that updates the file.
 
 **`path` dependencies** are written as `mars.toml` spells them, relative to the project folder. One
 that another package declares is the path to that package, followed by the path it wrote: a package

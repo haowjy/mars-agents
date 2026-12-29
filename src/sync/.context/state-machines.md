@@ -70,25 +70,27 @@ and the graph is what this machine installs.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Frozen: --frozen
-  [*] --> KeepRows: plain sync, override active
-  [*] --> Everyone: otherwise
-  Frozen --> Replayed: every row replays here
-  Frozen --> KeepRows: override active, the rows satisfy mars.toml
-  Frozen --> Failed: a row is unmet, gone, or refused by this engine
+  [*] --> Failed: --frozen, and mars.lock is not version 4 yet
+  [*] --> Everyone: resolve without overrides
+  Everyone --> Failed: --frozen, and a row would change
   Everyone --> Same: this machine follows every row
   Everyone --> Differs: an override, or a row kept that this engine refuses
-  Everyone --> KeepRows: plain sync, a locked commit is gone
-  Everyone --> Failed: anything else, nothing written
+  Everyone --> KeepRows: failed, plain sync, override active or locked commit gone
+  Everyone --> Failed: failed otherwise, nothing written
   Differs --> InstallHere: resolve again with overrides and stand-ins
-  KeepRows --> InstallHere: rows untouched, lock-behind when mars.toml moved on
+  Differs --> Replayed: --frozen, again with overrides, the rest from its rows
+  Differs --> Failed: --frozen, and a package not overridden can't come from its row
+  KeepRows --> InstallHere: rows untouched, lock-behind when they are seen not to fit
 ```
 
 - **The first resolution never sees this machine.** Overrides are off, and a locked row is kept
   whatever engine it needs (`ResolveOptions::for_everyone`), so no machine writes what only it needs.
-- **Only `add`, `remove`, `upgrade` and the switch must resolve without the override.** A plain
-  sync with one active asks only whether the rows still satisfy `mars.toml`, because its source may be
-  unreachable: that is often why the override exists.
+- **Every command starts with that resolution**, `--frozen` too, so a removed row or a lost parent is
+  found by comparing the rows it gives and by no other check.
+- **A plain sync with an override can do without it** (`Resolver::try_versions`), because the original
+  source may be unreachable: that is often why the override exists. It asks for no password, and drops
+  its failed lookups so the installing resolution makes its own and reports its own error.
+- **`behind` compares paths as written.** A folder missing here says nothing about the row.
 - **`KeepRows` never fails for the rows' sake**, or a launch would stop on a machine that can't fix it.
 
 ## Canonical write journal

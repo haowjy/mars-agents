@@ -75,7 +75,7 @@ Builds the settled target catalog across layers (project own > user own > host >
 - File: src/sync/mod.rs:674
 
 ## plan
-Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:982`) verifies `--frozen` would not change `mars.lock` (in v4 its dependency rows, in v3 also the project's items; machine-local sources never trip the gate).
+Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:982`) verifies `--frozen` would not change `mars.lock` in v3 (its rows and the project's items; machine-local sources never trip the gate). In v4 `sync::shared` has already compared the rows while resolving.
 - Output: `PlannedState` (`TargetedState` + `SyncPlan`)
 - File: src/sync/mod.rs:928
 

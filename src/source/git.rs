@@ -3,6 +3,7 @@
 //! A public GitHub commit is downloaded as an archive (`github`); `git_cli` fetches the rest.
 
 use crate::error::MarsError;
+use crate::platform::remote_git::Login;
 use crate::source::GlobalCache;
 use crate::source::parse::extract_hostname;
 use flate2::read::GzDecoder;
@@ -36,10 +37,11 @@ pub(crate) fn with_alias_hint(url: &str, error: MarsError) -> MarsError {
 /// commit was listed under, which git fetches by name; any other commit is fetched by hash. A
 /// commit the repository does not have is `CommitUnreachable`; every other error says
 /// nothing about the commit.
-pub fn fetch_content(
+pub(crate) fn fetch_content(
     url: &str,
     commit: &str,
     tag: Option<&str>,
+    login: Login,
     cache: &GlobalCache,
 ) -> Result<PathBuf, MarsError> {
     let content_path = cache.content_dir(url, commit)?;
@@ -53,5 +55,5 @@ pub fn fetch_content(
             archive::extract_and_strip_archive(GzDecoder::new(&bytes[..]), staging)
         });
     }
-    git_cli::fetch_git_content(url, tag, tag.is_none(), commit, cache)
+    git_cli::fetch_git_content(url, tag, tag.is_none(), commit, login, cache)
 }

@@ -7,6 +7,15 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.6] - 2026-12-29
+
+### Changed
+- `@meridian-flow/mars-schema`: `project(rules, "meridian-flow")` keeps the scope of `mcp(...)` rules. `mcp(github): deny` gives `deny: ["mcp(github/*)"]`; it gave `["mcp_describe", "mcp_call", "mcp_run"]`, which denied every MCP server. `mcp(*/*): allow` under `"*": deny` gives `allow: ["mcp(*/*)"]`; it gave nothing. Update your code to apply the `mcp(...)` names when you take this version, or it ignores MCP denies. See [how to apply them](https://github.com/haowjy/mars-agents/blob/main/npm/@meridian-flow/mars-schema/README.md#project).
+- `@meridian-flow/mars-schema`: `toolCatalog("meridian-flow").mcp.support` is `per-reference`; the `connection-tools` kind is gone.
+
+### Fixed
+- `matchToolPattern("mcp", "github/*", "github/repo/delete")` returns `true`. For a tool whose own name contains `/`, the function returned `undefined` whatever the pattern.
+
 ## [0.56.5] - 2026-12-29
 
 ### Fixed

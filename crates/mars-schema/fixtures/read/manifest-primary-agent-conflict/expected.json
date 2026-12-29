@@ -1,0 +1,58 @@
+{
+  "frontmatter": [
+    [
+      "name",
+      "p"
+    ],
+    [
+      "version",
+      "1.0.0"
+    ],
+    [
+      "schema",
+      1
+    ],
+    [
+      "primary-agent",
+      "lead"
+    ],
+    [
+      "primary",
+      {
+        "agent": "chief",
+        "model": "opus"
+      }
+    ]
+  ],
+  "fields": {
+    "name": "p",
+    "version": "1.0.0",
+    "schema": 1,
+    "primary": {
+      "agent": "chief"
+    },
+    "primary-agent": "lead"
+  },
+  "body": null,
+  "diagnostics": [
+    {
+      "code": "field.unknown",
+      "severity": "info",
+      "path": [
+        "package",
+        "primary",
+        "model"
+      ],
+      "message": "[package.primary] unknown key `model` is not read by Mars v{version} (a typo, or a key from a newer Mars); it stays in the file"
+    },
+    {
+      "code": "field.value",
+      "severity": "error",
+      "path": [
+        "package",
+        "primary-agent"
+      ],
+      "message": "`[package] primary-agent = \"lead\"` and `[package.primary] agent = \"chief\"` name different agents; keep the one under `[package.primary]` and delete `primary-agent`"
+    }
+  ]
+}

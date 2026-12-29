@@ -31,7 +31,7 @@ and skill files follow [schema v1](config/schema-v1.md). Mars finds `agents/`, `
 declares `[package]` also installs its own agents and skills into its `.mars/` under the source
 name `_self`, so `mars sync` then `mars agents show reviewer` shows what a consumer would get
 without launching anything. Every `[package]` key (`description`, `license`, `requires-mars`,
-`uses-providers`, `primary-agent`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
+`uses-providers`, `primary`, `tools`, `agents`) is in [`[package]`](config/mars-toml.md#package-optional).
 
 An agent's name must be a valid file name on every platform (no `: * ? < > | " / \` and no reserved
 Windows device names such as `CON`); Mars skips an agent that isn't, with an error.
@@ -128,21 +128,41 @@ doesn't know which of its agents to open first:
 name = "team-agents"
 version = "0.2.0"
 schema = 1
-requires-mars = ">=0.55.13"
-primary-agent = "lead"
+requires-mars = ">=0.56.2"
+
+[package.primary]
+agent = "lead"
 ```
 
-After `meridian init --add acme/team-agents`, a bare `meridian` in that project starts `lead`. Without
-the key, each user has to find the name and run `meridian config set primary.agent lead`. A default
-the project already has is kept.
+Every `mars sync` works out the project's default agent again, so a teammate's clone gets it, and so
+does a project that added the package with plain `mars add`. If a later release names another agent,
+users move to it when they upgrade. To see what a project gets:
+
+```bash
+mars list --json | jq -c '.primary'
+# {"agent":"lead","source":"team-agents"}
+```
 
 - The name is the agent's file name: `agents/lead.md` is `lead`, whatever its `name:` says.
 - Name an agent your package ships, not one from a dependency. `mars check` fails on any other name,
   so a typo or a deleted agent doesn't reach a release.
-- A user who renamed the agent gets it under their name for it. One who left it out gets no default.
-- Mars itself starts nothing: it reports the name in
-  [`mars add --json`](cli/json-output.md#the-agent-a-package-starts-with). Mars before 0.55.13
-  ignores the key, so its users get no default. `mars version` writes the `requires-mars` it needs.
+- Only the packages a user added count, not the ones those depend on. If several name an agent, the
+  first supplies the default: the project's own `[package]`, then the project's packages in
+  `mars.toml` order (`[dependencies]`, then `[local-dependencies]`), then the
+  [user level](cli/user-level.md)'s. It is the
+  [order that decides who installs a name](packages.md#when-two-packages-ship-the-same-name).
+- A user who renamed the agent gets it under their name for it. One who replaced it with their own
+  agent of the same name, in the project's `.mars-src/` or in `~/.mars/.mars-src/`, starts in their
+  copy.
+- A package is skipped, and the next one supplies the default, when a filter leaves its agent out or
+  another package has the name. An agent the user excluded is skipped even if they have their own of
+  that name.
+- Mars itself starts nothing. A program that starts agents reads the name from
+  [`mars list --json`](cli/json-output.md#the-agent-a-project-starts-with), and the user's own
+  setting there comes before any package's.
+- Mars before 0.56.2 ignores the table, so its users get no default. `mars version` writes the
+  `requires-mars` it needs. The older `primary-agent` key still works and is
+  [deprecated](config/retired-keys.md#package-primary-agent).
 
 ## Declare that you depend on Meridian's skills
 

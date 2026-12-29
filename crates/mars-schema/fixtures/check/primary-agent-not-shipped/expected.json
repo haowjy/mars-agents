@@ -6,9 +6,10 @@
         "severity": "error",
         "path": [
           "package",
-          "primary-agent"
+          "primary",
+          "agent"
         ],
-        "message": "`[package] primary-agent = \"Coder\"` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
+        "message": "`[package.primary] agent = \"Coder\"` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
       }
     ],
     "agents/coder.md": [

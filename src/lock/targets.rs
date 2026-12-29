@@ -135,6 +135,9 @@ impl LockFile {
         }
         self.provided_entries.extend(rest.provided_entries);
         self.yielded.extend(rest.yielded);
+        if rest.primary.is_some() {
+            self.primary = rest.primary;
+        }
         record_local_dependency(&self.items, &mut self.dependencies);
         self.dependencies.sort_keys();
     }

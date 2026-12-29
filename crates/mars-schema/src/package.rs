@@ -191,14 +191,16 @@ pub struct PackageMetadata {
         skip_serializing_if = "Option::is_none"
     )]
     pub requires_meridian: Option<String>,
-    /// The agent of this package that a program starts by default, by the name the package ships
-    /// it under. Mars reports it (`mars add --json`) and starts nothing itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<PackagePrimary>,
+    /// `primary-agent`, the deprecated spelling of `[package.primary] agent`. Read
+    /// [`PackageMetadata::primary_agent`] instead.
     #[serde(
         default,
         rename = "primary-agent",
         skip_serializing_if = "Option::is_none"
     )]
-    pub primary_agent: Option<String>,
+    pub legacy_primary_agent: Option<String>,
     /// Rules that act as if each entry were written in the `tools:` map of every agent this
     /// package ships; a key the profile already has keeps the profile's action.
     #[serde(default, skip_serializing_if = "ToolRuleMap::is_empty")]
@@ -207,6 +209,23 @@ pub struct PackageMetadata {
     /// Agents would call it.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub agents: IndexMap<String, PackageAgentExtension>,
+}
+
+/// `[package.primary]`, in the shape of `[primary]` in Meridian's `meridian.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackagePrimary {
+    /// The agent of this package that a program starts by default, by the name the package ships
+    /// it under. Mars reports it (`mars list --json`) and starts nothing itself.
+    pub agent: String,
+}
+
+impl PackageMetadata {
+    /// The agent the package names as the default, in either spelling.
+    pub fn primary_agent(&self) -> Option<&str> {
+        (self.primary.as_ref())
+            .map(|primary| primary.agent.as_str())
+            .or(self.legacy_primary_agent.as_deref())
+    }
 }
 
 /// The schema dispatch result for a package root's optional `mars.toml`.

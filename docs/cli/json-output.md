@@ -35,7 +35,7 @@ mars list --json | jq -r '.primary.agent // empty'
 |---|---|
 | `primary` | `null` when no package supplies a default. Absent from Mars before 0.56.1 |
 | `primary.agent` | The name the agent is installed under, after any `rename`, so it can be passed to a launch as it is |
-| `primary.source` | The package that supplies it: its name in `mars.toml`, `_self` for the project's own, `team-agents (user level)` for the user level's |
+| `primary.source` | The package that names it, even when the agent installed under that name is the user's own copy: its name in `mars.toml`, `_self` for the project's own, `team-agents (user level)` for the user level's |
 
 - It is what the last sync worked out, read from `.mars/` with no network, so a fresh clone needs a
   `mars sync` first. After an upgrade from Mars before 0.56.1 it is `null` until the next sync.

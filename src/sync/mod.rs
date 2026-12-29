@@ -83,7 +83,7 @@ pub struct SyncReport {
     pub config_saved: Vec<String>,
     pub engine_fallbacks: Vec<crate::resolve::EngineFallback>,
     /// The installed name of each package's `[package.primary] agent`. A package whose agent is
-    /// not installed from it (filtered out, or another source's has the name) is not listed.
+    /// filtered out, or whose name another package's has, is not listed.
     pub primary_agents: BTreeMap<SourceName, ItemName>,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,

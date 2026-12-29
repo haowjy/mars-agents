@@ -8,9 +8,10 @@ use mars_schema::names::ItemName;
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
+use crate::layer::{ClaimOrder, Layer};
 use crate::lock::{LockFile, PrimaryRecord};
 use crate::sync::kept_hooks;
-use crate::sync::{SyncReport, SyncRequest, SyncedState, TargetedState, recovery};
+use crate::sync::{ResolvedState, SyncReport, SyncRequest, SyncedState, TargetedState, recovery};
 use crate::types::{MarsContext, SourceName, SourceOrigin};
 
 pub(crate) fn finalize(
@@ -208,32 +209,43 @@ pub(crate) fn finalize(
     })
 }
 
-/// The installed name of the agent each package names, the project's own package included.
+/// The installed name of the agent each package names, the project's own package included. The
+/// user's own agent of that name stands in for the package's: whoever customizes the agent still
+/// starts in it. Another package's does not, and neither does an agent the user filtered out.
 fn primary_agents(targeted: &TargetedState) -> BTreeMap<SourceName, ItemName> {
-    let named = |source: &SourceName| {
-        let own = || targeted.resolved.loaded.config.package.as_ref();
-        let package = match targeted.resolved.graph.nodes.get(source) {
-            Some(node) => Some(&node.manifest.as_ref()?.package),
-            None => own().filter(|_| crate::layer::Layer::of(source) == crate::layer::Layer::Own),
-        };
-        package?.primary_agent()
+    let ResolvedState { loaded, graph, .. } = &targeted.resolved;
+    let installs = |source: &SourceName, name: &str| {
+        targeted.target.agents().any(|item| {
+            item.id.name.as_str() == name
+                && (item.source_name == *source
+                    || matches!(Layer::of(&item.source_name), Layer::Own | Layer::UserOwn))
+        })
     };
-    targeted
-        .target
-        .agents()
-        .filter(|item| named(&item.source_name) == Some(item.slug()))
-        .map(|item| (item.source_name.clone(), item.id.name.clone()))
+    let packages = graph.selection.items.iter().filter_map(|item| {
+        let source = SourceName::from(item.package.as_deref()?);
+        let package = &graph.nodes.get(&source)?.manifest.as_ref()?.package;
+        (item.kind == ItemKind::Agent && package.primary_agent() == Some(&item.slug))
+            .then(|| (source, item.installed_name()))
+    });
+    let own = (loaded.config.package.as_ref())
+        .and_then(|package| package.primary_agent())
+        .map(|name| (SourceOrigin::LocalPackage.to_string().into(), name));
+    packages
+        .chain(own)
+        .filter(|(source, name)| installs(source, name))
+        .map(|(source, name)| (source, name.into()))
         .collect()
 }
 
 /// The project's default agent: of the packages the project or the user level declares, the first
-/// in claim order whose agent is installed. What only another package depends on never supplies it.
+/// in claim order that has one in `primary_agents`. What only another package depends on never
+/// supplies it.
 fn default_primary(
     targeted: &TargetedState,
     primary_agents: &BTreeMap<SourceName, ItemName>,
 ) -> Option<PrimaryRecord> {
     let own = SourceOrigin::LocalPackage.to_string();
-    let order = crate::layer::ClaimOrder::new(
+    let order = ClaimOrder::new(
         &targeted.resolved.graph,
         &targeted.resolved.loaded.effective.dependencies,
         &own,

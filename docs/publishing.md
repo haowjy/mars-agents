@@ -151,9 +151,12 @@ mars list --json | jq -c '.primary'
   `mars.toml` order (`[dependencies]`, then `[local-dependencies]`), then the
   [user level](cli/user-level.md)'s. It is the
   [order that decides who installs a name](packages.md#when-two-packages-ship-the-same-name).
-- A user who renamed the agent gets it under their name for it. A package whose agent isn't
-  installed, because a filter left it out or another source has the name, is skipped, and the next
-  package supplies the default.
+- A user who renamed the agent gets it under their name for it. One who replaced it with their own
+  agent of the same name, in the project's `.mars-src/` or in `~/.mars/.mars-src/`, starts in their
+  copy.
+- A package is skipped, and the next one supplies the default, when a filter leaves its agent out or
+  another package has the name. An agent the user excluded is skipped even if they have their own of
+  that name.
 - Mars itself starts nothing. A program that starts agents reads the name from
   [`mars list --json`](cli/json-output.md#the-agent-a-project-starts-with), and the user's own
   setting there comes before any package's.

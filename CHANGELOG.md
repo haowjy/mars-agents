@@ -7,6 +7,23 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.4] - 2026-12-29
+
+### Changed
+- `mars sync --diff` with nothing to do prints `already up to date`, as a sync does. It lists stale config entries it would remove as a `--verbose` note, not a warning.
+- `has_changes` is also true when a sync recreates a native agent file, deletes a generated hook file, repairs an executable bit, or rewrites only `.mars/native-agents.json`, `.mars/ignore-rules.json`, `.mars/.gitignore` or its lines in git's `info/exclude`. The summary names the file when nothing else changed.
+- A sync with nothing to do is faster in projects with several targets.
+
+### Fixed
+- `mars sync --diff` and `mars upgrade --diff` report what the real run would write, replace and remove in every target. A file deleted from `.claude/`, a new target and a changed `[settings.native_agents]` no longer read as no changes.
+- `--diff` no longer reports changes on every run in a synced project with hooks and an `.agy` target, or with a hook folder you edited.
+- `--diff` warns about Codex hooks you will need to trust, as the sync does.
+- Several Mars projects in one git repository no longer remove each other's lines from `info/exclude`, which left machine-local files showing in `git status`. Update Mars everywhere you sync that repository: an older version still removes them.
+- Machine-local files in a target written as `../shared`, or as `./tools` in a project below the repository root, no longer show in `git status`.
+- A sync keeps your own lines in `info/exclude` where they are, and no longer deletes what follows a Mars block that lost its closing marker.
+- A project folder whose name has a line break no longer adds a stray line to `info/exclude` on every sync. Mars warns `exclude-unlisted` instead.
+- Messages that suggest a command say `meridian mars ...` when you run Mars through Meridian.
+
 ## [0.56.3] - 2026-12-29
 
 ### Upgrade notes

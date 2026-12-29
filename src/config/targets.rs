@@ -23,6 +23,13 @@ impl HarnessScope {
         })
     }
 
+    pub fn permitted(&self) -> Vec<HarnessId> {
+        match self {
+            Self::Unrestricted => mars_schema::harness::ALL.to_vec(),
+            Self::Only(enabled) => enabled.iter().copied().collect(),
+        }
+    }
+
     pub fn harness_names(&self) -> Option<Vec<String>> {
         match self {
             Self::Unrestricted => None,

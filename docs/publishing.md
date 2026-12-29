@@ -61,17 +61,20 @@ Commit the target too: an install from GitHub or git copies only what a download
 holds, so a target that is untracked and ignored, or marked `export-ignore`, is missing for your
 users.
 
-Some links can't be copied. Here is what happens to each kind, and how to fix it:
+Some links can't be copied. An install from GitHub or git leaves such a link out and installs the
+rest. An install from a local path reads your folder as it is, so it can differ:
 
-| The link | What an install does | Fix |
-| --- | --- | --- |
-| points at something that does not exist (a typo, an ignored or `export-ignore`d file) | leaves the link out | point it at a committed file, or delete it |
-| leaves the package folder (`../../../shared` from a package in a subfolder) | a GitHub or git install copies it while the target is in the repository; an install from a local path stops with an error | move the target into the package folder |
-| is absolute (`/etc/hosts`, or a path into your own checkout) | leaves it out | make it relative |
-| points at a folder that contains it, or at a chain of links that never ends | leaves it out | point it somewhere else |
+| The link | From GitHub or git | From a local path | Fix |
+| --- | --- | --- | --- |
+| points at something that does not exist (a typo) | left out | left out of a skill; an error in a hook, MCP server or bootstrap doc | point it at a file you commit, or delete it |
+| points at an ignored or `export-ignore`d file | left out | copied, while the file is in your folder | commit the file |
+| leaves the package folder (`../../../shared` from a package in a subfolder) | copied, if the target is in the repository | an error | move the target into the package folder |
+| is absolute (`/etc/hosts`, or a path into your own checkout) | left out | an error, if it leaves the package folder | make it relative |
+| points at a folder that contains it, or at a chain of links that never ends | left out | an error | point it somewhere else |
 
 `mars check` reads your folder as a download of it would hold it once you commit, so it sees what
-your users will get, and fails with one line for each of these links:
+your users will get, and fails with one line for each of these links, in an item or not. If your tests need a broken
+link, mark their folder `export-ignore` in `.gitattributes`: it is then no part of a download.
 
 ```text
 $ mars check

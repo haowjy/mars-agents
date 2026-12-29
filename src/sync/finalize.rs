@@ -37,7 +37,7 @@ pub(crate) fn finalize(
         .collect();
 
     let dropped = &state.applied.planned.targeted.resolved.loaded.dropped;
-    let dropped_targets = dropped.installed.recorded_targets();
+    let dropped_targets = dropped.recorded_targets();
 
     let mut dep_model_aliases = crate::models::dependency_aliases(
         graph,
@@ -137,11 +137,11 @@ pub(crate) fn finalize(
     )?);
     diag.settle(old_lock, &new_lock);
     let loaded = &state.applied.planned.targeted.resolved.loaded;
-    new_lock.installed.join(loaded.carried.installed.clone());
+    new_lock.installed.join(loaded.carried.clone());
     let removed = crate::target_sync::removal::remove_served(
         layout,
         &mut new_lock.installed,
-        loaded.dropped.installed.clone(),
+        loaded.dropped.clone(),
         &mut state.applied.pending,
         &saves,
         dry_run,
@@ -156,12 +156,12 @@ pub(crate) fn finalize(
         .into_iter()
         .partition(|target| remaining.contains(target));
     let project_targets = crate::config::targets::project_targets(&loaded.config);
-    new_lock.shared = shared_records(
+    let shared = loaded.shared.records_to_write(
         &new_lock.installed,
-        displaced_records(&state.applied.planned.targeted.target, graph)?,
-        loaded.carried.shared.clone(),
+        &state.applied.planned.targeted.target,
+        graph,
         &project_targets,
-    );
+    )?;
     let completed: Vec<(String, String)> = state
         .target_outcomes
         .iter()
@@ -175,7 +175,14 @@ pub(crate) fn finalize(
     let recovery::Published {
         changed: mut records_changed,
         diagnostics,
-    } = recovery::publish(layout, &new_lock, &project_targets, &completed, dry_run)?;
+    } = recovery::publish(
+        layout,
+        &new_lock,
+        &shared,
+        &project_targets,
+        &completed,
+        dry_run,
+    )?;
     if reports {
         diag.extend(diagnostics);
     }
@@ -282,66 +289,6 @@ fn default_primary(
         })
 }
 
-/// The records `mars.lock` gets: what is installed here for the project, the project-package items
-/// this machine's layers displaced, and what the file already said of a target the config names
-/// and the sync does not manage (`carried`). Without the displaced ones `mars.lock` would lack an
-/// item every other machine installs, and `mars sync --frozen` would fail there.
-fn shared_records(
-    installed: &InstalledRecords,
-    displaced: IndexMap<String, crate::lock::LockedItemV2>,
-    carried: InstalledRecords,
-    project_targets: &std::collections::BTreeSet<String>,
-) -> InstalledRecords {
-    let (mut shared, _) = crate::lock::machine::split(installed.clone(), project_targets);
-    for (key, item) in displaced {
-        shared.items.entry(key).or_insert(item);
-    }
-    let (carried, _) = carried.split_targets(|target| project_targets.contains(target));
-    shared.join(carried);
-    shared
-}
-
-/// The records of the project-package items displaced on this machine by a machine-local layer,
-/// with their canonical `.mars` output only: their other outputs were never written.
-fn displaced_records(
-    target: &crate::sync::target::TargetState,
-    graph: &crate::resolve::ResolvedGraph,
-) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
-    let mut displaced = IndexMap::new();
-    for item in target.displaced_items() {
-        let key = crate::lock::item_key(&item.id);
-        let installed_checksum = item.expected_installed_hash()?;
-        let version = graph
-            .nodes
-            .get(&item.source_name)
-            .and_then(|node| node.resolved_ref.version_tag.clone());
-        let source_path = (item.id.kind == ItemKind::Hook)
-            .then(|| {
-                graph.nodes.get(&item.source_name).and_then(|node| {
-                    kept_hooks::lock_source_path(&node.rooted_ref.package_root, &item.source_path)
-                })
-            })
-            .flatten();
-        displaced.insert(
-            key,
-            crate::lock::LockedItemV2 {
-                source: item.source_name.clone(),
-                kind: item.id.kind,
-                version,
-                source_checksum: item.source_hash.clone(),
-                source_path,
-                append_instructions: item.packages_add.append_instructions.clone(),
-                outputs: vec![crate::lock::OutputRecord::installed(
-                    crate::lock::CANONICAL_TARGET_ROOT.to_string(),
-                    item.dest_path.clone(),
-                    installed_checksum,
-                )],
-            },
-        );
-    }
-    Ok(displaced)
-}
-
 /// Record what the packages append for each installed agent. No file of `.mars/` holds it, so a
 /// sync that changes nothing else writes it too.
 fn record_agent_instructions(
@@ -355,28 +302,6 @@ fn record_agent_instructions(
             locked.append_instructions = item.packages_add.append_instructions.clone();
         }
     }
-}
-
-/// Whether the sync changes what `mars.lock` says the packages append for an agent, including a
-/// project agent displaced on this machine by a user-level or host agent.
-pub(super) fn agent_instructions_change(
-    shared: &InstalledRecords,
-    target: &crate::sync::target::TargetState,
-) -> bool {
-    target
-        .with_displaced()
-        .filter(|item| {
-            item.id.kind == ItemKind::Agent
-                && !crate::layer::is_machine_local(item.source_name.as_str())
-        })
-        .any(|item| {
-            let key = crate::lock::item_key(&item.id);
-            let previous = shared
-                .items
-                .get(&key)
-                .and_then(|locked| locked.append_instructions.as_ref());
-            previous != item.packages_add.append_instructions.as_ref()
-        })
 }
 
 /// Record where each hook directory sits in its package, so a later sync finds the install

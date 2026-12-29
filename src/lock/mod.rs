@@ -13,9 +13,8 @@ use crate::error::{LockError, MarsError};
 use crate::models::ModelAlias;
 use crate::types::{ContentHash, DestPath, SourceName, SourceOrigin};
 
-pub(crate) mod machine;
-mod pulled;
 mod targets;
+pub(crate) mod v3;
 
 /// Each package's version, as `[dependencies.*]` of `mars.lock` records it: the same for everyone
 /// who shares the project. A package a machine-local layer brings is not here but in
@@ -29,10 +28,6 @@ pub struct LockFile {
     pub versions: Versions,
     /// What Mars installed on this machine: the only proof that a file is Mars's.
     pub installed: InstalledRecords,
-    /// The records `mars.lock` holds, which describe whichever machine wrote it. An older Mars
-    /// needs them there, so a writer keeps them, and `--frozen` compares them. They prove nothing
-    /// about a file here.
-    pub shared: InstalledRecords,
 }
 
 /// The files and config entries Mars installed, and what else it worked out as it did.
@@ -542,13 +537,9 @@ pub fn load(layout: &Layout) -> Result<LockFile, MarsError> {
     Ok(read(layout, OnCorrupt::Fail)?.lock)
 }
 
-/// [`load`], with what reading the files has to say.
-pub(crate) fn load_with_diagnostics(
-    layout: &Layout,
-    on_corrupt: OnCorrupt,
-) -> Result<(LockFile, Vec<Diagnostic>), MarsError> {
-    let loaded = read(layout, on_corrupt)?;
-    Ok((loaded.lock, loaded.diagnostics))
+/// [`load`] for a command that writes the lock or tells a user what `mars.lock` says.
+pub(crate) fn load_shared(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
+    read(layout, on_corrupt)
 }
 
 /// Load lock for runtime alias commands (`models list/resolve`, launch bundle routing).
@@ -572,9 +563,14 @@ pub fn load_for_runtime_aliases(layout: &Layout) -> Result<LockFile, MarsError> 
     Ok(loaded.lock)
 }
 
-struct Loaded {
-    lock: LockFile,
-    diagnostics: Vec<Diagnostic>,
+/// A root's lock files as read.
+pub(crate) struct Loaded {
+    pub lock: LockFile,
+    /// The records `mars.lock` holds, which describe whichever machine wrote it. They prove nothing
+    /// about a file here.
+    pub shared: InstalledRecords,
+    /// What reading the files has to say.
+    pub diagnostics: Vec<Diagnostic>,
     aliases_recorded: bool,
 }
 
@@ -589,9 +585,9 @@ fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
         let mut installed = own.records;
         settle_shared_agent_files(layout, &mut installed);
         return Ok(Loaded {
+            shared: installed.clone(),
             lock: LockFile {
                 versions: own.dependencies,
-                shared: installed.clone(),
                 installed,
             },
             diagnostics,
@@ -604,21 +600,17 @@ fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
     let mut diagnostics = machine.diagnostics;
     diagnostics.extend(machine.records_diagnostics);
     diagnostics.extend(shared.diagnostics);
-    let mut installed = if machine.complete {
-        let mut installed = machine.records;
-        pulled::claim(layout, &mut installed, &shared.records);
-        installed
-    } else {
+    if !machine.complete {
         diagnostics.extend(shared.records_diagnostics);
-        machine::join(shared.records.clone(), machine.records)
-    };
+    }
+    let mut installed = v3::installed(layout, &shared.records, machine.records, machine.complete);
     settle_shared_agent_files(layout, &mut installed);
     Ok(Loaded {
         lock: LockFile {
             versions: shared.dependencies,
             installed,
-            shared: shared.records,
         },
+        shared: shared.records,
         diagnostics,
         aliases_recorded: machine.complete || shared.aliases_recorded,
     })
@@ -956,8 +948,10 @@ fn has_only_regular_file_entries(dir: &Path) -> bool {
 /// Saves the lock: `machine.lock` first, whole, and then `mars.lock`. A kill between the two
 /// leaves every installed file owned, by the record this machine reads, and the next sync goes back
 /// to the versions `mars.lock` still names.
-pub fn write(layout: &Layout, lock: &LockFile) -> Result<(), MarsError> {
-    for (path, text) in lock_files(layout, lock)? {
+///
+/// `shared` are the records `mars.lock` gets.
+pub fn write(layout: &Layout, lock: &LockFile, shared: &InstalledRecords) -> Result<(), MarsError> {
+    for (path, text) in lock_files(layout, lock, shared)? {
         crate::fs::atomic_write_if_changed(&path, text.as_bytes())?;
     }
     Ok(())
@@ -967,8 +961,9 @@ pub fn write(layout: &Layout, lock: &LockFile) -> Result<(), MarsError> {
 pub(crate) fn changed_files(
     layout: &Layout,
     lock: &LockFile,
+    shared: &InstalledRecords,
 ) -> Result<Vec<std::path::PathBuf>, MarsError> {
-    Ok(lock_files(layout, lock)?
+    Ok(lock_files(layout, lock, shared)?
         .into_iter()
         .filter(|(path, text)| !crate::fs::holds(path, text.as_bytes()))
         .map(|(path, _)| path)
@@ -979,6 +974,7 @@ pub(crate) fn changed_files(
 fn lock_files(
     layout: &Layout,
     lock: &LockFile,
+    shared: &InstalledRecords,
 ) -> Result<Vec<(std::path::PathBuf, String)>, MarsError> {
     let Some(machine_path) = layout.machine_lock() else {
         if !lock.installed.layers.is_empty() {
@@ -996,7 +992,7 @@ fn lock_files(
         ),
         (
             layout.lock(),
-            lock_file_text(&lock.versions, &lock.shared, LockKind::Shared)?,
+            lock_file_text(&lock.versions, shared, LockKind::Shared)?,
         ),
     ])
 }
@@ -1288,7 +1284,6 @@ pub(crate) fn build(
             provided_entries,
             ..Default::default()
         },
-        shared: InstalledRecords::default(),
     })
 }
 
@@ -1931,7 +1926,12 @@ mod tests {
         // take a local-only target's entries for provided ones.
         let mut lock = lock;
         lock.installed.provided_entries.clear();
-        write(&crate::layout::Layout::project(dir.path()), &lock).unwrap();
+        write(
+            &crate::layout::Layout::project(dir.path()),
+            &lock,
+            &Default::default(),
+        )
+        .unwrap();
         assert!(
             load(&crate::layout::Layout::project(dir.path()))
                 .unwrap()
@@ -1967,16 +1967,15 @@ mod tests {
         );
         let lock = LockFile {
             installed,
-            shared,
             ..Default::default()
         };
         // `mars.lock` cannot be written: `machine.lock`, saved first, already is.
         std::fs::create_dir(layout.lock()).unwrap();
-        write(&layout, &lock).unwrap_err();
+        write(&layout, &lock, &shared).unwrap_err();
         std::fs::remove_dir(layout.lock()).unwrap();
         assert_eq!(load(&layout).unwrap().installed, lock.installed);
 
-        write(&layout, &lock).unwrap();
+        write(&layout, &lock, &shared).unwrap();
         let committed = std::fs::read_to_string(layout.lock()).unwrap();
         assert!(committed.contains("agent/coder") && !committed.contains("probe__meridian"));
         assert_eq!(load(&layout).unwrap(), lock);

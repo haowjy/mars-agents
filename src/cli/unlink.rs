@@ -38,7 +38,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
-    let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
+    let (mut lock, mut shared) = crate::sync::recovery::load_lock(&ctx.layout)?;
     let mut pending = PendingTargets::load(&ctx.layout)?;
     let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, false);
     let mut diagnostics = Vec::new();
@@ -62,12 +62,13 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         if was_managed {
             let target_dir = ctx.layout.target(&target);
             let had_dir = target_dir.exists();
-            let (kept, served) = lock.split_targets(|other| other != target);
-            lock = kept;
+            let (kept, served) = (lock.installed).split_targets(|other| other != target);
+            lock.installed = kept;
+            shared = shared.split_targets(|other| other != target).0;
             let removed = remove_served(
                 &ctx.layout,
                 &mut lock.installed,
-                served.installed,
+                served,
                 &mut pending,
                 &saves,
                 false,
@@ -102,6 +103,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         let published = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
+            &shared,
             &crate::config::targets::project_targets(&config),
             &[],
             false,

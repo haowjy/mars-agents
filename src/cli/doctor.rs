@@ -28,7 +28,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
     };
 
-    let lock = match crate::lock::load(&ctx.layout) {
+    let mut lock = match crate::lock::load(&ctx.layout) {
         Ok(l) => l,
         Err(e) => {
             diag.error("lock-error", format!("lock file error: {e}"));
@@ -41,14 +41,11 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     // does not manage (retired `.cursor`) keeps its records and its
     // `.mars/<surface>/<target>/` copies, which nothing reinstalls; one no config file names
     // is removed by the next sync.
-    let lock = match &project_config {
-        Some(loaded) => {
-            let managed = crate::config::targets::managed_targets(&loaded.effective.settings);
-            lock.split_targets(|target| managed.iter().any(|m| m == target))
-                .0
-        }
-        None => lock,
-    };
+    if let Some(loaded) = &project_config {
+        let managed = crate::config::targets::managed_targets(&loaded.effective.settings);
+        (lock.installed, _) =
+            (lock.installed).split_targets(|target| managed.iter().any(|m| m == target));
+    }
 
     let mars_dir = ctx.layout.store();
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);

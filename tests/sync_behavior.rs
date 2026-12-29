@@ -2061,12 +2061,7 @@ fn sync_keeps_a_hook_entry_the_user_edited_in_a_dropped_target() {
 fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
     let mut lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
-    for item in lock
-        .installed
-        .items
-        .values_mut()
-        .chain(lock.shared.items.values_mut())
-    {
+    for item in lock.installed.items.values_mut() {
         let claude: Vec<_> = item
             .outputs
             .iter()
@@ -2087,7 +2082,12 @@ fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
                 ));
         }
     }
-    mars_agents::lock::write(&mars_agents::layout::Layout::project(project.path()), &lock).unwrap();
+    mars_agents::lock::write(
+        &mars_agents::layout::Layout::project(project.path()),
+        &lock,
+        &lock.installed,
+    )
+    .unwrap();
 }
 
 #[test]

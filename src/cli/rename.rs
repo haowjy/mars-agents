@@ -23,7 +23,7 @@ pub struct RenameArgs {
 
 /// Run `mars rename`.
 pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
-    let lock = crate::lock::load(&ctx.layout)?;
+    let read = crate::lock::load_shared(&ctx.layout, crate::lock::OnCorrupt::Fail)?;
 
     // Validate `from` is a managed item
     let from_dest = DestPath::new(&args.from).map_err(|e| MarsError::Source {
@@ -31,10 +31,10 @@ pub fn run(args: &RenameArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         message: format!("invalid path `{}`: {e}", args.from),
     })?;
     // The project's own item of that name, even where this machine has another layer's in its place.
-    let Some(locked_item) = lock
+    let Some(locked_item) = read
         .shared
         .find_canonical(&from_dest)
-        .or_else(|| lock.installed.find_canonical(&from_dest))
+        .or_else(|| read.lock.installed.find_canonical(&from_dest))
     else {
         return Err(MarsError::Source {
             source_name: "rename".to_string(),

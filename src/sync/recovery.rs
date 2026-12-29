@@ -269,11 +269,12 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
 }
 
 /// The open step for commands that write `mars.lock` without a sync: the lock with
-/// any interrupted write's ownership folded in. Publish the result with [`publish`].
-pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
-    let mut lock = lock::load(layout)?;
-    recover(layout, &mut lock.installed)?;
-    Ok(lock)
+/// any interrupted write's ownership folded in, and the records in `mars.lock`. Publish the result
+/// with [`publish`].
+pub(crate) fn load_lock(layout: &Layout) -> Result<(LockFile, InstalledRecords), MarsError> {
+    let mut read = lock::load_shared(layout, lock::OnCorrupt::Fail)?;
+    recover(layout, &mut read.lock.installed)?;
+    Ok((read.lock, read.shared))
 }
 
 /// What [`publish`] did: the files it changed, and a diagnostic for each step that failed or left
@@ -284,7 +285,7 @@ pub(crate) struct Published {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The publish step for every writer of `mars.lock`, given the targets `mars.toml` names (they
+/// The publish step for every writer of `mars.lock`, given the records that file gets and the targets `mars.toml` names (they
 /// decide which lock file a record goes to). The project's lines in the work tree's exclude block
 /// come first (`sync::exclude`): the lock being replaced is what says a dropped path's line was the
 /// project's, so a run killed between the two must leave that lock for the next. Then the lock, then
@@ -296,6 +297,7 @@ pub(crate) struct Published {
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
+    shared: &InstalledRecords,
     project_targets: &std::collections::BTreeSet<String>,
     completed: &[(String, String)],
     dry_run: bool,
@@ -331,9 +333,9 @@ pub(crate) fn publish(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
         ))),
     }
-    changed.extend(lock::changed_files(layout, lock)?);
+    changed.extend(lock::changed_files(layout, lock, shared)?);
     if !dry_run {
-        lock::write(layout, lock)?;
+        lock::write(layout, lock, shared)?;
     }
     match crate::compiler::write_native_agent_manifest_from_lock(layout, &lock.installed, dry_run) {
         Ok(true) => changed.push(layout.store().join(crate::compiler::NATIVE_AGENT_MANIFEST)),

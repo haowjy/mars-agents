@@ -45,7 +45,8 @@ pub struct ListingEvidence {
 /// Command-scoped lazy capability session.
 ///
 /// Executable checks are collected immediately. Each probe-backed harness's listing is
-/// loaded lazily on first use and memoized for the command.
+/// loaded lazily on first use and memoized for the command. A command that will read several
+/// says so with [`CapabilitySession::load_together`], and the first use loads them all at once.
 #[derive(Debug, Clone)]
 pub struct CapabilitySession {
     installed: HashSet<String>,
@@ -54,6 +55,7 @@ pub struct CapabilitySession {
     reread_stale: bool,
     /// Harnesses already read again: a listing is re-read at most once per session.
     reread: HashSet<HarnessId>,
+    together: Vec<HarnessId>,
     outcomes: BTreeMap<HarnessId, ObservedOutcome<CachedProbeOutcome<Listing>>>,
 }
 
@@ -78,6 +80,7 @@ impl CapabilitySession {
             probe_refresh: options.probe_refresh,
             reread_stale: options.reread_stale,
             reread: HashSet::new(),
+            together: Vec::new(),
             outcomes: BTreeMap::new(),
         }
     }
@@ -94,17 +97,48 @@ impl CapabilitySession {
     }
 
     fn observed(&mut self, harness: HarnessId) -> &ObservedOutcome<CachedProbeOutcome<Listing>> {
+        if registry::probe_spec(harness).is_some() && !self.outcomes.contains_key(&harness) {
+            let mut wanted = std::mem::take(&mut self.together);
+            wanted.retain(|id| *id != harness && !self.outcomes.contains_key(id));
+            wanted.push(harness);
+            self.load(&wanted, self.probe_refresh);
+        }
         self.outcomes
             .entry(harness)
-            .or_insert_with(|| match registry::probe_spec(harness) {
-                Some(spec) => spec
-                    .probe
-                    .load(&self.installed, self.offline, self.probe_refresh),
-                None => ObservedOutcome {
-                    outcome: CachedProbeOutcome::Unavailable,
-                    observation: None,
-                },
+            .or_insert_with(|| ObservedOutcome {
+                outcome: CachedProbeOutcome::Unavailable,
+                observation: None,
             })
+    }
+
+    /// Makes the first listing this session reads load those of `harnesses` with it, at the same
+    /// time: each harness takes seconds to answer. For a pass over many models, which reads most
+    /// of them; one launch must not wait for a harness its route never tries. Name only
+    /// harnesses the project permits.
+    pub fn load_together(&mut self, harnesses: impl IntoIterator<Item = HarnessId>) {
+        self.together = harnesses.into_iter().collect();
+    }
+
+    /// Loads the listings of `harnesses` at the same time, replacing any already loaded.
+    fn load(&mut self, harnesses: &[HarnessId], refresh: ProbeRefreshMode) {
+        let (installed, offline) = (&self.installed, self.offline);
+        let loaded: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = harnesses
+                .iter()
+                .filter_map(|&id| Some((id, registry::probe_spec(id)?.probe)))
+                .map(|(id, probe)| {
+                    (
+                        id,
+                        scope.spawn(move || probe.load(installed, offline, refresh)),
+                    )
+                })
+                .collect();
+            running
+                .into_iter()
+                .map(|(id, probe)| (id, probe.join().expect("harness probe panicked")))
+                .collect()
+        });
+        self.outcomes.extend(loaded);
     }
 
     /// The harness's listing outcome, probing on first use. A native harness has none.
@@ -121,7 +155,7 @@ impl CapabilitySession {
         if !self.reread_stale || self.offline || self.probe_refresh == ProbeRefreshMode::Skip {
             return false;
         }
-        let mut any = false;
+        let mut stale_listings = Vec::new();
         for &harness in harnesses {
             let stale =
                 self.outcomes
@@ -131,18 +165,12 @@ impl CapabilitySession {
                         CachedProbeOutcome::StaleFailed(_) => !Self::failed_recently(observed),
                         _ => false,
                     });
-            if !stale || !self.reread.insert(harness) {
-                continue;
-            }
-            if let Some(spec) = registry::probe_spec(harness) {
-                let reread =
-                    spec.probe
-                        .load(&self.installed, self.offline, ProbeRefreshMode::Synchronous);
-                self.outcomes.insert(harness, reread);
-                any = true;
+            if stale && self.reread.insert(harness) {
+                stale_listings.push(harness);
             }
         }
-        any
+        self.load(&stale_listings, ProbeRefreshMode::Synchronous);
+        !stale_listings.is_empty()
     }
 
     /// Whether the latest read of `observed` failed less than the listing's freshness ago.

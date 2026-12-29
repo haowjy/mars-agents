@@ -476,8 +476,10 @@ impl RouteEnv {
                 .map(|harness| harness.as_str().to_string()),
         );
         session.extend_installed_harnesses(installed);
+        let harness_scope = crate::config::targets::effective_links(settings).harness_scope();
+        session.load_together(harness_scope.permitted());
         Self {
-            harness_scope: crate::config::targets::effective_links(settings).harness_scope(),
+            harness_scope,
             catalog_slugs: models::catalog_model_slugs(&cache),
             cache,
             session,

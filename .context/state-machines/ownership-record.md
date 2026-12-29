@@ -37,7 +37,8 @@ The rules that go wrong in practice:
 - **Divergence is judged against what Mars would write now or wrote before.** A file matching
   either is current. A file matching neither is the user's edit, kept until the source changes.
 - **Config entries are matched by content, not by name**, so a user edit of one entry is a
-  divergence and the rest of the file is untouched.
+  divergence and the rest of the file is untouched. A config entry equal to the desired rendering
+  is adopted even without a record; merge hook files drop surplus matching groups.
 
 ## Instances
 

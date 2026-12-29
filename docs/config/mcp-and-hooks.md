@@ -953,9 +953,18 @@ below, after Codex has found the hooks, so it does not make an untrusted
 project load them.
 
 Mars sorts contributions by package depth, dependency declaration order,
-`order`, and hook name, preserving each native hook array's internal order. It
-appends the managed block after user-authored entries. This guarantees stable
-placement, not execution order—Claude runs matching hooks in parallel.
+`order`, and hook name, preserving each native hook array's internal order. On
+a fresh install it appends the managed entries after user-authored entries.
+On later syncs it keeps matching groups in place where the managed order allows
+and appends the rest. This is placement, not execution order—Claude runs matching
+hooks in parallel.
+
+If `.claude/settings.local.json` or `.codex/hooks.json` still holds a package hook
+after the lock is lost, run `mars sync` with the package still configured. Mars
+takes over an identical matcher group and drops extra copies beyond what the
+package set declares. You can then run `mars remove <dependency>` to remove the
+group. A group with any difference, such as an added handler under the same
+matcher, stays yours; Mars installs the package's group separately.
 
 Within a trusted project, Codex also reviews each new or moved handler in its
 `/hooks` screen and skips it until you approve (`codex-hooks-need-trust`, below).

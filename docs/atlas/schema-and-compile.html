@@ -74,7 +74,7 @@ bundle_schema -> build : "wire types & read"
 - File: src/target_sync/mod.rs:64
 
 ## targets
-Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:173`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`).
+Each target is a single `TargetSpec` row in `src/target/table.rs:28`. Keyed config entries (MCP servers, `.agy` plugin pointer, manifest, and hooks) share one reconciliation engine (`src/target/keyed_entries.rs:173`) over `SectionFormat` (`JsonSection`, `TomlTable`, `JsonTopLevel`, `JsonArrayByField`). Claude and Codex merge hook arrays in `src/target/hook_file.rs`: adopt identical desired groups, drop surplus copies and obsolete recorded groups, and save only when the array changes.
 - File: src/target/table.rs:28
 
 ## own
@@ -190,11 +190,13 @@ stateDiagram-v2
   [*] --> Missing
   Missing --> Owned: write rendered entry, record emitted_json
   [*] --> Unowned: entry Mars never wrote
+  Unowned --> Owned: identical to desired (record without a file write)
   Unowned --> Owned: desired + --force (warn adopted)
   Unowned --> Unowned: desired without --force (warn collision)
   Owned --> Owned: identical or still matches emitted_json
   Owned --> Edited: user modified entry on disk
   Edited --> Owned: --force (warn divergent)
+  Edited --> Owned: identical to desired (record without a file write)
   Edited --> Edited: preserved (warn divergent)
   Owned --> Removed: undesired and still matches emitted_json
 ```

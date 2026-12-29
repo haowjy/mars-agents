@@ -92,7 +92,8 @@ key. The one other place that names a key from outside is a translator from anot
 
 - Mars overwrites or deletes only what it installed and recorded, and leaves anything else
   alone, because people keep their own files beside installed ones (inside an installed skill's
-  directory too). It warns only where leaving a file alone holds back something it was asked to
+  directory too). A target config entry identical to what Mars would write is adopted on sync;
+  extra identical groups in a merge hook file are removed. It warns only where leaving a file alone holds back something it was asked to
   do, such as an unclaimed file where an item should install.
 - Packages come from other people's repositories: Mars reads only the sources and config it
   was given, and a package can't read outside its root or write outside the destination.

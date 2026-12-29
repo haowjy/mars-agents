@@ -22,11 +22,13 @@ stateDiagram-v2
  [*] --> Missing
  Missing --> Owned: write the rendered entry, record emitted_json
  [*] --> Unowned: an entry mars never wrote
+ Unowned --> Owned: identical to desired, record without a file write
  Unowned --> Owned: desired and --force, warn mcp-unmanaged-adopted
- Unowned --> Unowned: desired without --force, warn mcp-unmanaged-collision, no longer desired, never touched
- Owned --> Owned: byte-identical to what mars would write, or still equals emitted_json and is rewritten
+ Unowned --> Unowned: different from desired without --force, warn mcp-unmanaged-collision
+ Owned --> Owned: identical to desired, or still equals emitted_json and is rewritten
  Owned --> Edited: user changed the entry after mars wrote it
  Edited --> Owned: --force, warn mcp-divergent
+ Edited --> Owned: identical to desired, record without a file write
  Edited --> Edited: preserved, warn mcp-divergent
  Owned --> Removed: no longer desired and still equals emitted_json
  Edited --> Edited: preserved, or no longer desired and kept, warn mcp-divergent
@@ -48,37 +50,39 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 
 ## Hook entry
 
-One entry in a hook config file (the `hooks` object of `.claude/settings.local.json`,
-`.codex/hooks.json` or the plugin tree). Hooks are unkeyed array elements,
-so ownership is content equality against the recorded array, and writing is remove-then-append
-instead of keyed replace. Defined by `load`, `write`, `replace`, `holds_recorded` and `remove_recorded` in
-`hook_file.rs`; the single-use removal that reports what it could not confirm is in
+One matcher group in a project's hook config file (the `hooks` object of
+`.claude/settings.local.json` or `.codex/hooks.json`). Hooks are unkeyed array elements.
+The lock's arrays identify recorded groups, and the next rendering identifies groups to adopt.
+Defined by `reconcile` in `hook_file.rs`; the single-use removal that reports what it could not confirm is in
 [hook-entry removal](../../surface_ownership/.context/state-machines.md).
 
 ```mermaid
 stateDiagram-v2
  [*] --> Absent
+ [*] --> Unowned: a group with no matching record
  Absent --> Recorded: append entries, record emitted_json
- Recorded --> Recorded: re-sync sees the entries still present, holds_recorded
+ Unowned --> Recorded: matches a desired group, record emitted_json
+ Unowned --> Removed: extra matching copy of a desired group
+ Recorded --> Recorded: still desired, keep in place when in order
  Recorded --> Diverged: a user edits or deletes a recorded entry
- Diverged --> Diverged: removal leaves it, warns config-divergence, the package entry is appended beside it
- Recorded --> Removed: removal finds it equal to emitted_json
+ Diverged --> Diverged: keep the edit, warn config-divergence, reconcile desired groups separately
+ Recorded --> Removed: no longer desired and equal to emitted_json
  Removed --> [*]: the event key is dropped when its array empties
 ```
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
-- **Divergence is per entry, but reported per hook.** `remove_entries` removes each expected entry
-  still present and returns `(removed, missing)`; `missing > 0` gives one `config-divergence`
-  warning for the whole hook, and nothing marks which entry was lost.
-- **Remove-then-append is one load and one save.** `replace` strips the recorded entries and
-  appends on one document. A kill leaves the old file or the new one; nothing else writes the
-  file between the load and the save. A removal alone (`remove_recorded`, for `mars unlink`)
-  saves only when something went, so otherwise the file's mtime is untouched.
-- **No entry is adopted by content.** `write` and `replace` append every entry, even one the file
-  already holds: equal bytes do not prove Mars wrote them, and a later removal would delete a
-  user's entry. A sync killed after the save and before `mars.lock` therefore appends a
-  duplicate on retry. Known gap; the config-entry journal closes it.
+- **Match whole groups.** Object key order does not matter; matcher, handler order and every
+  field do. A group containing an additional user handler is not a match.
+- **Preserve positions where possible.** Per event, keep the longest prefix of the desired
+  sequence already in order, leave nonmatching user groups in their relative order, remove
+  surplus matches and obsolete recorded groups, and append the rest of the desired sequence.
+  Two desired occurrences of an identical group still get two.
+- **Match previous records separately.** Each recorded occurrence consumes one equal group
+  on disk, from the end. Missing occurrences produce one `config-divergence` warning per hook.
+- **A single load and at most one save.** The file is not rewritten if only the lock changes.
+  A retry after a kill between the save and lock publication adopts the desired groups without
+  appending duplicates. Removal alone uses the same reconciliation without any desired groups.
 - **A malformed file is never overwritten.** `load` validates the shape and refuses anything but
   `hooks: {event: [...]}`.
 - Persisted: `ConfigEntryRecord.emitted_json` per `hook:<event>:<name>`.

@@ -7,6 +7,22 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.11] - 2026-12-29
+
+### Added
+- `*` works inside an MCP name: `mcp(github): allow` with `mcp(github/delete_*): deny` gives an agent the server without its `delete_` tools. It reaches Meridian Flow, OpenCode's agent files, and Claude Code through the launch bundle. A Claude agent file can't hold it, and `mars sync` says so. A `deny` or `ask` like this needs Mars 0.56.11. See [scopes and tool names](https://github.com/haowjy/mars-agents/blob/main/docs/config/agent-profiles.md#ask-scopes-and-tool-names).
+- `@meridian-flow/mars-schema`: `matchToolPattern("mcp", "github/delete_*", "github/delete_repo")` returns `true`, and `project()` gives such a rule the status `known` on `meridian-flow`.
+
+### Changed
+- The first sync rewrites agent files that use `mcp__...` names: OpenCode gets `github_x` or `github_*`, and Claude gets `mcp__github__*` for `mcp__github`. Agents that use only `mcp(server)` or `mcp(server/tool)` don't change.
+- An MCP name with parentheses, such as `mcp(github/delete_*(repo:x))`, is an error. It was accepted and never applied as written.
+- `toolCatalog("opencode").mcp.support.singleToolAcrossServers` is `false`: it now says whether an `allow` can name one tool on every server.
+
+### Fixed
+- `mcp__server__tool` rules reach OpenCode under the name it uses, `server_tool`. They matched nothing.
+- `mcp(*/*): allow` on Claude, and `mcp(*/tool): allow` and `mcp(git*): allow` on OpenCode, are reported as not carried. Claude ignored the first; the other two could also allow tools the rule doesn't name.
+- Importing a Claude agent with `mcp__github__delete_repo(repo:x)` in `disallowedTools` removes the whole tool, as Claude does. It was left open.
+
 ## [0.56.10] - 2026-12-29
 
 ### Fixed

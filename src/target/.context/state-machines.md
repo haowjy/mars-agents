@@ -42,8 +42,9 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
   `write_through` in `config_doc.rs`). The lock records are written afterwards, by the caller. If
   the file write fails, `reconcile` returns the previous records and `changed: false`, so the next
   sync retries instead of orphaning entries.
-- **A takeover needs the save.** The compiler asks `takes_over` first and saves the file; when the
-  save fails it reconciles without force, so the entry stays.
+- **A takeover needs the save.** The compiler asks `takes_over` first and saves the file that
+  `config_destination` resolves for the write, not a link to it. When the save fails it reconciles
+  without force, so the entry stays.
 - A file that will not parse keeps every prior record and reports one warning; the machine has
   no "unreadable" state of its own and borrows `kept`.
 - Persisted: `ConfigEntryRecord.emitted_json` per `<kind prefix><name>` key (`mcp:`, `pointer:`,

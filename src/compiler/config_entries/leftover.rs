@@ -184,7 +184,7 @@ fn settle_hooks(
     }
     let takes_over = force
         && leftovers.values().any(|leftover| leftover.found.wanted)
-        && saves.save_or_keep(target, file, &path, diag);
+        && super::save_config(saves, target, file, &path, diag);
     for (key, leftover) in leftovers {
         let (event, name) = HookEntry::parse_key(&key).expect("made as a hook's key above");
         if leftover.found.wanted && takes_over {

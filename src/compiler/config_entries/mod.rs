@@ -569,6 +569,25 @@ pub(crate) struct KeyedReconciliation {
     pub files_changed: Vec<(String, String, crate::target::KeyedKind)>,
 }
 
+fn save_config(
+    saves: &ConflictSaves,
+    target: &str,
+    file: &str,
+    path: &std::path::Path,
+    diag: &mut DiagnosticCollector,
+) -> bool {
+    match crate::target::config_destination(path) {
+        Ok(destination) => saves.save_or_keep(target, file, &destination, diag),
+        Err(error) => {
+            diag.error(
+                "conflict-save-failed",
+                format!("could not save `{file}`: {error}"),
+            );
+            false
+        }
+    }
+}
+
 /// Reconcile every keyed section each target's adapter declares: a target no longer managed
 /// still gets its recorded entries removed. `force` also takes over an entry that is not Mars's or
 /// was edited, once the file is in its save folder.
@@ -603,7 +622,8 @@ pub(crate) fn reconcile_all_keyed(
             let force = force.is_some_and(|saves| {
                 let inside = section.path.strip_prefix(&format!("{target_root}/"));
                 !keyed_entries::takes_over(&kind, &section, layout, previous, &wanted)
-                    || saves.save_or_keep(
+                    || save_config(
+                        saves,
                         target_root,
                         inside.unwrap_or(section.path),
                         &layout.file(section.path),

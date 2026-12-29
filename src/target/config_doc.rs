@@ -406,7 +406,7 @@ impl Doc {
 /// shared one: write the file it points at, so the link stays and the shared
 /// file updates.
 fn write_through(path: &Path, content: &[u8]) -> Result<(), MarsError> {
-    let path = &resolve_symlinks(path)?;
+    let path = &config_destination(path)?;
     if path.is_file() {
         crate::fs::atomic_write_preserving_permissions(path, content)
     } else {
@@ -414,7 +414,8 @@ fn write_through(path: &Path, content: &[u8]) -> Result<(), MarsError> {
     }
 }
 
-fn resolve_symlinks(path: &Path) -> Result<std::path::PathBuf, MarsError> {
+/// The file a config edit replaces, both for the write and for saving the user's original.
+pub(crate) fn config_destination(path: &Path) -> Result<std::path::PathBuf, MarsError> {
     let mut current = path.to_path_buf();
     // Bound manually followed links to stop cycles.
     for _ in 0..40 {

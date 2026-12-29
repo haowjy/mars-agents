@@ -27,6 +27,7 @@ pub fn keyed_sections(name: &str) -> Vec<(KeyedKind, KeyedSection)> {
 }
 
 pub use config_doc::SectionFormat;
+pub(crate) use config_doc::config_destination;
 pub use keyed_entries::{KeyedKind, KeyedSection};
 pub use mcp_file::McpFile;
 pub(crate) use plugin::HOOK_ENTRY_KIND;

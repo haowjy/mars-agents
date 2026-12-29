@@ -221,7 +221,8 @@ Mars saves your copy when:
   files such as `.claude/agents/coder.md`, plain copies);
 - `mars sync --force` or `mars repair` replaces an edited copy;
 - `mars sync --force` replaces an entry in a shared config file such as `.mcp.json` that you edited
-  or that Mars has no record of (it saves the whole file);
+  or that Mars has no record of. It saves the whole file. If the config is a symlink, Mars
+  edits the file it points to, so the save holds that file's contents rather than the link;
 - a package drops an item whose `.mars/` copy you edited, and Mars removes it.
 
 If the save fails (a read-only `.mars/conflicts/` or an unreadable file, say), Mars leaves your

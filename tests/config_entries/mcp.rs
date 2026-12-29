@@ -403,6 +403,44 @@ fn link_agents_notes_the_deprecation_once_when_asked() {
         .stderr(predicate::str::contains("deprecated link target").count(1));
 }
 
+#[cfg(unix)]
+#[test]
+fn force_saves_the_contents_of_a_linked_config() {
+    let dir = TempDir::new().unwrap();
+    create_mcp_source(&dir, "base", "notes");
+    let project = dir.child("project");
+    project.create_dir_all().unwrap();
+    project
+        .child("mars.toml")
+        .write_str(
+            "[settings]\nmin_mars_version = \"0.57.0\"\ntargets = [\".claude\"]\n\
+             [dependencies.base]\npath = \"../base\"\n",
+        )
+        .unwrap();
+    let original = r#"{"mcpServers":{"notes":{"command":"personal"}}}"#;
+    project.child("mine.json").write_str(original).unwrap();
+    let link = project.child(".mcp.json");
+    std::os::unix::fs::symlink("mine.json", link.path()).unwrap();
+
+    offline_mars(project.path())
+        .current_dir(project.path())
+        .args(["sync", "--force"])
+        .assert()
+        .success();
+
+    assert!(link.path().is_symlink());
+    link.assert(predicate::str::contains("npx"));
+    let save = fs::read_dir(project.child(".mars/conflicts").path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join(".claude/.mcp.json");
+    assert!(!save.is_symlink());
+    assert_eq!(fs::read_to_string(save).unwrap(), original);
+}
+
 #[test]
 fn remove_prunes_stale_config_entries() {
     let dir = TempDir::new().unwrap();

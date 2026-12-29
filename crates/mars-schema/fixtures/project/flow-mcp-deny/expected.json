@@ -75,6 +75,7 @@
     "read",
     "mcp(pubmed/*)"
   ],
+  "load": [],
   "defer": [],
   "deny": [
     "mcp(github/*)",

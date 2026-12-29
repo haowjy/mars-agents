@@ -89,10 +89,10 @@ To make sure no agent in the project can force-push or kill processes:
 "bash(pkill -f *)" = "deny"
 ```
 
-Each entry is a tool key and `allow`, `defer`, `ask` or `deny`. A deny joins every agent's own rules, so no
+Each entry is a tool key and `allow`, `load`, `defer`, `ask` or `deny`. A deny joins every agent's own rules, so no
 package can loosen it. When a rule applies is *strictest wins*: of the rules that match a call,
-`deny` beats `ask` beats `defer` beats `allow`, however narrow the pattern is. An `allow` or `defer` in `[settings.tools]`
-never opens a tool that an agent's own allowlist closes: the project can restrict, not widen.
+`deny` beats `ask` beats `defer` beats `load` beats `allow`, however narrow the pattern is. An `allow`, `load` or
+`defer` in `[settings.tools]` never opens a tool that an agent's own allowlist closes: the project can restrict, not widen.
 
 To let one agent through, use the same key under that agent:
 
@@ -114,7 +114,9 @@ that can never apply (`tool-rule-covered`).
 | A shell limited to some commands | `'*': deny`, `"bash(rg *)": allow`, and an `allow` for each other tool | `bash: deny` beside `bash(rg *): allow` turns the shell off: the deny matches every command and is stricter. No rule limits one capability and leaves every other tool to the harness. |
 | A tool allowed, with a prompt for some calls | `bash: allow`, `"bash(git push *)": ask` | The `ask` is stricter where both match. |
 | An exception inside a deny | Narrow the deny: `"bash(git push *)": deny`, not `"bash(git *)": deny` with `"bash(git status *)": allow` | An allow never beats a deny that matches the same call. |
-| A tool available but not loaded up front | `web: defer`, or `'*': defer` with an `allow` for each tool the agent uses every time | Same permission as `allow`. Only Meridian Flow defers it; other apps are given `allow`. |
+| A tool available, its definition never sent up front | `web: defer` or `mcp(github): defer`, or `'*': defer` with a `load` or `allow` for each tool the agent uses every time | Same permission as `allow`. Only Meridian Flow is given `defer` and `load`; other apps are given `allow`. |
+| A tool's definition always sent up front | `read: load`, `mcp(github/create_issue): load` | Same permission as `allow`. See [when a definition loads](config/agent-profiles.md#when-a-definition-loads-allow-load-and-defer). |
+| One tool of an MCP server sent up front | `mcp(github): allow` with `mcp(github/create_issue): load` | Beside `mcp(github): defer` the `load` would have no effect: `defer` is stricter. |
 | No file changes | `edit: deny` | It covers `write` and `notebook`; a `write: allow` beside it never applies. |
 | No web access | `web: deny` | It covers `web_search` and `web_fetch`; a `web_fetch: allow` beside it never applies. |
 | One rule in every agent of a package | [`[package.tools]`](config/mars-toml.md#package-tool-rules-packagetools) | A profile's own entry for the same key wins. |

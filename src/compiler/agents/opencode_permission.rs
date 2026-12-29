@@ -506,11 +506,11 @@ fn read_author(value: &OrderedValue, notes: &mut Notes<'_>) -> (Option<ToolActio
     (star, keys)
 }
 
-/// An effect in OpenCode's own words, which have no `defer`.
+/// An effect in OpenCode's own words, which have no `load` or `defer`.
 fn read_effect(value: &OrderedValue) -> Option<ToolAction> {
     match value {
         OrderedValue::String(effect) => {
-            ToolAction::parse(effect).filter(|action| *action != ToolAction::Defer)
+            ToolAction::parse(effect).filter(|action| !action.sets_loading())
         }
         _ => None,
     }

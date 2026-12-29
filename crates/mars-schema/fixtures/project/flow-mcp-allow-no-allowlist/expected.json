@@ -41,6 +41,7 @@
     "read",
     "mcp(pubmed/search)"
   ],
+  "load": [],
   "defer": [],
   "deny": [],
   "ask": [],

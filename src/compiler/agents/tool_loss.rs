@@ -66,8 +66,8 @@ pub(super) struct ToolLosses {
     pub project: Vec<ProjectLoss>,
 }
 
-/// Every restriction `tools` places on the agent that `carries` cannot write, and each `defer`,
-/// quietly. A plain grant loses nothing and records nothing.
+/// Every restriction `tools` places on the agent that `carries` cannot write, and each `load` and
+/// `defer`, quietly. A plain grant loses nothing and records nothing.
 pub(super) fn losses(
     tools: &EffectiveToolPolicy,
     harness: HarnessId,
@@ -77,7 +77,7 @@ pub(super) fn losses(
     let projection = project(tools, harness);
     let mut lost: Vec<(Lost, String)> = Vec::new();
     let mut covered: Vec<String> = Vec::new();
-    let mut deferred: Vec<String> = Vec::new();
+    let mut loading: Vec<String> = Vec::new();
     let mut project: Vec<ProjectLoss> = Vec::new();
 
     for (rule, projected) in projection.rules() {
@@ -148,21 +148,10 @@ pub(super) fn losses(
         }
     }
 
-    // The projection already says `allow` for these; the profile's own rules say `defer`.
-    for rule in tools
-        .rules
-        .iter()
-        .filter(|rule| rule.action == ToolAction::Defer)
-    {
-        let label = format!("defer {}", rule.render());
-        lose_quietly(
-            rule,
-            label,
-            target,
-            DEFER_LOADS,
-            &mut deferred,
-            &mut project,
-        );
+    // The projection already says `allow` for these; the profile's own rules say `load` or `defer`.
+    for rule in tools.rules.iter().filter(|rule| rule.action.sets_loading()) {
+        let label = format!("{} {}", rule.action.as_str(), rule.render());
+        lose_quietly(rule, label, target, APP_LOADS, &mut loading, &mut project);
     }
 
     if tools.is_allowlist() && !carries.allowlist {
@@ -191,7 +180,7 @@ pub(super) fn losses(
         })
         .collect();
 
-    for (quiet, why) in [(covered, SANDBOX_COVERS_WRITES), (deferred, DEFER_LOADS)] {
+    for (quiet, why) in [(covered, SANDBOX_COVERS_WRITES), (loading, APP_LOADS)] {
         if !quiet.is_empty() {
             fields.push(LossyField {
                 field: format!("tools ({})", quiet.join(", ")),
@@ -277,7 +266,7 @@ fn lose_quietly(
 const SANDBOX_COVERS_WRITES: &str =
     "the read-only sandbox written to this file already blocks file writes";
 
-const DEFER_LOADS: &str = "the tool is allowed, and its definition is not deferred";
+const APP_LOADS: &str = "the tool is allowed, and its definition loads as this app loads any other";
 
 /// An allow list the file cannot hold withholds every tool it does not name; the shell too,
 /// unless the list grants it plainly.

@@ -18,11 +18,11 @@ use crate::tool_rule_map::ToolRuleMap;
 ///    what two answers (the agent's, the project's; the stricter decides) would. A project-wide
 ///    rule restricts every agent and widens none:
 ///
-///    | project rule | no `'*'` | `'*': allow` or `defer` | `'*': ask` | `'*': deny` |
+///    | project rule | no `'*'` | `'*'` a grant | `'*': ask` | `'*': deny` |
 ///    |---|---|---|---|---|
 ///    | `deny` | joins | joins | joins | joins |
 ///    | `ask` | joins | joins | joins | cut down by [`cut_down`] |
-///    | `defer` | joins | joins | cut down | cut down |
+///    | `load`, `defer` | joins | joins | cut down | cut down |
 ///    | `allow` | joins | dropped | dropped | dropped |
 ///
 ///    A project-wide rule the agent already states adds nothing: the agent's rule stays, with its
@@ -73,7 +73,7 @@ pub fn effective_tools_for_rules(
         .flat_map(|overlay| overlay.iter())
         .filter(|(name, action)| {
             agent_rules.iter().any(|held| {
-                // A launch bundle writes the overlay's `defer` as `allow`: the same permission.
+                // A launch bundle writes the overlay's `load` or `defer` as `allow`: the same permission.
                 held.origin == RuleOrigin::Overlay
                     && (held.action == *action || held.action.is_grant() && action.is_grant())
                     && parsed_key(held) == *name.parsed()
@@ -121,8 +121,9 @@ fn join_project(
         match agent_star {
             // The agent's own default already answers, and an allow is never stricter.
             Some(_) if rule.action == ToolAction::Allow => {}
-            // Looser than the default: joined as written, it would open what the default closes.
-            Some(star) if rule.action.strictness() < star.strictness() => {
+            // Looser than a default that closes tools: joined as written, it would open them. A
+            // `'*'` that grants closes nothing, whatever it says about loading.
+            Some(star) if !star.is_grant() && rule.action.strictness() < star.strictness() => {
                 for cut in cut_down(&rule, &agent_grants) {
                     policy.push_unique(cut);
                 }
@@ -133,19 +134,22 @@ fn join_project(
     policy
 }
 
-/// A project-wide `ask` or `defer` looser than the agent's `'*'`, which refuses or asks about every
+/// A project-wide `ask`, `load` or `defer` looser than the agent's `'*'`, which refuses or asks about every
 /// tool the agent does not grant: it may only apply where the agent grants, never loosen the
 /// agent's answer. For each agent grant `G`:
 /// - `G` covers or equals the rule: the rule joins as written.
-/// - the rule covers `G`, or [`relation`] cannot tell: a rule with `G`'s key joins, which only
-///   restricts more than the pair needs. A `defer` has no such rule for a scoped `G`, and is left
-///   out: it changes what is loaded, so nothing is let through.
+/// - the rule covers `G`: a rule with `G`'s key joins. A `load` or `defer` has no such rule for a
+///   `G` with a pattern, and is left out: it changes what is loaded, so nothing is let through.
+/// - [`relation`] cannot tell: an `ask` joins with `G`'s key, which only restricts more than the
+///   pair needs. A `load` or `defer` is left out, because `G` may be another server's tool
+///   (`mcp(slack)` against `mcp__github__x`) or hold more tools than the rule names.
 /// - the two are disjoint: nothing.
 fn cut_down(rule: &ToolRule, agent_grants: &[ToolRule]) -> Vec<ToolRule> {
     let mut rules = Vec::new();
     for grant in agent_grants {
         match relation(ToolKey::from(grant), ToolKey::from(rule)) {
             Relation::Equal | Relation::Covers => rules.push(rule.clone()),
+            Relation::Unknown if rule.action.sets_loading() => {}
             Relation::CoveredBy | Relation::Unknown => {
                 let key = parsed_key(grant);
                 if rule.action.accepts(&key).is_ok() {
@@ -454,7 +458,7 @@ mod tests {
             })
     }
 
-    /// Deny, then ask, then defer, then allow among the rules that match; `fallback` when none does.
+    /// Deny, then ask, then defer, then load, then allow among the rules that match; `fallback` when none does.
     fn answer(rules: &[ToolRule], call: Call, fallback: Option<ToolAction>) -> Option<ToolAction> {
         rules
             .iter()

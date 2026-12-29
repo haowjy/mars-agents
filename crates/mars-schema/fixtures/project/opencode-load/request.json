@@ -1,0 +1,60 @@
+{
+  "host": "opencode",
+  "rules": [
+    {
+      "capability": "*",
+      "pattern": null,
+      "action": "deny"
+    },
+    {
+      "capability": "read",
+      "pattern": null,
+      "action": "load"
+    },
+    {
+      "capability": "web",
+      "pattern": null,
+      "action": "defer"
+    },
+    {
+      "capability": "web_search",
+      "pattern": null,
+      "action": "load"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "github/*",
+      "action": "allow"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "github/create_issue",
+      "action": "load"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "pubmed/*",
+      "action": "defer"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "pubmed/search",
+      "action": "load"
+    },
+    {
+      "capability": "mcp__slack__post",
+      "pattern": null,
+      "action": "load"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "linear/*",
+      "action": "load"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "linear/delete",
+      "action": "deny"
+    }
+  ]
+}

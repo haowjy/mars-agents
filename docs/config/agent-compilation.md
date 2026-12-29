@@ -184,14 +184,15 @@ reaches `.claude` as a `disallowedTools` entry and `.opencode` as a permission e
 agent's own denies; the other targets carry none. A rule that a stricter one covers stays in the
 bundle with no native name and a `note`, and is not written to the file.
 
-### `defer`
+### `load` and `defer`
 
-No harness here takes a tool to defer from Mars, so `defer` is written as `allow` for all of them,
-before anything below is worked out: the agent has the tool, and its definition loads as the harness
-loads any other. The launch bundle's rule says `allow` with a `note`, and `--verbose` lists the rule
-as not carried. `'*': defer` is `'*': allow`, not an allowlist. An OpenCode `permission` block under
-`harness-overrides` is in OpenCode's own words, which have no `defer`: Mars leaves such an entry out
-and reports it.
+Mars tells no harness here when to load a tool's definition, so `load` and `defer` are written as
+`allow` for all of them, before anything below is worked out: the agent has the tool, and its
+definition loads as the harness loads any other. The files are the ones `allow` would give, MCP rules
+included. The launch bundle's rule says `allow` with a `note`, and `--verbose` lists the rule
+as not carried. `'*': defer` and `'*': load` are `'*': allow`, not an allowlist. An OpenCode
+`permission` block under `harness-overrides` is in OpenCode's own words, which have no `load` or
+`defer`: Mars leaves such an entry out and reports it.
 
 ### Tool name projection
 
@@ -287,7 +288,7 @@ Claude's valid scoped spelling and stays unchanged.
 MCP refs keep their own projection (below), and `mcp__…` wire tokens pass through verbatim.
 
 **The strictest rule keeps a native name.** On every harness, of the rules that match a call
-the strictest action wins (deny, then ask, then defer, then allow), however narrow a key is. Mars applies
+the strictest action wins (deny, then ask, then defer, then load, then allow), however narrow a key is. Mars applies
 that to each native permission name before anything is emitted: when rules of different
 actions name the same name, the strictest keeps it and the others lose it. `edit: deny` with
 `write: allow` denies `Write` on Claude and `write` on Pi, because `edit` covers `Write` and the
@@ -634,7 +635,7 @@ YAML frontmatter + markdown body.
 
 ## MCP tool-policy references
 
-MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `deny` or `ask`). This
+MCP access is gated with inline `mcp(...)` entries in `tools` (`allow`, `load`, `defer`, `deny` or `ask`). This
 replaces the removed `mcp-tools:` frontmatter field. Grammar and authoring examples:
 [Changing an agent for your project](../agent-settings.md#what-to-write).
 
@@ -664,7 +665,7 @@ broaden permissions) and recorded as approximate lossiness.
 | `mcp(*/tool)` | — (lossy) | `*_tool` | — | — |
 | `mcp(*/*)` | `mcp__*` | `*_*` | — | — |
 
-**Antigravity** — `agy` gives every agent every MCP server and no `tools` entry names one. An `mcp(...)` allow writes nothing and loses nothing. A deny or `ask` cannot be applied: it is reported as a lost restriction.
+**Antigravity** — `agy` gives every agent every MCP server and no `tools` entry names one. An `mcp(...)` `allow`, `load` or `defer` writes nothing and loses nothing. A deny or `ask` cannot be applied: it is reported as a lost restriction.
 
 **Codex** — per-tool MCP gating lives in server config (`mcp_servers.enabled_tools`), not
 the agent tool list. Tool-list `mcp(...)` refs record lossiness; whole-server enable is
@@ -744,7 +745,7 @@ Quiet by default, listed with its reason under `--verbose`:
 | A deny of `edit`, `write` or `notebook` on a Codex agent with `sandbox: read-only` | The Codex file carries that sandbox, which already blocks file writes. Mars checks the agent's sandbox; any other sandbox, and every other target (whose files carry none), keep the line |
 | `network: allow` or `default_network = "allow"`, a plain grant, `user-invocable: false`, `model-invocable: false`, an OpenCode `permission` entry that Mars's rules for the same tool replace, an MCP grant on Pi, every skill field | Nothing the author withheld is lost, or the field restricts nothing |
 | A `harness-overrides` key that is not a known permission key (`name`, `model`, `developer_instructions`, `mode`, an unknown key, …) | Not a known restriction; recorded, shown by `--verbose` |
-| A `defer` rule | The tool is allowed, and its definition loads as usual |
+| A `load` or `defer` rule | The tool is allowed, and its definition loads as usual |
 | Approximate mappings | The closest native equivalent; the semantics differ slightly |
 
 `--verbose` (on `sync`, `upgrade`, `check` and `build plugin`) prints one warning per agent and

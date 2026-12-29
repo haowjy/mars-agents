@@ -1,0 +1,219 @@
+{
+  "host": "claude",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "read",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "Read"
+      ],
+      "native_tools": [
+        "Read"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "WebSearch",
+        "WebFetch"
+      ],
+      "native_tools": [
+        "WebSearch",
+        "WebFetch"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web_search",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "WebSearch"
+      ],
+      "native_tools": [
+        "WebSearch"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__github__*"
+      ],
+      "native_tools": [
+        "mcp__github__*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/create_issue",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__github__create_issue"
+      ],
+      "native_tools": [
+        "mcp__github__create_issue"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "pubmed/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__pubmed__*"
+      ],
+      "native_tools": [
+        "mcp__pubmed__*"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "pubmed/search",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__pubmed__search"
+      ],
+      "native_tools": [
+        "mcp__pubmed__search"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__slack__post",
+        "pattern": null,
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__slack__post"
+      ],
+      "native_tools": [
+        "mcp__slack__post"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "linear/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__linear__*"
+      ],
+      "native_tools": [
+        "mcp__linear__*"
+      ],
+      "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "linear/delete",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp__linear__delete"
+      ],
+      "native_tools": [
+        "mcp__linear__delete"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "Read",
+    "WebSearch",
+    "WebFetch",
+    "mcp__slack__post",
+    "mcp__github__*",
+    "mcp__github__create_issue",
+    "mcp__pubmed__*",
+    "mcp__pubmed__search",
+    "mcp__linear__*"
+  ],
+  "load": [],
+  "defer": [],
+  "deny": [
+    "mcp__linear__delete"
+  ],
+  "ask": [],
+  "available": [
+    "Read",
+    "WebSearch",
+    "WebFetch",
+    "mcp__slack__post",
+    "mcp__github__*",
+    "mcp__github__create_issue",
+    "mcp__pubmed__*",
+    "mcp__pubmed__search",
+    "mcp__linear__*"
+  ]
+}

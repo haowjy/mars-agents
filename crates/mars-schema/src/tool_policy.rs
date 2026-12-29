@@ -12,7 +12,10 @@ use serde_yaml::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ToolAction {
+    /// Allowed; the app decides whether the tool's definition is sent up front.
     Allow,
+    /// Allowed, with the tool's definition sent up front.
+    Load,
     /// Allowed, with the tool's definition left out of the request until the Agent asks for it.
     Defer,
     Deny,
@@ -22,6 +25,7 @@ pub enum ToolAction {
 impl ToolAction {
     crate::field_catalog::field_values! { (), self;
         Allow => "allow", "Make matching tool calls available.";
+        Load => "load", "Make a tool available and load its definition up front.";
         Defer => "defer", "Make a tool available without loading its definition up front.";
         Deny => "deny", "Block matching tool calls.";
         Ask => "ask", "Request approval for matching tool calls.";
@@ -41,24 +45,30 @@ impl ToolAction {
     pub fn strictness(self) -> u8 {
         match self {
             Self::Allow => 0,
-            Self::Defer => 1,
-            Self::Ask => 2,
-            Self::Deny => 3,
+            Self::Load => 1,
+            Self::Defer => 2,
+            Self::Ask => 3,
+            Self::Deny => 4,
         }
     }
 
-    /// Whether the Agent may use the tool with no prompt. `defer` is about size, not permission:
-    /// it passes every check `allow` does.
+    /// Whether the Agent may use the tool with no prompt. `load` and `defer` are about size, not
+    /// permission: they pass every check `allow` does.
     pub fn is_grant(self) -> bool {
-        matches!(self, Self::Allow | Self::Defer)
+        self == Self::Allow || self.sets_loading()
     }
 
-    /// Whether a rule for `name` can carry this action. A definition loads whole, so `defer`
-    /// takes neither a pattern nor an MCP key; a host that writes it as `allow` would otherwise
-    /// grant that scope under `'*': deny`.
+    /// Whether the action is a grant that also says when the tool's definition loads. Only Meridian
+    /// Flow is given one; every other host is given `allow`.
+    pub fn sets_loading(self) -> bool {
+        matches!(self, Self::Load | Self::Defer)
+    }
+
+    /// Whether a rule for `name` can carry this action. A definition loads whole, so `load` and
+    /// `defer` take no pattern; an MCP key names whole tools, so it is not one.
     pub fn accepts(self, name: &ParsedToolName) -> Result<(), ToolNameParseError> {
-        if self == Self::Defer && (name.pattern.is_some() || name.capability.names_mcp()) {
-            return Err(ToolNameParseError::ScopedDefer);
+        if self.sets_loading() && name.pattern.is_some() {
+            return Err(ToolNameParseError::ScopedLoading);
         }
         Ok(())
     }
@@ -94,7 +104,7 @@ impl RuleOrigin {
 /// One tool-policy statement: `action` for `capability`, optionally narrowed by `pattern`.
 ///
 /// Rules are kept in profile order, which carries no precedence: of the rules that match a call,
-/// the strictest action wins (deny, then ask, then defer, then allow), however narrow a key is.
+/// the strictest action wins (deny, then ask, then defer, then load, then allow), however narrow a key is.
 /// [`crate::tool_project::project`] applies the same order to a native name two rules share, and
 /// gives a rule that a stricter one covers no native name.
 #[derive(Debug, Clone)]
@@ -406,7 +416,7 @@ fn parse_tools_field(val: &Value, on_invalid: OnInvalid<'_>) -> Vec<ToolRule> {
         on_invalid(
             field.clone(),
             &crate::ordered::plain(val),
-            "plain list or mapping of tool to allow|defer|deny|ask; package profiles cannot replace a permission set",
+            "plain list or mapping of tool to allow|load|defer|deny|ask; package profiles cannot replace a permission set",
         );
         return Vec::new();
     }
@@ -449,7 +459,7 @@ fn parse_tools_field(val: &Value, on_invalid: OnInvalid<'_>) -> Vec<ToolRule> {
             on_invalid(
                 field,
                 raw,
-                "list of tool names or mapping of tool to allow|defer|deny|ask",
+                "list of tool names or mapping of tool to allow|load|defer|deny|ask",
             );
             Vec::new()
         }
@@ -457,7 +467,7 @@ fn parse_tools_field(val: &Value, on_invalid: OnInvalid<'_>) -> Vec<ToolRule> {
             on_invalid(
                 field,
                 &crate::ordered::plain(val),
-                "mapping of tool to allow|defer|deny|ask",
+                "mapping of tool to allow|load|defer|deny|ask",
             );
             Vec::new()
         }

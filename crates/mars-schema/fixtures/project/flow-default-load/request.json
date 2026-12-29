@@ -1,0 +1,20 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    {
+      "capability": "*",
+      "pattern": null,
+      "action": "load"
+    },
+    {
+      "capability": "mcp",
+      "pattern": "*/*",
+      "action": "defer"
+    },
+    {
+      "capability": "web",
+      "pattern": null,
+      "action": "allow"
+    }
+  ]
+}

@@ -84,6 +84,7 @@
     "bash",
     "mcp(github/*)"
   ],
+  "load": [],
   "defer": [],
   "deny": [
     "mcp(github/x)"

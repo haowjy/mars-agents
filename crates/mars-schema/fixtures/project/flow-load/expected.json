@@ -1,0 +1,218 @@
+{
+  "host": "meridian-flow",
+  "default": "deny",
+  "rules": [
+    {
+      "rule": {
+        "capability": "*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": null,
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "read",
+        "pattern": null,
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "read"
+      ],
+      "native_tools": [
+        "read"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web",
+        "pattern": null,
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "web_search",
+        "web_fetch"
+      ],
+      "native_tools": [
+        "web_search",
+        "web_fetch"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "web_search",
+        "pattern": null,
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then load, then allow); this rule is left out",
+      "covered_by": {
+        "action": "defer",
+        "key": "web"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/*)"
+      ],
+      "native_tools": [
+        "mcp(github/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/create_issue",
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/create_issue)"
+      ],
+      "native_tools": [
+        "mcp(github/create_issue)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "pubmed/*",
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(pubmed/*)"
+      ],
+      "native_tools": [
+        "mcp(pubmed/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "pubmed/search",
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": {
+        "action": "defer",
+        "key": "mcp(pubmed/*)"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp__slack__post",
+        "pattern": null,
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(slack/post)"
+      ],
+      "native_tools": [
+        "mcp(slack/post)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "linear/*",
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(linear/*)"
+      ],
+      "native_tools": [
+        "mcp(linear/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "linear/delete",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(linear/delete)"
+      ],
+      "native_tools": [
+        "mcp(linear/delete)"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "mcp(github/*)"
+  ],
+  "load": [
+    "read",
+    "mcp(slack/post)",
+    "mcp(github/create_issue)",
+    "mcp(linear/*)"
+  ],
+  "defer": [
+    "web_search",
+    "web_fetch",
+    "mcp(pubmed/*)"
+  ],
+  "deny": [
+    "mcp(linear/delete)"
+  ],
+  "ask": [],
+  "available": [
+    "read",
+    "web_search",
+    "web_fetch",
+    "mcp(slack/post)",
+    "mcp(github/*)",
+    "mcp(github/create_issue)",
+    "mcp(pubmed/*)",
+    "mcp(pubmed/search)",
+    "mcp(linear/*)"
+  ]
+}

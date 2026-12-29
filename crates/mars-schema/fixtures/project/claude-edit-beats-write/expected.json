@@ -33,7 +33,7 @@
       "status": "known",
       "native": [],
       "native_tools": [],
-      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then allow); this rule is left out",
+      "note": "a stricter rule controls the same native tool and wins (deny, then ask, then defer, then load, then allow); this rule is left out",
       "covered_by": {
         "action": "deny",
         "key": "edit"
@@ -41,6 +41,7 @@
     }
   ],
   "allow": [],
+  "load": [],
   "defer": [],
   "deny": [
     "Edit",

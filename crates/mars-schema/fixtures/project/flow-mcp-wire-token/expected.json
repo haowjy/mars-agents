@@ -83,6 +83,7 @@
   "allow": [
     "mcp(github/*)"
   ],
+  "load": [],
   "defer": [],
   "deny": [
     "mcp(pubmed/search)"

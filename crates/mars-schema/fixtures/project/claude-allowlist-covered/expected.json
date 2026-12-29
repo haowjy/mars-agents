@@ -50,6 +50,7 @@
     }
   ],
   "allow": [],
+  "load": [],
   "defer": [],
   "deny": [
     "Bash"

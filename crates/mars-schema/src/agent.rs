@@ -1237,7 +1237,7 @@ pub(crate) static AGENT_FIELDS: LazyLock<[Field<AgentProfile>; 21]> = LazyLock::
             "tools",
             Shape::choices(tool_policy::ToolAction::CHOICES).map(),
             json!([]),
-            "Allow, defer, deny, or ask before using tools that match a rule.",
+            "Allow, load, defer, deny, or ask before using tools that match a rule.",
             |key, value, profile, diags| {
                 if value.is_sequence() {
                     diags.push(SchemaDiagnostic::new(

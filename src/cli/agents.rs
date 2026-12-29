@@ -83,7 +83,7 @@ struct AgentDetail<'a> {
     effort: &'a str,
     rules: &'a [ToolRule],
     /// Deprecated: derived from `rules`; cannot carry `ask`, `*` or the capability, nor tell
-    /// a `defer` from an `allow`.
+    /// a `load` or `defer` from an `allow`.
     tools: Vec<String>,
     #[serde(rename = "disallowed-tools")]
     disallowed_tools: Vec<String>,

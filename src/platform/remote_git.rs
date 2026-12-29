@@ -29,6 +29,10 @@ use crate::error::{MarsError, SilentRemote};
 /// (`uploadpack.keepAlive`), and Cargo gives up at 30 after two retries. Mars doesn't retry.
 const SILENCE_LIMIT_SECS: u64 = 60;
 
+/// The limit for a lookup Mars can do without. It is two of those keepalives, and a launch may be
+/// waiting for it.
+const OPTIONAL_SILENCE_LIMIT_SECS: u64 = 10;
+
 /// How often the wait for a first HTTP answer looks at the trace.
 const TRACE_POLL: Duration = Duration::from_millis(250);
 
@@ -36,7 +40,8 @@ const TRACE_POLL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Login {
     Ask,
-    /// One that needs a password fails.
+    /// One that needs a password fails, and so does one whose server stays silent for a few
+    /// seconds: Mars can do without the answer.
     Never,
 }
 
@@ -53,7 +58,10 @@ impl Login {
             Self::Ask => run_remote_git(args, cwd, url, context),
             Self::Never => {
                 let mut group = BackgroundGroup::new()?;
-                run_background_remote_git(args, cwd, url, context, |command| group.spawn(command))
+                let limit = OPTIONAL_SILENCE_LIMIT_SECS;
+                run_unattended(args, cwd, url, context, limit, |command| {
+                    group.spawn(command)
+                })
             }
         }
     }
@@ -66,7 +74,7 @@ pub(crate) fn run_remote_git(
     url: &str,
     context: &str,
 ) -> Result<String, MarsError> {
-    run(args, cwd, url, context, Command::spawn)
+    run(args, cwd, url, context, SILENCE_LIMIT_SECS, Command::spawn)
 }
 
 /// The same, started by `spawn` away from the terminal. It asks for no password, on a terminal, in
@@ -78,7 +86,18 @@ pub(crate) fn run_background_remote_git(
     context: &str,
     spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
 ) -> Result<String, MarsError> {
-    run(args, cwd, url, context, |command| {
+    run_unattended(args, cwd, url, context, SILENCE_LIMIT_SECS, spawn)
+}
+
+fn run_unattended(
+    args: &[&str],
+    cwd: &Path,
+    url: &str,
+    context: &str,
+    silence_secs: u64,
+    spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
+) -> Result<String, MarsError> {
+    run(args, cwd, url, context, silence_secs, |command| {
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "")
@@ -94,6 +113,7 @@ fn run(
     cwd: &Path,
     url: &str,
     context: &str,
+    silence_secs: u64,
     spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
 ) -> Result<String, MarsError> {
     // Files, not pipes: nothing has to drain them, and a helper that outlives git holds up no one.
@@ -103,7 +123,7 @@ fn run(
 
     let mut command = Command::new("git");
     remove_git_local_env(&mut command);
-    limit_silence(&mut command, cwd);
+    limit_silence(&mut command, cwd, silence_secs);
     command
         .args(args)
         .current_dir(cwd)
@@ -127,10 +147,8 @@ fn run(
             detail,
         })
     };
-    let Some(status) = wait_while_answering(&mut child, trace.path())? else {
-        return Err(silent(format!(
-            "no answer for {SILENCE_LIMIT_SECS} seconds"
-        )));
+    let Some(status) = wait_while_answering(&mut child, trace.path(), silence_secs)? else {
+        return Err(silent(format!("no answer for {silence_secs} seconds")));
     };
     let stdout = read_back(&mut stdout)?;
     let stderr = read_back(&mut stderr)?;
@@ -144,7 +162,7 @@ fn run(
 
 /// Make curl and ssh give up on a silent server. A low-speed limit the user set for git, and the
 /// options in their own ssh command, stay as they are.
-fn limit_silence(command: &mut Command, cwd: &Path) {
+fn limit_silence(command: &mut Command, cwd: &Path, silence_secs: u64) {
     let user = git_config(
         cwd,
         r"^(http\.lowspeed(limit|time)|core\.sshcommand|ssh\.variant)$",
@@ -158,7 +176,7 @@ fn limit_silence(command: &mut Command, cwd: &Path) {
     // Fewer than 1 byte a second for the whole time: any movement at all keeps a clone going.
     for (key, value) in [
         ("http.lowspeedlimit", 1),
-        ("http.lowspeedtime", SILENCE_LIMIT_SECS),
+        ("http.lowspeedtime", silence_secs),
     ] {
         if configured(key).is_none() {
             command.arg("-c").arg(format!("{key}={value}"));
@@ -188,8 +206,8 @@ fn limit_silence(command: &mut Command, cwd: &Path) {
     if can_append_openssh_options(&ssh.to_string_lossy()) {
         // `ServerAlive*` also times the key exchange and the login.
         ssh.push(format!(
-            " -o ConnectTimeout={SILENCE_LIMIT_SECS} -o ServerAliveInterval={} -o ServerAliveCountMax=4",
-            SILENCE_LIMIT_SECS / 4
+            " -o ConnectTimeout={silence_secs} -o ServerAliveInterval={} -o ServerAliveCountMax=4",
+            silence_secs / 4
         ));
         command.env("GIT_SSH_COMMAND", ssh);
     }
@@ -250,6 +268,7 @@ fn server_answered(trace: &str) -> bool {
 fn wait_while_answering(
     child: &mut Child,
     trace: &Path,
+    silence_secs: u64,
 ) -> io::Result<Option<std::process::ExitStatus>> {
     let mut helpers = ProcessTreeGuard::for_descendants(child);
     let mut seen = 0;
@@ -267,7 +286,7 @@ fn wait_while_answering(
             last_change = Instant::now();
         }
         // Without curl there is no trace, and ssh keeps the time.
-        if seen > 0 && last_change.elapsed() >= Duration::from_secs(SILENCE_LIMIT_SECS) {
+        if seen > 0 && last_change.elapsed() >= Duration::from_secs(silence_secs) {
             // Losing its helper, git removes a clone it began and exits.
             helpers.kill();
             if child.wait_timeout(Duration::from_secs(5))?.is_none() {

@@ -285,7 +285,7 @@ While Mars waits, a terminal shows which source it is waiting for, and Ctrl-C st
 
 In a project whose `mars.lock` [holds only versions](config/mars-toml.md#share-marslock-between-machines),
 `mars sync` also asks for the original of a package you override, until it has fetched it once. If
-that server never answers, each sync waits 60 seconds and then goes on without it.
+that server never answers, each sync waits 10 seconds and then goes on without it.
 
 To see whether the server answers at all, ask it with git, as Mars does:
 

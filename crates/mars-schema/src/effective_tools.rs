@@ -11,7 +11,7 @@ use crate::tool_rule_map::ToolRuleMap;
 
 /// The rules for one agent:
 ///
-/// 1. The agent's side: `profile` without each key the overlay's rule entries name, with the
+/// 1. The agent's side: `profile` without each key the overlay's rule entries name,
 ///    then those entries (origin `Overlay`).
 /// 2. The project-wide side: `project` without the keys the overlay names, origin `Project`,
 ///    shaped by the agent's `'*'` rule so that the one flat list gives, under strictest-wins,

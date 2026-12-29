@@ -634,6 +634,8 @@ project, and for a launch with no agent. It takes the keys of a profile's `tools
   as it is, and an MCP allow it cannot compare: `mcp(*/search)` against `mcp(github)`, or a wire
   token (`mcp__github__search`) against an `mcp(...)` key.
   An agent's `'*': defer` or `'*': load` closes nothing, so a project-wide `read = "load"` reaches it.
+  No harness Mars writes files for is told when a definition loads, so in `[settings.tools]` these two
+  change nothing there beyond permitting the tool ([`load` and `defer`](agent-compilation.md#load-and-defer)).
   Someone who wants one agent widened writes it in `[agents.<name>.tools]`, which names the
   agent.
 - **Covered rules stay.** A rule a stricter rule covers by key never applies, as a project

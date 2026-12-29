@@ -188,10 +188,12 @@ bundle with no native name and a `note`, and is not written to the file.
 
 Mars tells no harness here when to load a tool's definition, so `load` and `defer` are written as
 `allow` for all of them, before anything below is worked out: the agent has the tool, and its
-definition loads as the harness loads any other. The files are the ones `allow` would give, MCP rules
-included. The launch bundle's rule says `allow` with a `note`, and `--verbose` lists the rule
-as not carried. `'*': defer` and `'*': load` are `'*': allow`, not an allowlist. An OpenCode
-`permission` block under `harness-overrides` is in OpenCode's own words, which have no `load` or
+definition loads as the harness loads any other. For an agent's own rules, the files are the ones
+`allow` would give, MCP rules included. A `load` or `defer` in `[settings.tools]` can add an entry
+where a project-wide `allow` is dropped (an agent with a `'*'` rule), such as `mcp__github__search`
+for an agent that allows `mcp(github)`; it names only tools the agent already allows. The launch
+bundle's rule says `allow` with a `note`, and `--verbose` lists the rule as not carried. `'*': defer` and
+`'*': load` are `'*': allow`, not an allowlist. An OpenCode `permission` block under `harness-overrides` is in OpenCode's own words, which have no `load` or
 `defer`: Mars leaves such an entry out and reports it.
 
 ### Tool name projection

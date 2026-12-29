@@ -480,8 +480,6 @@ pub(crate) fn can_be_provided(key: &str) -> bool {
 use crate::layout::{LOCK_FILE, Layout};
 /// The version Mars writes, in both files.
 const LOCK_VERSION: u32 = 3;
-/// A `mars.lock` that holds `[dependencies.*]` and nothing else. Read, never written.
-const VERSIONS_ONLY: u32 = 4;
 pub const CANONICAL_TARGET_ROOT: &str = ".mars";
 
 #[derive(Deserialize)]
@@ -508,13 +506,6 @@ struct LockFileV2Wire {
     #[serde(default)]
     dependencies: IndexMap<SourceName, LockedDependency>,
     dependency_model_aliases: Option<IndexMap<String, ModelAlias>>,
-}
-
-/// All a version 4 `mars.lock` holds.
-#[derive(Deserialize)]
-struct VersionsWire {
-    #[serde(default)]
-    dependencies: IndexMap<SourceName, LockedDependency>,
 }
 
 /// A config-entry record as an older mars may have written it, `emitted_json` included or not.
@@ -758,35 +749,12 @@ fn parse_lock_file(
         .ok_or_else(|| LockError::Corrupt {
             message: format!("{} has no integer lock version", path.display()),
         })?;
-    // Only a shared file can do without the records.
-    let newest = match kind {
-        LockKind::Shared => VERSIONS_ONLY,
-        LockKind::Machine | LockKind::User => LOCK_VERSION,
-    };
     match u32::try_from(version) {
         Ok(LOCK_VERSION) => {
             let wire: LockFileWire = value
                 .try_into()
                 .map_err(|error| corrupt(" lock version 3", &error))?;
             Ok(LockFileRead::from_wire(wire, kind))
-        }
-        Ok(VERSIONS_ONLY) if kind == LockKind::Shared => {
-            let wire: VersionsWire = value
-                .try_into()
-                .map_err(|error| corrupt(" lock version 4", &error))?;
-            let mut dependencies = wire.dependencies;
-            for row in dependencies.values_mut() {
-                // Relative to `mars.toml`, so that it means the same on every machine.
-                if let Some(path) = &mut row.path {
-                    *path = layout.root().join(&*path).to_string_lossy().into_owned();
-                }
-            }
-            Ok(LockFileRead {
-                dependencies,
-                // It never holds them: a fresh clone has none until its first sync.
-                aliases_recorded: true,
-                ..Default::default()
-            })
         }
         Ok(2) => {
             let wire: LockFileV2Wire = value
@@ -803,10 +771,10 @@ fn parse_lock_file(
                 ..Default::default()
             })
         }
-        _ if version > i64::from(newest) => Err(LockError::Newer {
+        _ if version > i64::from(LOCK_VERSION) => Err(LockError::Newer {
             path: path.display().to_string(),
             version,
-            newest,
+            newest: LOCK_VERSION,
         }),
         _ => Err(LockError::Corrupt {
             message: format!(

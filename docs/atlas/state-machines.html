@@ -103,7 +103,7 @@ Transaction phases, crash journals, and lock schema.
 | Invalid dependency hook | Dependency `hook.toml` that stopped validating (`Kept` vs `Dropped`) | `src/sync/.context/state-machines.md` |
 | MCP scan failed | Run-scoped flag preserving recorded MCP entries on scan error | `src/sync/.context/state-machines.md` |
 | Lock output record | One installed path in one target: `Installed` or `PendingDeletion` | `src/lock/mod.rs:348` · `src/lock/.context/state-machines.md` |
-| Lock file schema lifecycle | Accepted versions of `mars.lock` and `machine.lock` (`v3`, `v4` in `mars.lock`, `v2` fallback, `Newer`, `Corrupt`, `Repair`), and whether `machine.lock` is complete | `src/lock/mod.rs:744` · `src/lock/.context/state-machines.md` |
+| Lock file schema lifecycle | Accepted versions of `mars.lock` and `machine.lock` (`v3`, `v2` fallback, `Newer`, `Corrupt`, `Repair`), and whether `machine.lock` is complete | `src/lock/mod.rs:735` · `src/lock/.context/state-machines.md` |
 | Hook-entry removal | Recorded hook entries: confirmed removed or retained | `src/surface_ownership/.context/state-machines.md` |
 | `.mars/sync.lock` | Exclusive project mutation flock | `src/fs/.context/state-machines.md` |
 | Latched read error | Failed read inside `TreeSource` (no error channel) | `src/package_prepare/.context/state-machines.md` |

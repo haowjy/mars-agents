@@ -26,7 +26,7 @@ Marketplace plugin locks record the marketplace and plugin content identities se
 
 **Where `shared` goes.** Mars before `complete` finds its ownership in `mars.lock`, so a sync still writes the records there, byte for byte as before. When `mars.lock` no longer carries them, `shared`, `pulled.rs`, `machine::split` and `finalize::shared_records` go with them. Until then, don't let a decision about a file here read `shared`.
 
-**Version 4.** A `mars.lock` with `version = 4` has dependency rows only, and a relative `path` in one is relative to the project root. This Mars reads it and writes version 3. `--frozen` refuses it, because the write would change the file. A version above the newest known one is `LockError::Newer`, which no command rebuilds.
+**Newer versions.** A file with a version above `LOCK_VERSION` is `LockError::Newer`: every command refuses it, `repair` included, and leaves it alone. Reading a newer `mars.lock` without being able to write it would let a plain sync turn it back into the old format for everyone who shares the project.
 
 ## Splitting by target
 

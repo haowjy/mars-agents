@@ -154,7 +154,7 @@ installed_checksum = "sha256:eee555..."
 
 | Field | Type | Description |
 |---|---|---|
-| `version` | integer | Schema version (`3` is what Mars writes; a `2` is read for its dependencies only, and a `4` holds only dependencies) |
+| `version` | integer | Schema version (`3` is what Mars writes; a `2` is read for its dependencies only) |
 | `dependencies` | table | Resolved source entries |
 | `dependency_model_aliases` | table | Dependency-only model alias winners (declaration-order merge) |
 | `items` | table | Logical items with source checksums and per-target output records |
@@ -266,16 +266,12 @@ removes nothing. Installed files then count as local content until `mars sync --
 adopts them. A config-entry record without `emitted_json` is dropped the same way
 (`lock-config-entries-dropped`).
 
-A version 4 `mars.lock` has `[dependencies.*]` and nothing else. Mars reads it and writes the file
-back as version 3, so `mars sync --frozen` refuses it. A relative `path` in it starts at the project
-root.
-
 A version newer than Mars knows, in either file, fails every command that reads the lock and leaves
 the file alone. `mars repair` refuses it too, because rebuilding would lose what the newer Mars
 recorded. Update Mars, then run the command again:
 
 ```text
-error: lock error: /home/you/project/mars.lock is lock version 5, written by a newer Mars. This Mars (0.56.8) reads versions up to 4. Update Mars, then run the command again
+error: lock error: /home/you/project/mars.lock is lock version 5, written by a newer Mars. This Mars (0.56.8) reads versions up to 3. Update Mars, then run the command again
 ```
 
 ## Building the Lock

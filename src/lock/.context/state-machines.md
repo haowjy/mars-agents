@@ -49,9 +49,8 @@ Which shapes of a lock file Mars accepts, and what it keeps from each. `parse_lo
 for every reader and for each file on its own (`LockKind`): a project's `mars.lock`, its
 `machine.lock`, or the user level's one `mars.lock`. An absent file is empty; `version: 3` is
 parsed, with config entries that have no recorded `emitted_json` dropped and warned about
-(`split_unrecorded`, `orphaned_entries_warning`); `version: 4` is accepted only in a project's
-`mars.lock`, and has dependency rows and nothing else; `version: 2` keeps dependencies and aliases
-only and warns (`v2_lock_dropped_warning`); a version above the newest is `Newer`; an older version
+(`split_unrecorded`, `orphaned_entries_warning`); `version: 2` keeps dependencies and aliases
+only and warns (`v2_lock_dropped_warning`); a version above 3 is `Newer`; an older version
 or an unparsable file is `Corrupt`. `OnCorrupt::Rebuild` (`mars repair`) reads a `Corrupt` file as
 absent and leaves it on disk. `lock::write` always stamps `LOCK_VERSION` (3), sorts keys, then
 `atomic_write_if_changed`.
@@ -61,7 +60,6 @@ stateDiagram-v2
   [*] --> Absent
   Absent --> Current: written as version 3
   Current --> Current: read as version 3
-  VersionsOnly --> Current: version 4 read, the next sync writes version 3
   LegacyV2 --> Rebuilt: read, dependencies kept, files and config entries dropped with a warning
   LegacyOlder --> Corrupt: refused, names the version
   Newer --> [*]: refused by every command, repair included, "Update Mars"

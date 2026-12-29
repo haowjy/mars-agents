@@ -139,6 +139,7 @@ const fn json_mcp(
             format: SectionFormat::JsonSection("mcpServers"),
         },
         render,
+        underscored_keys: false,
     }
 }
 
@@ -171,6 +172,7 @@ const CODEX: TargetSpec = TargetSpec {
             format: SectionFormat::TomlTable("mcp_servers"),
         },
         render: codex::render,
+        underscored_keys: false,
     }),
     mcp_args: McpArgsDir::Installed,
     plugin: None,
@@ -185,6 +187,7 @@ const OPENCODE: TargetSpec = TargetSpec {
             format: SectionFormat::JsonSection("mcp"),
         },
         render: opencode::render,
+        underscored_keys: false,
     }),
     mcp_args: McpArgsDir::Installed,
     plugin: None,
@@ -204,7 +207,10 @@ const PI: TargetSpec = TargetSpec {
 /// a plugin, which carries the skills, agents, hooks and MCP servers.
 const AGY: TargetSpec = TargetSpec {
     harness: Some(HarnessId::Agy),
-    mcp: Some(json_mcp(".agy/mcp_config.json", agy_render)),
+    mcp: Some(McpFile {
+        underscored_keys: true,
+        ..json_mcp(".agy/mcp_config.json", agy_render)
+    }),
     mcp_args: McpArgsDir::PluginRoot,
     plugin: Some(PluginTarget {
         pointer: KeyedSection {

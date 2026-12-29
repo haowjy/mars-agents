@@ -23,6 +23,20 @@ pub(crate) const MCP_KIND: KeyedKind = KeyedKind {
 pub struct McpFile {
     pub at: KeyedSection,
     pub render: fn(&McpServerEntry) -> McpRender,
+    /// The harness matches a rule against the key as written here, so the key takes the form rules
+    /// are written in. The others rename a server themselves and keep the real name.
+    pub underscored_keys: bool,
+}
+
+impl McpFile {
+    /// The name `server` is installed under in this file.
+    pub(crate) fn server_name(&self, server: &str) -> String {
+        if self.underscored_keys {
+            mars_schema::mcp::underscored(server)
+        } else {
+            server.to_owned()
+        }
+    }
 }
 
 /// The entry Claude and Pi share: `${VAR}` references, remote servers typed `http`.

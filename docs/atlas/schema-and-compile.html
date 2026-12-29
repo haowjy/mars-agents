@@ -95,37 +95,37 @@ Every managed target is declared as one `TargetSpec` row. `.cursor` is retired (
 Native agents as `.claude/agents/<name>.md`; skills projected into `.claude/skills/`; hooks merged into `.claude/settings.local.json`; MCP servers written to project-root `.mcp.json` (`JsonSection`).
 - MCP File: `.mcp.json`
 - Hooks: `.claude/settings.local.json` (array merge)
-- File: src/target/table.rs:154
+- File: src/target/table.rs:155
 
 ### Codex (`.codex`) {#tgt-codex .teal} [First-Class]
 Native agents as `.codex/agents/<name>.toml`; skills projected with `agents/openai.yaml` when `model-invocable: false`; hooks merged into `.codex/hooks.json` with positional trust diff (`codex-hooks-need-trust`); MCP under `[mcp_servers]` in `.codex/config.toml`.
 - MCP File: `.codex/config.toml` (`TomlTable`)
 - Hooks: `.codex/hooks.json` (array merge + trust check)
-- File: src/target/table.rs:164
+- File: src/target/table.rs:165
 
 ### OpenCode (`.opencode`) {#tgt-opencode .violet} [First-Class]
 Native agents as Markdown with `provider/model` slugs (never bare model IDs); skills projected into `.opencode/skills/`; hooks generated as `.opencode/plugins/mars-<name>.hooks.ts`; MCP under `mcp` in `.opencode/opencode.json`.
 - MCP File: `.opencode/opencode.json` (`JsonSection`)
 - Hooks: `.opencode/plugins/mars-<name>.hooks.ts`
-- File: src/target/table.rs:180
+- File: src/target/table.rs:182
 
 ### Pi (`.pi`) {#tgt-pi .amber} [In Design]
 Skills projected into `.pi/skills/`; hooks generated as `.pi/extensions/mars-<name>.hooks.ts`; MCP servers written to `.pi/mcp.json` (trusted projects only); models emitted with `provider/model` slugs.
 - MCP File: `.pi/mcp.json` (`JsonSection`)
 - Hooks: `.pi/extensions/mars-<name>.hooks.ts`
-- File: src/target/table.rs:195
+- File: src/target/table.rs:198
 
 ### Agy (`.agy`) {#tgt-agy .rose} [Plugin Target]
-Plugin directory referenced by `.agents/plugins.json` (`JsonArrayByField` on `entries[].path`), with `.agy/plugin.json` manifest (`JsonTopLevel`), `.agy/hooks.json` (keyed), and `.agy/mcp_config.json` (`McpArgsDir::PluginRoot`). Sets `reads_agents_skills: true`.
+Plugin directory referenced by `.agents/plugins.json` (`JsonArrayByField` on `entries[].path`), with `.agy/plugin.json` manifest (`JsonTopLevel`), `.agy/hooks.json` (keyed), and `.agy/mcp_config.json` (`McpArgsDir::PluginRoot`; keys in the form tool rules use, `dot.srv` as `dot_srv`). Sets `reads_agents_skills: true`.
 - MCP File: `.agy/mcp_config.json`
 - Pointer: `.agents/plugins.json` + `.agy/plugin.json`
-- File: src/target/table.rs:205
+- File: src/target/table.rs:208
 
 ### Legacy `.agents` & Retired `.cursor` {#tgt-other .slate} [Special]
-`.agents` (`table.rs:146`) is a plain copy target with no harness, retaining full agent frontmatter. `.cursor` has no adapter: sync skips its records (`LockFile::split_targets`), while `mars unlink .cursor` cleans recorded entries.
+`.agents` (`table.rs:147`) is a plain copy target with no harness, retaining full agent frontmatter. `.cursor` has no adapter: sync skips its records (`LockFile::split_targets`), while `mars unlink .cursor` cleans recorded entries.
 - `.agents`: Plain copy, no MCP/hooks
 - `.cursor`: Retired (unlink-only teardown)
-- File: src/target/table.rs:146
+- File: src/target/table.rs:147
 :::
 
 ## Core Schema & Config State Machines

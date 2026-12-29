@@ -81,7 +81,7 @@ pub(crate) fn compile_config_entries(
         .target
         .selected_mcp()
         .map(|(_, item)| item)
-        .filter(|item| checked_mcp.insert((&item.source_name, &item.source_path, &item.name)))
+        .filter(|item| checked_mcp.insert((&item.source_name, &item.source_path)))
         .cloned()
         .collect::<Vec<_>>();
     if let Err(e) = check_env_refs(&selected_mcp, false, diag) {
@@ -235,7 +235,9 @@ pub(crate) fn compile_config_entries(
             .map(|file| mcp_file::render_all(&file, target_root, &mcp_servers, diag))
             .unwrap_or_default();
         let mut rendered = rendered;
-        if applied.planned.targeted.target.mcp_scan_failed() {
+        if let Some(file) = spec.mcp
+            && applied.planned.targeted.target.mcp_scan_failed()
+        {
             // Which source a recorded server came from is not recorded, so every server the
             // last sync installed and this one did not select stays.
             for (key, record) in old_lock
@@ -247,7 +249,9 @@ pub(crate) fn compile_config_entries(
                 let Some(name) = key.strip_prefix(MCP_KIND.key_prefix) else {
                     continue;
                 };
-                if rendered.iter().all(|server| server.key(&MCP_KIND) != *key)
+                if rendered
+                    .iter()
+                    .all(|server| server.name != file.server_name(name))
                     && let Ok(value) = serde_json::from_str(&record.emitted_json)
                 {
                     rendered.push(keyed_entries::Rendered {

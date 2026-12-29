@@ -5,7 +5,8 @@
 //!
 //! Every name has one form, [`underscored`], given to it here where it is read: `claude.ai Gmail`
 //! and `claude_ai_Gmail` are one server. It is the form Claude Code and OpenCode match, so nothing
-//! that writes or compares a name converts it again.
+//! that writes or compares a name converts it again. A harness that matches a server's real name
+//! needs the server itself installed under this form.
 //!
 //! Foreign harness tokens (Claude `mcp__…`, Cursor `Mcp(server:tool)`) are parsed by
 //! [`parse_foreign_mcp_token`] during inbound lift and converted to canonical `mcp(...)`.
@@ -33,7 +34,7 @@ pub(crate) const MCP_TOOL_NAME_GRAMMAR: &str = "valid mcp(server), mcp(server/to
 /// tool's) one `_` for each run of them and none at either end. Checked on Claude Code 2.1.358 by the
 /// tool names it sends. OpenCode 2.1.3 (`packages/core/src/tool/mcp.ts`) has only the first half, so a
 /// server it calls `claude.ai A  B` is `claude_ai_A__B` there; those are Claude's own connectors.
-fn underscored(name: &str) -> String {
+pub fn underscored(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
         if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '*') {

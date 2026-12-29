@@ -196,7 +196,8 @@ impl Offered {
         });
     }
 
-    /// Offer `item` to each of `targets` it does not leave out.
+    /// Offer `item` to each of `targets` it does not leave out, under the name it has there, so
+    /// two servers a target would give one name contest it.
     pub(super) fn mcp(
         &mut self,
         item: crate::compiler::mcp::ParsedMcpItem,
@@ -224,6 +225,10 @@ impl Offered {
             if !item.def.targets.is_empty() && !item.def.targets.contains(target_root) {
                 continue;
             }
+            let mut item = item.clone();
+            if let Some(file) = crate::target::spec(target_root).and_then(|spec| spec.mcp) {
+                item.name = file.server_name(&item.name);
+            }
             let dir = PackageDir::new(ItemKind::McpServer, target_root, &item.name)
                 .expect("an MCP server installs one directory per target");
             let installs = files.as_ref().map(|(source_hash, ignore_meta)| {
@@ -237,7 +242,7 @@ impl Offered {
             });
             self.candidates.push(Candidate::Mcp(SelectedMcp {
                 dir,
-                item: item.clone(),
+                item,
                 installs,
             }));
         }

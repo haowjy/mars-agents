@@ -86,7 +86,7 @@ compare a project rule with an agent's `'*'` by whether that `'*'` is a grant (`
 Everything that reads an authored rule asks `accepts`, through
 `ToolRule::parse` or `ToolRuleMap`.
 
-An MCP server or tool name has one form, Claude Code's (`mcp::underscored`: `claude.ai Gmail` is `claude_ai_Gmail`), given once where a name is read: rules, wire tokens, imports, and the call `match_tool_pattern` is asked about. Every host is written that form and every comparison uses it, by Jimmy's choice, so never convert a name again for one host.
+An MCP server or tool name has one form, Claude Code's (`mcp::underscored`: `claude.ai Gmail` is `claude_ai_Gmail`), given once where a name is read: rules, wire tokens, imports, and the call `match_tool_pattern` is asked about. Every host is written that form and every comparison uses it, by Jimmy's choice, so never convert a name again for one host. Where a harness matches the real name (`agy`), the server is installed under this form instead.
 
 `project_mcp` gives an `mcp(...)` rule or MCP wire token its name on every host. `*` matches any characters in either name. A grant with a `*` in the server is a gap where the host would ignore it (Claude) or open tools the rule doesn't name (OpenCode matches the joined `server_tool`); a deny or ask is written, since it can only refuse more. What Claude's flags match but its agent file ignores is `claude_file_gap` in the binary's `tool_loss.rs`.
 

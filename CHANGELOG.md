@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.5] - 2026-12-29
+
+### Fixed
+- Mars no longer hangs on a git server that accepts the connection and never answers. After 60 seconds of silence over HTTP, HTTPS or SSH, the command fails and names the source. Slow downloads that keep moving, and time you take at a password or passphrase prompt, don't count. While it waits, the terminal shows which source it is waiting for. See [A package source stops answering](https://github.com/haowjy/mars-agents/blob/main/docs/troubleshooting.md#a-package-source-stops-answering).
+
 ## [0.56.4] - 2026-12-29
 
 ### Changed

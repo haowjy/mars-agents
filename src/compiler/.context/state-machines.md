@@ -177,7 +177,9 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - **In a portable project, `leftover::settle` runs between planning and removing.** A pull can bring
   the file into the portable form while this machine's records still hold the absolute one. It drops
   such a record when the file already holds the desired entry, so the writers adopt it and report no
-  divergence. An unrecorded entry that runs a target folder by absolute path is a leftover: the
+  divergence. On Windows, a group that matches the portable rendering replaces the prior claim
+  even when the number of groups did not change, so the writer removes it before appending the
+  absolute form. An unrecorded entry that runs a target folder by absolute path is a leftover: the
   desired hook or server of that name is taken out of the plan, so it is never there twice, unless
   `--force` saves the file and hands the leftover to the writer as recorded. An unrecorded entry in
   the portable form whose folder is not in the project (a teammate's user-level or host hook) is

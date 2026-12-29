@@ -11,7 +11,7 @@
 //! - An entry in the portable form runs a folder that is not here: a teammate committed a hook or
 //!   server of their own user level or host. It fails here, so it is reported the same way.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -120,13 +120,21 @@ fn settle_hooks(
     let previous = plan.previous.entry(target.to_owned()).or_default();
     // This machine's records first: a group is a leftover only when they leave it.
     let mut recorded: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let elsewhere = plan.elsewhere.get(target);
-    for (key, record) in previous.iter().chain(elsewhere.into_iter().flatten()) {
+    let mut pulled = BTreeSet::new();
+    let elsewhere = plan.elsewhere.get(target).into_iter().flatten();
+    for (local, (key, record)) in previous
+        .iter()
+        .map(|entry| (true, entry))
+        .chain(elsewhere.map(|entry| (false, entry)))
+    {
         let Some((event, _)) = HookEntry::parse_key(key) else {
             continue;
         };
         let mut groups = groups(record);
         groups.retain(|group| disk.take(event, group));
+        if !local && !groups.is_empty() {
+            pulled.insert(key.clone());
+        }
         recorded.entry(key.clone()).or_default().extend(groups);
     }
     let hooks = plan.hooks.get_mut(target);
@@ -174,7 +182,7 @@ fn settle_hooks(
     for (key, held) in &recorded {
         let known = previous.get(key).map_or(0, |record| groups(record).len());
         let explained = current.contains(key) || leftovers.contains_key(key);
-        if held.len() > known || (held.len() < known && explained) {
+        if pulled.contains(key) || (held.len() < known && explained) {
             if held.is_empty() {
                 previous.remove(key);
             } else {

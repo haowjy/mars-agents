@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.9] - 2026-12-29
+
+### Fixed
+- After losing the lock, `mars sync` takes over identical hook groups already in Claude or Codex settings instead of adding another copy. It cleans up extra copies, and removing the package removes the hook.
+
 ## [0.56.8] - 2026-12-29
 
 ### Added

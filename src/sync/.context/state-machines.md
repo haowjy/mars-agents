@@ -45,7 +45,7 @@ stateDiagram-v2
   `recovery::prepare`, and has `recovery::publish` compare its files without writing them or clearing a journal. A new write
   phase that forgets the flag writes in `mars sync --diff`.
 - **The order around `apply_plan` is load-bearing**: `compile` validates every destination and
-  persists the user's config mutation, then `apply_plan` saves edits, records what each target directory copy the plan changes was installed with
+  persists the user's config mutation, then `apply_plan` saves edits, records what each target skill copy the plan changes was installed with
   (`target_sync::before_apply`, `.mars/pending-targets.json`), journals canonical writes and writes
   bytes. The config mutation is persisted first on purpose and is never rolled back, so a failure
   after it says what was saved (`MarsError::AfterConfigSaved`, `SyncReport::config_saved`).
@@ -59,7 +59,7 @@ stateDiagram-v2
   describe that half-applied world.
 - Nothing about the phase is persisted. The on-disk evidence is `.mars/sync.lock`,
   `.mars/pending-canonical.json`, `.mars/pending-targets.json`
-  (target directory writes, [target sync](../../target_sync/.context/state-machines.md)), the
+  (target skill writes, [target sync](../../target_sync/.context/state-machines.md)), the
   written outputs and `mars.lock`; a crash leaves whichever of those had happened.
 
 ## Canonical write journal

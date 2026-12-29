@@ -75,7 +75,7 @@ Builds the settled target catalog across layers (project own > user own > host >
 - File: src/sync/mod.rs:612
 
 ## plan
-Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:958`) verifies `--frozen` would not change the `.mars/` records in `mars.lock` (`finalize::changes_shared_store`; machine-local sources and targets never trip the gate).
+Compares `TargetState` against `old_lock` (managed targets split in `load_config`) and disk using dual checksums (`source_checksum` and `installed_checksum`). After `create_plan`, `check_frozen_gate` (`src/sync/mod.rs:962`) verifies `--frozen` would not change `mars.lock` (machine-local sources never trip the gate).
 - Output: `PlannedState` (`TargetedState` + `SyncPlan`)
 - File: src/sync/mod.rs:829
 
@@ -166,7 +166,7 @@ stateDiagram-v2
 ```
 
 ### Target-Write Record
-`.mars/pending-targets.json` (`src/target_sync/pending_targets.rs:1`) tracks per-file copies of skill, hook and MCP server directories inside targets so Mars can distinguish an interrupted update from a user edit:
+`.mars/pending-targets.json` (`src/target_sync/pending_targets.rs:1`) tracks per-file skill copies inside target directories so Mars can distinguish an interrupted skill update from a user edit:
 - **`BeforeApply`**: written in `apply_plan` before `.mars/` changes, capturing the prior shipped file list.
 - **`InFlight`**: written in `sync_one_target` before any target file is written or removed (after saving `ReplaceEdit` conflicts).
 - **Pruned in `recovery::publish`**: entries whose `lock_before` checksum no longer matches the published lock, or whose destination completed, are removed.

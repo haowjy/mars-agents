@@ -15,10 +15,10 @@ delete needs a matching record (`src/surface_ownership/mod.rs`). MCP and hook en
 that match the desired rendering are adopted; surplus matching hook groups are removed.
 Otherwise entries are removed or replaced only when recorded and unchanged (keyed entries can
 also be taken over with force; `src/target/keyed_entries.rs`, `hook_file.rs`). A pre-write journal (`.mars/pending-canonical.json`) publishes
-ownership to the lock before it is removed. In a linked target a skill, hook or MCP server
-directory is the files its package ships: a sync writes and removes those around files the user added in the
+ownership to the lock before it is removed. In a linked target a skill is the files its
+package ships: a sync writes and removes those around files the user added in the skill's
 directory and never warns about them, and the target record's checksum covers the shipped
-files only (`src/target_sync/dir_copy.rs`). The copy is written file by file, so
+files only (`src/target_sync/skill.rs`). The copy is written file by file, so
 `.mars/pending-targets.json` records, until the lock that covers the change is published, which
 files each target copy was installed with (before apply replaces `.mars`) and each shipped file's
 hash before and after a write or removal starts: a killed or failed target write is finished on the
@@ -38,7 +38,7 @@ opens a non-regular file, so nothing a user put in an item hangs or wedges it. A
 leaves the edit in place: a `.mars/` save is made in `apply_plan` before anything is written and
 stops the sync; a target or native-agent save (`TargetAction::ReplaceEdit`) skips that item. The save comes
 before the target's `InFlight` entry, so a retry after a crash reads Mars's half-written copy as
-`Stale`, not as an edit to save again. That holds in `.mars/`, for target directories, plain copies and
+`Stale`, not as an edit to save again. That holds in `.mars/`, for target skills, plain copies and
 native agent files; a copy that still matches its record is Mars's own older rendering and is
 rewritten silently, and an edited target copy whose package dropped it is kept (`output-kept`),
 not saved. Lasting changes belong in `.mars-src/`. Rules: `docs/internals/lock-file.md`

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostic::DiagnosticCollector;
-use crate::lock::package_dir::PackageDir;
+use crate::sync::package_dir::PackageDir;
 use crate::types::MarsContext;
 use mars_schema::item::ItemKind;
 

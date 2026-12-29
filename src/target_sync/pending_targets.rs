@@ -1,8 +1,8 @@
-//! `.mars/pending-targets.json`: what a target directory (a skill, hook or MCP server) held before
-//! Mars changed it, kept until the lock that records the change is published. It is written and
-//! removed file by file, and the lock holds one checksum over its shipped files, so without this
-//! record a sync killed half way through (or a target write that failed) looks like a user's edit,
-//! and the files the previous version shipped are no longer known once `.mars` holds the new one.
+//! `.mars/pending-targets.json`: what a target skill held before Mars changed it, kept until the
+//! lock that records the change is published. A skill is written and removed file by file, and
+//! the lock holds one checksum over its shipped files, so without this record a sync killed half
+//! way through (or a target write that failed) looks like a user's edit, and the files the
+//! previous version shipped are no longer known once `.mars` holds the new one.
 //!
 //! An entry is trusted only while the lock still holds the claim it was made under (`active`), so
 //! an older Mars or `mars repair` that rewrites the lock retires it without knowing about it. Every
@@ -31,7 +31,7 @@ pub(crate) fn path(layout: &Layout) -> PathBuf {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PendingTargets {
     version: u32,
-    /// Target root -> directory destination in it -> what Mars was doing there.
+    /// Target root -> skill destination in it -> what Mars was doing there.
     #[serde(default)]
     targets: BTreeMap<String, BTreeMap<String, PendingTargetOp>>,
     #[serde(skip)]
@@ -44,8 +44,9 @@ pub(crate) struct PendingTargets {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub(crate) enum PendingTargetOp {
-    /// Recorded before a sync replaces or removes the item's `.mars` copy: the files the target
-    /// copy was installed with, which `.mars` stops knowing. Authorizes nothing by itself.
+    /// Recorded before a sync replaces or removes the skill's `.mars` copy: the files the target
+    /// copy was installed with, which `.mars` stops knowing. None when `.mars` had already lost
+    /// the skill. Authorizes nothing by itself.
     BeforeApply {
         lock_before: ContentHash,
         shipped: BTreeSet<String>,
@@ -73,6 +74,11 @@ impl PendingTargetOp {
             Self::BeforeApply { shipped, .. } => Box::new(shipped.iter()),
             Self::InFlight { files, .. } => Box::new(files.keys()),
         }
+    }
+
+    /// Whether nothing recorded which files the target copy was installed with.
+    pub(crate) fn shipped_unknown(&self) -> bool {
+        matches!(self, Self::BeforeApply { shipped, .. } if shipped.is_empty())
     }
 
     pub(crate) fn in_flight(&self) -> Option<&BTreeMap<String, PendingFile>> {
@@ -123,8 +129,8 @@ impl Default for PendingTargets {
 
 impl PendingTargets {
     /// The record at `layout`; none is an empty one. One Mars cannot trust (not a regular file,
-    /// unreadable, another version, a path that leaves the directory) fails the command rather than
-    /// letting a sync take a half-written directory for an edit, or an edit for its own.
+    /// unreadable, another version, a path that leaves the skill) fails the command rather than
+    /// letting a sync take a half-written skill for an edit, or an edit for its own.
     pub(crate) fn load(layout: &Layout) -> Result<Self, MarsError> {
         let path = path(layout);
         match std::fs::symlink_metadata(&path) {
@@ -254,14 +260,14 @@ pub(crate) fn prune(
 fn invalid(message: impl std::fmt::Display) -> MarsError {
     LockError::PendingWrite {
         message: format!(
-            "{}/{FILE}: {message}. It records a target write Mars did not finish; run the Mars that wrote it, or delete the file to drop the record (a half-written directory then reads as edited)",
+            "{}/{FILE}: {message}. It records a target write Mars did not finish; run the Mars that wrote it, or delete the file to drop the record (a half-written skill then reads as edited)",
             crate::lock::CANONICAL_TARGET_ROOT
         ),
     }
     .into()
 }
 
-/// A path inside a target or a directory in it: relative, no `.`/`..`, no drive or stream separator, no
+/// A path inside a target or a skill: relative, no `.`/`..`, no drive or stream separator, no
 /// Windows device name, split on either slash.
 fn validate_rel(path: &str) -> Result<(), MarsError> {
     let bad = path.is_empty()

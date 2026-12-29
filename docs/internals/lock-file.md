@@ -216,7 +216,7 @@ This dual-checksum design enables the [conflict diff](conflicts.md#diff-matrix):
 
 ## Checksums
 
-Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For directory items (skills, hooks, MCP servers, bootstrap docs), `source_checksum` is a deterministic hash of the prepared directory tree; the `installed_checksum` of a directory in `.mars` includes every shipped file plus any unignored local file while skipping unshipped runtime files matched by a covering `.gitignore`. In a linked target, the `installed_checksum` of a skill, hook or MCP server directory covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
+Checksums use the format `sha256:<hex>`. For agents (single files), this is the SHA-256 of the file content. For directory items (skills, hooks, MCP servers, bootstrap docs), `source_checksum` is a deterministic hash of the prepared directory tree; canonical `.mars` and linked-target hook/MCP `installed_checksum` hashes include every shipped file plus any unignored local file while skipping unshipped runtime files matched by a covering `.gitignore`. A linked target skill's `installed_checksum` covers only the files Mars shipped, so files the user adds beside them do not make the copy look diverged.
 
 ## The `_self` Source
 
@@ -314,7 +314,7 @@ output cannot equal, contain, or fall beneath the journal path, including its
 case and trailing-dot/space aliases on case-insensitive or Win32 filesystems.
 These spellings are reserved on every platform for checkout portability. The journal is
 write intent, not an installed ownership claim; `mars.lock` remains version 3.
-`.mars/pending-targets.json` is reserved the same way: it records target directory writes in progress
+`.mars/pending-targets.json` is reserved the same way: it records target skill writes in progress
 ([interrupted target writes](conflicts.md#interrupted-target-writes)). A Mars that predates it
 ignores it, and an entry stops counting once `mars.lock` no longer holds the claim it was made
 under, so an older Mars or `mars repair` rewriting the lock retires it.

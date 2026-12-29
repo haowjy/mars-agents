@@ -157,7 +157,7 @@ fn record_claude_only_losses(
 /// The files Mars may have generated in a skill's folder for `harness`, whether or not this skill
 /// has them now: a target copy that held one before it stopped (the skill became model-invocable,
 /// a Mars that renders differently) counts it as shipped only when that reproduces the lock's
-/// checksum (`target_sync::dir_copy::shipped`). One Mars writes at most one of them.
+/// checksum (`target_sync::skill::shipped`). One Mars writes at most one of them.
 pub(crate) fn generated_siblings(harness: HarnessId) -> Vec<&'static str> {
     match lowering(harness).skill.model_off {
         // Mars 0.50 and older wrote the policy beside `SKILL.md`, where Codex does not read it.

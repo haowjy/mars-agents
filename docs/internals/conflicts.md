@@ -248,13 +248,15 @@ Both agents and skills use the same strategy: source wins, no merge attempted.
 A linked target such as `.claude` follows the same matrix for the copy Mars installed there:
 "local changed" compares that copy with the `installed_checksum` its own record holds.
 
-A file you added inside an installed skill, hook or MCP server directory, such as
-`.claude/skills/planning/notes.md` or a cache a hook script writes, is not a local change: Mars never installed it, so every sync leaves it where it is and says
+A file you added inside an installed skill directory, such as `.claude/skills/planning/notes.md`,
+is not a local change: Mars never installed it, so every sync leaves it where it is and says
 nothing about it. An update writes the files the package ships and removes the ones a newer
-version no longer ships; when the package drops the item or you unlink the target, Mars removes
-its own files and leaves yours (the directory stays while it holds them). The exception is a file
-the package starts shipping under the same name as yours: the package's file replaces it, after
-the save above. An edited target copy whose package dropped it is not removed: Mars keeps it with
+version no longer ships; when the package drops the skill or you unlink the target, Mars removes
+its own files and leaves yours (the directory stays while it holds them). When the package starts
+shipping a file under the same name as yours, the skill is not updated there and each sync warns
+until you move your file or run `mars sync --force`, which saves it first. The same can happen to a
+skill copy you edited, or added files to, when `.mars/` was deleted since: Mars then cannot tell
+which files it installed. An edited target copy whose package dropped it is not removed: Mars keeps it with
 an `output-kept` warning, so nothing is saved.
 
 An edited target copy whose package did not change it is kept, with a warning on each sync that
@@ -307,7 +309,7 @@ before and after, and it deletes that record once `mars.lock` covers the change.
 failed half way (a crash, a permission error, a file open on Windows) is finished by the next sync
 without a warning: a file at either version is Mars's own half-done work, not your edit. A file you
 changed after the interruption still is an edit and is handled as above. If you remove the record
-by hand, a half-written directory reads as edited.
+by hand, a half-written skill reads as edited.
 
 An edit the interrupted sync was replacing was saved before Mars started writing, so it is
 already in `.mars/conflicts/`. The next sync finishes the write without saving or warning again,

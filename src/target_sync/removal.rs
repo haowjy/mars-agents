@@ -11,8 +11,8 @@ use crate::diagnostic::{Diagnostic, DiagnosticCollector, ItemGroup};
 use crate::error::MarsError;
 use crate::lock::{InstalledRecords, OutputRecord};
 
-use super::dir_copy;
 use super::pending_targets::{PendingFile, PendingTargetOp, PendingTargets};
+use super::skill;
 
 /// What a recorded output is now, set against what Mars wrote.
 pub(crate) enum Check {
@@ -33,43 +33,60 @@ pub(crate) enum Removal {
 }
 
 /// "What Mars wrote" is the record's `installed_checksum` compared with the hash of the output
-/// as the lock computes it: a file's content, or for a directory its `shipped` files alone
-/// (`dir_copy::shipped_hash`), so a file the user added beside them does not count. A directory
-/// whose shipped files nothing names is `Changed`: Mars cannot show which files are its own. One
-/// Mars was already writing or removing (`in_flight`) is its own while each shipped file is gone or
-/// at a hash that operation recorded, whatever the lock says, so a removal killed half way finishes
-/// and an edit made since stays. A pending-deletion record otherwise has no checksum and is `Own`:
-/// it exists to retry a removal Mars had already decided on.
+/// as the lock computes it: a file for an agent, the tree for a hook or MCP server, and for a
+/// skill whose `shipped` files are known, those files alone (`skill::shipped_hash`), so a file
+/// the user added beside them does not count. Without that list a skill is `Changed`, as is a tree
+/// that cannot be hashed (a dangling symlink, a FIFO): Mars cannot show which files are its own. A skill Mars was already writing or removing
+/// (`in_flight`) is its own while each shipped file is gone or at a hash that operation recorded,
+/// whatever the lock says, so a removal killed half way finishes and an edit made since stays. A
+/// pending-deletion record otherwise has no checksum and is `Own`: it exists to retry a removal
+/// Mars had already decided on.
 fn check(
     path: &Path,
     kind: ItemKind,
     record: &OutputRecord,
     shipped: Option<&BTreeSet<String>>,
     in_flight: Option<&BTreeMap<String, PendingFile>>,
+    item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<Check, MarsError> {
-    let metadata = match path.symlink_metadata() {
-        Ok(metadata) => metadata,
+    match path.symlink_metadata() {
+        Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Check::Absent),
         Err(error) => return Err(MarsError::io("read metadata for", path, error)),
+    }
+    if let (Some(shipped), Some(files)) = (shipped, in_flight) {
+        return Ok(if skill::in_flight_own(path, shipped, files) {
+            Check::Own
+        } else {
+            Check::Changed
+        });
+    }
+    if shipped.is_none() && kind == ItemKind::Skill {
+        return Ok(Check::Changed);
+    }
+    let Some(recorded) = record.installed_checksum() else {
+        return Ok(Check::Own);
     };
-    let own = if crate::lock::is_dir_output(kind, record.dest_path.as_str()) {
-        shipped.is_some_and(|shipped| match (in_flight, record.installed_checksum()) {
-            (Some(files), _) => dir_copy::in_flight_own(path, shipped, files),
-            (None, Some(recorded)) => {
-                dir_copy::shipped_hash(path, shipped).as_ref() == Some(recorded)
-            }
-            (None, None) => true,
-        })
+    let current = match shipped {
+        Some(shipped) => skill::shipped_hash(path, shipped),
+        None if kind != ItemKind::Agent
+            && !crate::lock::is_generated_hook_file(kind, record.dest_path.as_str()) =>
+        {
+            let dir = crate::hash::normalize_item_dir(path, kind);
+            crate::hash::compute_installed_dir_hash(dir, item_ignore, Some(recorded)).ok()
+        }
+        None => crate::hash::compute_output_hash(path, kind, record.dest_path.as_str())
+            .ok()
+            .map(crate::types::ContentHash::from),
+    };
+    Ok(if current.as_ref() == Some(recorded) {
+        Check::Own
     } else {
-        !metadata.is_dir()
-            && record.installed_checksum().is_none_or(|recorded| {
-                crate::hash::hash_file(path).is_ok_and(|hash| hash == recorded.as_ref())
-            })
-    };
-    Ok(if own { Check::Own } else { Check::Changed })
+        Check::Changed
+    })
 }
 
-/// Remove the output `record` names at `path` (a file), unless it is no longer what Mars
+/// Remove the output `record` names at `path` (not a skill), unless it is no longer what Mars
 /// wrote.
 pub(crate) fn remove_recorded(
     path: &Path,
@@ -78,7 +95,7 @@ pub(crate) fn remove_recorded(
     dry_run: bool,
 ) -> Removal {
     Judged {
-        check: check(path, kind, record, None, None),
+        check: check(path, kind, record, None, None, None),
         target: String::new(),
         dest_rel: String::new(),
         path: path.to_path_buf(),
@@ -95,12 +112,12 @@ pub(crate) struct Judged {
     path: PathBuf,
     shipped: Option<BTreeSet<String>>,
     check: Result<Check, MarsError>,
-    /// For a directory Mars is about to remove file by file: the in-flight entry to journal first.
+    /// For a skill Mars is about to remove file by file: the in-flight entry to journal first.
     journal: Option<PendingTargetOp>,
 }
 
-/// Look at the output `record` names in `target` (rooted at `target_root`), with the files a
-/// directory shipped from `pending` and the `.mars` copy in `store`.
+/// Look at the output `record` names in `target` (rooted at `target_root`), with the files a skill
+/// shipped from `pending` and the `.mars` copy in `store`.
 pub(crate) fn judge(
     store: &Path,
     target_root: &Path,
@@ -114,25 +131,33 @@ pub(crate) fn judge(
     let path = target_root.join(dest_rel);
     let entry = pending.active_for(target, dest_rel, Some(record));
     let recorded = record.installed_checksum();
-    let shipped = crate::lock::is_dir_output(kind, dest_rel)
-        .then(|| {
-            dir_copy::shipped_for_removal(
-                store,
-                &path,
-                kind,
-                target,
-                dest_rel,
-                recorded,
-                entry,
-                ignore_rules,
-            )
-        })
-        .flatten();
+    let shipped = skill::shipped_for_removal(
+        store,
+        target_root,
+        kind,
+        target,
+        dest_rel,
+        recorded,
+        entry,
+        ignore_rules,
+    );
+    let item_ignore = if target == crate::lock::CANONICAL_TARGET_ROOT {
+        ignore_rules.get(dest_rel)
+    } else {
+        ignore_rules.get_for_target(kind, target, dest_rel)
+    };
     let in_flight = entry.and_then(PendingTargetOp::in_flight);
-    let check = check(&path, kind, record, shipped.as_ref(), in_flight);
+    let check = check(
+        &path,
+        kind,
+        record,
+        shipped.as_ref(),
+        in_flight,
+        item_ignore,
+    );
     let journal = match (&check, &shipped) {
         (Ok(Check::Own), Some(shipped)) if in_flight.is_none() => {
-            Some(dir_copy::in_flight_removal(&path, shipped, recorded))
+            Some(skill::in_flight_removal(&path, shipped, recorded))
         }
         _ => None,
     };
@@ -155,8 +180,8 @@ impl Judged {
         &self.dest_rel
     }
 
-    /// Remove the output, unless it is no longer what Mars wrote. A directory loses only its
-    /// `shipped` files, and the directory with them once nothing else is in it. A
+    /// Remove the output, unless it is no longer what Mars wrote. A skill whose `shipped` files
+    /// are known loses only those, and the directory with them once nothing else is in it. A
     /// `dry_run` deletes nothing and gives the same answer.
     pub(crate) fn remove(self, dry_run: bool) -> Removal {
         let removed = match self.check {
@@ -164,7 +189,7 @@ impl Judged {
             Ok(Check::Changed) => return Removal::Kept,
             Ok(Check::Own) if dry_run => Ok(()),
             Ok(Check::Own) => match &self.shipped {
-                Some(shipped) => dir_copy::remove_shipped(&self.path, shipped),
+                Some(shipped) => skill::remove_shipped(&self.path, shipped),
                 None => crate::platform::fs::safe_remove(&self.path),
             },
             Err(error) => Err(error),
@@ -176,7 +201,7 @@ impl Judged {
     }
 }
 
-/// Journal, in one write, the in-flight entry of each directory in `judged` about to be removed, so a
+/// Journal, in one write, the in-flight entry of each skill in `judged` about to be removed, so a
 /// removal killed half way is finished by the next run rather than reported as an edit.
 pub(crate) fn journal_removals(
     layout: &Layout,

@@ -9,8 +9,8 @@ use mars_schema::item::ItemKind;
 
 use crate::compiler::hooks::HookRank;
 use crate::diagnostic::{DiagnosticCollector, Owner};
-use crate::lock::package_dir::PackageDir;
 use crate::lock::{CANONICAL_TARGET_ROOT, InstalledRecords, LockIndex};
+use crate::sync::package_dir::PackageDir;
 use crate::sync::target::TargetItem;
 use crate::types::{DestPath, SourceName};
 

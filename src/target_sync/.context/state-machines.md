@@ -7,9 +7,9 @@ The ownership rules this page leans on are in [CONTEXT.md](CONTEXT.md).
 
 What is at one destination inside a managed target, against what Mars writes there now and the
 claim the lock holds, and what a sync does with it. One rule (`classify.rs`) covers every copy a
-sync installs: a skill, hook or MCP server directory (`dir_copy::classify`, below), a plain-copied
-agent (`classify::classify_agent`) and a native agent file (`TargetDest::of_whole` in
-`compiler::native_agents`). `TargetDest::action` maps the state, whether
+sync installs: a skill (`skill::classify`, below), a plain-copied agent or a hook or MCP directory
+(`classify::classify_copy`, which hashes the whole output) and a native agent file
+(`TargetDest::of_whole` in `compiler::native_agents`). `TargetDest::action` maps the state, whether
 the package changed the item this sync (`classify::package_changed`: `Installed` or `Updated`, not
 a kept `.mars` edit) and `--force` to a `TargetAction`; `approve` gives the warnings. `sync_one_target` (a sync and `--diff`), native
 emission and `doctor` all read the same states.
@@ -43,38 +43,38 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - **`Stale` and `Edited` differ only by the record**: a copy that still matches it is Mars's own
   older output, rewritten silently. A symlink, or an entry of the wrong kind, is never Mars's.
 - **Removal checks content.** `removal::judge` deletes an output only while it is Mars's (its hash
-  equals the record's checksum, or for a directory the rules below); an edited one stays, loses its
+  equals the record's checksum, or for a skill the rules below); an edited one stays, loses its
   record and is reported (`output-kept`). Empty directories the removal leaves are pruned
   best-effort (`remove_empty_ancestors`). A failed delete keeps the claim as a pending deletion.
-- **Crash window for single files.** Agents are written atomically (`atomic_write`) and the lock is
-  written afterwards. Killed between, the
+- **Crash window for whole outputs.** Agents and hook or MCP directories are written atomically
+  (`atomic_write`, `atomic_install_dir_projected`) and the lock is written afterwards. Killed between, the
   target holds the new copy with no record: `Unclaimed { matches: true }`, adopted silently.
   `cleanup_orphans` treats an already-absent recorded path as a confirmed deletion.
 - Per-target errors are collected, not propagated (`sync_managed_targets`), so one target's
   failure leaves the others' writes in place with a single lock write at the end. Each is an `Error`,
   so the sync then exits 3.
 
-## Target directory
+## Target skill
 
-A skill, hook or MCP server directory in a target is the files its package ships (`dir_copy.rs`); anything else in its directory is
-the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a skill in a
+A skill in a target is the files its package ships (`skill.rs`); anything else in its directory is
+the user's and is never written, removed or reported. The copy is a byte copy of `.mars`, or for a
 target with skill variants (`.claude`, `.codex` and others) a projection: the tree without
 `variants/`, with `SKILL.md` rendered for the harness (from the variant or the base body, chosen by
 `compiler::variants::select_skill`) and any generated file (`agents/openai.yaml`
 on Codex for `model-invocable: false`). Whether a hidden skill is written loadable depends on the
 Agents installed (`compiler::skills::kept_loadable`), so a copy can go `Stale` with its package
 unchanged. The record covers the shipped files only
-(`dir_copy::shipped_hash`). `dir_copy::shipped` starts with the files named by an active
+(`skill::shipped_hash`). `skill::shipped` starts with the files named by an active
 `.mars/pending-targets.json` entry or the projection without generated files. It adds a generated
-file only if that reproduces the record. When none of that does, as after a pull that replaced the
-copy but not `.mars`, the list is the files on disk that reproduce the record
-(`hash::files_covered`), if there are such. An occupied incoming path the previous copy did not
+file only if that reproduces the record. When neither does, as after a pull that replaced the copy
+but not `.mars`, the list is the files on disk that reproduce the record (`hash::files_covered`),
+if there are such. An occupied incoming path the previous copy did not
 ship blocks the write, unless it already holds what Mars would write or the user runs
 `--force`, which saves the copy before replacing it. `before_apply`, removal and `doctor` never ask which Agents were installed: they start
-from the copy without a generated file (`dir_copy::installed_basis`) and the record says whether
+from the copy without a generated file (`skill::installed_basis`) and the record says whether
 there was one.
 
-`dir_copy::classify` gives the states above, read per shipped file (`found`: absent, a regular file
+`skill::classify` gives the states above, read per shipped file (`found`: absent, a regular file
 and its hash, or anything else, which is never Mars's): `Unclaimed { matches }` when every file
 Mars would write is absent or already written; `Current` when every shipped file is what Mars
 writes now and every dropped one is gone; under an active `InFlight` entry, `Stale` when every
@@ -84,12 +84,12 @@ record, else `Edited`.
 
 ### The target-write record: `.mars/pending-targets.json`
 
-`pending_targets.rs`. Per `(target, directory destination)`, one entry:
+`pending_targets.rs`. Per `(target, skill destination)`, one entry:
 
 ```mermaid
 stateDiagram-v2
  [*] --> None
- None --> BeforeApply: apply_plan, before .mars changes (Overwrite or Remove of the item)
+ None --> BeforeApply: apply_plan, before .mars changes (Install, Overwrite or Remove of the skill)
  BeforeApply --> InFlight: sync_one_target, before the first file is written or removed
  None --> InFlight: a Stale rewrite, a ReplaceEdit, or a removal of a claimed copy
  InFlight --> InFlight: a retry rewrites before from disk (classify already accepted it)
@@ -108,24 +108,26 @@ An instance of [a marker a crash leaves](../../../.context/state-machines/crash-
   `lock_before`.
 - **`BeforeApply` authorizes nothing.** It is the file list `.mars` stops knowing once apply
   replaces it. An active entry is never overwritten by a later plan: the target still holds what
-  that entry names.
+  that entry names. When `.mars` had already lost the skill the list is empty, which says the
+  previous files are unknown: the incoming ones are not evidence of them, so a file there that
+  differs from the incoming one blocks the write unless the record's checksum proves the list.
 - **`InFlight` is journaled once per target before any write** (`sync_one_target`), after every
   `ReplaceEdit` of that target is saved: its `before` is the user's edit, so a retry after a crash
   reads the mix as `Stale` and finishes it silently; the edit is already in the saved folder. It
   is also journaled once per removal pass before any delete (`removal::journal_removals`). Only a copy the lock claims gets
   one: a first install is recognized file by file as `Unclaimed { matches }`.
-- **Removal of a directory** (`removal::judge`): an active `InFlight` entry decides first (every
+- **Removal of a skill** (`removal::judge`): an active `InFlight` entry decides first (every
   shipped file gone or at its before/after hash is `Own`, else `Changed`), so a removal killed half
   way finishes and an edit made since is kept; then a pending deletion is `Own`; then the shipped
   hash against the record. A retried pending deletion (`finalize::retry_tombstone_removals`) goes
-  the same way, so it removes the shipped files only. A directory whose shipped files nothing names
-  (no `.mars` copy, no entry, no files that reproduce the record) stays, and loses its record.
-- **Writes are per file and never go through a symlinked directory.** `dir_copy::write` removes the
+  the same way, so it removes the shipped files only. A skill whose files are unknown (no `.mars`
+  copy, no entry) loses the files that reproduce the record, and stays when none do.
+- **Writes are per file and never go through a symlinked directory.** `skill::write` removes the
   dropped files first (a case-only rename on a case-insensitive filesystem would otherwise delete
   the file it just wrote), then writes each changed file atomically (temp names
   `.<file>.*.mars-tmp`), then sweeps those temp names from the directories holding shipped files
   only, never walking the user's. A directory on the way that is a symlink fails the write. A file
-  or symlink where the directory belongs is replaced.
+  or symlink where the skill's directory belongs is replaced.
 - **The file is read fail-closed.** A symlink or other non-file, unreadable JSON, `version != 1` or
   a path that leaves the skill fails the command (`LockError::PendingWrite`); `--diff` and
   `doctor` only read it. Unknown fields are ignored, for a later version-1 writer.

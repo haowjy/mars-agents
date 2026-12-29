@@ -1,18 +1,16 @@
-//! A skill, hook or MCP server directory in a linked target is the files its package ships, and only
-//! those: a file the user adds inside the directory is theirs, so a sync writes and removes shipped
-//! files around it, and the lock's checksum for the copy covers the shipped files alone. An older
-//! Mars hashes the whole directory, so it reads a copy with an added file as diverged and replaces
-//! the directory on its next update or repair, deleting the added file (`.context/CONTEXT.md`).
+//! A skill in a linked target is the files its package ships, and only those: a file the user adds
+//! inside the skill's directory is theirs, so a sync writes and removes shipped files around it,
+//! and the lock's checksum for the copy covers the shipped files alone. An older Mars hashes the
+//! whole directory, so it reads a copy with an added file as diverged and replaces the directory
+//! on its next update or repair, deleting the added file (`.context/CONTEXT.md`).
 //!
 //! The copy is written file by file. Which files Mars shipped, and which half-finished state is
 //! its own, comes from `.mars/pending-targets.json` ([`super::pending_targets`]) while a change is
-//! unpublished, and from the `.mars` copy otherwise. A copy a pull replaced has files neither
-//! names: then the files on disk that reproduce the lock's checksum are the ones it covers.
+//! unpublished, and from the `.mars` copy otherwise. When neither says (a pull replaced the copy, or
+//! `.mars` was deleted), only files that reproduce the lock's checksum are Mars's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-use mars_schema::item::ItemKind;
+use std::path::Path;
 
 use crate::compiler::variants::SkillProjection;
 use crate::error::MarsError;
@@ -25,17 +23,15 @@ pub(crate) fn skill_variant_key(target_name: &str) -> Option<&'static str> {
     crate::target::spec(target_name).and_then(|spec| spec.skill_variant_key())
 }
 
-/// The copy of the `.mars` directory at `source` that `target_name` gets; `kept_loadable` is
-/// [`KeptLoadable`](crate::compiler::skills::kept_loadable::KeptLoadable)'s answer for a skill
-/// there.
+/// The copy of the `.mars` skill at `source` that `target_name` gets; `kept_loadable` is
+/// [`KeptLoadable`](crate::compiler::skills::kept_loadable::KeptLoadable)'s answer for it there.
 pub(crate) fn prepare(
     source: &Path,
-    kind: ItemKind,
     target_name: &str,
     kept_loadable: bool,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Result<SkillProjection, MarsError> {
-    match skill_variant_key(target_name).filter(|_| kind == ItemKind::Skill) {
+    match skill_variant_key(target_name) {
         Some(key) => crate::compiler::variants::prepare_native_skill_projection(
             source,
             key,
@@ -46,7 +42,7 @@ pub(crate) fn prepare(
     }
 }
 
-/// The copy `target_name` gets of the directory at `source`, with no file Mars generates beside
+/// The copy `target_name` gets of the skill at `source`, with no file Mars generates beside
 /// `SKILL.md`: what a caller with no sync plan starts from to find the files an installed copy
 /// was shipped with. Whether the copy was hidden from the model depends on the Agents installed
 /// at the time, so nothing here guesses it: [`shipped`] adds a generated file only when the
@@ -55,22 +51,19 @@ pub(crate) fn prepare(
 /// `source` is not a directory or cannot be read.
 pub(crate) fn installed_basis(
     source: &Path,
-    kind: ItemKind,
     target_name: &str,
     item_ignore: Option<&crate::fs::ignore::InstalledItemIgnore>,
 ) -> Option<SkillProjection> {
     is_real_dir(source)
-        .then(|| prepare(source, kind, target_name, true, item_ignore).ok())
+        .then(|| prepare(source, target_name, true, item_ignore).ok())
         .flatten()
 }
 
 /// The previous copy's files, not the incoming copy's (which may add new files).
-/// A generated file absent from the package counts only if the lock proves it, and so do files
-/// `copy` knows nothing of: a pull brings the target copy and its record without `.mars`.
-#[allow(clippy::too_many_arguments)]
+/// A generated file absent from the package counts only if the lock proves it, and so does every
+/// file of `copy` when `entry` says the previous ones are unknown: `copy` is then the incoming one.
 pub(crate) fn shipped(
     dest: &Path,
-    kind: ItemKind,
     target_name: &str,
     copy: &SkillProjection,
     store_copy: Option<&Path>,
@@ -78,7 +71,8 @@ pub(crate) fn shipped(
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
 ) -> BTreeSet<String> {
-    if let Some(entry) = entry {
+    let unknown = entry.is_some_and(PendingTargetOp::shipped_unknown);
+    if let Some(entry) = entry.filter(|_| !unknown) {
         return entry.paths().cloned().collect();
     }
     let mut paths: BTreeSet<String> = copy.files().into_iter().map(|(path, _)| path).collect();
@@ -86,7 +80,6 @@ pub(crate) fn shipped(
         return paths;
     };
     let siblings = crate::harness::registry::harness_for_target(target_name)
-        .filter(|_| kind == ItemKind::Skill)
         .map(crate::compiler::skills::lower::generated_siblings)
         .unwrap_or_default();
     for path in &siblings {
@@ -112,7 +105,11 @@ pub(crate) fn shipped(
             return candidate;
         }
     }
-    crate::hash::files_covered(dest, recorded).unwrap_or(paths)
+    match crate::hash::files_covered(dest, recorded) {
+        Some(covered) => covered,
+        None if unknown => BTreeSet::new(),
+        None => paths,
+    }
 }
 
 /// Check incoming paths against the previous claim before including them in the write. The error
@@ -292,43 +289,35 @@ pub(crate) fn in_flight_own(
         })
 }
 
-/// The `.mars` copy of the directory a target holds at `dest_rel`, and its ignore rules.
-fn stored<'a>(
-    store: &Path,
-    kind: ItemKind,
-    target_name: &str,
-    dest_rel: &str,
-    ignore_rules: &'a crate::fs::ignore::InstalledIgnoreRules,
-) -> (PathBuf, Option<&'a crate::fs::ignore::InstalledItemIgnore>) {
-    let dest = crate::lock::package_dir::PackageDir::from_native(kind, target_name, dest_rel)
-        .map_or_else(|| dest_rel.to_string(), |dir| dir.canonical().to_string());
-    (store.join(&dest), ignore_rules.get(&dest))
-}
-
-/// The files a removal of the directory recorded at `dest_rel` in `target_name` may delete: what
-/// an active pending `entry` names, else what [`shipped`] finds from the `.mars` copy or the lock's
-/// checksum. `None` when nothing is known: the removal then deletes nothing.
+/// The files a removal of the skill recorded at `dest_rel` in `target_name` may delete: what an
+/// active pending `entry` names, and what the `.mars` copy at the same path ships there while it
+/// exists, widened as [`shipped`] does when that does not reproduce `recorded`, else the files
+/// that do reproduce it. `None` for another kind, or when nothing is known.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shipped_for_removal(
     store: &Path,
-    dest: &Path,
-    kind: ItemKind,
+    target_root: &Path,
+    kind: mars_schema::item::ItemKind,
     target_name: &str,
     dest_rel: &str,
     recorded: Option<&ContentHash>,
     entry: Option<&PendingTargetOp>,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
 ) -> Option<BTreeSet<String>> {
-    let (store_copy, item_ignore) = stored(store, kind, target_name, dest_rel, ignore_rules);
-    let copy = installed_basis(&store_copy, kind, target_name, item_ignore);
+    if kind != mars_schema::item::ItemKind::Skill {
+        return None;
+    }
+    let store_copy = store.join(dest_rel);
+    let item_ignore = ignore_rules.get(dest_rel);
+    let copy = installed_basis(&store_copy, target_name, item_ignore);
+    let dest = target_root.join(dest_rel);
     if copy.is_none() && entry.is_none() {
-        return crate::hash::files_covered(dest, recorded?);
+        return crate::hash::files_covered(&dest, recorded?);
     }
     let copy = copy.unwrap_or_else(SkillProjection::empty);
     let store_copy = is_real_dir(&store_copy).then_some(store_copy.as_path());
     Some(shipped(
-        dest,
-        kind,
+        &dest,
         target_name,
         &copy,
         store_copy,
@@ -338,7 +327,7 @@ pub(crate) fn shipped_for_removal(
     ))
 }
 
-/// Remove the `shipped` files of the directory at `dest`, and `dest` itself once nothing else is in
+/// Remove the `shipped` files of the skill at `dest`, and `dest` itself once nothing else is in
 /// it. A file reached through a symlinked directory is not touched.
 pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<(), MarsError> {
     if !is_real_dir(dest) {
@@ -358,26 +347,27 @@ pub(crate) fn remove_shipped(dest: &Path, shipped: &BTreeSet<String>) -> Result<
 
 /// How the copy the lock records at `dest_rel` in `target_name` stands, as a sync would classify
 /// it (`doctor`, which has no sync plan), and whether an unfinished write Mars began is recorded
-/// for it.
+/// for it. `None` when the copy is not a directory or the `.mars` copy cannot be read: the caller
+/// hashes it whole.
 pub(crate) fn classify_installed(
     layout: &crate::layout::Layout,
     pending: &super::pending_targets::PendingTargets,
     lock: &crate::lock::InstalledRecords,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
-    kind: ItemKind,
     target_name: &str,
     dest_rel: &str,
-) -> (TargetDest, bool) {
+) -> Option<(TargetDest, bool)> {
     let dest = layout.in_target(target_name, dest_rel);
-    let (store_copy, item_ignore) =
-        stored(layout.store(), kind, target_name, dest_rel, ignore_rules);
-    let copy = installed_basis(&store_copy, kind, target_name, item_ignore)
-        .unwrap_or_else(SkillProjection::empty);
+    let store_copy = layout.store().join(dest_rel);
+    if !is_real_dir(&dest) {
+        return None;
+    }
+    let item_ignore = ignore_rules.get(dest_rel);
+    let copy = installed_basis(&store_copy, target_name, item_ignore)?;
     let recorded = lock.installed_checksum_for_output(target_name, dest_rel);
     let entry = pending.active(lock, target_name, dest_rel);
     let shipped = shipped(
         &dest,
-        kind,
         target_name,
         &copy,
         Some(&store_copy),
@@ -386,10 +376,10 @@ pub(crate) fn classify_installed(
         entry,
     );
     let state = classify(&dest, &copy, &shipped, recorded, entry);
-    (state, entry.and_then(PendingTargetOp::in_flight).is_some())
+    Some((state, entry.and_then(PendingTargetOp::in_flight).is_some()))
 }
 
-/// The checksum of the shipped files at `dest`, as the lock records a target directory: files beside
+/// The checksum of the shipped files at `dest`, as the lock records a target skill: files beside
 /// them don't count, and a shipped file that is gone (or is not a regular file) has no entry.
 /// `None` when `dest` is not a directory.
 pub(crate) fn shipped_hash(dest: &Path, shipped: &BTreeSet<String>) -> Option<ContentHash> {
@@ -415,7 +405,7 @@ pub(crate) fn write(
 ) -> Result<bool, MarsError> {
     let mut wrote = false;
     if crate::surface_ownership::target_dest_exists(dest) && !is_real_dir(dest) {
-        // A file or symlink where the directory belongs: Mars was allowed to write here,
+        // A file or symlink where the skill's directory belongs: Mars was allowed to write here,
         // and a directory cannot be written through it.
         if dry_run {
             return Ok(true);
@@ -510,7 +500,7 @@ fn remove_killed_writes<'a>(
     Ok(())
 }
 
-/// What is at a shipped path inside a target directory, never following a symlink on the way.
+/// What is at a shipped path inside a skill directory, never following a symlink on the way.
 enum Found {
     Absent,
     File(ContentHash),

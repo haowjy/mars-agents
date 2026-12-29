@@ -155,10 +155,7 @@ pub(crate) fn finalize(
     let project_targets = crate::config::targets::project_targets(&loaded.config);
     new_lock.shared = shared_records(
         &new_lock.installed,
-        store_records(
-            state.applied.planned.targeted.target.displaced_items(),
-            graph,
-        )?,
+        displaced_records(&state.applied.planned.targeted.target, graph)?,
         loaded.carried.shared.clone(),
         &project_targets,
     );
@@ -301,15 +298,14 @@ fn shared_records(
     shared
 }
 
-/// The records a sync gives `items`, with their canonical `.mars` output only. For an item
-/// displaced on this machine by a machine-local layer that is all there is: its other outputs were
-/// never written.
-fn store_records<'a>(
-    items: impl IntoIterator<Item = &'a crate::sync::target::TargetItem>,
+/// The records of the project-package items displaced on this machine by a machine-local layer,
+/// with their canonical `.mars` output only: their other outputs were never written.
+fn displaced_records(
+    target: &crate::sync::target::TargetState,
     graph: &crate::resolve::ResolvedGraph,
 ) -> Result<IndexMap<String, crate::lock::LockedItemV2>, MarsError> {
-    let mut records = IndexMap::new();
-    for item in items {
+    let mut displaced = IndexMap::new();
+    for item in target.displaced_items() {
         let key = crate::lock::item_key(&item.id);
         let installed_checksum = item.expected_installed_hash()?;
         let version = graph
@@ -323,7 +319,7 @@ fn store_records<'a>(
                 })
             })
             .flatten();
-        records.insert(
+        displaced.insert(
             key,
             crate::lock::LockedItemV2 {
                 source: item.source_name.clone(),
@@ -340,7 +336,7 @@ fn store_records<'a>(
             },
         );
     }
-    Ok(records)
+    Ok(displaced)
 }
 
 /// Record what the packages append for each installed agent. No file of `.mars/` holds it, so a
@@ -358,49 +354,26 @@ fn record_agent_instructions(
     }
 }
 
-/// Whether a sync of `targeted` would change what `mars.lock` says the project installs in `.mars/`:
-/// the items, the package each comes from, its content, and what the packages append for an agent.
-/// It compares the records [`finalize`] would publish. The rest of the file is each machine's
-/// rendering of these (a script hook's path, a native agent for the models at hand), which two
-/// machines in step write differently.
-pub(super) fn changes_shared_store(targeted: &TargetedState) -> Result<bool, MarsError> {
-    let ResolvedState { loaded, graph, .. } = &targeted.resolved;
-    let target = &targeted.target;
-    let publishes = shared_records(
-        &InstalledRecords {
-            items: store_records(target.items.values(), graph)?,
-            ..Default::default()
-        },
-        store_records(target.displaced_items(), graph)?,
-        InstalledRecords::default(),
-        &crate::config::targets::project_targets(&loaded.config),
-    );
-    // A hook whose `hook.toml` stopped reading stays as it was, record and all.
-    let kept: std::collections::HashSet<_> =
-        target.kept_dirs().map(|dir| dir.canonical()).collect();
-    let store = |records: &InstalledRecords| -> BTreeMap<_, _> {
-        records
-            .items
-            .values()
-            .flat_map(|item| item.outputs.iter().map(move |output| (item, output)))
-            .filter(|(_, output)| {
-                output.target_root == crate::lock::CANONICAL_TARGET_ROOT
-                    && !kept.contains(&output.dest_path)
-            })
-            .map(|(item, output)| {
-                (
-                    output.dest_path.to_string(),
-                    (
-                        item.source.clone(),
-                        item.source_checksum.clone(),
-                        output.installed_checksum().cloned(),
-                        item.append_instructions.clone(),
-                    ),
-                )
-            })
-            .collect()
-    };
-    Ok(store(&publishes) != store(&loaded.old_lock.shared))
+/// Whether the sync changes what `mars.lock` says the packages append for an agent, including a
+/// project agent displaced on this machine by a user-level or host agent.
+pub(super) fn agent_instructions_change(
+    shared: &InstalledRecords,
+    target: &crate::sync::target::TargetState,
+) -> bool {
+    target
+        .with_displaced()
+        .filter(|item| {
+            item.id.kind == ItemKind::Agent
+                && !crate::layer::is_machine_local(item.source_name.as_str())
+        })
+        .any(|item| {
+            let key = crate::lock::item_key(&item.id);
+            let previous = shared
+                .items
+                .get(&key)
+                .and_then(|locked| locked.append_instructions.as_ref());
+            previous != item.packages_add.append_instructions.as_ref()
+        })
 }
 
 /// Record where each hook directory sits in its package, so a later sync finds the install
@@ -558,31 +531,56 @@ fn retry_tombstone_removals(
                 continue;
             }
 
-            // A directory loses only the files it shipped, as any removal of one does, and one
-            // Mars was already removing keeps a file the user changed since.
-            let judged = removal::judge(
-                layout.store(),
-                &layout.target(&output.target_root),
-                &output.target_root,
-                item.kind,
-                output,
-                pending,
-                ignore_rules,
-            );
-            match judged.remove(dry_run) {
-                Removal::Absent | Removal::Removed => {}
-                Removal::Kept => {
-                    removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)
+            let path = layout.in_target(&output.target_root, output.dest_path.as_str());
+            if item.kind == ItemKind::Skill {
+                // A skill loses only the files it shipped, as any removal of one does, and one
+                // Mars was already removing keeps a file the user changed since.
+                let judged = removal::judge(
+                    layout.store(),
+                    &layout.target(&output.target_root),
+                    &output.target_root,
+                    item.kind,
+                    output,
+                    pending,
+                    ignore_rules,
+                );
+                match judged.remove(dry_run) {
+                    Removal::Absent | Removal::Removed => {}
+                    Removal::Kept => {
+                        removal::report_kept(&output.target_root, output.dest_path.as_str(), diag)
+                    }
+                    Removal::Failed(error) => {
+                        removal::report_failed(&output.target_root, &error, diag);
+                        continue;
+                    }
                 }
-                Removal::Failed(error) => {
-                    removal::report_failed(&output.target_root, &error, diag);
-                    continue;
-                }
+                removed.push((
+                    output.target_root.clone(),
+                    output.dest_path.as_str().to_string(),
+                ));
+                continue;
             }
-            removed.push((
-                output.target_root.clone(),
-                output.dest_path.as_str().to_string(),
-            ));
+            let result = if dry_run {
+                Ok(())
+            } else if matches!(item.kind, ItemKind::Agent)
+                || crate::lock::is_generated_hook_file(item.kind, output.dest_path.as_str())
+            {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(MarsError::io("remove file", &path, error)),
+                }
+            } else {
+                crate::platform::fs::safe_remove(&path)
+            };
+
+            match result {
+                Ok(()) => removed.push((
+                    output.target_root.clone(),
+                    output.dest_path.as_str().to_string(),
+                )),
+                Err(error) => removal::report_failed(&output.target_root, &error, diag),
+            }
         }
     }
     removed

@@ -266,6 +266,54 @@ pub(crate) fn copy_file(src: &Path, dest: &Path) -> Result<(), MarsError> {
         })
 }
 
+/// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
+/// (or every entry when `compiled` is `None`). Used when copying hook/MCP/bootstrap directories
+/// from `.mars/` into a linked target so neither ignored cache files nor unshipped additions leak.
+pub(crate) fn atomic_install_dir_projected(
+    src: &Path,
+    dest: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    install_through_temp(dest, |staged| {
+        copy_dir_projected(src, staged, src, compiled)
+    })
+}
+
+fn copy_dir_projected(
+    src: &Path,
+    dest: &Path,
+    root: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    for entry in fs::read_dir(src).map_err(|error| MarsError::io("read directory", src, error))? {
+        let entry = entry.map_err(|error| MarsError::io("read directory", src, error))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| MarsError::io("inspect", &entry.path(), error))?;
+        let src_path = entry.path();
+        let dest_path = dest.join(entry.file_name());
+        let rel_posix = ignore::rel_posix(root, &src_path);
+        let dir_hint = ignore::is_dir_hint(&src_path, file_type);
+        if let Some(filter) = compiled
+            && !filter.should_project(&rel_posix, dir_hint)
+        {
+            continue;
+        }
+        if file_type.is_dir() {
+            fs::create_dir_all(&dest_path)
+                .map_err(|error| MarsError::io("create directory", &dest_path, error))?;
+            copy_dir_projected(&src_path, &dest_path, root, compiled)?;
+        } else {
+            copy_file(&src_path, &dest_path)?;
+            let metadata = fs::metadata(&src_path)
+                .map_err(|error| MarsError::io("inspect", &src_path, error))?;
+            let mode = crate::platform::fs::installed_mode(&metadata);
+            crate::platform::fs::set_mode(&dest_path, mode)?;
+        }
+    }
+    Ok(())
+}
+
 fn install_prepared_temp_dir(tmp_dir: tempfile::TempDir, dest: &Path) -> Result<(), MarsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
     if dest.exists() {

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use indexmap::IndexMap;
 
 use super::{CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockedItemV2};
-use crate::lock::package_dir::PackageDir;
+use crate::sync::package_dir::PackageDir;
 
 /// The target a per-target item (`hook/guard@claude`) serves, whole: its `.mars` copy, its
 /// outputs under the target, and the record that says the target takes none of it.

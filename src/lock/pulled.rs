@@ -4,8 +4,10 @@
 //! target is Mars's, whoever's Mars wrote it. Anything else is judged by `machine.lock` alone,
 //! and so is the `.mars/` store, which nobody commits.
 //!
-//! A claim is of what the record covers and no more: in a directory the files its checksum
-//! reproduces (`hash::files_covered`), and of a hook the groups that are there.
+//! A claim covers no more than was checked. A skill directory is the files its checksum reproduces
+//! (`hash::files_covered`). A hook or MCP server directory is replaced and removed whole, so it
+//! counts only when those are all the files in it, ignored ones included. Of a hook file it is the
+//! groups that are there.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -13,7 +15,7 @@ use serde_json::Value;
 
 use super::{
     CANONICAL_TARGET_ROOT, ConfigEntryRecord, InstalledRecords, LockIndex, LockedItemV2,
-    OutputRecord, is_dir_output,
+    OutputRecord, is_generated_hook_file,
 };
 use crate::hash;
 use crate::layout::Layout;
@@ -95,12 +97,21 @@ fn on_disk(layout: &Layout, kind: ItemKind, output: &OutputRecord) -> bool {
         return false;
     };
     let path = layout.in_target(&output.target_root, output.dest_path.as_str());
-    if is_dir_output(kind, output.dest_path.as_str()) {
+    if kind == ItemKind::Skill {
         return hash::files_covered(&path, recorded).is_some();
     }
-    path.symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_file())
-        && hash::hash_file(&path).is_ok_and(|actual| actual == recorded.as_ref())
+    let file = kind == ItemKind::Agent || is_generated_hook_file(kind, output.dest_path.as_str());
+    let Ok(metadata) = path.symlink_metadata() else {
+        return false;
+    };
+    let actual = if file && metadata.is_file() {
+        hash::hash_file(&path)
+    } else if !file && metadata.is_dir() {
+        hash::compute_dir_hash(&path)
+    } else {
+        return false;
+    };
+    actual.is_ok_and(|actual| actual == recorded.as_ref())
 }
 
 /// Hooks are array elements, so a merge can leave this machine's groups beside the teammate's. The

@@ -149,6 +149,7 @@ const ALLOWED_UPWARD_IMPORTS: &[(&str, &[&str])] = &[
     (
         "compiler -> sync",
         &[
+            "src/compiler/config_entries/file_hooks.rs",
             "src/compiler/config_entries/mod.rs",
             "src/compiler/config_entries/render.rs",
             "src/compiler/mod.rs",
@@ -163,6 +164,7 @@ const ALLOWED_UPWARD_IMPORTS: &[(&str, &[&str])] = &[
     ("diagnostic -> provided", &["src/diagnostic.rs"]),
     ("diagnostic -> resolve", &["src/diagnostic.rs"]),
     ("discover -> compiler", &["src/discover/mod.rs"]),
+    ("fs -> sync", &["src/fs/ignore.rs"]),
     ("hash -> lock", &["src/hash/mod.rs"]),
     ("layer -> resolve", &["src/layer.rs"]),
     ("layout -> lock", &["src/layout.rs"]),
@@ -170,7 +172,7 @@ const ALLOWED_UPWARD_IMPORTS: &[(&str, &[&str])] = &[
     ("local_source -> sync", &["src/local_source.rs"]),
     ("lock -> provided", &["src/lock/mod.rs"]),
     ("lock -> resolve", &["src/lock/mod.rs"]),
-    ("lock -> sync", &["src/lock/mod.rs"]),
+    ("lock -> sync", &["src/lock/mod.rs", "src/lock/targets.rs"]),
     ("lock -> target_sync", &["src/lock/mod.rs"]),
     ("model -> sync", &["src/model/mod.rs"]),
     ("models -> resolve", &["src/models/dependencies.rs"]),

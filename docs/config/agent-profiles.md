@@ -596,8 +596,8 @@ A pattern doesn't reach every app's own agent file:
 - **OpenCode** gets the pattern (`github_delete_*`).
 - **Codex, Pi and Antigravity** hold no `mcp(...)` rule in their agent files, with or without a `*`.
 
-Name the server in full in an `allow`. Claude and OpenCode don't take `mcp(git*/search): allow`, and
-Mars reports it as not carried; a `deny` or `ask` may use `*` in the server name.
+Name the server in full in an `allow`. Claude and OpenCode don't take `mcp(git*): allow` or
+`mcp(git*/search): allow`, and Mars reports them as not carried; a `deny` or `ask` may use `*` in the server name.
 
 A name can't contain parentheses, so a rule can't match a tool's arguments:
 `mcp(github/delete_*(repo:x))` is an error. A package that denies or asks by part of a name sets

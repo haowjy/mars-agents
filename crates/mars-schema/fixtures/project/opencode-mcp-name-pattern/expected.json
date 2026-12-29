@@ -29,7 +29,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this would also allow tools the rule does not name",
+      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this could also allow tools the rule does not name",
       "covered_by": null
     },
     {
@@ -39,14 +39,10 @@
         "action": "allow",
         "origin": "profile"
       },
-      "status": "known",
-      "native": [
-        "git*_*"
-      ],
-      "native_tools": [
-        "git*_*"
-      ],
-      "note": null,
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this could also allow tools the rule does not name",
       "covered_by": null
     },
     {
@@ -80,7 +76,7 @@
       "native_tools": [
         "git*_drop"
       ],
-      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this also applies to tools whose names end the same way",
+      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this can also apply to tools the rule does not name",
       "covered_by": null
     },
     {
@@ -115,8 +111,7 @@
     }
   ],
   "allow": [
-    "github_get_*",
-    "git*_*"
+    "github_get_*"
   ],
   "load": [],
   "defer": [],
@@ -127,7 +122,6 @@
   ],
   "ask": [],
   "available": [
-    "github_get_*",
-    "git*_*"
+    "github_get_*"
   ]
 }

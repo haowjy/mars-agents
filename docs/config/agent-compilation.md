@@ -668,8 +668,8 @@ broaden permissions) and recorded as approximate lossiness.
 | `mcp(server/tool)` | `mcp__server__tool` | `server_tool` | — | — |
 | `mcp(server)` / `mcp(server/*)` | `mcp__server__*` | `server_*` | — | — |
 | `mcp(server/delete_*)` | `mcp__server__delete_*` (launch only) | `server_delete_*` | — | — |
-| `mcp(*/tool)`, `mcp(git*/tool)`: deny, ask | `mcp__*__tool`, `mcp__git*__tool` (launch only) | `*_tool`, `git*_tool` | — | — |
-| `mcp(*/tool)`, `mcp(git*/tool)`: allow | — (lossy) | — (lossy) | — | — |
+| `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: deny, ask | `mcp__*__tool`, `mcp__git*__tool`, `mcp__git*__*` (launch only) | `*_tool`, `git*_tool`, `git*_*` | — | — |
+| `mcp(*/tool)`, `mcp(git*/tool)`, `mcp(git*)`: allow | — (lossy) | — (lossy) | — | — |
 | `mcp(*/*)` | deny, ask: `mcp__*`; allow: — (lossy) | `*_*` | — | — |
 
 **Claude** — an agent file's `tools` and `disallowedTools` take one MCP tool or one whole server, and
@@ -680,7 +680,7 @@ server named in full; Claude ignores `mcp__*` as an allow. An allowlist entry th
 covers is left out too, so the file doesn't open a tool the policy closes.
 
 **OpenCode** — it joins server and tool into one name with `_` and matches the pattern against that, so
-`git*_tool` also matches `github_other_tool`. A deny or `ask` is written and may refuse such a tool
+`git*_tool` also matches `github_other_tool`, and `*_prod_*` matches `github_get_prod_data`. A deny or `ask` is written and may refuse such a tool
 as well; the bundle's `note` says so. An allow would open it, so it is not written and is reported.
 
 **Antigravity** — `agy` gives every agent every MCP server and no `tools` entry names one. An `mcp(...)` `allow`, `load` or `defer` writes nothing and loses nothing. A deny or `ask` cannot be applied: it is reported as a lost restriction.

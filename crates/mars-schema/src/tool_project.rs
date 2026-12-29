@@ -60,8 +60,8 @@ const UNSCOPABLE_NOTE: &str = "this host's tool takes no pattern, so the rule ca
 const MCP_UNREADABLE: &str =
     "no tool has this MCP name: a server or tool name cannot be empty or contain `/`";
 const CLAUDE_SERVER_GRANT: &str = "Claude allows MCP tools only on a server named in full";
-const OPENCODE_SERVER_GRANT: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this would also allow tools the rule does not name";
-const OPENCODE_SERVER_RESTRICTION: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this also applies to tools whose names end the same way";
+const OPENCODE_SERVER_GRANT: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this could also allow tools the rule does not name";
+const OPENCODE_SERVER_RESTRICTION: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this can also apply to tools the rule does not name";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
 /// Joined to the note of a `load` or `defer` rule on a host that is given `allow` for it.
 const LOADING_AS_ALLOW_NOTE: &str = "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other";
@@ -274,7 +274,7 @@ fn project_mcp(rule: &ToolRule, mcp: McpNaming) -> ProjectedRule {
         McpNaming::Claude if (server, tool) == ("*", "*") => "mcp__*".to_owned(),
         McpNaming::Claude => format!("mcp__{server}__{tool}"),
         McpNaming::OpenCode => {
-            if !server_named && mcp_ref.tool != McpSegment::Any {
+            if !server_named && (server, tool) != ("*", "*") {
                 if grant {
                     return gap(OPENCODE_SERVER_GRANT);
                 }

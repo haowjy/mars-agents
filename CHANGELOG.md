@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.56.7] - 2026-12-29
+
+### Fixed
+- The first `mars sync`, `mars add` or `mars models list` on a machine is more than a second faster when OpenCode, Pi and Antigravity are installed. Mars asks them for their models at the same time instead of one after another, so one that doesn't answer no longer delays the others.
+
 ## [0.56.6] - 2026-12-29
 
 ### Changed

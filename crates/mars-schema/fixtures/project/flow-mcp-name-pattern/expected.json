@@ -1,0 +1,164 @@
+{
+  "host": "meridian-flow",
+  "default": null,
+  "rules": [
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/*)"
+      ],
+      "native_tools": [
+        "mcp(github/*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/get_*",
+        "action": "load",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/get_*)"
+      ],
+      "native_tools": [
+        "mcp(github/get_*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/get_issue",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": {
+        "action": "defer",
+        "key": "mcp(github/*_issue)"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/*_issue",
+        "action": "defer",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/*_issue)"
+      ],
+      "native_tools": [
+        "mcp(github/*_issue)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_*",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(github/delete_*)"
+      ],
+      "native_tools": [
+        "mcp(github/delete_*)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_repo",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [],
+      "native_tools": [],
+      "note": null,
+      "covered_by": {
+        "action": "deny",
+        "key": "mcp(github/delete_*)"
+      }
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/push",
+        "action": "ask",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(git*/push)"
+      ],
+      "native_tools": [
+        "mcp(git*/push)"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__gitlab__delete_*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "mcp(gitlab/delete_*)"
+      ],
+      "native_tools": [
+        "mcp(gitlab/delete_*)"
+      ],
+      "note": null,
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "mcp(github/*)"
+  ],
+  "load": [
+    "mcp(github/get_*)"
+  ],
+  "defer": [
+    "mcp(github/*_issue)"
+  ],
+  "deny": [
+    "mcp(gitlab/delete_*)",
+    "mcp(github/delete_*)"
+  ],
+  "ask": [
+    "mcp(git*/push)"
+  ],
+  "available": [
+    "mcp(github/*)",
+    "mcp(github/get_*)",
+    "mcp(github/get_issue)",
+    "mcp(github/*_issue)",
+    "mcp(github/delete_repo)",
+    "mcp(git*/push)"
+  ]
+}

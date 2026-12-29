@@ -63,7 +63,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
       "covered_by": null
     },
     {
@@ -76,7 +76,7 @@
       "status": "unknown",
       "native": [],
       "native_tools": [],
-      "note": "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name",
+      "note": "no tool has this MCP name: a server or tool name cannot be empty or contain `/`",
       "covered_by": null
     }
   ],

@@ -1,0 +1,13 @@
+{
+  "host": "meridian-flow",
+  "rules": [
+    {"capability": "mcp(github)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(github/get_*)", "pattern": null, "action": "load"},
+    {"capability": "mcp(github/get_issue)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(github/*_issue)", "pattern": null, "action": "defer"},
+    {"capability": "mcp(github/delete_*)", "pattern": null, "action": "deny"},
+    {"capability": "mcp(github/delete_repo)", "pattern": null, "action": "allow"},
+    {"capability": "mcp(git*/push)", "pattern": null, "action": "ask"},
+    {"capability": "mcp__gitlab__delete_*", "pattern": null, "action": "deny"}
+  ]
+}

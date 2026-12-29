@@ -17,5 +17,5 @@ the fixtures are published together.
 
 The vocabulary is authoritative in `crates/mars-schema/src/tool_natives.rs`; the table in
 `docs/config/agent-compilation.md` is a reading copy of `fixtures/vocabulary/expected.json`. The
-MCP grammar is `src/mcp.rs`, its per-host projection `Host::mcp_token` in `src/tool_project.rs`,
+MCP grammar is `src/mcp.rs`, its per-host projection `project_mcp` in `src/tool_project.rs`,
 and foreign spellings are lifted in `src/lift.rs`.

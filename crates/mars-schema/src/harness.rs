@@ -96,10 +96,13 @@ impl Host {
 /// How a host spells an MCP ref in a tool list.
 #[derive(Clone, Copy)]
 pub(crate) enum McpNaming {
-    /// Claude's `mcp__server__tool`, which cannot scope one tool across servers.
+    /// `mcp__server__tool`. Claude's deny and ask rules take a `*` anywhere, its allow rules only
+    /// after a server named in full.
     Claude,
-    /// A name built from the server and tool segments.
-    Format(fn(server: &str, tool: &str) -> String),
+    /// `server_tool`, matched as one glob over the joined name.
+    OpenCode,
+    /// `mcp(server/tool)`, matched with `match_tool_pattern`.
+    Flow,
     /// The host has no name for an MCP tool, for the reason given.
     NoName(&'static str),
     /// `agy` gives every agent every MCP server whatever its tool list says, so no name is
@@ -173,7 +176,7 @@ const OPENCODE: HostSpec = HostSpec {
     display_name: "OpenCode",
     tools: tool_natives::OPENCODE,
     pattern_scoping: PatternScoping::All,
-    mcp: McpNaming::Format(|server, tool| format!("{server}_{tool}")),
+    mcp: McpNaming::OpenCode,
     effort: None,
 };
 
@@ -192,7 +195,7 @@ const FLOW: HostSpec = HostSpec {
     display_name: "Meridian Flow",
     tools: tool_natives::FLOW,
     pattern_scoping: PatternScoping::Only(&["bash", "skill"]),
-    mcp: McpNaming::Format(|server, tool| format!("mcp({server}/{tool})")),
+    mcp: McpNaming::Flow,
     effort: Some(&[EffortLevel::None, Low, Medium, High, Max]),
 };
 

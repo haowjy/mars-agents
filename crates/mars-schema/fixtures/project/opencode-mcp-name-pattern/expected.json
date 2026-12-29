@@ -1,0 +1,133 @@
+{
+  "host": "opencode",
+  "default": null,
+  "rules": [
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/get_*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "github_get_*"
+      ],
+      "native_tools": [
+        "github_get_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/push",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "unknown",
+      "native": [],
+      "native_tools": [],
+      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this would also allow tools the rule does not name",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/*",
+        "action": "allow",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "git*_*"
+      ],
+      "native_tools": [
+        "git*_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "github/delete_*",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "github_delete_*"
+      ],
+      "native_tools": [
+        "github_delete_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp",
+        "pattern": "git*/drop",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "git*_drop"
+      ],
+      "native_tools": [
+        "git*_drop"
+      ],
+      "note": "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this also applies to tools whose names end the same way",
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__gitlab__delete_*",
+        "pattern": null,
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "known",
+      "native": [
+        "gitlab_delete_*"
+      ],
+      "native_tools": [
+        "gitlab_delete_*"
+      ],
+      "note": null,
+      "covered_by": null
+    },
+    {
+      "rule": {
+        "capability": "mcp__gitlab__create",
+        "pattern": "draft",
+        "action": "deny",
+        "origin": "profile"
+      },
+      "status": "unscopable",
+      "native": [],
+      "native_tools": [],
+      "note": "this host's tool takes no pattern, so the rule cannot be scoped",
+      "covered_by": null
+    }
+  ],
+  "allow": [
+    "github_get_*",
+    "git*_*"
+  ],
+  "load": [],
+  "defer": [],
+  "deny": [
+    "gitlab_delete_*",
+    "github_delete_*",
+    "git*_drop"
+  ],
+  "ask": [],
+  "available": [
+    "github_get_*",
+    "git*_*"
+  ]
+}

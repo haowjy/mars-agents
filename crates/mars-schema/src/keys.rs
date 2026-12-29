@@ -74,6 +74,7 @@ pub struct Gated {
 }
 
 use crate::agent::EffortRequest;
+use crate::mcp::McpSegment;
 use crate::tool_names::parse_mars_tool_name;
 use Surface::*;
 
@@ -88,6 +89,15 @@ fn defers(_: &str, action: &str) -> bool {
 fn loads_or_defers_mcp(key: &str, action: &str) -> bool {
     let names_mcp = || parse_mars_tool_name(key).is_ok_and(|name| name.capability.names_mcp());
     action == "load" || action == "defer" && names_mcp()
+}
+
+fn restricts_by_partial_mcp_name(key: &str, action: &str) -> bool {
+    let partial = |segment: &McpSegment| matches!(segment, McpSegment::Pattern(_));
+    denies_or_asks(key, action)
+        && parse_mars_tool_name(key)
+            .ok()
+            .and_then(|name| name.capability.mcp_ref())
+            .is_some_and(|mcp| partial(&mcp.server) || partial(&mcp.tool))
 }
 
 /// Effort requests Mars before 0.35.0 refuses. `null` is YAML's spelling of `auto`.
@@ -169,6 +179,15 @@ pub static GATED: &[Gated] = &[
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
         since: Release(0, 56, 8),
         gate: Gate::Rules(loads_or_defers_mcp),
+    },
+    // A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`). Mars before 0.56.10 reads
+    // the `*` as a character of the name: Meridian Flow is given no name for the rule, and Claude
+    // agent files get one Claude ignores, with nothing reported.
+    Gated {
+        key: "tools",
+        surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
+        since: Release(0, 56, 10),
+        gate: Gate::Rules(restricts_by_partial_mcp_name),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the
     // project's, and under its advised `--force` rewrites the shared lock to match.

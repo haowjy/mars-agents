@@ -277,7 +277,7 @@ Names are case-insensitive, and harness spellings and aliases (`Bash`, `shell`, 
 | `work` | Meridian Flow's work tool | |
 | `plan_mode`, `worktree`, `lsp`, `cron`, `monitor`, `notifications`, `send_user_file`, `schedule_wakeup`, `remote_trigger`, `tool_search` | features some harnesses have | `planmode`, `switch_mode`; `pushnotification`; `senduserfile`; `schedulewakeup`; `remotetrigger`; `toolsearch` |
 
-`*` stands for every tool no other rule names, and `mcp(server)`, `mcp(server/tool)`, `mcp(server/*)`, `mcp(*/tool)` and `mcp(*/*)` gate MCP tools. Neither is a capability in the table.
+`*` stands for every tool no other rule names, and `mcp(server)`, `mcp(server/tool)`, `mcp(server/*)`, `mcp(*/tool)` and `mcp(*/*)` gate MCP tools, where `*` can also be part of a name (`mcp(github/delete_*)`). Neither is a capability in the table.
 
 The vocabulary also records, per host, which native tools a capability becomes. The hosts are `claude`, `codex`, `opencode`, `pi`, `antigravity` and `meridian-flow`. Each entry is one of:
 
@@ -286,4 +286,4 @@ The vocabulary also records, per host, which native tools a capability becomes. 
 - *absent*: the host has no such tool, so a deny is already met (`ls` on Claude and Codex; `work` everywhere but Meridian Flow);
 - *no switch*: the host can do it but has no tool to turn off (Codex reads files through its shell).
 
-The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens name the MCP tool as `mcp(server/tool)` (`*` for a whole segment) in `native`, `native_tools` and the action lists, with or without an allow-list; a name Flow cannot match, such as `mcp(github/delete_*)`, is `unknown` with a note, and a wire token with a pattern is `unscopable` (the npm package's `project`).
+The per-harness names are in [Agent compilation](agent-compilation.md#tool-name-projection). Meridian Flow is not a harness; its tools are `read`, `write`, `grep`, `ls`, `skill`, `ask_user`, `work`, and `spawn` with the `thread_*` family. Its `mcp(...)` rules and MCP wire tokens name the MCP tool as `mcp(server/tool)` (`*` kept as written) in `native`, `native_tools` and the action lists, with or without an allow-list; a name no tool can have, such as `mcp__github__`, is `unknown` with a note, and a wire token with a pattern is `unscopable` (the npm package's `project`).

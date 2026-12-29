@@ -167,6 +167,8 @@ pub struct McpKeys {
 pub enum McpSupport {
     #[serde(rename_all = "camelCase")]
     PerReference {
+        /// Whether a grant can name one tool on every server (`mcp(*/tool): allow`). A deny or
+        /// an ask can on every such host.
         single_tool_across_servers: bool,
     },
     NoName {
@@ -193,10 +195,10 @@ pub fn tool_catalog(host: Host) -> ToolCatalog {
         })
         .collect();
     let support = match spec.mcp {
-        McpNaming::Claude => McpSupport::PerReference {
+        McpNaming::Claude | McpNaming::OpenCode => McpSupport::PerReference {
             single_tool_across_servers: false,
         },
-        McpNaming::Format(_) => McpSupport::PerReference {
+        McpNaming::Flow => McpSupport::PerReference {
             single_tool_across_servers: true,
         },
         McpNaming::NoName(note) => McpSupport::NoName { note },

@@ -145,10 +145,10 @@
       },
       "status": "known",
       "native": [
-        "mcp__slack__post"
+        "slack_post"
       ],
       "native_tools": [
-        "mcp__slack__post"
+        "slack_post"
       ],
       "note": "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other",
       "covered_by": null
@@ -192,7 +192,7 @@
     "read",
     "websearch",
     "webfetch",
-    "mcp__slack__post",
+    "slack_post",
     "github_*",
     "github_create_issue",
     "pubmed_*",
@@ -209,7 +209,7 @@
     "read",
     "websearch",
     "webfetch",
-    "mcp__slack__post",
+    "slack_post",
     "github_*",
     "github_create_issue",
     "pubmed_*",

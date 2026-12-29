@@ -10,38 +10,13 @@
 
 use crate::Host;
 use crate::harness::McpNaming;
-use crate::mcp::{ForeignMcpDialect, McpRef, McpSegment, parse_foreign_mcp_token};
+use crate::mcp::McpSegment;
 use crate::tool_cover::{covered, match_tool_pattern};
-use crate::tool_names::{Capability, is_mcp_wire_token, render_scoped};
+use crate::tool_names::{Capability, render_scoped};
 use crate::tool_natives::{self, Native};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
-
-/// An MCP ref as `mcp` names it. Server and tool segments are kept verbatim, never re-cased.
-/// Only the hosts that name MCP tools in a tool list reach here: `project_rule` routes
-/// [`McpNaming::Ungated`] before.
-fn mcp_token(mcp: McpNaming, r: &McpRef) -> Result<String, &'static str> {
-    let segment = |segment: &McpSegment| match segment {
-        McpSegment::Any => "*".to_owned(),
-        McpSegment::Named(name) => name.clone(),
-    };
-    let (server, tool) = (segment(&r.server), segment(&r.tool));
-    match mcp {
-        McpNaming::Claude => match (&r.server, &r.tool) {
-            (McpSegment::Any, McpSegment::Named(_)) => {
-                Err("Claude cannot scope a single MCP tool across all servers")
-            }
-            (McpSegment::Any, McpSegment::Any) => Ok("mcp__*".to_owned()),
-            _ => Ok(format!("mcp__{server}__{tool}")),
-        },
-        McpNaming::Format(format) => Ok(format(&server, &tool)),
-        McpNaming::NoName(reason) => Err(reason),
-        McpNaming::Ungated => {
-            unreachable!("`project_rule` lowers an ungated host's MCP refs before naming a token")
-        }
-    }
-}
 
 /// Whether Mars can name a rule's tools on a harness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +57,11 @@ impl NativeStatus {
 }
 
 const UNSCOPABLE_NOTE: &str = "this host's tool takes no pattern, so the rule cannot be scoped";
-const FLOW_MCP_UNMATCHABLE: &str = "Flow cannot match this MCP name: a server or tool name cannot be empty or contain `/`, and `*` must be the whole name";
+const MCP_UNREADABLE: &str =
+    "no tool has this MCP name: a server or tool name cannot be empty or contain `/`";
+const CLAUDE_SERVER_GRANT: &str = "Claude allows MCP tools only on a server named in full";
+const OPENCODE_SERVER_GRANT: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this would also allow tools the rule does not name";
+const OPENCODE_SERVER_RESTRICTION: &str = "OpenCode joins an MCP server and tool name with `_`, so with a `*` in the server name this also applies to tools whose names end the same way";
 const AGY_MCP_RESTRICTION: &str = "agy gives every agent every MCP server, so this rule cannot restrict them; the restriction is lost";
 /// Joined to the note of a `load` or `defer` rule on a host that is given `allow` for it.
 const LOADING_AS_ALLOW_NOTE: &str = "written as allow: Mars says when a tool's definition loads only in Meridian Flow, so it loads as this app loads any other";
@@ -254,7 +233,6 @@ impl ProjectedRule {
 /// Project `rule` onto `harness`. The one place a capability becomes native permission names
 /// and unscoped harness tool names.
 fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
-    let mcp = host.spec().mcp;
     match &rule.capability {
         Capability::Any => ProjectedRule {
             bindings: Vec::new(),
@@ -263,18 +241,10 @@ fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
             loading_as_allow: false,
             covered_by: None,
         },
-        capability if capability.names_mcp() && matches!(mcp, McpNaming::Ungated) => {
-            project_agy_mcp(rule.action)
+        capability if capability.names_mcp() => project_mcp(rule, host.spec().mcp),
+        Capability::Mcp(_) | Capability::Unknown(_) => {
+            ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME))
         }
-        capability if capability.names_mcp() && host == Host::MeridianFlow => {
-            project_flow_mcp(capability, rule.pattern.as_deref(), mcp)
-        }
-        Capability::Mcp(mcp_ref) => project_mcp_ref(mcp, mcp_ref),
-        Capability::Unknown(name) if is_mcp_wire_token(name) => ProjectedRule::known(
-            vec![NativeBinding::direct(name, rule.pattern.as_deref())],
-            None,
-        ),
-        Capability::Unknown(_) => ProjectedRule::with_status(NativeStatus::Unknown(NO_NATIVE_NAME)),
         Capability::Builtin("skill") if host == Host::MeridianFlow && rule.pattern.is_some() => {
             project_flow_skill(rule)
         }
@@ -284,37 +254,54 @@ fn project_rule(rule: &ToolRule, host: Host) -> ProjectedRule {
     }
 }
 
-fn project_mcp_ref(mcp: McpNaming, mcp_ref: &McpRef) -> ProjectedRule {
-    match mcp_token(mcp, mcp_ref) {
-        Ok(token) => ProjectedRule::known(vec![NativeBinding::direct(&token, None)], None),
-        Err(reason) => ProjectedRule::with_status(NativeStatus::Unknown(reason)),
-    }
-}
-
-/// Flow applies the name with [`match_tool_pattern`], so a name that cannot match is a gap: given
-/// as `known`, a deny of it would refuse nothing and say so nowhere.
-fn project_flow_mcp(
-    capability: &Capability,
-    pattern: Option<&str>,
-    mcp: McpNaming,
-) -> ProjectedRule {
-    let mcp_ref = match capability {
-        Capability::Mcp(mcp_ref) => Some(mcp_ref.clone()),
-        wire => parse_foreign_mcp_token(wire.name(), ForeignMcpDialect::Claude),
+/// A rule that names MCP tools, as `mcp(...)` or as a wire token (`mcp__server__tool`). Names are
+/// kept verbatim, never re-cased.
+///
+/// Claude and OpenCode match a rule against the server and tool joined into one text, so a `*` in
+/// the server name can run on into the tool's: `git*_issue` matches `github_create_issue`. A grant
+/// that could open a tool its author did not name is a gap; a deny or an ask only refuses more.
+fn project_mcp(rule: &ToolRule, mcp: McpNaming) -> ProjectedRule {
+    let gap = |why| ProjectedRule::with_status(NativeStatus::Unknown(why));
+    let Some(mcp_ref) = rule.capability.mcp_ref() else {
+        return gap(MCP_UNREADABLE);
     };
-    match mcp_ref {
-        Some(mcp_ref)
-            if match_tool_pattern("mcp", &mcp_ref.to_pattern(), "server/tool").is_some() =>
-        {
-            // `mcp__server__tool(args)`: naming the tool alone would allow every call to it.
-            if pattern.is_some() {
-                ProjectedRule::with_status(NativeStatus::Unscopable)
-            } else {
-                project_mcp_ref(mcp, &mcp_ref)
+    let grant = rule.action.is_grant();
+    let server_named = matches!(mcp_ref.server, McpSegment::Named(_));
+    let (server, tool) = (mcp_ref.server.as_str(), mcp_ref.tool.as_str());
+    let mut note = None;
+    let name = match mcp {
+        McpNaming::Claude if grant && !server_named => return gap(CLAUDE_SERVER_GRANT),
+        McpNaming::Claude if (server, tool) == ("*", "*") => "mcp__*".to_owned(),
+        McpNaming::Claude => format!("mcp__{server}__{tool}"),
+        McpNaming::OpenCode => {
+            if !server_named && mcp_ref.tool != McpSegment::Any {
+                if grant {
+                    return gap(OPENCODE_SERVER_GRANT);
+                }
+                note = Some(OPENCODE_SERVER_RESTRICTION);
             }
+            format!("{server}_{tool}")
         }
-        _ => ProjectedRule::with_status(NativeStatus::Unknown(FLOW_MCP_UNMATCHABLE)),
+        // A wire token with a `/` in its server or tool, which would match no call.
+        McpNaming::Flow if match_tool_pattern("mcp", &mcp_ref.to_pattern(), "a/b").is_none() => {
+            return gap(MCP_UNREADABLE);
+        }
+        McpNaming::Flow => mcp_ref.to_canonical(),
+        // A wire token for one tool is the name Codex gives that tool, so a launcher can match it.
+        McpNaming::NoName(reason) => match &rule.capability {
+            Capability::Unknown(token) if mcp_ref.names_one_tool() => token.clone(),
+            _ => return gap(reason),
+        },
+        McpNaming::Ungated => return project_agy_mcp(rule.action),
+    };
+    // `mcp__server__tool(args)`: naming the tool alone would apply the rule to every call.
+    if rule.pattern.is_some() && matches!(mcp, McpNaming::OpenCode | McpNaming::Flow) {
+        return ProjectedRule::with_status(NativeStatus::Unscopable);
     }
+    ProjectedRule::known(
+        vec![NativeBinding::direct(&name, rule.pattern.as_deref())],
+        note,
+    )
 }
 
 fn project_flow_skill(rule: &ToolRule) -> ProjectedRule {
@@ -975,13 +962,9 @@ mod tests {
     }
 
     #[test]
-    fn mcp_wire_tokens_are_verbatim_on_every_harness() {
-        for raw in [
-            "mcp__github__CreateIssue",
-            "MCP__Server__Tool",
-            "mcp__github__create_issue",
-        ] {
-            for harness in ["claude", "codex", "opencode", "pi"] {
+    fn mcp_wire_tokens_for_one_tool_are_verbatim_where_tools_have_wire_names() {
+        for raw in ["mcp__github__CreateIssue", "mcp__github__create_issue"] {
+            for harness in ["claude", "codex", "pi"] {
                 assert_eq!(natives(raw, harness), known(&[raw]), "{raw} on {harness}");
                 let kind = Host::parse(harness).expect("test host exists");
                 let projected = project_rule(

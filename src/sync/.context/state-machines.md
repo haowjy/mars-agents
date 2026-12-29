@@ -69,8 +69,8 @@ A canonical write that may have happened but is not in `mars.lock` yet:
 holds `version`, `lock_checksum`, and `outputs` mapping each destination to one or two
 `PendingWrite`s (decoded from `LockedItemV2`, accepting only a single canonical `Installed`
 output). `prepare` writes or extends it, `recover` reads it and folds matches into `old_lock`
-in memory (in `load_config`, or `load_lock` for the commands below). `publish` writes the lock
-and then deletes the journal. All are in `recovery.rs`.
+in memory (in `load_config`, or `load_lock` for the commands below). `publish` settles git's
+`info/exclude` against the lock on disk, then replaces that lock, then deletes the journal. All are in `recovery.rs`.
 
 Every writer of `mars.lock` opens with `recovery::load_lock` (or `load_config` for sync) and
 closes with `recovery::publish`: `sync` (in `finalize`), `link`, `unlink` and `resolve`. A

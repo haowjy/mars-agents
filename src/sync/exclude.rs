@@ -4,19 +4,21 @@
 //! Git reads only the common directory's `info/exclude`, so every linked work tree of a
 //! repository shares the file, and git applies every pattern in it relative to each work tree's
 //! root. Each work tree has one block, keyed by its canonical path, which every Mars since the block
-//! exists can read, and all projects in the work tree share it. No marker says whose a line is: its
-//! path does ([`WorkTree::owner`]).
-//! `settle` edits only its project's lines, in place and under a lock file beside the file, because
-//! git gives a later pattern precedence: moving a line of the user's can change what it means. It
-//! also drops lines and blocks whose project or work tree is gone. A block with no closing marker is
-//! not one: what follows the marker may be the user's.
+//! exists can read, and all projects in the work tree share it. Nothing says whose a line is, and
+//! its path can't: `settle` removes a line its project does not want only when that project's lock
+//! records the path, or nothing is there any more. Another project whose file is missing lists it
+//! again when its sync writes the file back.
+//!
+//! Lines are edited in place, under a lock file beside the file, because git gives a later pattern
+//! precedence: moving a line of the user's can change what it means. A block whose work tree is gone
+//! is dropped. A block with no closing marker is not one: what follows the marker may be the user's.
 //!
 //! This is a sync output, not how Mars finds a project: without git, or outside a work tree,
 //! there is nothing to write. The work tree is found by walking up for `.git`, a directory or a
 //! linked work tree's file.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::layout::Layout;
@@ -24,76 +26,21 @@ use crate::layout::Layout;
 const BEGIN: &str = "# >>> mars: machine-local items of ";
 const END: &str = "# <<< mars: machine-local items of ";
 
-/// Where in a target Mars installs items.
-const ITEM_FOLDERS: [&str; 4] = ["agents", "skills", "hooks", "mcp"];
-
-/// The git work tree holding `project`, and its repository's common directory.
+/// The git work tree holding a root, and its repository's common directory.
 struct WorkTree {
     root: PathBuf,
     common_dir: PathBuf,
-    project: PathBuf,
-}
-
-/// Whose a listed path is.
-enum Owner {
-    Project(PathBuf),
-    /// Mars's, of a project that is no longer there.
-    Gone,
-    /// No path Mars lists looks like this.
-    NotMars,
 }
 
 impl WorkTree {
     fn exclude(&self) -> PathBuf {
         self.common_dir.join("info").join("exclude")
     }
-
-    /// The nearest folder above `listed` that is a project and could have listed it. A folder is a
-    /// project while it has a `mars.toml`, or a `.mars`, which stays when git checks out a branch
-    /// without the `mars.toml`.
-    fn owner(&self, listed: &Path) -> Owner {
-        let mut owner = Owner::NotMars;
-        for dir in listed
-            .ancestors()
-            .skip(1)
-            .take_while(|dir| dir.starts_with(&self.root))
-        {
-            if !listed.strip_prefix(dir).is_ok_and(is_output) {
-                continue;
-            }
-            if dir.join("mars.toml").exists() || dir.join(".mars").exists() {
-                return Owner::Project(dir.to_path_buf());
-            }
-            owner = Owner::Gone;
-        }
-        owner
-    }
-
-    fn is_own(&self, listed: &Path) -> bool {
-        matches!(self.owner(listed), Owner::Project(project) if project == self.project)
-    }
-}
-
-/// Whether Mars could list `relative` for the project it is relative to: something in a dot folder,
-/// a dot file, or an item in a target `mars.toml` names by path (`tools/x/skills/plan`). It keeps
-/// an outer project's `.mytool/skills/plan` apart from what a project at `.mytool` itself lists.
-fn is_output(relative: &Path) -> bool {
-    let parts: Vec<&str> = relative
-        .components()
-        .filter_map(|part| part.as_os_str().to_str())
-        .collect();
-    let [first, _, rest @ ..] = parts.as_slice() else {
-        return parts.iter().any(|part| part.starts_with('.'));
-    };
-    first.starts_with('.')
-        || rest
-            .split_last()
-            .is_some_and(|(_, folders)| folders.iter().any(|part| ITEM_FOLDERS.contains(part)))
 }
 
 fn work_tree(root: &Path) -> Option<WorkTree> {
-    let project = dunce::canonicalize(root).ok()?;
-    let top = project.ancestors().find(|dir| dir.join(".git").exists())?;
+    let root = dunce::canonicalize(root).ok()?;
+    let top = root.ancestors().find(|dir| dir.join(".git").exists())?;
     let dot_git = top.join(".git");
     let git_dir = if dot_git.is_dir() {
         dot_git
@@ -109,7 +56,6 @@ fn work_tree(root: &Path) -> Option<WorkTree> {
     Some(WorkTree {
         root: top.to_path_buf(),
         common_dir: dunce::canonicalize(&common_dir).unwrap_or(common_dir),
-        project,
     })
 }
 
@@ -167,9 +113,16 @@ impl ExcludeFile {
         blocks
     }
 
-    /// Make `tree`'s block list `wanted` for its project, and drop what is listed for a project or a
-    /// work tree that is gone. Whether the project's own lines changed.
-    fn set(&mut self, tree: &WorkTree, key: &str, wanted: &BTreeSet<String>) -> bool {
+    /// Make the block of the work tree at `root` list `wanted`, and none of the other `recorded`
+    /// lines nor any whose path is gone; drop the block of a work tree that is gone. Whether a
+    /// line changed that is the project's: wanted or recorded.
+    fn set(
+        &mut self,
+        root: &Path,
+        key: &str,
+        wanted: &BTreeSet<String>,
+        recorded: &BTreeSet<PathBuf>,
+    ) -> bool {
         let mut missing: BTreeSet<&String> = wanted.iter().collect();
         let mut dropped = BTreeSet::new();
         let mut insert_at = None;
@@ -189,15 +142,14 @@ impl ExcludeFile {
                     missing.remove(&line);
                     continue;
                 }
-                let Some(listed) = unpattern(&line) else {
+                let Some(path) = unpattern(&line).map(|path| resolved(&root.join(path))) else {
                     continue;
                 };
-                match tree.owner(&tree.root.join(listed)) {
-                    Owner::Project(project) if project == tree.project => own_changed = true,
-                    Owner::Gone => {}
-                    Owner::Project(_) | Owner::NotMars => continue,
+                let own = recorded.contains(&path);
+                own_changed |= own;
+                if own || is_gone(&path) {
+                    dropped.insert(at);
                 }
-                dropped.insert(at);
             }
             insert_at.get_or_insert(range.end - 1);
         }
@@ -246,8 +198,32 @@ impl ExcludeFile {
     }
 }
 
-/// The paths listed for this project, as absolute paths. Empty without a work tree or an
-/// unreadable file: a path that is not listed is only one Mars does not take for its own.
+/// Whether nothing is at `path`, a dangling link being something. One that can't be looked at is not
+/// gone.
+fn is_gone(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    path.symlink_metadata()
+        .is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory))
+}
+
+/// `path` without `.` and `..`, which a target in `mars.toml` can have (`./tools`, `../shared`) and
+/// git matches no pattern with.
+fn resolved(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// The paths this work tree's block lists, whichever project's they are, as absolute paths. Empty
+/// without a work tree or an unreadable file: a path that is not listed is only one Mars does not take for its own.
 pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
     let Some(tree) = work_tree(layout.root()) else {
         return BTreeSet::new();
@@ -260,26 +236,26 @@ pub(crate) fn listed(layout: &Layout) -> BTreeSet<PathBuf> {
         .filter(|block| tree.root.to_str() == Some(&block.owner))
         .flat_map(|block| &file.lines[block.range])
         .filter_map(|line| unpattern(&text(line)))
-        .map(|relative| tree.root.join(relative))
-        .filter(|path| tree.is_own(path))
+        .map(|relative| resolved(&tree.root.join(relative)))
         .collect()
 }
 
 /// What [`settle`] did.
 #[derive(Default)]
 pub(crate) struct Settled {
-    /// The file, when this project's lines in it changed. Dropping another's is not a change to
-    /// this project.
+    /// The file, when this project's lines in it changed. Dropping a line only because its path is
+    /// gone is not a change to this project.
     pub changed: Option<PathBuf>,
     /// The paths a line cannot hold: with a line break, or not UTF-8.
     pub unlisted: Vec<PathBuf>,
 }
 
-/// After a sync published its lock: list `paths` for this project and no other. A `dry_run` answers
-/// the same without writing.
+/// List `paths`, and no other path of `recorded`, which is what this project's lock records or did
+/// before this run. A `dry_run` answers the same without writing.
 pub(crate) fn settle(
     layout: &Layout,
     paths: BTreeSet<PathBuf>,
+    recorded: &BTreeSet<PathBuf>,
     dry_run: bool,
 ) -> Result<Settled, MarsError> {
     let Some(tree) = work_tree(layout.root()) else {
@@ -299,6 +275,7 @@ pub(crate) fn settle(
     let mut wanted = BTreeSet::new();
     let mut unlisted = Vec::new();
     for path in paths {
+        let path = resolved(&path);
         let Ok(relative) = path.strip_prefix(&tree.root) else {
             continue;
         };
@@ -309,10 +286,11 @@ pub(crate) fn settle(
             None => unlisted.push(path),
         }
     }
+    let recorded = recorded.iter().map(|path| resolved(path)).collect();
     let edit = || -> Result<(bool, Option<Vec<u8>>), MarsError> {
         let mut file = ExcludeFile::read(&exclude)?;
         let before = file.lines.concat();
-        let own_changed = file.set(&tree, key, &wanted);
+        let own_changed = file.set(&tree.root, key, &wanted, &recorded);
         let after = file.lines.concat();
         Ok((own_changed, (after != before).then_some(after)))
     };
@@ -358,15 +336,16 @@ fn pattern(relative: &Path) -> Option<String> {
     Some(out)
 }
 
-/// The path a [`pattern`] matches, relative and with `/`; `None` for a line Mars did not write.
-fn unpattern(pattern: &str) -> Option<String> {
-    let mut chars = pattern.strip_prefix('/')?.chars();
+/// The path a line of [`pattern`]'s matches, relative and with `/`; `None` for one that is not
+/// anchored or has a wildcard, which Mars does not write.
+fn unpattern(line: &str) -> Option<String> {
+    let mut chars = line.strip_prefix('/')?.chars();
     let mut out = String::new();
     while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            out.push(chars.next()?);
-        } else {
-            out.push(ch);
+        match ch {
+            '\\' => out.push(chars.next()?),
+            '*' | '?' | '[' => return None,
+            ch => out.push(ch),
         }
     }
     Some(out)

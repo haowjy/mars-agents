@@ -276,23 +276,22 @@ pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
 }
 
 /// What [`publish`] did: the files it changed, and a diagnostic for each step that failed or left
-/// something out. The
-/// journal and the target-write record are not listed: only an interrupted sync leaves something
-/// in them, and what of that still counts shows as a write of its own.
+/// something out. The journal and the target-write record are not listed: only an interrupted sync
+/// leaves something in them, and what of that still counts shows as a write of its own.
 pub(crate) struct Published {
     pub changed: Vec<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 /// The publish step for every writer of `mars.lock`, given the targets `mars.toml` names (they
-/// decide which lock file a record goes to): ownership first, then the journal goes, then the
-/// target-write record drops what the lock no longer backs and the target copies in `completed`
-/// (`(target, dest)`, the writes this run finished; `target_sync::pending_targets::prune`), then
-/// the project's lines in the work tree's exclude block are set to the machine-local paths the lock
-/// records
-/// (`sync::exclude`). A step after the lock does not stop the next one: each that failed is an
-/// `Error` in what this returns, and the next publish tries it again. A `dry_run` writes nothing
-/// and names the same files.
+/// decide which lock file a record goes to). The project's lines in the work tree's exclude block
+/// come first (`sync::exclude`): the lock being replaced is what says a dropped path's line was the
+/// project's, so a run killed between the two must leave that lock for the next. Then the lock, then
+/// the journal goes, then the target-write record drops what the lock no longer backs and the target
+/// copies in `completed` (`(target, dest)`, the writes this run finished;
+/// `target_sync::pending_targets::prune`). Only a lock that can't be written stops the rest: each
+/// other step that failed is an `Error` in what this returns, and the next publish tries it again. A
+/// `dry_run` writes nothing and names the same files.
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
@@ -300,34 +299,19 @@ pub(crate) fn publish(
     completed: &[(String, String)],
     dry_run: bool,
 ) -> Result<Published, MarsError> {
-    let mut changed = lock::changed_files(layout, lock, project_targets)?;
-    if !dry_run {
-        lock::write(layout, lock, project_targets)?;
-    }
+    let mut changed = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut fail = |message: String| {
-        diagnostics.push(Diagnostic::new(
-            DiagnosticLevel::Error,
-            "recovery-publish",
-            message,
-        ));
-    };
-    match crate::compiler::write_native_agent_manifest_from_lock(layout, lock, dry_run) {
-        Ok(true) => changed.push(layout.store().join(crate::compiler::NATIVE_AGENT_MANIFEST)),
-        Ok(false) => {}
-        Err(error) => fail(error.to_string()),
-    }
-    if !dry_run {
-        complete(layout)?;
-        if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
-            fail(format!(
-                "could not clear the record of finished target writes: {error}"
-            ));
-        }
+    let failed =
+        |message: String| Diagnostic::new(DiagnosticLevel::Error, "recovery-publish", message);
+    // A lock that can't be read records nothing: `repair` replaces it.
+    let mut recorded = super::machine_local::recorded(layout, lock);
+    if let Ok(previous) = lock::load(layout) {
+        recorded.extend(super::machine_local::recorded(layout, &previous));
     }
     match super::exclude::settle(
         layout,
         super::machine_local::settled(layout, lock, project_targets),
+        &recorded,
         dry_run,
     ) {
         Ok(settled) => {
@@ -342,9 +326,26 @@ pub(crate) fn publish(
                 ));
             }
         }
-        Err(error) => fail(format!(
+        Err(error) => diagnostics.push(failed(format!(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
-        )),
+        ))),
+    }
+    changed.extend(lock::changed_files(layout, lock, project_targets)?);
+    if !dry_run {
+        lock::write(layout, lock, project_targets)?;
+    }
+    match crate::compiler::write_native_agent_manifest_from_lock(layout, lock, dry_run) {
+        Ok(true) => changed.push(layout.store().join(crate::compiler::NATIVE_AGENT_MANIFEST)),
+        Ok(false) => {}
+        Err(error) => diagnostics.push(failed(error.to_string())),
+    }
+    if !dry_run {
+        complete(layout)?;
+        if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
+            diagnostics.push(failed(format!(
+                "could not clear the record of finished target writes: {error}"
+            )));
+        }
     }
     Ok(Published {
         changed,

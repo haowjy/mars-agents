@@ -76,6 +76,24 @@ name is refused, nothing is linked and the output is the `error` object.
 With `--link` it is one document that also has every field above, and `ok` and the exit code are the
 link's.
 
+## `mars add`
+
+`mars add --json` prints the sync's report and adds which apps it linked:
+
+```bash
+mars add ../team-agents --json | jq -c '{links, links_found}'
+# {"links":[".claude"],"links_found":true}
+```
+
+| Field | Meaning |
+|---|---|
+| `links` | The targets this add put in `mars.toml`, in order. A target the project already linked is not listed; `[]` when it linked nothing |
+| `links_found` | True when `--link` was not given and `links` came from app folders found when adding a project's first package. False with `--link`, when nothing was linked, and at the user level |
+
+When no app is linked afterwards, `diagnostics` has a `no-app-linked` warning whose message holds
+the `mars link` command to run. It comes with the sync that adds or moves the package, so a re-add
+that changes nothing has none. A refused `--link` name prints the `error` object and writes nothing.
+
 ## What an agent runs on
 
 Both agent views run the launch's own evaluation (`build launch-bundle`'s route, with the same `--exclude-harness` and `--spawner-model`), so what they say is what a launch would do. They differ in what they may read:

@@ -95,10 +95,13 @@ Under the sync lock, applies the command's mutation atomically:
 
 | Mutation | Source |
 |---|---|
-| `UpsertDependencies` | `mars add`, with one source or several |
+| `UpsertDependencies` | `mars add`, with one source or several, and the targets it links |
 | `RemoveDependency` | `mars remove` |
+| `LinkTargets` | `mars link`, `mars init --link` |
 | `SetOverride` | `mars override` |
 | `SetRename` | `mars rename` |
+
+`UpsertDependencies` carries `link` (`LinkOnAdd`: explicit `--link` targets, auto-detection of harness folders for the first package of a project with no `targets` or `[package]`, or none), resolved under the sync lock before applying `link_in_project`, so the dependency and its apps are saved by one sync or not at all. `mars add` resolves in `ResolutionMode::Maximize` for the added names only, so a re-add takes the newest release its spec allows. With no target managed afterwards, `load_config` holds a `no-app-linked` warning on the added dependencies' records.
 
 For `UpsertDependencies`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 

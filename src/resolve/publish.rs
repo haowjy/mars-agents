@@ -23,14 +23,16 @@ pub struct PublishLens {
 }
 
 impl PublishLens {
-    /// Prepare `package_root` (a package or a consumer project) and read its lens.
+    /// Prepare `package_root` (a package, a consumer project, or with `plugin` that plugin of a
+    /// marketplace) and read its lens.
     pub(crate) fn load(
         package_root: &Path,
+        plugin: Option<&mars_schema::inspect::PluginHint>,
         findings: crate::package_prepare::FileFindings,
         diag: &mut DiagnosticCollector,
     ) -> Result<(Self, mars_schema::prepare::Prepared), MarsError> {
         let (prepared, manifest) =
-            crate::package_prepare::prepare_project(package_root, findings, diag)?;
+            crate::package_prepare::prepare_project(package_root, plugin, findings, diag)?;
         Ok((
             Self::from_prepared_manifest(package_root, manifest.as_deref())?,
             prepared,

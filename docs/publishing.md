@@ -126,6 +126,39 @@ fails on the package's own files and warns that skill, agent and model names fro
 not checked.
 `mars version` still runs the full check.
 
+### Check a Claude plugin or marketplace
+
+A Claude plugin needs no `mars.toml`: `mars check` reads it as `mars add` installs it, by its
+`.claude-plugin/plugin.json`, and reports what the import changes or drops. A folder with a
+`.claude-plugin/marketplace.json` is a marketplace, so `mars check` checks each plugin it lists in
+this folder, read with the marketplace entry as `mars add --plugin` reads it. A marketplace that
+lists its own folder (`"source": "./"`) checks like the plugin alone:
+
+```text
+$ mars check
+  0 agents, 1 skills, 1 MCP servers
+  source package validates for .mars/ canonical store and native harness targets
+
+  ✓ all checks passed
+```
+
+With several plugins, each gets its own heading and verdict. An error in any of them fails the
+check. A listed folder that is missing is an error too, as it is for `mars add`. A plugin the
+marketplace points at in another repository is named and not fetched; check it in its own
+repository:
+
+```text
+$ mars check
+plugin `writer` (plugins/writer):
+  0 agents, 2 skills
+  source package validates for .mars/ canonical store and native harness targets
+
+  ✓ all checks passed
+
+plugin `reviewer`:
+  ℹ plugin `reviewer` was not checked: it is in https://github.com/acme/reviewer, which `mars check` does not fetch; check it there
+```
+
 ### What a checkout with `[package]` installs for itself
 
 A checkout that declares `[package]` syncs its own agents and skills into `.mars/` under `_self`,

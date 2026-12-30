@@ -46,6 +46,9 @@ struct FileFinding {
     /// The dependency whose Agent it is, for `skill-ref.dependency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     dependency: Option<String>,
+    /// The marketplace plugin whose file it is; `source_path` is in the plugin's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin: Option<String>,
     code: String,
     severity: Severity,
     path: Vec<PathSegment>,
@@ -72,6 +75,21 @@ pub(crate) struct CheckReport {
 }
 
 impl CheckReport {
+    /// A root that could not be read at all.
+    fn failed(error: String) -> Self {
+        Self {
+            agents: 0,
+            skills: 0,
+            exported_hooks: 0,
+            mcp_servers: 0,
+            bootstrap_docs: 0,
+            model_aliases: 0,
+            dependencies: 0,
+            findings: Vec::new(),
+            errors: vec![error],
+        }
+    }
+
     /// Every error: the files' first, then the binary's.
     pub(crate) fn errors(&self) -> Vec<&str> {
         self.findings
@@ -95,9 +113,127 @@ impl CheckReport {
 struct JsonReport<'a> {
     agents: usize,
     skills: usize,
-    errors: Vec<&'a str>,
+    errors: Vec<String>,
     warnings: Vec<String>,
-    diagnostics: &'a [FileFinding],
+    diagnostics: Vec<&'a FileFinding>,
+    /// A marketplace's plugins, in its order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugins: Option<Vec<JsonPlugin>>,
+}
+
+/// One plugin of a marketplace, as `--json` lists it under `plugins`. Its findings in files are
+/// the top-level `diagnostics` that name it.
+#[derive(Serialize)]
+struct JsonPlugin {
+    name: String,
+    /// The plugin's folder in the marketplace (`""` is its root); `None` for one elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    /// `false` for a plugin in another repository, which the check does not fetch.
+    checked: bool,
+    /// Why the plugin was not checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_checked: Option<String>,
+    agents: usize,
+    skills: usize,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// What checking one package root found, before it is printed.
+struct Verdict {
+    report: CheckReport,
+    /// The binary's findings that are not errors, in the order they print.
+    diagnostics: Vec<crate::diagnostic::Diagnostic>,
+}
+
+impl Verdict {
+    /// A plugin `mars add` would refuse: nothing of it was read.
+    fn refused(plugin: &str, reason: &str) -> Self {
+        Self {
+            report: CheckReport::failed(format!(
+                "[marketplace.plugin-refused] plugin `{plugin}` cannot be installed: {reason}"
+            )),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings: Vec<String> = self.report.file_warnings().collect();
+        warnings.extend(self.diagnostics.iter().map(ToString::to_string));
+        warnings
+    }
+
+    /// The text a check prints for one root.
+    fn print(&self, args: &CheckArgs) {
+        let report = &self.report;
+        let errors = report.errors();
+        let clean = errors.is_empty();
+        let mut summary = vec![
+            format!("{} agents", report.agents),
+            format!("{} skills", report.skills),
+        ];
+        if report.exported_hooks > 0 {
+            summary.push(format!("{} exported hooks", report.exported_hooks));
+        }
+        if report.mcp_servers > 0 {
+            summary.push(format!("{} MCP servers", report.mcp_servers));
+        }
+        if report.bootstrap_docs > 0 {
+            summary.push(format!("{} bootstrap docs", report.bootstrap_docs));
+        }
+        if report.model_aliases > 0 {
+            summary.push(format!("{} model aliases", report.model_aliases));
+        }
+        if report.dependencies > 0 {
+            summary.push(format!("{} dependencies", report.dependencies));
+        }
+        println!("  {}", summary.join(", "));
+        if clean {
+            let validated = if args.offline {
+                "the package's own files validate"
+            } else {
+                "source package validates"
+            };
+            println!("  {validated} for .mars/ canonical store and native harness targets");
+        }
+        println!();
+
+        print_findings(&report.findings);
+        for e in &report.errors {
+            output::print_error(e);
+        }
+        output::print_diagnostics(&self.diagnostics, true);
+        if !clean {
+            println!();
+            println!("  {} error(s) found", errors.len());
+        } else if !report
+            .findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Warning)
+            && !self.diagnostics.iter().any(|diag| diag.shown(false))
+        {
+            output::print_success("all checks passed");
+        }
+    }
+}
+
+fn print_findings(findings: &[FileFinding]) {
+    for finding in findings {
+        let Some(line) = &finding.line else { continue };
+        match finding.severity {
+            Severity::Error => output::print_error(line),
+            Severity::Warning => output::print_diagnostics(
+                &[crate::diagnostic::Diagnostic::new(
+                    crate::diagnostic::DiagnosticLevel::Warning,
+                    finding.code.clone(),
+                    line.as_str(),
+                )],
+                false,
+            ),
+            Severity::Info => output::print_note(line),
+        }
+    }
 }
 
 /// Run `mars check`. `PATH` names the directory to check; without it, `--root` does.
@@ -117,6 +253,208 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         }));
     }
 
+    let source = DiskTreeSource::new(&authored_base, &authored_base.display().to_string())?;
+    // A root that is not a marketplace is read again below, which reports what this read met.
+    let Some(marketplace) = mars_schema::check::marketplace(&source) else {
+        let verdict = check_root(&authored_base, None, args)?;
+        let clean = verdict.report.errors().is_empty();
+        if json {
+            output::print_json(&JsonReport {
+                agents: verdict.report.agents,
+                skills: verdict.report.skills,
+                errors: verdict
+                    .report
+                    .errors()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                warnings: verdict.warnings(),
+                diagnostics: verdict.report.findings.iter().collect(),
+                plugins: None,
+            });
+        } else {
+            verdict.print(args);
+        }
+        return Ok(if clean { 0 } else { 1 });
+    };
+    if let Some(error) = source.take_error() {
+        return Err(error);
+    }
+    Ok(check_marketplace(&authored_base, marketplace, args, json))
+}
+
+/// Check each plugin a marketplace lists in its own folder, as `mars add` would install it. One
+/// listed plugin prints as a package does; with several, each finding names its plugin.
+fn check_marketplace(
+    base: &Path,
+    marketplace: mars_schema::check::Marketplace,
+    args: &CheckArgs,
+    json: bool,
+) -> i32 {
+    use mars_schema::check::Listed;
+
+    // The marketplace file's own findings come first, named by their file.
+    let mut collector = crate::diagnostic::DiagnosticCollector::new();
+    let own = file_findings(
+        marketplace
+            .diagnostics
+            .iter()
+            .map(|(path, found)| (path.as_str(), None, found.as_slice())),
+        base,
+        &mut collector,
+    );
+    let mut errors: Vec<String> = own
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .filter_map(|finding| finding.line.clone())
+        .collect();
+    let mut warnings: Vec<String> = own
+        .iter()
+        .filter(|finding| finding.severity == Severity::Warning)
+        .filter_map(|finding| finding.line.clone())
+        .collect();
+    let notes = collector.drain();
+    warnings.extend(notes.iter().map(ToString::to_string));
+
+    let several = marketplace.plugins.len() > 1;
+    let attributed = |name: &str, line: String| {
+        if several {
+            format!("plugin `{name}`: {line}")
+        } else {
+            line
+        }
+    };
+    let mut checked = Vec::new();
+    let mut plugins = Vec::new();
+    for plugin in &marketplace.plugins {
+        let name = plugin.entry.name.as_str();
+        let path = match &plugin.entry.source {
+            mars_schema::claude::manifest::PluginSource::Local { path } => Some(path.clone()),
+            _ => None,
+        };
+        let (mut verdict, not_checked) = match &plugin.found {
+            Listed::Here { path, hint } => {
+                let root = if path.is_empty() {
+                    base.to_path_buf()
+                } else {
+                    base.join(path)
+                };
+                let verdict = check_root(&root, Some(hint), args).unwrap_or_else(|error| Verdict {
+                    report: CheckReport::failed(error.to_string()),
+                    diagnostics: Vec::new(),
+                });
+                (Some(verdict), None)
+            }
+            Listed::Refused { reason } => (Some(Verdict::refused(name, reason)), None),
+            Listed::Elsewhere { repository } => (
+                None,
+                Some(format!(
+                    "plugin `{name}` was not checked: it is in {repository}, which `mars check` does not fetch; check it there"
+                )),
+            ),
+        };
+        let mut entry = JsonPlugin {
+            name: name.to_owned(),
+            path,
+            checked: verdict.is_some(),
+            not_checked,
+            agents: 0,
+            skills: 0,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if let Some(verdict) = &mut verdict {
+            for finding in &mut verdict.report.findings {
+                finding.plugin = Some(name.to_owned());
+            }
+            entry.agents = verdict.report.agents;
+            entry.skills = verdict.report.skills;
+            entry.errors = verdict
+                .report
+                .errors()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            entry.warnings = verdict.warnings();
+            errors.extend(
+                entry
+                    .errors
+                    .iter()
+                    .map(|line| attributed(name, line.clone())),
+            );
+            warnings.extend(
+                entry
+                    .warnings
+                    .iter()
+                    .map(|line| attributed(name, line.clone())),
+            );
+        }
+        plugins.push(entry);
+        checked.push(verdict);
+    }
+
+    if json {
+        let diagnostics = own
+            .iter()
+            .chain(
+                checked
+                    .iter()
+                    .flatten()
+                    .flat_map(|verdict| &verdict.report.findings),
+            )
+            .collect();
+        output::print_json(&JsonReport {
+            agents: plugins.iter().map(|plugin| plugin.agents).sum(),
+            skills: plugins.iter().map(|plugin| plugin.skills).sum(),
+            errors: errors.clone(),
+            warnings,
+            diagnostics,
+            plugins: Some(plugins),
+        });
+        return if errors.is_empty() { 0 } else { 1 };
+    }
+
+    print_findings(&own);
+    output::print_diagnostics(&notes, true);
+    for (index, (plugin, (verdict, entry))) in marketplace
+        .plugins
+        .iter()
+        .zip(checked.iter().zip(&plugins))
+        .enumerate()
+    {
+        if several {
+            if index > 0 {
+                println!();
+            }
+            match &entry.path {
+                Some(path) if !path.is_empty() => {
+                    println!("plugin `{}` ({path}):", plugin.entry.name)
+                }
+                _ => println!("plugin `{}`:", plugin.entry.name),
+            }
+        }
+        match (verdict, &entry.not_checked) {
+            (Some(verdict), _) => verdict.print(args),
+            (None, Some(note)) => output::print_note(note),
+            (None, None) => {}
+        }
+    }
+    if several && !errors.is_empty() {
+        println!();
+        println!(
+            "{} error(s) found in the marketplace's plugins",
+            errors.len()
+        );
+    }
+    if errors.is_empty() { 0 } else { 1 }
+}
+
+/// Check one package root, or with `plugin` that plugin of a marketplace, as its consumers read it.
+fn check_root(
+    base: &Path,
+    plugin: Option<&mars_schema::inspect::PluginHint>,
+    args: &CheckArgs,
+) -> Result<Verdict, MarsError> {
     let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
     let Examined {
         lens,
@@ -124,14 +462,14 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
         portable_hooks,
         dependency_aliases,
         mut report,
-    } = examine(&authored_base, args.offline, &mut publish_diag)?;
+    } = examine(base, plugin, args.offline, &mut publish_diag)?;
     let dependencies_read = dependency_aliases.is_some();
     let known_aliases = crate::models::merged_runtime_aliases(
         &dependency_aliases.unwrap_or_default(),
         lens.manifest.as_ref().map(|config| &config.models),
     );
     let models_cache = crate::models::read_cache(
-        crate::layout::Layout::project(&authored_base).store(),
+        crate::layout::Layout::project(base).store(),
         &crate::models::default_catalog_providers(),
     )
     .unwrap_or_default();
@@ -166,12 +504,12 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
     {
         report.errors.extend(requires_mars_shortfall(&lens, &floor));
     }
-    report_plugin_state(&authored_base, &lens, &mut publish_diag)?;
+    report_plugin_state(base, &lens, &mut publish_diag)?;
     let mut diagnostics = publish_diag.drain();
     diagnostics.extend(lossiness_diagnostics_for_check(
         &lens,
         &prepared,
-        &authored_base,
+        base,
         args.verbose,
     )?);
     let mut surfaced = Vec::new();
@@ -184,84 +522,10 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
             surfaced.push(diagnostic);
         }
     }
-    let diagnostics = surfaced;
-    let errors = report.errors();
-    let clean = errors.is_empty();
-
-    if json {
-        let mut warnings: Vec<String> = report.file_warnings().collect();
-        warnings.extend(diagnostics.iter().map(ToString::to_string));
-        output::print_json(&JsonReport {
-            agents: report.agents,
-            skills: report.skills,
-            errors,
-            warnings,
-            diagnostics: &report.findings,
-        });
-    } else {
-        let mut summary = vec![
-            format!("{} agents", report.agents),
-            format!("{} skills", report.skills),
-        ];
-        if report.exported_hooks > 0 {
-            summary.push(format!("{} exported hooks", report.exported_hooks));
-        }
-        if report.mcp_servers > 0 {
-            summary.push(format!("{} MCP servers", report.mcp_servers));
-        }
-        if report.bootstrap_docs > 0 {
-            summary.push(format!("{} bootstrap docs", report.bootstrap_docs));
-        }
-        if report.model_aliases > 0 {
-            summary.push(format!("{} model aliases", report.model_aliases));
-        }
-        if report.dependencies > 0 {
-            summary.push(format!("{} dependencies", report.dependencies));
-        }
-        println!("  {}", summary.join(", "));
-        if clean {
-            let validated = if args.offline {
-                "the package's own files validate"
-            } else {
-                "source package validates"
-            };
-            println!("  {validated} for .mars/ canonical store and native harness targets");
-        }
-        println!();
-
-        for finding in &report.findings {
-            let Some(line) = &finding.line else { continue };
-            match finding.severity {
-                Severity::Error => output::print_error(line),
-                Severity::Warning => output::print_diagnostics(
-                    &[crate::diagnostic::Diagnostic::new(
-                        crate::diagnostic::DiagnosticLevel::Warning,
-                        finding.code.clone(),
-                        line.as_str(),
-                    )],
-                    false,
-                ),
-                Severity::Info => output::print_note(line),
-            }
-        }
-        for e in &report.errors {
-            output::print_error(e);
-        }
-        output::print_diagnostics(&diagnostics, true);
-        if !clean {
-            println!();
-            println!("  {} error(s) found", errors.len());
-        } else if !report
-            .findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Warning)
-            && !diagnostics.iter().any(|diag| diag.shown(false))
-        {
-            output::print_success("all checks passed");
-        }
-    }
-
-    if clean { Ok(0) } else { Ok(1) }
+    Ok(Verdict {
+        report,
+        diagnostics: surfaced,
+    })
 }
 
 /// An agent that pins `harness:` and lists an alias that pins another harness: that entry can
@@ -422,7 +686,8 @@ pub(crate) fn package_floor(
 /// What `mars version` writes into `requires-mars`: the floor, when the package states less.
 pub(crate) fn requires_mars_to_write(base: &Path) -> Result<Option<keys::Floor>, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
-    let (lens, prepared) = crate::resolve::PublishLens::load(base, FileFindings::Leave, &mut diag)?;
+    let (lens, prepared) =
+        crate::resolve::PublishLens::load(base, None, FileFindings::Leave, &mut diag)?;
     let portable_hooks = crate::compiler::hooks::discover_hook_items(
         base,
         "this package",
@@ -543,24 +808,25 @@ struct Examined {
 /// `mars_schema::check::check` what is wrong with it.
 fn examine(
     base: &Path,
+    plugin: Option<&mars_schema::inspect::PluginHint>,
     offline: bool,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Result<Examined, MarsError> {
     // Before the package is read, which stops at the first link that leaves it.
     let links = bad_links(base)?;
-    let (lens, prepared) = match crate::resolve::PublishLens::load(base, FileFindings::Leave, diag)
-    {
-        Ok(loaded) => loaded,
-        Err(error) if !links.is_empty() => {
-            return Err(MarsError::InvalidRequest {
-                message: format!(
-                    "{}\nThe rest of the package was not checked: {error}",
-                    links.join("\n")
-                ),
-            });
-        }
-        Err(error) => return Err(error),
-    };
+    let (lens, prepared) =
+        match crate::resolve::PublishLens::load(base, plugin, FileFindings::Leave, diag) {
+            Ok(loaded) => loaded,
+            Err(error) if !links.is_empty() => {
+                return Err(MarsError::InvalidRequest {
+                    message: format!(
+                        "{}\nThe rest of the package was not checked: {error}",
+                        links.join("\n")
+                    ),
+                });
+            }
+            Err(error) => return Err(error),
+        };
     let links_ok = links.is_empty();
     let mut errors = links;
 
@@ -725,7 +991,7 @@ fn examine(
         bootstrap_docs: contents.bootstrap_docs,
         model_aliases: contents.model_aliases,
         dependencies: contents.dependencies,
-        findings: file_findings(&result, base, diag),
+        findings: file_findings(check_entries(&result), base, diag),
         errors,
     };
     Ok(Examined {
@@ -778,64 +1044,67 @@ fn symlink_within(base: &Path, path: &str) -> Option<String> {
     None
 }
 
-/// The findings of `check`, each named by its file. A dependency's own Agent is named by the
-/// dependency.
-fn file_findings(
-    result: &Check,
+/// The findings of `check` by file: the root's own, then each dependency's.
+fn check_entries(result: &Check) -> Vec<(&str, Option<&str>, &[SchemaDiagnostic])> {
+    let own = result
+        .diagnostics
+        .iter()
+        .map(|(path, found)| (path.as_str(), None, found.as_slice()));
+    let dependencies = result
+        .dependency_diagnostics
+        .iter()
+        .flat_map(|(dependency, files)| {
+            files.iter().map(move |(path, found)| {
+                (path.as_str(), Some(dependency.as_str()), found.as_slice())
+            })
+        });
+    own.chain(dependencies).collect()
+}
+
+/// Findings by file, each named by its file. A dependency's own Agent is named by the dependency.
+fn file_findings<'a>(
+    found: impl IntoIterator<Item = (&'a str, Option<&'a str>, &'a [SchemaDiagnostic])>,
     base: &Path,
     diag: &mut crate::diagnostic::DiagnosticCollector,
 ) -> Vec<FileFinding> {
     let label = source_label(base);
     let mut findings = Vec::new();
-    let mut add = |source_path: &str,
-                   dependency: Option<&str>,
-                   label: String,
-                   diagnostic: &SchemaDiagnostic| {
-        let mut message = diagnostic.message.clone();
-        if diagnostic.code == "definition.duplicate-name"
-            && dependency.is_none()
-            && let Some(link) = symlink_within(base, source_path)
-        {
-            message.push_str(&format!(
-                "; `{link}` is a symlink, so the same file has two names"
-            ));
-        }
-        // One note per unknown key, across the files that carry it.
-        let line = if diagnostic.code == "field.unknown" {
-            diag.schema(
-                diagnostic,
-                &label,
-                crate::diagnostic::Owner::Own { dir: base },
-            );
-            None
-        } else {
-            Some(format!("[{}] {label}: {message}", diagnostic.code))
+    for (source_path, dependency, diagnostics) in found {
+        let label = match dependency {
+            Some(dependency) => format!("dependency `{dependency}` {source_path}"),
+            None => label(source_path),
         };
-        findings.push(FileFinding {
-            source_path: source_path.to_owned(),
-            dependency: dependency.map(str::to_owned),
-            code: diagnostic.code.clone(),
-            severity: diagnostic.severity,
-            path: diagnostic.path.clone(),
-            message,
-            line,
-        });
-    };
-    for (path, diagnostics) in &result.diagnostics {
         for diagnostic in diagnostics {
-            add(path, None, label(path), diagnostic);
-        }
-    }
-    for (dependency, files) in &result.dependency_diagnostics {
-        for (path, diagnostics) in files {
-            for diagnostic in diagnostics {
-                add(
-                    path,
-                    Some(dependency),
-                    format!("dependency `{dependency}` {path}"),
-                    diagnostic,
-                );
+            let mut message = diagnostic.message.clone();
+            if diagnostic.code == "definition.duplicate-name"
+                && dependency.is_none()
+                && let Some(link) = symlink_within(base, source_path)
+            {
+                message.push_str(&format!(
+                    "; `{link}` is a symlink, so the same file has two names"
+                ));
             }
+            // One note per unknown key, across the files that carry it.
+            let line = if diagnostic.code == "field.unknown" {
+                diag.schema(
+                    diagnostic,
+                    &label,
+                    crate::diagnostic::Owner::Own { dir: base },
+                );
+                None
+            } else {
+                Some(format!("[{}] {label}: {message}", diagnostic.code))
+            };
+            findings.push(FileFinding {
+                source_path: source_path.to_owned(),
+                dependency: dependency.map(str::to_owned),
+                plugin: None,
+                code: diagnostic.code.clone(),
+                severity: diagnostic.severity,
+                path: diagnostic.path.clone(),
+                message,
+                line,
+            });
         }
     }
     findings
@@ -843,7 +1112,7 @@ fn file_findings(
 
 pub(crate) fn check_dir(base: &Path) -> Result<CheckReport, MarsError> {
     let mut diag = crate::diagnostic::DiagnosticCollector::new();
-    let Examined { mut report, .. } = examine(base, false, &mut diag)?;
+    let Examined { mut report, .. } = examine(base, None, false, &mut diag)?;
     for diagnostic in diag.drain() {
         if diagnostic.level == crate::diagnostic::DiagnosticLevel::Error {
             report

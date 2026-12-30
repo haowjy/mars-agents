@@ -616,10 +616,39 @@ agents and skills.
 
 `--json` prints `agents`, `skills`, `errors` and `warnings` (strings, with each warning-level finding of a file among them), and `diagnostics`: one `{ source_path, code, severity, path, message }` per finding in a file, info included, in the order above. A `skill-ref.dependency` entry also has `dependency`, with the Agent's or skill's output path as `source_path`. A finding of level info is in `diagnostics` only, except a `field.unknown` note, which is also in `warnings` as it was before `diagnostics` existed.
 
+For a [marketplace](#a-claude-marketplace), `agents` and `skills` add up its plugins, `errors` and `warnings` hold every plugin's (each line starting ``plugin `<name>`: `` when it lists several), and each entry of `diagnostics` from a plugin also has `plugin`, with `source_path` inside that plugin's folder. `plugins` lists `{ name, path, checked, agents, skills, errors, warnings }` per plugin in the marketplace's order: `path` is the plugin's folder (`""` for the marketplace's own), absent for a plugin in another repository, which has `checked: false` and `not_checked` saying why.
+
 ```bash
 mars check                   # Check current directory
 mars check ../my-agents      # Check another directory
 mars check --offline         # Check only the package's own files, without network
+```
+
+### A Claude marketplace
+
+A folder with a `.claude-plugin/marketplace.json` and no `mars.toml` is a Claude marketplace. `mars check`
+checks each plugin it lists in this folder, read as [`mars add --plugin`](#mars-add) installs it:
+the entry and the plugin's own `.claude-plugin/plugin.json` decide its files, and the findings are
+what that import reports. A marketplace that lists one plugin prints as a package does; with
+several, each plugin's verdict follows a ``plugin `<name>` (<folder>):`` heading, and an error in
+any of them exits 1. A listed folder that is missing, or an entry `mars add` would refuse, is an
+error. A plugin in another repository is named as not checked, not fetched, and does not fail the
+check. A `marketplace.json` that does not parse is an error in that file.
+
+```text
+$ mars check ./my-marketplace
+plugin `writer` (plugins/writer):
+  0 agents, 2 skills
+
+  ✗ [definition.duplicate-name] source `my-marketplace/plugins/writer/skills/draft/SKILL.md`: skill name `draft` is also the name of `skills/draft-old/SKILL.md`; ...
+  ✗ [definition.duplicate-name] source `my-marketplace/plugins/writer/skills/draft-old/SKILL.md`: skill name `draft` is also the name of `skills/draft/SKILL.md`; ...
+
+  2 error(s) found
+
+plugin `reviewer`:
+  ℹ plugin `reviewer` was not checked: it is in https://github.com/acme/reviewer, which `mars check` does not fetch; check it there
+
+2 error(s) found in the marketplace's plugins
 ```
 
 ### Without network

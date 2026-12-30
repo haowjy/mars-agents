@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-12-30
+
+### Fixed
+- `mars check` passes a Claude plugin that `mars add` installs when its repository also has a `.claude-plugin/marketplace.json` listing it. In a marketplace, it now checks each plugin listed in that folder, as `mars add` would install it. A missing plugin folder or an empty list is an error; a plugin in another repository is named and not fetched. `--json` adds `plugins`, and `plugin` on each finding. See [Check a Claude plugin or marketplace](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#check-a-claude-plugin-or-marketplace).
+
 ## [0.57.1] - 2026-12-30
 
 ### Added

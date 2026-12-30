@@ -62,7 +62,8 @@ impl InstalledRecords {
         });
         local.yielded = std::mem::take(&mut shared.yielded);
         local.primary = shared.primary.take();
-        local.created_files = std::mem::take(&mut shared.created_files);
+        local.created_files
+            .extend(std::mem::take(&mut shared.created_files));
         local.stand_ins = std::mem::take(&mut shared.stand_ins);
         (shared, local)
     }
@@ -328,12 +329,21 @@ mod machine_local_tests {
 
     #[test]
     fn join_inverts_split_and_the_machine_output_wins_a_duplicate() {
-        let whole = shared();
+        let mut whole = shared();
+        whole
+            .created_files
+            .insert((".claude".into(), ".mcp.json".into()));
+        whole
+            .created_files
+            .insert((".agy".into(), ".agy/mcp_config.json".into()));
         let (committed, local) = whole.clone().split_machine_local(&project(&[".claude"]));
+        assert!(committed.created_files.is_empty());
+        assert_eq!(local.created_files, whole.created_files);
         let mut joined = committed.clone();
         joined.join(local.clone());
         assert_eq!(joined.items["skill/plan"].outputs.len(), 3);
         assert_eq!(joined.config_entries, whole.config_entries);
+        assert_eq!(joined.created_files, whole.created_files);
 
         // The same `.agy` output in both files, as after a crash mid-move: one copy, the
         // machine's.

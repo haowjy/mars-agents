@@ -62,7 +62,8 @@ impl InstalledRecords {
         });
         local.yielded = std::mem::take(&mut shared.yielded);
         local.primary = shared.primary.take();
-        local.created_files
+        local
+            .created_files
             .extend(std::mem::take(&mut shared.created_files));
         local.stand_ins = std::mem::take(&mut shared.stand_ins);
         (shared, local)

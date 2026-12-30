@@ -118,7 +118,7 @@ mars add haowjy/meridian-base                       # in a folder with .claude/:
   saved. A target only `mars.local.toml` named moves to `mars.toml`, as `mars link` moves it.
 - Without `--link`, the first package in a project (no `[dependencies]` yet, and `targets` unset in
   both `mars.toml` and `mars.local.toml`) links the app folders already in the project root (`.claude/`,
-  `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and prints `linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`.
+  `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and prints ``linked `.claude` (found in this folder; `mars unlink .claude` undoes it)``.
   `.agents/`, retired `.cursor/` and folders of your own don't count. Any `targets`, even
   `targets = []`, is a choice `add` keeps: a project linking only Claude ignores a `.codex/` folder.
 - A project that already has packages links nothing by itself. With `targets` unset, launches may

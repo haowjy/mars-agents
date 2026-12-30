@@ -35,7 +35,7 @@ adds: a later `mars add ../team-agents --link codex` keeps Claude and links Code
 Without `--link`, the first package you add to a project links the app
 folders already in the project (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`). Mars says
 so, with the command that undoes it:
-`✓ linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`. A brand-new folder has none, so Mars links
+``✓ linked `.claude` (found in this folder; `mars unlink .claude` undoes it)``. A brand-new folder has none, so Mars links
 nothing and warns that no app has the package yet, with the `mars link` command to run. It
 doesn't create an app folder you didn't ask for, because `mars.toml` is shared through git and
 your teammates may use other apps. Once the project names its apps (`targets` in `mars.toml`,

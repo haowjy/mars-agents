@@ -72,6 +72,10 @@ mars link claude,codex,claude --json | jq -c '.links'
 `links` says what the project now links, not that every file was written: check `ok` for that. When a
 name is refused, nothing is linked and the output is the `error` object.
 
+`mars init --json` prints `project_root`, `already_initialized` and `links` (`[]` with no `--link`).
+With `--link` it is one document that also has every field above, and `ok` and the exit code are the
+link's.
+
 ## `mars add`
 
 `mars add --json` prints the sync's report and adds which apps it linked:
@@ -84,15 +88,11 @@ mars add ../team-agents --json | jq -c '{links, links_found}'
 | Field | Meaning |
 |---|---|
 | `links` | The targets this add put in `mars.toml`, in order. A target the project already linked is not listed; `[]` when it linked nothing |
-| `links_found` | True when `--link` was not given, so `links` are the app folders found when adding a project's first package. False with `--link`, and at the user level |
+| `links_found` | True when `--link` was not given and `links` came from app folders found when adding a project's first package. False with `--link`, when nothing was linked, and at the user level |
 
 When no app is linked afterwards, `diagnostics` has a `no-app-linked` warning whose message holds
 the `mars link` command to run. It comes with the sync that adds or moves the package, so a re-add
 that changes nothing has none. A refused `--link` name prints the `error` object and writes nothing.
-
-`mars init --json` prints `project_root`, `already_initialized` and `links` (`[]` with no `--link`).
-With `--link` it is one document that also has every field above, and `ok` and the exit code are the
-link's.
 
 ## What an agent runs on
 

@@ -74,12 +74,14 @@ where a cell explicitly says docs-only.
 ## Quick Start
 
 ```bash
-mars init
-mars add haowjy/meridian-dev-workflow
-mars link claude codex
+mars add haowjy/meridian-dev-workflow --link claude,codex
 ```
 
-Your agents and skills are now installed and available in both Claude Code and Codex. Update them with `mars upgrade`, check for drift with `mars doctor`.
+Your agents and skills are now installed and available in both Claude Code and Codex. The one
+command creates `mars.toml` when the folder has none, installs the package, and links the two apps.
+Without `--link`, a project that never chose its apps links the app folders already in it
+(`.claude/`, `.codex/`, ...); a folder with none gets the `mars link` command to run. Update
+packages with `mars upgrade`, check for drift with `mars doctor`.
 
 ## Adding Sources
 

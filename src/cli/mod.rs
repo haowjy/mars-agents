@@ -335,13 +335,15 @@ fn open_root(cli: &Cli, opens: &Opens) -> Result<MarsContext, MarsError> {
                 },
                 WithoutProject::InitsProject => {
                     // A command that refuses its arguments must not leave a new project behind.
-                    if let Command::Link(args) = &cli.command {
-                        let start = cli.root.clone().unwrap_or(std::env::current_dir()?);
-                        target::linkable_directories(
-                            &args.targets,
-                            &crate::layout::Layout::project(start),
-                        )?;
-                        args.host.host()?;
+                    let (links, host) = match &cli.command {
+                        Command::Link(args) => (&args.targets[..], Some(&args.host)),
+                        Command::Add(args) => (&args.link[..], Some(&args.host)),
+                        _ => (&[][..], None),
+                    };
+                    let start = cli.root.clone().unwrap_or(std::env::current_dir()?);
+                    target::linkable_directories(links, &crate::layout::Layout::project(start))?;
+                    if let Some(host) = host {
+                        host.host()?;
                     }
                     let initialized = init::initialize_project(cli.root.as_deref(), None)?;
                     if !cli.json {

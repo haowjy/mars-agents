@@ -9,31 +9,42 @@ installed agent, and says what to commit.
 ```bash
 uv tool install mars-agents      # or: cargo install mars-agents, npm install -g @meridian-flow/mars-agents
 cd my-project                    # a git repository, or any folder
-mars init                        # creates mars.toml and .mars/
-mars add ../team-agents          # a local folder, or owner/repo for GitHub
-mars link .claude                # copy installed content into .claude/
-mars sync                        # install; add and link already ran one
+mars add ../team-agents --link claude   # a local folder, or owner/repo for GitHub
 ```
 
-Run against a package with one agent (`reviewer`) and one skill (`review-notes`), `mars add`
-prints:
+That one command creates `mars.toml` and `.mars/` when the folder has neither, installs the
+package, and links Claude Code. Run against a package with one agent (`reviewer`) and one skill
+(`review-notes`), it prints:
 
 ```text
+  auto-initialized /home/you/my-project with mars.toml
   added dependency `team-agents`
+  ✓ linked `.claude`
   + agents/reviewer.md (agent)
   + skills/review-notes (skill)
+  + .claude/agents/reviewer.md (native agent)
 
   installed   2 new items
+  emitted     1 native agents
+  wrote       1 target file
 ```
 
-and `mars link .claude` adds the harness copies:
+`--link` takes the names `mars link` takes; for several apps, `--link claude,codex`. It only ever
+adds: a later `mars add ../team-agents --link codex` keeps Claude and links Codex too.
 
-```text
-  ✓ managed target `.claude` (synced 1, removed 0)
-  + .claude/agents/reviewer.md (native agent)
-```
+Without `--link`, Mars picks the apps for a project that never chose them. It links the app
+folders already in the project (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`), and says
+so, with the command that undoes it:
+`✓ linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`. A brand-new folder has none, so Mars links
+nothing and warns that no app has the package yet, with the `mars link` command to run. It
+doesn't create an app folder you didn't ask for, because `mars.toml` is shared through git and
+your teammates may use other apps. Once the project names its apps (`targets` in `mars.toml`,
+even `targets = []`), `mars add` leaves the choice alone; so does a project with `[package]`,
+whose app folders may be there only for developing it.
 
-If you use several harnesses, name them all in one command: `mars link claude codex`.
+`mars init` creates `mars.toml` and `.mars/` without installing anything, for a project you want
+to set up before choosing packages; `mars add` and `mars link` run it for you when there is no
+project.
 
 Check the result:
 

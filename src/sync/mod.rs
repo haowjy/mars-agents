@@ -372,6 +372,13 @@ pub(crate) fn load_config(
     let (effective, config_diagnostics) =
         crate::config::merge_with_root(config.clone(), local.clone(), &user, layout.root())?;
     diag.extend(config_diagnostics);
+    // The user level has no targets: what it installs reaches each project's apps at its sync.
+    if let Some(ConfigMutation::UpsertDependencies { entries, .. }) = &request.mutation
+        && layout.kind() == RootKind::Project
+        && crate::config::targets::managed_targets(&effective.project.settings).is_empty()
+    {
+        mutation::hold_no_app(entries, diag);
+    }
     diag.extend(
         crate::diagnostic::compatibility_preflight(
             effective.project.settings.min_mars_version.as_deref(),
@@ -1208,7 +1215,10 @@ fn bump(
     if !entries.is_empty() {
         let changes = mutation::apply_mutation(
             &mut loaded.config,
-            &ConfigMutation::UpsertDependencies(entries),
+            &ConfigMutation::UpsertDependencies {
+                entries,
+                link: Vec::new(),
+            },
         )?;
         loaded.dependency_changes.extend(changes);
     }

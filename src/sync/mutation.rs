@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use crate::config::{Config, LocalConfig, OverrideEntry};
+use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCollector};
 use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
-use crate::lock::CANONICAL_TARGET_ROOT;
+use crate::lock::{CANONICAL_TARGET_ROOT, RecordRef};
 use crate::resolve::ResolvedGraph;
 use crate::sync::target::default_dest_path;
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
@@ -20,8 +21,12 @@ use mars_schema::selection::Rename;
 
 #[derive(Debug, Clone)]
 pub enum ConfigMutation {
-    /// Add or update dependencies in mars.toml.
-    UpsertDependencies(Vec<(SourceName, Entry)>),
+    /// Add or update dependencies in mars.toml, and name `link` in its `settings.targets` as
+    /// `LinkTargets` does, so one sync installs them there.
+    UpsertDependencies {
+        entries: Vec<(SourceName, Entry)>,
+        link: Vec<String>,
+    },
     /// Remove a dependency from mars.toml.
     RemoveDependency { name: SourceName },
     /// Add or update an override in mars.local.toml.
@@ -86,11 +91,12 @@ pub(crate) fn apply_mutation(
     mutation: &ConfigMutation,
 ) -> Result<Vec<DependencyUpsertChange>, MarsError> {
     match mutation {
-        ConfigMutation::UpsertDependencies(entries) => {
+        ConfigMutation::UpsertDependencies { entries, link } => {
             let mut changes = Vec::with_capacity(entries.len());
             for (name, entry) in entries {
                 changes.push(apply_dependency_upsert(config, name, entry));
             }
+            link_in_project(config, link);
             Ok(changes)
         }
         ConfigMutation::RemoveDependency { name } => {
@@ -106,24 +112,92 @@ pub(crate) fn apply_mutation(
         }
         ConfigMutation::SetOverride { .. } => Ok(Vec::new()),
         ConfigMutation::LinkTargets {
-            targets: linked,
+            targets,
             local: false,
         } => {
-            let mut targets = crate::config::targets::managed_targets(&config.settings);
-            for target in linked {
-                if !targets.contains(target) {
-                    targets.push(target.clone());
-                }
-            }
-            // The key is retired; leaving it beside the `targets` just written would only warn.
-            config.settings.managed_root = None;
-            config.settings.targets = Some(targets);
+            link_in_project(config, targets);
             Ok(Vec::new())
         }
         ConfigMutation::LinkTargets { local: true, .. } => Ok(Vec::new()),
         // Written once the graph is known: [`set_rename`].
         ConfigMutation::SetRename { .. } => Ok(Vec::new()),
     }
+}
+
+/// Add `linked` to `mars.toml`'s `targets`, keeping every target it names.
+fn link_in_project(config: &mut Config, linked: &[String]) {
+    if linked.is_empty() {
+        return;
+    }
+    let mut targets = crate::config::targets::managed_targets(&config.settings);
+    for target in linked {
+        if !targets.contains(target) {
+            targets.push(target.clone());
+        }
+    }
+    // The key is retired; leaving it beside the `targets` just written would only warn.
+    config.settings.managed_root = None;
+    config.settings.targets = Some(targets);
+}
+
+/// Warn that the packages `mars add` just took reach no app: the project links none, so they are
+/// only in `.mars/`. Held on their records, so it is news only to the sync that adds or moves them.
+pub(crate) fn hold_no_app(entries: &[(SourceName, Entry)], diag: &mut DiagnosticCollector) {
+    use crate::harness::host::{ExecutableResolver, ExecutableState, PathExecutableResolver};
+    let installed: Vec<&str> = mars_schema::harness::ALL
+        .iter()
+        .map(|id| id.as_str())
+        .filter(|app| {
+            matches!(
+                PathExecutableResolver.resolve(app),
+                ExecutableState::Found { .. }
+            )
+        })
+        .collect();
+    let link = |app: &str| crate::layout::root_cmd(&format!("link {app}"));
+    let fix = match &installed[..] {
+        [] => {
+            let known: Vec<&str> = mars_schema::harness::ALL
+                .iter()
+                .map(|id| id.as_str())
+                .collect();
+            format!(
+                "run `{}` with the app you use: {}",
+                link("<app>"),
+                known.join(", ")
+            )
+        }
+        [only] => format!("run `{}`", link(only)),
+        several => format!(
+            "run `{}` with the apps you use; this computer has {}",
+            link("<app>"),
+            several.join(", ")
+        ),
+    };
+    let names: Vec<String> = entries
+        .iter()
+        .map(|(name, _)| format!("`{name}`"))
+        .collect();
+    let message = format!(
+        "no app has {} yet: the project links none, so it is only in {}. To use it, {fix}",
+        names.join(", "),
+        crate::layout::store_label(),
+    );
+    let records = (entries.iter())
+        .flat_map(|(name, _)| {
+            [
+                RecordRef::Dependency(name.to_string()),
+                RecordRef::Source(name.to_string()),
+            ]
+        })
+        .collect();
+    diag.hold_any(
+        records,
+        Diagnostic {
+            category: Some(DiagnosticCategory::Advisory),
+            ..Diagnostic::warning("no-app-linked", message)
+        },
+    );
 }
 
 /// Write a [`ConfigMutation::SetRename`] into `mars.toml`'s entry, naming the item its package
@@ -384,11 +458,13 @@ pub(crate) fn apply_local_mutation(
                 },
             );
         }
+        // A target `mars.toml` names now has no copy in `mars.local.toml`.
         ConfigMutation::LinkTargets {
-            targets,
+            targets: link,
             local: false,
-        } => {
-            for target in targets {
+        }
+        | ConfigMutation::UpsertDependencies { link, .. } => {
+            for target in link {
                 crate::config::targets::unset_target(&mut local.settings.targets, target);
             }
         }
@@ -422,9 +498,7 @@ pub(crate) fn apply_local_mutation(
                     .extend(added);
             }
         }
-        ConfigMutation::UpsertDependencies(..)
-        | ConfigMutation::RemoveDependency { .. }
-        | ConfigMutation::SetRename { .. } => {}
+        ConfigMutation::RemoveDependency { .. } | ConfigMutation::SetRename { .. } => {}
     }
     Ok(())
 }

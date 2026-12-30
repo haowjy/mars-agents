@@ -56,6 +56,9 @@ mars init [TARGET] [--link DIR...]
 | `TARGET` | Optional managed output directory to create (default: none) |
 | `--link DIR` | Directories to link after init, named as [`mars link`](#mars-link) names them. Takes several separated by commas, and can be repeated |
 
+You rarely need `init`: `mars add <source> --link <app>` creates the project, installs the package
+and links the app in one command.
+
 **Behavior:**
 - Creates `<project-root>/mars.toml` with a `[dependencies]` section and `min_mars_version = "0.57.0"`, so its `mars.lock` [is the same on every machine](../config/mars-toml.md#share-marslock-between-machines). An existing `mars.toml` keeps the floor it has
 - Creates `.mars/` internal state directory with `.mars/.gitignore` (`*`) so git ignores it
@@ -72,7 +75,7 @@ mars init [TARGET] [--link DIR...]
   project has no package to publish, so it gets no preview
 
 ```bash
-mars init                    # No target directory; link one with `mars link`
+mars init                    # No target directory; link one with `mars link` or `mars add --link`
 mars init .claude            # Create .claude/ as the single managed target
 mars init --link .claude     # No extra directory; add `.claude` to settings.targets
 mars init --link claude,codex   # Link both in one sync
@@ -82,14 +85,15 @@ mars init --link claude,codex   # Link both in one sync
 
 ## `mars add`
 
-Add one or more dependencies, then sync.
+Add one or more dependencies, then sync. In a folder with no project, it creates one first.
 
 ```bash
-mars add <source...> [filter flags]
+mars add <source...> [--link APP,...] [filter flags]
 ```
 
 | Flag | Description |
 |---|---|
+| `--link APP` | Apps to install the package into, named as [`mars link`](#mars-link) names them (`claude`, `codex,pi`). Takes several separated by commas, and can be repeated |
 | `--subpath PATH` | Install from a package rooted under a subdirectory (requires exactly one source) |
 | `--plugin NAME` | Install one plugin from the Claude marketplace at the source (requires exactly one source; cannot be combined with `--subpath`) |
 | `--agents NAME,...` | Install only named agents (include mode) |
@@ -100,11 +104,38 @@ mars add <source...> [filter flags]
 | `--ignore-requires-mars`, `--ignore-requires-meridian` | Skip packages' version requirements |
 | `--provided-root`, `--exclude-provided` | The host bundle, as for [`mars sync`](#mars-sync) |
 
+**Which apps get the package:**
+
+```bash
+mars add haowjy/meridian-base --link claude         # install it and link Claude Code
+mars add haowjy/meridian-base --link codex          # later: Codex too; Claude stays linked
+mars add haowjy/meridian-base                       # in a folder with .claude/: links .claude
+```
+
+- `--link` adds the apps to `targets` in `mars.toml` and drops none, in the same sync that installs
+  the package. A name `mars link` would refuse stops the command before anything is written or a
+  project is created. When the package can't be resolved, neither the dependency nor the link is
+  saved. A target only `mars.local.toml` named moves to `mars.toml`, as `mars link` moves it.
+- Without `--link`, in a project that never chose its apps (`targets` unset in both `mars.toml` and
+  `mars.local.toml`), `add` links the app folders already in the project root (`.claude/`,
+  `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and prints `linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`.
+  `.agents/`, retired `.cursor/` and folders of your own don't count. Any `targets`, even
+  `targets = []`, is a choice `add` keeps: a project linking only Claude ignores a `.codex/` folder.
+  Unlinking the last app unsets `targets`, so a later `add` links the app folders still there.
+- A project whose `mars.toml` has `[package]` links nothing by itself: its app folders may be
+  there only for developing the package. Use `--link`.
+- When no app ends up linked, the package is only in `.mars/`, and `add` warns (`no-app-linked`)
+  with the `mars link` command to run, naming the apps installed on this computer. Like other
+  warnings about what was not installed, it comes with the sync that adds or moves the package,
+  not again on a re-add that changes nothing.
+- `mars --user add` links nothing and doesn't warn: the user level has no targets, and its
+  packages reach the apps of each project at that project's sync. `--user --link` is an error.
+
 **Rules:**
 - `--subpath` and `--plugin` require exactly one source.
 - A marketplace source with exactly one plugin installs it without `--plugin`. With several, `--plugin` is required: the error lists them and the dependency is not written.
 - Filter flags require exactly one source. Multi-source add is only for whole-source installs.
-- Re-adding an existing dependency updates it. Filter fields are replaced atomically when any filter flag is present; version-only changes preserve existing filters.
+- Re-adding an existing dependency updates it to the newest release its version spec allows, even when `mars.lock` holds an older one that still satisfies it; no other dependency moves. Filter fields are replaced atomically when any filter flag is present; version-only changes preserve existing filters.
 - Source specifiers:
   - GitHub: `owner/repo`, `owner/repo/plugins/foo`, `github:owner/repo`, `https://github.com/owner/repo/tree/main/plugins/foo`
   - GitLab: `gitlab:group/subgroup/repo`, `https://gitlab.example.com/group/subgroup/repo`, `https://gitlab.example.com/group/subgroup/repo/-/tree/main/plugins/foo`
@@ -113,7 +144,9 @@ mars add <source...> [filter flags]
 - A dependency whose definitions break schema v1 is rejected before any content is written: the command exits 2 and `mars.toml` does not gain the dependency (see [sync](#mars-sync)).
 - Archive-download and direct file-download URLs are rejected in v1.
 
-With `--json`, the sync's report also has `declared_primary_agent` when an added package names the
+With `--json`, the sync's report also has `links`, the targets this add put in `mars.toml`, and
+`links_found`, true when `--link` was not given and those came from the app folders found in the
+project ([JSON output](json-output.md#mars-add)). It also has `declared_primary_agent` when an added package names the
 agent to start with. It is deprecated: read `primary` from `mars list --json`
 ([JSON output](json-output.md#the-agent-a-project-starts-with)).
 
@@ -485,7 +518,7 @@ Separate several targets with spaces or commas, as for `mars link`.
 | `--local` | Remove `<target>` from `mars.local.toml` only. A target `mars.toml` also names stays linked and keeps its files; one it does not name is removed as below |
 
 **Behavior:**
-- Removes each `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only)
+- Removes each `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only). Unlinking the last one unsets `targets`, so routing may again use any installed harness, and a later [`mars add`](#mars-add) without `--link` links an app folder still in the project. Write `targets = []` to stop that, which also lets launches route to no harness
 - Runs the removal a sync runs for a target you took out of `targets` by hand: the next `mars sync` removes what Mars installed there the same way, so `unlink` is for removing it now and for a retired target the config still names
 - Treats a target the lock still claims as managed, so an interrupted `link` or `unlink` can be finished
 - Rejects `.mars`, the canonical store, which is not a target

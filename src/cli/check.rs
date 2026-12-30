@@ -164,8 +164,9 @@ impl Verdict {
         warnings
     }
 
-    /// The text a check prints for one root.
-    fn print(&self, args: &CheckArgs) {
+    /// The text a check prints for one root. `outer_warnings` suppresses the `all checks passed`
+    /// line when warnings from an enclosing marketplace file were printed above an unheaded root.
+    fn print(&self, args: &CheckArgs, outer_warnings: bool) {
         let report = &self.report;
         let errors = report.errors();
         let clean = errors.is_empty();
@@ -207,10 +208,11 @@ impl Verdict {
         if !clean {
             println!();
             println!("  {} error(s) found", errors.len());
-        } else if !report
-            .findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Warning)
+        } else if !outer_warnings
+            && !report
+                .findings
+                .iter()
+                .any(|finding| finding.severity == Severity::Warning)
             && !self.diagnostics.iter().any(|diag| diag.shown(false))
         {
             output::print_success("all checks passed");
@@ -273,20 +275,27 @@ pub fn run(args: &CheckArgs, root: Option<&Path>, json: bool) -> Result<i32, Mar
                 plugins: None,
             });
         } else {
-            verdict.print(args);
+            verdict.print(args, false);
         }
         return Ok(if clean { 0 } else { 1 });
     };
     if let Some(error) = source.take_error() {
         return Err(error);
     }
-    Ok(check_marketplace(&authored_base, marketplace, args, json))
+    Ok(check_marketplace(
+        &authored_base,
+        &source,
+        marketplace,
+        args,
+        json,
+    ))
 }
 
 /// Check each plugin a marketplace lists in its own folder, as `mars add` would install it. One
 /// listed plugin prints as a package does; with several, each finding names its plugin.
 fn check_marketplace(
     base: &Path,
+    source: &DiskTreeSource,
     marketplace: mars_schema::check::Marketplace,
     args: &CheckArgs,
     json: bool,
@@ -315,8 +324,12 @@ fn check_marketplace(
         .collect();
     let notes = collector.drain();
     warnings.extend(notes.iter().map(ToString::to_string));
+    let own_warnings = own
+        .iter()
+        .any(|finding| matches!(finding.severity, Severity::Warning | Severity::Error))
+        || notes.iter().any(|diag| diag.shown(false));
 
-    let several = marketplace.plugins.len() > 1;
+    let several = marketplace.entries.len() > 1;
     let attributed = |name: &str, line: String| {
         if several {
             format!("plugin `{name}`: {line}")
@@ -324,36 +337,47 @@ fn check_marketplace(
             line
         }
     };
-    let mut checked = Vec::new();
-    let mut plugins = Vec::new();
-    for plugin in &marketplace.plugins {
-        let name = plugin.entry.name.as_str();
-        let path = match &plugin.entry.source {
+    let mut results: Vec<(JsonPlugin, Option<Verdict>)> = Vec::new();
+    for entry in &marketplace.entries {
+        let name = entry.name.as_str();
+        let path = match &entry.source {
             mars_schema::claude::manifest::PluginSource::Local { path } => Some(path.clone()),
             _ => None,
         };
-        let (mut verdict, not_checked) = match &plugin.found {
-            Listed::Here { path, hint } => {
-                let root = if path.is_empty() {
-                    base.to_path_buf()
-                } else {
-                    base.join(path)
-                };
-                let verdict = check_root(&root, Some(hint), args).unwrap_or_else(|error| Verdict {
+        let found = mars_schema::check::listed_plugin(source, entry);
+        let (mut verdict, not_checked) = if let Some(error) = source.take_error() {
+            (
+                Some(Verdict {
                     report: CheckReport::failed(error.to_string()),
                     diagnostics: Vec::new(),
-                });
-                (Some(verdict), None)
-            }
-            Listed::Refused { reason } => (Some(Verdict::refused(name, reason)), None),
-            Listed::Elsewhere { repository } => (
+                }),
                 None,
-                Some(format!(
-                    "plugin `{name}` was not checked: it is in {repository}, which `mars check` does not fetch; check it there"
-                )),
-            ),
+            )
+        } else {
+            match &found {
+                Listed::Here { path, hint } => {
+                    let root = if path.is_empty() {
+                        base.to_path_buf()
+                    } else {
+                        base.join(path)
+                    };
+                    let verdict =
+                        check_root(&root, Some(hint), args).unwrap_or_else(|error| Verdict {
+                            report: CheckReport::failed(error.to_string()),
+                            diagnostics: Vec::new(),
+                        });
+                    (Some(verdict), None)
+                }
+                Listed::Refused { reason } => (Some(Verdict::refused(name, reason)), None),
+                Listed::Elsewhere { repository } => (
+                    None,
+                    Some(format!(
+                        "plugin `{name}` was not checked: it is in {repository}, which `mars check` does not fetch; check it there"
+                    )),
+                ),
+            }
         };
-        let mut entry = JsonPlugin {
+        let mut plugin = JsonPlugin {
             name: name.to_owned(),
             path,
             checked: verdict.is_some(),
@@ -367,45 +391,47 @@ fn check_marketplace(
             for finding in &mut verdict.report.findings {
                 finding.plugin = Some(name.to_owned());
             }
-            entry.agents = verdict.report.agents;
-            entry.skills = verdict.report.skills;
-            entry.errors = verdict
+            plugin.agents = verdict.report.agents;
+            plugin.skills = verdict.report.skills;
+            plugin.errors = verdict
                 .report
                 .errors()
                 .into_iter()
                 .map(str::to_owned)
                 .collect();
-            entry.warnings = verdict.warnings();
+            plugin.warnings = verdict.warnings();
             errors.extend(
-                entry
+                plugin
                     .errors
                     .iter()
                     .map(|line| attributed(name, line.clone())),
             );
             warnings.extend(
-                entry
+                plugin
                     .warnings
                     .iter()
                     .map(|line| attributed(name, line.clone())),
             );
         }
-        plugins.push(entry);
-        checked.push(verdict);
+        results.push((plugin, verdict));
     }
 
     if json {
+        let (plugins, verdicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let diagnostics = own
             .iter()
             .chain(
-                checked
+                verdicts
                     .iter()
                     .flatten()
                     .flat_map(|verdict| &verdict.report.findings),
             )
             .collect();
+        let agents = plugins.iter().map(|plugin| plugin.agents).sum();
+        let skills = plugins.iter().map(|plugin| plugin.skills).sum();
         output::print_json(&JsonReport {
-            agents: plugins.iter().map(|plugin| plugin.agents).sum(),
-            skills: plugins.iter().map(|plugin| plugin.skills).sum(),
+            agents,
+            skills,
             errors: errors.clone(),
             warnings,
             diagnostics,
@@ -416,25 +442,20 @@ fn check_marketplace(
 
     print_findings(&own);
     output::print_diagnostics(&notes, true);
-    for (index, (plugin, (verdict, entry))) in marketplace
-        .plugins
-        .iter()
-        .zip(checked.iter().zip(&plugins))
-        .enumerate()
-    {
+    for (index, (plugin, verdict)) in results.iter().enumerate() {
         if several {
             if index > 0 {
                 println!();
             }
-            match &entry.path {
+            match &plugin.path {
                 Some(path) if !path.is_empty() => {
-                    println!("plugin `{}` ({path}):", plugin.entry.name)
+                    println!("plugin `{}` ({path}):", plugin.name)
                 }
-                _ => println!("plugin `{}`:", plugin.entry.name),
+                _ => println!("plugin `{}`:", plugin.name),
             }
         }
-        match (verdict, &entry.not_checked) {
-            (Some(verdict), _) => verdict.print(args),
+        match (verdict, &plugin.not_checked) {
+            (Some(verdict), _) => verdict.print(args, !several && own_warnings),
             (None, Some(note)) => output::print_note(note),
             (None, None) => {}
         }

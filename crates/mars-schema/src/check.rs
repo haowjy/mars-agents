@@ -111,13 +111,7 @@ pub fn check(
     }
 }
 
-/// A plugin a marketplace lists, as `mars check` meets it: what `mars add` would read for it.
-#[derive(Debug, Clone)]
-pub struct ListedPlugin {
-    pub entry: MarketplaceEntry,
-    pub found: Listed,
-}
-
+/// How `mars check` meets one plugin a marketplace lists: what `mars add` would read for it.
 #[derive(Debug, Clone)]
 pub enum Listed {
     /// In the marketplace's own tree at `path` (`""` is its root), read as `hint` says: check it
@@ -129,10 +123,10 @@ pub enum Listed {
     Refused { reason: String },
 }
 
-/// A marketplace's plugins, picked as `mars add` picks one. `diagnostics` are the marketplace
-/// file's own findings.
+/// A marketplace's listed entries, before any plugin's folder is read. `diagnostics` are the
+/// marketplace file's own findings.
 pub struct Marketplace {
-    pub plugins: Vec<ListedPlugin>,
+    pub entries: Vec<MarketplaceEntry>,
     pub diagnostics: BTreeMap<String, Vec<SchemaDiagnostic>>,
 }
 
@@ -146,34 +140,6 @@ pub fn marketplace(source: &impl TreeSource) -> Option<Marketplace> {
     if listing.kind != Kind::Marketplace {
         return None;
     }
-    let plugins = listing
-        .entries
-        .iter()
-        .map(|entry| {
-            let inspected = inspect_listed_plugin(source, entry);
-            let found = match (&entry.source, inspected.refused) {
-                (_, Some(reason)) => Listed::Refused { reason },
-                (PluginSource::Local { path }, None) => Listed::Here {
-                    path: path.clone(),
-                    hint: Box::new(PluginHint {
-                        entry: entry.clone(),
-                        at_marketplace_root: inspected.at_marketplace_root,
-                    }),
-                },
-                (PluginSource::Remote { repository, .. }, None) => Listed::Elsewhere {
-                    repository: repository.clone(),
-                },
-                // `inspect_listed_plugin` refuses every unsupported source.
-                (PluginSource::Unsupported { reason }, None) => Listed::Refused {
-                    reason: reason.clone(),
-                },
-            };
-            ListedPlugin {
-                entry: entry.clone(),
-                found,
-            }
-        })
-        .collect();
     let mut diagnostics = listing.diagnostics;
     if listing.entries.is_empty() {
         diagnostics
@@ -187,9 +153,33 @@ pub fn marketplace(source: &impl TreeSource) -> Option<Marketplace> {
             ));
     }
     Some(Marketplace {
-        plugins,
+        entries: listing.entries,
         diagnostics,
     })
+}
+
+/// Inspect one entry of a [`Marketplace`] as `mars add` inspects it. Kept separate from
+/// [`marketplace`] so a read error in one plugin's folder does not stop the rest of the
+/// marketplace from being checked.
+pub fn listed_plugin(source: &impl TreeSource, entry: &MarketplaceEntry) -> Listed {
+    let inspected = inspect_listed_plugin(source, entry);
+    match (&entry.source, inspected.refused) {
+        (_, Some(reason)) => Listed::Refused { reason },
+        (PluginSource::Local { path }, None) => Listed::Here {
+            path: path.clone(),
+            hint: Box::new(PluginHint {
+                entry: entry.clone(),
+                at_marketplace_root: inspected.at_marketplace_root,
+            }),
+        },
+        (PluginSource::Remote { repository, .. }, None) => Listed::Elsewhere {
+            repository: repository.clone(),
+        },
+        // `inspect_listed_plugin` refuses every unsupported source.
+        (PluginSource::Unsupported { reason }, None) => Listed::Refused {
+            reason: reason.clone(),
+        },
+    }
 }
 
 /// `package.primary-agent`: a `[package.primary] agent` that is not an Agent of `prepared`. Like

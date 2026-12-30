@@ -281,6 +281,20 @@ pub fn prepare(
     prepare_root(source, context, declared_dialect, RootOptions::default()).prepared
 }
 
+/// [`prepare`] of a root read as one plugin of a marketplace, as installing that plugin reads it:
+/// the marketplace's entry decides with the root's own plugin manifest.
+pub fn prepare_plugin(source: &impl TreeSource, plugin: &crate::inspect::PluginHint) -> Prepared {
+    let options = RootOptions {
+        as_plugin: Some(AsPlugin {
+            entry: &plugin.entry,
+            at_marketplace_root: plugin.at_marketplace_root,
+        }),
+        selection: None,
+        fallback_name: Some(&plugin.entry.name),
+    };
+    prepare_root(source, PrepareContext::Package, None, options).prepared
+}
+
 pub(crate) fn prepare_root(
     source: &impl TreeSource,
     context: PrepareContext,

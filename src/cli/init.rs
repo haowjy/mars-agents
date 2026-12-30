@@ -188,6 +188,7 @@ pub fn run(args: &InitArgs, explicit_root: Option<&Path>, json: bool) -> Result<
         let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
         let (lens, prepared) = crate::resolve::PublishLens::load(
             &project_root,
+            None,
             crate::package_prepare::FileFindings::Print,
             &mut publish_diag,
         )?;

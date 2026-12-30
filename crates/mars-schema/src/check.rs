@@ -16,9 +16,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use indexmap::IndexMap;
 use serde::Serialize;
 
+use crate::claude::manifest::{MARKETPLACE_MANIFEST, MarketplaceEntry, PluginSource};
 use crate::claude::translate::REPAIRED;
 use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, child_path, key_path};
 use crate::discover::{Boundary, basename, holds_file, join, kept_skill_containers};
+use crate::inspect::{Kind, PluginHint, inspect_listed_plugin, list_marketplace};
 use crate::item::{DefinitionKind, ItemKind};
 use crate::prepare::{Classification, Prepared, PreparedDefinition};
 use crate::read::Reading;
@@ -106,6 +108,77 @@ pub fn check(
         dependency_diagnostics,
         missing_dependencies,
         unreadable_dependencies,
+    }
+}
+
+/// How `mars check` meets one plugin a marketplace lists: what `mars add` would read for it.
+#[derive(Debug, Clone)]
+pub enum Listed {
+    /// In the marketplace's own tree at `path` (`""` is its root), read as `hint` says: check it
+    /// as a package.
+    Here { path: String, hint: Box<PluginHint> },
+    /// In another repository, which a check does not fetch.
+    Elsewhere { repository: String },
+    /// What `mars add` would refuse it for: an error.
+    Refused { reason: String },
+}
+
+/// A marketplace's listed entries, before any plugin's folder is read. `diagnostics` are the
+/// marketplace file's own findings.
+pub struct Marketplace {
+    pub entries: Vec<MarketplaceEntry>,
+    pub diagnostics: BTreeMap<String, Vec<SchemaDiagnostic>>,
+}
+
+/// The root as a marketplace, for `mars check`; `None` when it is not one.
+pub fn marketplace(source: &impl TreeSource) -> Option<Marketplace> {
+    // As the resolver asks before it lists one: no other root needs reading twice.
+    if !source.is_file(MARKETPLACE_MANIFEST) {
+        return None;
+    }
+    let listing = list_marketplace(source);
+    if listing.kind != Kind::Marketplace {
+        return None;
+    }
+    let mut diagnostics = listing.diagnostics;
+    if listing.entries.is_empty() {
+        diagnostics
+            .entry(MARKETPLACE_MANIFEST.to_owned())
+            .or_default()
+            .push(SchemaDiagnostic::new(
+                "marketplace.empty",
+                Severity::Error,
+                Vec::new(),
+                "the marketplace lists no plugins, so there is nothing to install".to_owned(),
+            ));
+    }
+    Some(Marketplace {
+        entries: listing.entries,
+        diagnostics,
+    })
+}
+
+/// Inspect one entry of a [`Marketplace`] as `mars add` inspects it. Kept separate from
+/// [`marketplace`] so a read error in one plugin's folder does not stop the rest of the
+/// marketplace from being checked.
+pub fn listed_plugin(source: &impl TreeSource, entry: &MarketplaceEntry) -> Listed {
+    let inspected = inspect_listed_plugin(source, entry);
+    match (&entry.source, inspected.refused) {
+        (_, Some(reason)) => Listed::Refused { reason },
+        (PluginSource::Local { path }, None) => Listed::Here {
+            path: path.clone(),
+            hint: Box::new(PluginHint {
+                entry: entry.clone(),
+                at_marketplace_root: inspected.at_marketplace_root,
+            }),
+        },
+        (PluginSource::Remote { repository, .. }, None) => Listed::Elsewhere {
+            repository: repository.clone(),
+        },
+        // `inspect_listed_plugin` refuses every unsupported source.
+        (PluginSource::Unsupported { reason }, None) => Listed::Refused {
+            reason: reason.clone(),
+        },
     }
 }
 

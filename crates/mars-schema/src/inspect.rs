@@ -125,6 +125,8 @@ pub fn inspect(source: &impl TreeSource, hint: &Hint) -> Inspection {
 pub struct Listing {
     pub kind: Kind,
     pub entries: Vec<MarketplaceEntry>,
+    /// What reading the root's manifests found (`marketplace.json`'s own warnings), by path.
+    pub diagnostics: BTreeMap<String, Vec<SchemaDiagnostic>>,
 }
 
 pub fn list_marketplace(source: &impl TreeSource) -> Listing {
@@ -134,7 +136,11 @@ pub fn list_marketplace(source: &impl TreeSource) -> Listing {
         Layout::Marketplace(marketplace) => marketplace.plugins,
         _ => Vec::new(),
     };
-    Listing { kind, entries }
+    Listing {
+        kind,
+        entries,
+        diagnostics: dispatched.discovery.diagnostics,
+    }
 }
 
 /// One listed plugin, as [`inspect`] reports it.

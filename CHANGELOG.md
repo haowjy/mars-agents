@@ -7,6 +7,21 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-12-30
+
+### Fixed
+- `mars check` passes a Claude plugin that `mars add` installs when its repository also has a `.claude-plugin/marketplace.json` listing it. In a marketplace, it now checks each plugin listed in that folder, as `mars add` would install it. A missing plugin folder or an empty list is an error; a plugin in another repository is named and not fetched. `--json` adds `plugins`, and `plugin` on each finding. See [Check a Claude plugin or marketplace](https://github.com/haowjy/mars-agents/blob/main/docs/publishing.md#check-a-claude-plugin-or-marketplace).
+
+## [0.57.1] - 2026-12-30
+
+### Added
+- `mars add <package> --link claude,codex` installs a package and links the apps in one command, with no `mars init` or `mars link` first. Run it again with another app to add that one too.
+- Without `--link`, the first package you add to a project links the app folders already in it (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and says so.
+
+### Fixed
+- `mars add` in a project that links no app now warns that no app has the package, and prints the `mars link` command to run. Before, it reported the items as installed and no app got them.
+- Adding a package again updates it to the newest release its version allows. Before, it said "updated" and kept the version in `mars.lock`.
+
 ## [0.57.0] - 2026-12-29
 
 ### Upgrade notes

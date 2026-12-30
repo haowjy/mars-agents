@@ -293,21 +293,29 @@ fn unsupported(reason: impl Into<String>) -> PluginSource {
     }
 }
 
-/// Normalize a marketplace-relative path: `.` and `./` are the root, `..` and absolute
-/// paths are refused.
+/// Normalize a marketplace-relative path: an empty path, `.` and `./` are the root; `..`, absolute and
+/// Windows drive-relative paths are refused.
 fn local_path(raw: &str) -> Option<String> {
-    let trimmed = raw.strip_prefix("./").unwrap_or(raw).trim_end_matches('/');
-    let trimmed = if trimmed == "." { "" } else { trimmed };
-    if trimmed
-        .split('/')
-        .any(|part| matches!(part, ".." | "") && !trimmed.is_empty())
-        || trimmed.starts_with('/')
-        || trimmed.contains('\\')
-    {
-        None
-    } else {
-        Some(trimmed.to_owned())
+    if raw.starts_with('/') || raw.contains('\\') {
+        return None;
     }
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    let mut parts = Vec::new();
+    for part in trimmed.split('/') {
+        match part {
+            "." => {}
+            "" | ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    let normalized = parts.join("/");
+    if crate::names::is_windows_drive_relative(&normalized) {
+        return None;
+    }
+    Some(normalized)
 }
 
 fn parse_source(source: Option<&Value>, plugin_root: Option<&str>) -> PluginSource {

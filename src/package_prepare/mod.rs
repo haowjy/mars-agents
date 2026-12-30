@@ -458,11 +458,10 @@ fn reported(
     if let Some(error) = source.take_error() {
         return Err(error);
     }
-    // A package carries its manifest; authored content has none to name it by.
-    let package_name = prepared
-        .manifest
-        .is_some()
-        .then(|| authored_package_name(&prepared, root));
+    // A package carries its manifest, or is a folder `mars check` names; authored content has
+    // neither to name it by.
+    let package_name =
+        (prepared.manifest.is_some() || own_files).then(|| authored_package_name(&prepared, root));
     let subject = match &package_name {
         Some(name) => Subject::Package(name, Owner::Own { dir: root }),
         None => Subject::AuthoredSource(root),
@@ -493,14 +492,26 @@ pub(crate) enum FileFindings {
 
 /// Prepare a directory that is a package root or a consumer project, with the `mars.toml`
 /// bytes a publish lens reads: the prepared manifest, or a consumer project's own
-/// configuration, which preparation does not touch.
+/// configuration, which preparation does not touch. With `plugin`, the directory is that plugin
+/// of a marketplace, read as installing it reads it.
 pub(crate) fn prepare_project(
     root: &Path,
+    plugin: Option<&mars_schema::inspect::PluginHint>,
     findings: FileFindings,
     diag: &mut DiagnosticCollector,
 ) -> Result<(Prepared, Option<Vec<u8>>), MarsError> {
-    let source = DiskTreeSource::new_for_context(root, PrepareContext::Project)?;
-    let mut prepared = mars_schema::prepare::prepare(&source, PrepareContext::Project, None);
+    let (source, mut prepared) = match plugin {
+        Some(plugin) => {
+            let source = DiskTreeSource::new_for_context(root, PrepareContext::Package)?;
+            let prepared = mars_schema::prepare::prepare_plugin(&source, plugin);
+            (source, prepared)
+        }
+        None => {
+            let source = DiskTreeSource::new_for_context(root, PrepareContext::Project)?;
+            let prepared = mars_schema::prepare::prepare(&source, PrepareContext::Project, None);
+            (source, prepared)
+        }
+    };
     // `mars check` judges the package's own layout; a sync judges installed trees.
     mars_schema::links::package(&mut prepared);
     let prepared = reported(root, source, prepared, true, findings, diag)?;

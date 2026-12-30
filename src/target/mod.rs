@@ -101,6 +101,16 @@ pub fn validate_agent_filename(name: &str) -> Result<(), String> {
     mars_schema::names::validate_filename(name).map_err(|why| format!("agent `{name}` {why}"))
 }
 
+/// Whether a config file Mars recorded as `created` ([`crate::lock::InstalledRecords::created_files`])
+/// is still its own:
+/// it is if it is not there yet (Mars
+/// writes it), or if it still holds one of Mars's entries. One the user deleted and made again
+/// holds none, and is theirs. A file stops being Mars's once Mars has no entry left in it, so the
+/// record never outlives what made it true.
+pub(crate) fn still_created(created: bool, existed: bool, holds_an_entry: bool) -> bool {
+    !existed || (created && holds_an_entry)
+}
+
 /// Delete a config file Mars's change emptied, and its directory if that leaves it empty (Mars
 /// made `.agents/` for `plugins.json`).
 pub(crate) fn remove_emptied_file(path: &std::path::Path) -> Result<(), crate::error::MarsError> {

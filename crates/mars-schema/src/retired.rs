@@ -66,9 +66,6 @@ pub struct RetiredTarget {
     pub mcp_section: &'static str,
     /// The file under `dir` that held hook entries, under a `hooks` object.
     pub hook_file: &'static str,
-    /// Keys Mars wrote beside `hooks`; a file holding only these is empty and `mars unlink`
-    /// deletes it.
-    pub hook_file_keys: &'static [&'static str],
     /// The marketplace file and its directory, from the package root, that a plugin build
     /// generated. A sentinel an older Mars wrote still records them; a rebuild deletes them.
     pub plugin_root_file: &'static str,
@@ -81,7 +78,6 @@ pub const RETIRED_TARGETS: &[RetiredTarget] = &[RetiredTarget {
     mcp_path: ".cursor/mcp.json",
     mcp_section: "mcpServers",
     hook_file: "hooks.json",
-    hook_file_keys: &["version"],
     plugin_root_file: ".cursor-plugin/marketplace.json",
     plugin_catalog_directory: ".cursor-plugin",
 }];

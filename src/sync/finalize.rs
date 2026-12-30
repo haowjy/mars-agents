@@ -75,6 +75,7 @@ pub(crate) fn finalize(
         .yielded_items()
         .to_vec();
     new_lock.installed.primary = default_primary(&state.applied.planned.targeted, &primary_agents);
+    new_lock.installed.created_files = state.created_files;
     record_hook_source_paths(
         &mut new_lock.installed,
         &state.applied.planned.targeted.target,

@@ -62,6 +62,7 @@ impl InstalledRecords {
         });
         local.yielded = std::mem::take(&mut shared.yielded);
         local.primary = shared.primary.take();
+        local.created_files = std::mem::take(&mut shared.created_files);
         local.stand_ins = std::mem::take(&mut shared.stand_ins);
         (shared, local)
     }
@@ -120,6 +121,9 @@ impl InstalledRecords {
             .partition(|(target, key)| entry_away(target, key));
         self.provided_entries = stay;
         rest.provided_entries = gone;
+        (rest.created_files, self.created_files) = std::mem::take(&mut self.created_files)
+            .into_iter()
+            .partition(|(target, _)| (away.target)(target));
         (self, rest)
     }
 
@@ -156,6 +160,7 @@ impl InstalledRecords {
                 .extend(records);
         }
         self.provided_entries.extend(rest.provided_entries);
+        self.created_files.extend(rest.created_files);
         self.yielded.extend(rest.yielded);
         if rest.primary.is_some() {
             self.primary = rest.primary;

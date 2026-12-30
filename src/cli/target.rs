@@ -8,9 +8,11 @@
 //! order if either command changes.
 
 use crate::config::targets::{named_targets, normalize_link};
+use crate::diagnostic::{Diagnostic, DiagnosticCategory};
 use crate::error::MarsError;
 use crate::layout::Layout;
 use crate::lock::InstalledRecords;
+use crate::types::managed_cmd;
 
 /// Whether the lock records outputs or config entries for `target`, whatever settings say.
 pub fn lock_claims(lock: &InstalledRecords, target: &str) -> bool {
@@ -123,6 +125,24 @@ pub fn linkable_directories(args: &[String], layout: &Layout) -> Result<Vec<Stri
             super::recognized_names().join(", ")
         ),
     })
+}
+
+/// Warn for each directory a command linked that Mars does not recognize as a tool directory.
+pub fn warn_unrecognized_targets(directories: &[String], diagnostics: &mut Vec<Diagnostic>) {
+    for directory in directories {
+        if !super::is_recognized_target(directory) {
+            diagnostics.push(Diagnostic {
+                category: Some(DiagnosticCategory::Advisory),
+                ..Diagnostic::warning(
+                    "target-unrecognized",
+                    format!(
+                        "`{directory}` is not a tool directory Mars knows, and it is managed anyway; if the name is a mistake, run `{}`",
+                        managed_cmd(&format!("mars unlink {directory}"))
+                    ),
+                )
+            });
+        }
+    }
 }
 
 #[cfg(test)]

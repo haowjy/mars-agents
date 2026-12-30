@@ -132,6 +132,10 @@ pub fn run(
         .collect::<Result<Vec<_>, MarsError>>()?;
 
     let link = link_on_add(args, ctx)?;
+    let explicit_links = match &link {
+        LinkOnAdd::Explicit(directories) => directories.clone(),
+        _ => Vec::new(),
+    };
 
     let progress = TerminalProgress::new(json);
 
@@ -156,8 +160,9 @@ pub fn run(
         lossiness_mode: crate::diagnostic::LossinessMode::Written,
     };
 
-    let report = crate::sync::execute(ctx, &request)?;
+    let mut report = crate::sync::execute(ctx, &request)?;
     progress.clear();
+    super::target::warn_unrecognized_targets(&explicit_links, &mut report.diagnostics);
 
     if !json && report.exit_code() == 0 {
         print_dependency_messages(&report.dependency_changes);

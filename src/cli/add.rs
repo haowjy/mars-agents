@@ -3,7 +3,7 @@
 use crate::error::{ConfigError, MarsError};
 use crate::source::parse;
 use crate::sync::{
-    ConfigMutation, DependencyUpsertChange, ResolutionMode, SyncOptions, SyncRequest,
+    ConfigMutation, DependencyUpsertChange, LinkOnAdd, ResolutionMode, SyncOptions, SyncRequest,
 };
 use crate::types::SourceName;
 use mars_schema::dependency::{Entry, Source};
@@ -49,6 +49,12 @@ pub struct AddArgs {
     /// Install only agents (plus their transitive skill deps) from this source.
     #[arg(long)]
     pub only_agents: bool,
+
+    /// Apps to install the package into, as `mars link` names them: `--link claude`,
+    /// `--link claude,codex`. Adds to the apps the project links and drops none. Without it, a
+    /// project's first package links the app folders already in it.
+    #[arg(long, value_name = "APP")]
+    pub link: Vec<String>,
 
     /// Ignore package `requires-mars` version constraints.
     #[arg(long)]
@@ -125,11 +131,24 @@ pub fn run(
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
 
+    let link = link_on_add(args, ctx)?;
+    let explicit_links = match &link {
+        LinkOnAdd::Explicit(directories) => directories.clone(),
+        _ => Vec::new(),
+    };
+
     let progress = TerminalProgress::new(json);
 
+    // Adding a package already there takes the newest release its spec allows; nothing else moves.
     let request = SyncRequest {
-        resolution: ResolutionMode::Normal,
-        mutation: Some(ConfigMutation::UpsertDependencies(mutations)),
+        resolution: ResolutionMode::Maximize {
+            targets: mutations.iter().map(|(name, _)| name.clone()).collect(),
+            bump: false,
+        },
+        mutation: Some(ConfigMutation::UpsertDependencies {
+            entries: mutations,
+            link,
+        }),
         options: SyncOptions {
             ignore_requires_mars: args.ignore_requires_mars,
             ignore_requires_meridian: args.ignore_requires_meridian,
@@ -141,11 +160,23 @@ pub fn run(
         lossiness_mode: crate::diagnostic::LossinessMode::Written,
     };
 
-    let report = crate::sync::execute(ctx, &request)?;
+    let mut report = crate::sync::execute(ctx, &request)?;
     progress.clear();
+    super::target::warn_unrecognized_targets(&explicit_links, &mut report.diagnostics);
 
     if !json && report.exit_code() == 0 {
         print_dependency_messages(&report.dependency_changes);
+        for directory in &report.links_added {
+            let why = if report.links_found {
+                format!(
+                    " (found in this folder; `{}` undoes it)",
+                    crate::layout::root_cmd(&format!("unlink {directory}"))
+                )
+            } else {
+                String::new()
+            };
+            output::print_success(&format!("linked `{directory}`{why}"));
+        }
     }
 
     if json {
@@ -155,11 +186,35 @@ pub fn run(
         if let (Some(object), Some(agent)) = (value.as_object_mut(), primary) {
             object.insert("declared_primary_agent".to_string(), agent.as_str().into());
         }
+        value["links"] = report.links_added.clone().into();
+        value["links_found"] = report.links_found.into();
         output::print_json(&value);
     } else {
         output::print_sync_report(&report, false, false);
     }
     Ok(report.exit_code())
+}
+
+/// Validate `--link` before syncing; the sync itself resolves auto-detection under its lock.
+fn link_on_add(args: &AddArgs, ctx: &super::MarsContext) -> Result<LinkOnAdd, MarsError> {
+    let layout = &ctx.layout;
+    if layout.kind() == crate::layout::RootKind::User {
+        if !args.link.is_empty() {
+            return Err(MarsError::InvalidRequest {
+                message: format!(
+                    "`--link` does not apply to the user level: it has no targets, and its packages reach the apps each project links when that project syncs. Run `{}` in a project instead",
+                    crate::types::managed_cmd("mars link <app>")
+                ),
+            });
+        }
+        return Ok(LinkOnAdd::None);
+    }
+    let named = super::target::linkable_directories(&args.link, layout)?;
+    if named.is_empty() {
+        Ok(LinkOnAdd::AutoDetect)
+    } else {
+        Ok(LinkOnAdd::Explicit(named))
+    }
 }
 
 fn build_filter_config(args: &AddArgs) -> FilterConfig {

@@ -215,6 +215,8 @@ pub(crate) fn finalize(
         .resolved
         .loaded
         .dependency_changes;
+    let links_added = state.applied.planned.targeted.resolved.loaded.links_added;
+    let links_found = state.applied.planned.targeted.resolved.loaded.links_found;
     let dependency_moves = state.applied.planned.targeted.resolved.dependency_moves;
 
     let diagnostics = diag.drain();
@@ -244,6 +246,8 @@ pub(crate) fn finalize(
         config_saved: Vec::new(),
         engine_fallbacks: diag.take_engine_fallbacks(),
         primary_agents,
+        links_added,
+        links_found,
         user_level: ctx.layout.kind() == crate::layout::RootKind::User,
     })
 }

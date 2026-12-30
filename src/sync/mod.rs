@@ -43,7 +43,7 @@ pub(crate) use crate::sync::finalize::finalize;
 use crate::sync::halt::build_recovery_halt;
 pub(crate) use crate::sync::halt::persist_pending_config_mutation;
 pub use crate::sync::halt::{RecoveryBlocker, RecoveryHalt};
-pub use crate::sync::mutation::{ConfigMutation, DependencyUpsertChange};
+pub use crate::sync::mutation::{ConfigMutation, DependencyUpsertChange, LinkOnAdd};
 
 #[derive(Debug)]
 pub struct SyncReport {
@@ -90,6 +90,10 @@ pub struct SyncReport {
     /// The installed name of each package's `[package.primary] agent`. A package whose agent is
     /// filtered out, or whose name another package's has, is not listed.
     pub primary_agents: BTreeMap<SourceName, ItemName>,
+    /// Targets this sync newly added to `mars.toml` (for `mars add`).
+    pub links_added: Vec<String>,
+    /// True when `links_added` came from app folders found in the project root rather than `--link`.
+    pub links_found: bool,
     /// The sync was the user level's, which projects pick up on their own next sync.
     pub user_level: bool,
 }
@@ -199,6 +203,10 @@ pub(crate) struct LoadedConfig {
     /// Layers (`_user-`, `_provided-`) to resolve and select separately, then join after selection.
     pub extra_layers: Vec<layers::LayerGraph>,
     pub dependency_changes: Vec<DependencyUpsertChange>,
+    /// Targets this mutation newly added to `mars.toml` (for `mars add`).
+    pub links_added: Vec<String>,
+    /// True when `links_added` came from app folders found in the project root rather than `--link`.
+    pub links_found: bool,
     /// Covering ancestor `.gitignore` rules and shipped file lists loaded once from
     /// `.mars/ignore-rules.json` for this sync run.
     pub ignore_rules: crate::fs::ignore::InstalledIgnoreRules,
@@ -288,6 +296,8 @@ pub fn execute(ctx: &MarsContext, request: &SyncRequest) -> Result<SyncReport, M
             recovery_halt: Some(recovery_halt),
             engine_fallbacks: diag.take_engine_fallbacks(),
             primary_agents: BTreeMap::new(),
+            links_added: ir.resolved.loaded.links_added,
+            links_found: ir.resolved.loaded.links_found,
             user_level: ctx.layout.kind() == crate::layout::RootKind::User,
         });
     }
@@ -355,23 +365,42 @@ pub(crate) fn load_config(
         },
         Err(err) => return Err(err),
     };
-    let dependency_changes = if let Some(m) = &request.mutation {
-        mutation::apply_mutation(&mut config, m)?
-    } else {
-        Vec::new()
-    };
-
     let user = crate::config::load_user_config()?;
     let mut local = crate::config::load_local(layout)?;
     let local_before = local.clone();
+    let resolved_links = match &request.mutation {
+        Some(ConfigMutation::UpsertDependencies { link, .. }) => {
+            mutation::resolve_add_links(link, &config, &local, layout)
+        }
+        _ => mutation::ResolvedAddLinks::default(),
+    };
+    let dependency_changes = if let Some(m) = &request.mutation {
+        mutation::apply_mutation(&mut config, m, &resolved_links.directories)?
+    } else {
+        Vec::new()
+    };
     if let Some(m) = &request.mutation {
-        mutation::apply_local_mutation(&mut local, &config, &user, layout.root(), m)?;
+        mutation::apply_local_mutation(
+            &mut local,
+            &config,
+            &user,
+            layout.root(),
+            m,
+            &resolved_links.directories,
+        )?;
     }
     let local_changed = local != local_before;
 
     let (effective, config_diagnostics) =
         crate::config::merge_with_root(config.clone(), local.clone(), &user, layout.root())?;
     diag.extend(config_diagnostics);
+    // The user level has no targets: what it installs reaches each project's apps at its sync.
+    if let Some(ConfigMutation::UpsertDependencies { entries, .. }) = &request.mutation
+        && layout.kind() == RootKind::Project
+        && crate::config::targets::managed_targets(&effective.project.settings).is_empty()
+    {
+        mutation::hold_no_app(entries, diag);
+    }
     diag.extend(
         crate::diagnostic::compatibility_preflight(
             effective.project.settings.min_mars_version.as_deref(),
@@ -467,6 +496,8 @@ pub(crate) fn load_config(
         host_skills,
         extra_layers: layers.graphs,
         dependency_changes,
+        links_added: resolved_links.added,
+        links_found: resolved_links.found,
         ignore_rules,
         sync_lock,
     })
@@ -1208,7 +1239,11 @@ fn bump(
     if !entries.is_empty() {
         let changes = mutation::apply_mutation(
             &mut loaded.config,
-            &ConfigMutation::UpsertDependencies(entries),
+            &ConfigMutation::UpsertDependencies {
+                entries,
+                link: LinkOnAdd::None,
+            },
+            &[],
         )?;
         loaded.dependency_changes.extend(changes);
     }

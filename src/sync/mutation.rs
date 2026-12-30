@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use crate::config::{Config, LocalConfig, OverrideEntry};
+use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCollector};
 use crate::error::{ConfigError, MarsError};
 use crate::layer::{ClaimOrder, Layer};
-use crate::lock::CANONICAL_TARGET_ROOT;
+use crate::lock::{CANONICAL_TARGET_ROOT, RecordRef};
 use crate::resolve::ResolvedGraph;
 use crate::sync::target::default_dest_path;
 use crate::sync::{LoadedConfig, SyncRequest, TargetedState};
@@ -18,10 +19,85 @@ use mars_schema::item::ItemKind;
 use mars_schema::names::{ItemName, RenameMap};
 use mars_schema::selection::Rename;
 
+/// Which apps `mars add` links into `mars.toml` when it runs.
+#[derive(Debug, Clone, Default)]
+pub enum LinkOnAdd {
+    /// Link nothing (e.g. user level, or a version bump).
+    #[default]
+    None,
+    /// `--link` named these target directories.
+    Explicit(Vec<String>),
+    /// No `--link`: link harness folders already in the project root when this is the project's
+    /// first package and neither `targets` nor `[package]` is set. A project that already has
+    /// packages keeps `targets` unset: naming one app there would stop launches from routing to
+    /// the others.
+    AutoDetect,
+}
+
+/// The resolved app links for an `UpsertDependencies` mutation: all directories to ensure in
+/// `mars.toml`, the subset newly added there, and whether they were auto-detected from folders in
+/// the project root.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResolvedAddLinks {
+    pub directories: Vec<String>,
+    pub added: Vec<String>,
+    pub found: bool,
+}
+
+/// Resolve [`LinkOnAdd`] against the locked project config, local config, and layout.
+pub(crate) fn resolve_add_links(
+    link: &LinkOnAdd,
+    config: &Config,
+    local: &LocalConfig,
+    layout: &crate::layout::Layout,
+) -> ResolvedAddLinks {
+    match link {
+        LinkOnAdd::None => ResolvedAddLinks::default(),
+        LinkOnAdd::Explicit(directories) => {
+            let added = directories
+                .iter()
+                .filter(|directory| link_changes(config, local, directory, false).0)
+                .cloned()
+                .collect();
+            ResolvedAddLinks {
+                directories: directories.clone(),
+                added,
+                found: false,
+            }
+        }
+        LinkOnAdd::AutoDetect => {
+            if layout.kind() == crate::layout::RootKind::User
+                || config.package.is_some()
+                || !config.dependencies.is_empty()
+                || !config.local_dependencies.is_empty()
+                || config.settings.targets.is_some()
+                || local.settings.targets.is_some()
+            {
+                return ResolvedAddLinks::default();
+            }
+            let directories: Vec<String> = mars_schema::harness::ALL
+                .iter()
+                .map(|id| crate::target::for_harness(*id).name().to_string())
+                .filter(|directory| layout.target(directory).is_dir())
+                .collect();
+            let found = !directories.is_empty();
+            ResolvedAddLinks {
+                added: directories.clone(),
+                directories,
+                found,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ConfigMutation {
-    /// Add or update dependencies in mars.toml.
-    UpsertDependencies(Vec<(SourceName, Entry)>),
+    /// Add or update dependencies in mars.toml, and link apps into its `settings.targets` as
+    /// `LinkTargets` does, so one sync installs them there.
+    UpsertDependencies {
+        entries: Vec<(SourceName, Entry)>,
+        link: LinkOnAdd,
+    },
     /// Remove a dependency from mars.toml.
     RemoveDependency { name: SourceName },
     /// Add or update an override in mars.local.toml.
@@ -84,13 +160,15 @@ pub(crate) fn dependency_not_found<'a>(
 pub(crate) fn apply_mutation(
     config: &mut Config,
     mutation: &ConfigMutation,
+    add_links: &[String],
 ) -> Result<Vec<DependencyUpsertChange>, MarsError> {
     match mutation {
-        ConfigMutation::UpsertDependencies(entries) => {
+        ConfigMutation::UpsertDependencies { entries, .. } => {
             let mut changes = Vec::with_capacity(entries.len());
             for (name, entry) in entries {
                 changes.push(apply_dependency_upsert(config, name, entry));
             }
+            link_in_project(config, add_links);
             Ok(changes)
         }
         ConfigMutation::RemoveDependency { name } => {
@@ -106,24 +184,96 @@ pub(crate) fn apply_mutation(
         }
         ConfigMutation::SetOverride { .. } => Ok(Vec::new()),
         ConfigMutation::LinkTargets {
-            targets: linked,
+            targets,
             local: false,
         } => {
-            let mut targets = crate::config::targets::managed_targets(&config.settings);
-            for target in linked {
-                if !targets.contains(target) {
-                    targets.push(target.clone());
-                }
-            }
-            // The key is retired; leaving it beside the `targets` just written would only warn.
-            config.settings.managed_root = None;
-            config.settings.targets = Some(targets);
+            link_in_project(config, targets);
             Ok(Vec::new())
         }
         ConfigMutation::LinkTargets { local: true, .. } => Ok(Vec::new()),
         // Written once the graph is known: [`set_rename`].
         ConfigMutation::SetRename { .. } => Ok(Vec::new()),
     }
+}
+
+/// Add `linked` to `mars.toml`'s `targets`, keeping every target it names.
+fn link_in_project(config: &mut Config, linked: &[String]) {
+    if linked.is_empty() {
+        return;
+    }
+    let mut targets = crate::config::targets::managed_targets(&config.settings);
+    for target in linked {
+        if !targets.contains(target) {
+            targets.push(target.clone());
+        }
+    }
+    // The key is retired; leaving it beside the `targets` just written would only warn.
+    config.settings.managed_root = None;
+    config.settings.targets = Some(targets);
+}
+
+/// Warn that the packages `mars add` just took reach no app: the project links none, so they are
+/// only in `.mars/`. Held on their records, so it is news only to the sync that adds or moves them.
+pub(crate) fn hold_no_app(entries: &[(SourceName, Entry)], diag: &mut DiagnosticCollector) {
+    use crate::harness::host::{ExecutableResolver, ExecutableState, PathExecutableResolver};
+    let installed: Vec<&str> = mars_schema::harness::ALL
+        .iter()
+        .map(|id| id.as_str())
+        .filter(|app| {
+            matches!(
+                PathExecutableResolver.resolve(app),
+                ExecutableState::Found { .. }
+            )
+        })
+        .collect();
+    let link = |app: &str| crate::layout::root_cmd(&format!("link {app}"));
+    let fix = match &installed[..] {
+        [] => {
+            let known: Vec<&str> = mars_schema::harness::ALL
+                .iter()
+                .map(|id| id.as_str())
+                .collect();
+            format!(
+                "run `{}` with the app you use: {}",
+                link("<app>"),
+                known.join(", ")
+            )
+        }
+        [only] => format!("run `{}`", link(only)),
+        several => format!(
+            "run `{}`, keeping only the apps you use",
+            link(&several.join(" "))
+        ),
+    };
+    let names: Vec<String> = entries
+        .iter()
+        .map(|(name, _)| format!("`{name}`"))
+        .collect();
+    let (verb, pronoun) = if entries.len() == 1 {
+        ("it is", "it")
+    } else {
+        ("they are", "them")
+    };
+    let message = format!(
+        "no app has {} yet: the project links none, so {verb} only in {}. To use {pronoun}, {fix}",
+        names.join(", "),
+        crate::layout::store_label(),
+    );
+    let records = (entries.iter())
+        .flat_map(|(name, _)| {
+            [
+                RecordRef::Dependency(name.to_string()),
+                RecordRef::Source(name.to_string()),
+            ]
+        })
+        .collect();
+    diag.hold_any(
+        records,
+        Diagnostic {
+            category: Some(DiagnosticCategory::Advisory),
+            ..Diagnostic::warning("no-app-linked", message)
+        },
+    );
 }
 
 /// Write a [`ConfigMutation::SetRename`] into `mars.toml`'s entry, naming the item its package
@@ -371,6 +521,7 @@ pub(crate) fn apply_local_mutation(
     user: &crate::config::UserConfig,
     project_root: &std::path::Path,
     mutation: &ConfigMutation,
+    add_links: &[String],
 ) -> Result<(), MarsError> {
     match mutation {
         ConfigMutation::SetOverride {
@@ -384,11 +535,17 @@ pub(crate) fn apply_local_mutation(
                 },
             );
         }
+        // A target `mars.toml` names now has no copy in `mars.local.toml`.
         ConfigMutation::LinkTargets {
-            targets,
+            targets: link,
             local: false,
         } => {
-            for target in targets {
+            for target in link {
+                crate::config::targets::unset_target(&mut local.settings.targets, target);
+            }
+        }
+        ConfigMutation::UpsertDependencies { .. } => {
+            for target in add_links {
                 crate::config::targets::unset_target(&mut local.settings.targets, target);
             }
         }
@@ -422,9 +579,7 @@ pub(crate) fn apply_local_mutation(
                     .extend(added);
             }
         }
-        ConfigMutation::UpsertDependencies(..)
-        | ConfigMutation::RemoveDependency { .. }
-        | ConfigMutation::SetRename { .. } => {}
+        ConfigMutation::RemoveDependency { .. } | ConfigMutation::SetRename { .. } => {}
     }
     Ok(())
 }

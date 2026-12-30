@@ -214,6 +214,8 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            links_added: Vec::new(),
+            links_found: false,
             ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
@@ -281,6 +283,8 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            links_added: Vec::new(),
+            links_found: false,
             ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
@@ -425,9 +429,15 @@ fn planned_bump_entries_preserve_filters_and_renames() {
         &mode,
     );
     let mut mutated = config.clone();
-    let changes =
-        mutation::apply_mutation(&mut mutated, &ConfigMutation::UpsertDependencies(entries))
-            .unwrap();
+    let changes = mutation::apply_mutation(
+        &mut mutated,
+        &ConfigMutation::UpsertDependencies {
+            entries,
+            link: LinkOnAdd::None,
+        },
+        &[],
+    )
+    .unwrap();
 
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].old_version.as_deref(), Some("v1.0.0"));
@@ -461,10 +471,10 @@ fn execute_dry_run_with_mutation_does_not_write_config() {
 
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
-        mutation: Some(ConfigMutation::UpsertDependencies(vec![(
-            "base".into(),
-            path_dependency_entry(source.path()),
-        )])),
+        mutation: Some(ConfigMutation::UpsertDependencies {
+            entries: vec![("base".into(), path_dependency_entry(source.path()))],
+            link: LinkOnAdd::None,
+        }),
         options: SyncOptions {
             dry_run: true,
             ..SyncOptions::default()

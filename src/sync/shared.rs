@@ -203,7 +203,8 @@ impl Run<'_, '_> {
             || matches!(
                 self.request.mutation,
                 Some(
-                    ConfigMutation::UpsertDependencies(_) | ConfigMutation::RemoveDependency { .. }
+                    ConfigMutation::UpsertDependencies { .. }
+                        | ConfigMutation::RemoveDependency { .. }
                 )
             );
         let basis = Basis {

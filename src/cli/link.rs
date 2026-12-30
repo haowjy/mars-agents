@@ -4,10 +4,8 @@
 //! installs. With `--local` it adds them to `mars.local.toml` instead, so only this machine syncs
 //! them. Use `mars unlink` to remove a target.
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
 use crate::error::MarsError;
 use crate::sync::{ConfigMutation, ResolutionMode, SyncOptions, SyncReport, SyncRequest};
-use crate::types::managed_cmd;
 
 use super::output;
 use super::progress::TerminalProgress;
@@ -95,20 +93,7 @@ pub(super) fn link(
     };
     let mut report = crate::sync::execute(ctx, &request)?;
     progress.clear();
-    for directory in &directories {
-        if !super::is_recognized_target(directory) {
-            report.diagnostics.push(Diagnostic {
-                category: Some(DiagnosticCategory::Advisory),
-                ..Diagnostic::warning(
-                    "target-unrecognized",
-                    format!(
-                        "`{directory}` is not a tool directory Mars knows, and it is managed anyway; if the name is a mistake, run `{}`",
-                        managed_cmd(&format!("mars unlink {directory}"))
-                    ),
-                )
-            });
-        }
-    }
+    super::target::warn_unrecognized_targets(&directories, &mut report.diagnostics);
     let targets = directories
         .into_iter()
         .map(|directory| {

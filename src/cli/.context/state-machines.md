@@ -83,7 +83,7 @@ stateDiagram-v2
 
 One target directory going from "not managed" to "managed by Mars": a settings entry, files in the
 target and lock records. `mars link` (`link.rs`) is `ConfigMutation::LinkTargets { targets, local }` plus the sync
-pipeline, as `mars add` is: the named targets join `targets` together under the sync lock (`mutation.rs`), and the one sync installs
+pipeline, as `mars add` is (its `--link` targets ride on `ConfigMutation::UpsertDependencies { link }`): the named targets join `targets` together under the sync lock (`mutation.rs`), and the one sync installs
 everything a sync installs there: files, native agents, hooks and MCP servers. `link` has no install code of its own.
 `--local` writes `mars.local.toml` where this says `targets`, and the lock publish files the records in `.mars/machine.lock` for a target `mars.toml` does not name; plain `link` also removes the target from `mars.local.toml`.
 

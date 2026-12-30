@@ -169,13 +169,11 @@ pub(crate) fn persist_pending_config_mutation(
             crate::config::save_local(&ctx.layout, &loaded.local)?;
         }
         Some(
-            ConfigMutation::UpsertDependencies(..)
+            ConfigMutation::UpsertDependencies { .. }
             | ConfigMutation::RemoveDependency { .. }
-            | ConfigMutation::SetRename { .. },
+            | ConfigMutation::SetRename { .. }
+            | ConfigMutation::LinkTargets { local: false, .. },
         ) => {
-            crate::config::save(&ctx.layout, &loaded.config)?;
-        }
-        Some(ConfigMutation::LinkTargets { local: false, .. }) => {
             crate::config::save(&ctx.layout, &loaded.config)?;
             if loaded.local_changed {
                 crate::config::save_local(&ctx.layout, &loaded.local)?;
@@ -192,7 +190,7 @@ pub(crate) fn persist_pending_config_mutation(
 /// Each change `request` makes to the config, and the file it goes in.
 fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<String> {
     match &request.mutation {
-        Some(ConfigMutation::UpsertDependencies(entries)) => {
+        Some(ConfigMutation::UpsertDependencies { entries, .. }) => {
             let names: Vec<String> = entries
                 .iter()
                 .map(|(name, _)| format!("`{name}`"))
@@ -202,7 +200,12 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
             } else {
                 "dependencies"
             };
-            vec![format!("{noun} {} in mars.toml", names.join(", "))]
+            let mut saved = vec![format!("{noun} {} in mars.toml", names.join(", "))];
+            saved.extend(targets_in(
+                "mars.toml",
+                loaded.links_added.iter().map(String::as_str).collect(),
+            ));
+            saved
         }
         Some(ConfigMutation::RemoveDependency { name }) => {
             vec![format!(
@@ -220,28 +223,16 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
             vec![format!("rename of `{from}` to `{to}` in mars.toml")]
         }
         Some(ConfigMutation::LinkTargets { targets, local }) => {
-            let (file, saved): (&str, Vec<&str>) = if *local {
+            if *local {
                 let in_project = crate::config::targets::project_targets(&loaded.config);
-                (
-                    "mars.local.toml",
-                    targets
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|target| !in_project.contains(*target))
-                        .collect(),
-                )
+                let saved = (targets.iter().map(String::as_str))
+                    .filter(|target| !in_project.contains(*target))
+                    .collect();
+                targets_in("mars.local.toml", saved).into_iter().collect()
             } else {
-                ("mars.toml", targets.iter().map(String::as_str).collect())
-            };
-            if saved.is_empty() {
-                return Vec::new();
+                let saved = targets.iter().map(String::as_str).collect();
+                targets_in("mars.toml", saved).into_iter().collect()
             }
-            let noun = if saved.len() == 1 {
-                "target"
-            } else {
-                "targets"
-            };
-            vec![format!("{noun} `{}` in {file}", saved.join("`, `"))]
         }
         None if has_bump_version_changes(loaded, request) => loaded
             .dependency_changes
@@ -257,6 +248,16 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
             .collect(),
         None => Vec::new(),
     }
+}
+
+/// The targets `saved` in `file`, or `None` when there are none.
+fn targets_in(file: &str, saved: Vec<&str>) -> Option<String> {
+    let noun = match saved.len() {
+        0 => return None,
+        1 => "target",
+        _ => "targets",
+    };
+    Some(format!("{noun} `{}` in {file}", saved.join("`, `")))
 }
 
 pub(super) fn has_version_changes(changes: &[DependencyUpsertChange]) -> bool {

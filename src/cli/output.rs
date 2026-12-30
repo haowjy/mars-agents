@@ -837,6 +837,8 @@ mod tests {
             config_saved: Vec::new(),
             engine_fallbacks,
             primary_agents: Default::default(),
+            links_added: Vec::new(),
+            links_found: false,
             user_level: false,
         }
     }

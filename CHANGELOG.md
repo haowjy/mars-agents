@@ -7,6 +7,11 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.3] - 2026-12-30
+
+### Fixed
+- `mars remove` and `mars unlink` no longer delete a config file you had before Mars wrote to it, such as a committed `.mcp.json` holding `{}`: it stays, empty. Mars deletes only a config file it created, which `.mars/machine.lock` now records. One that an earlier Mars created has no such record, so it stays too when emptied; delete it by hand if you don't want it.
+
 ## [0.57.2] - 2026-12-30
 
 ### Fixed

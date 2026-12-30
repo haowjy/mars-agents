@@ -176,6 +176,8 @@ Target links (`targets.rs`) stay in the binary: they need its harness registry.
 
 `check.rs` is what `mars check` and the WASM `check` report about a package's own files. A rule about an Agent, a skill or `mars.toml` goes there, never in `src/cli/check.rs`. It reports what is true of the package wherever it runs: what a harness target can't express, or an older Mars can't read (the `requires-mars` floor, hooks, lost-in-lowering fields), stays in the binary. Grade a finding by what the author loses: `Error` it won't load or install, `Warning` something written won't take effect, `Info` nothing written is lost. For each path the result is `prepare`'s findings plus the check's own, so dropping the check's codes must leave what `prepare` returns for the path; both runners hold that. A new code is a fixture under `fixtures/check/` and a row in the code lists of both runners.
 
+`check::marketplace` and `check::listed_plugin` are how `mars check` reads a marketplace root: they pick each listed plugin with the resolver's `list_marketplace` and `inspect_listed_plugin`, and the binary checks each one in this tree through `prepare::prepare_plugin`, as installing it reads it. A rule about which plugin `mars add` takes or refuses goes in those, so the check follows it; don't give the check its own reader.
+
 ## Launch bundle
 
 `launch_bundle.rs` is the wire contract `mars build launch-bundle` prints and a launcher reads

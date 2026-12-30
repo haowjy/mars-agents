@@ -79,7 +79,7 @@ mars add haowjy/meridian-dev-workflow --link claude,codex
 
 Your agents and skills are now installed and available in both Claude Code and Codex. The one
 command creates `mars.toml` when the folder has none, installs the package, and links the two apps.
-Without `--link`, a project that never chose its apps links the app folders already in it
+Without `--link`, a project's first package links the app folders already in it
 (`.claude/`, `.codex/`, ...); a folder with none gets the `mars link` command to run. Update
 packages with `mars upgrade`, check for drift with `mars doctor`.
 

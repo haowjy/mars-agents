@@ -53,7 +53,7 @@ pub struct AddArgs {
 
     /// Apps to install the package into, as `mars link` names them: `--link claude`,
     /// `--link claude,codex`. Adds to the apps the project links and drops none. Without it, a
-    /// project that never chose its apps links the app folders already in it.
+    /// project's first package links the app folders already in it.
     #[arg(long, value_name = "APP")]
     pub link: Vec<String>,
 
@@ -200,10 +200,12 @@ struct Links {
     found: bool,
 }
 
-/// What `--link` names, checked as `mars link` checks it. Without it, the app folders in a project
-/// that never chose its apps: `targets` is unset in `mars.toml` and `mars.local.toml`, and no
-/// `[package]` says the folders may be the author's, for development. Retired and generic folders
-/// are no app's, so only a harness's target directory counts.
+/// What `--link` names, checked as `mars link` checks it. Without it, the app folders already there
+/// when this is the project's first package: `targets` is unset in `mars.toml` and
+/// `mars.local.toml`, and no `[package]` says the folders may be the author's, for development. A
+/// project that already has packages keeps `targets` unset, because naming one app there would stop
+/// launches from routing to the others. Retired and generic folders are no app's, so only a
+/// harness's target directory counts.
 fn links(args: &AddArgs, ctx: &super::MarsContext) -> Result<Links, MarsError> {
     let layout = &ctx.layout;
     if layout.kind() == crate::layout::RootKind::User {
@@ -222,6 +224,7 @@ fn links(args: &AddArgs, ctx: &super::MarsContext) -> Result<Links, MarsError> {
     let (config, local) = crate::config::load_config_with_local(layout)?;
     let found = named.is_empty();
     let chosen = config.package.is_some()
+        || !config.dependencies.is_empty()
         || config.settings.targets.is_some()
         || local.settings.targets.is_some();
     let directories = if !found {

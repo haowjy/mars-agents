@@ -32,15 +32,16 @@ package, and links Claude Code. Run against a package with one agent (`reviewer`
 `--link` takes the names `mars link` takes; for several apps, `--link claude,codex`. It only ever
 adds: a later `mars add ../team-agents --link codex` keeps Claude and links Codex too.
 
-Without `--link`, Mars picks the apps for a project that never chose them. It links the app
-folders already in the project (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`), and says
+Without `--link`, the first package you add to a project links the app
+folders already in the project (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`). Mars says
 so, with the command that undoes it:
 `✓ linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`. A brand-new folder has none, so Mars links
 nothing and warns that no app has the package yet, with the `mars link` command to run. It
 doesn't create an app folder you didn't ask for, because `mars.toml` is shared through git and
 your teammates may use other apps. Once the project names its apps (`targets` in `mars.toml`,
-even `targets = []`), `mars add` leaves the choice alone; so does a project with `[package]`,
-whose app folders may be there only for developing it.
+even `targets = []`), `mars add` leaves the choice alone. It also links nothing by itself in a
+project that already has packages, or in one with `[package]`, whose app folders may be there only
+for developing it.
 
 `mars init` creates `mars.toml` and `.mars/` without installing anything, for a project you want
 to set up before choosing packages; `mars add` and `mars link` run it for you when there is no

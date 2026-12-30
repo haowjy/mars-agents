@@ -101,7 +101,7 @@ Under the sync lock, applies the command's mutation atomically:
 | `SetOverride` | `mars override` |
 | `SetRename` | `mars rename` |
 
-`UpsertDependencies` carries `link`, the targets `mars add` adds to `mars.toml`, which it applies as `LinkTargets` does (`link_in_project`), so the dependency and its apps are saved by one sync or not at all. `mars add` picks them (`--link`, else the harness folders in a project that never set `targets`) and resolves in `ResolutionMode::Maximize` for the added names only, so a re-add takes the newest release its spec allows. With no target managed afterwards, `load_config` holds a `no-app-linked` warning on the added dependencies' records.
+`UpsertDependencies` carries `link`, the targets `mars add` adds to `mars.toml`, which it applies as `LinkTargets` does (`link_in_project`), so the dependency and its apps are saved by one sync or not at all. `mars add` picks them (`--link`, else the harness folders, for the first package of a project with no `targets`) and resolves in `ResolutionMode::Maximize` for the added names only, so a re-add takes the newest release its spec allows. With no target managed afterwards, `load_config` holds a `no-app-linked` warning on the added dependencies' records.
 
 For `UpsertDependencies`, filter replacement is atomic: if any filter field is present in the new entry, the entire filter config replaces the existing one. If no filter fields are set (e.g., version bump only), existing filters are preserved.
 

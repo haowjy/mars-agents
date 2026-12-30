@@ -169,9 +169,8 @@ pub(crate) fn hold_no_app(entries: &[(SourceName, Entry)], diag: &mut Diagnostic
         }
         [only] => format!("run `{}`", link(only)),
         several => format!(
-            "run `{}` with the apps you use; this computer has {}",
-            link("<app>"),
-            several.join(", ")
+            "run `{}`, keeping only the apps you use",
+            link(&several.join(" "))
         ),
     };
     let names: Vec<String> = entries

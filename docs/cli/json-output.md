@@ -84,7 +84,7 @@ mars add ../team-agents --json | jq -c '{links, links_found}'
 | Field | Meaning |
 |---|---|
 | `links` | The targets this add put in `mars.toml`, in order. A target the project already linked is not listed; `[]` when it linked nothing |
-| `links_found` | True when `--link` was not given, so `links` are the app folders found in a project that never chose its apps. False with `--link`, and at the user level |
+| `links_found` | True when `--link` was not given, so `links` are the app folders found when adding a project's first package. False with `--link`, and at the user level |
 
 When no app is linked afterwards, `diagnostics` has a `no-app-linked` warning whose message holds
 the `mars link` command to run. It comes with the sync that adds or moves the package, so a re-add

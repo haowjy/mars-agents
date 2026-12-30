@@ -116,12 +116,14 @@ mars add haowjy/meridian-base                       # in a folder with .claude/:
   the package. A name `mars link` would refuse stops the command before anything is written or a
   project is created. When the package can't be resolved, neither the dependency nor the link is
   saved. A target only `mars.local.toml` named moves to `mars.toml`, as `mars link` moves it.
-- Without `--link`, in a project that never chose its apps (`targets` unset in both `mars.toml` and
-  `mars.local.toml`), `add` links the app folders already in the project root (`.claude/`,
+- Without `--link`, the first package in a project (no `[dependencies]` yet, and `targets` unset in
+  both `mars.toml` and `mars.local.toml`) links the app folders already in the project root (`.claude/`,
   `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and prints `linked `.claude` (found in this folder; `mars unlink .claude` undoes it)`.
   `.agents/`, retired `.cursor/` and folders of your own don't count. Any `targets`, even
   `targets = []`, is a choice `add` keeps: a project linking only Claude ignores a `.codex/` folder.
-  Unlinking the last app unsets `targets`, so a later `add` links the app folders still there.
+- A project that already has packages links nothing by itself. With `targets` unset, launches may
+  use any installed app, and [naming one there](../config/mars-toml.md#settings) would rule out the
+  others. Use `--link`.
 - A project whose `mars.toml` has `[package]` links nothing by itself: its app folders may be
   there only for developing the package. Use `--link`.
 - When no app ends up linked, the package is only in `.mars/`, and `add` warns (`no-app-linked`)
@@ -518,7 +520,7 @@ Separate several targets with spaces or commas, as for `mars link`.
 | `--local` | Remove `<target>` from `mars.local.toml` only. A target `mars.toml` also names stays linked and keeps its files; one it does not name is removed as below |
 
 **Behavior:**
-- Removes each `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only). Unlinking the last one unsets `targets`, so routing may again use any installed harness, and a later [`mars add`](#mars-add) without `--link` links an app folder still in the project. Write `targets = []` to stop that, which also lets launches route to no harness
+- Removes each `<target>` from `targets` in `mars.toml` and `mars.local.toml` (`--local`: `mars.local.toml` only). Unlinking the last one unsets `targets`, so routing may again use any installed harness
 - Runs the removal a sync runs for a target you took out of `targets` by hand: the next `mars sync` removes what Mars installed there the same way, so `unlink` is for removing it now and for a retired target the config still names
 - Treats a target the lock still claims as managed, so an interrupted `link` or `unlink` can be finished
 - Rejects `.mars`, the canonical store, which is not a target

@@ -253,6 +253,7 @@ fn reconcile(
         match_records(section, records, &mut events, path, target, diag);
     }
     let created = super::still_created(
+        path,
         created,
         existed,
         events.values().any(|merge| !merge.recorded.is_empty()),

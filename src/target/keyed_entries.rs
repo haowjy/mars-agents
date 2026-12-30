@@ -306,6 +306,7 @@ fn try_reconcile(
     let noun = kind.noun;
     let mut open = Open::load(layout, *section)?;
     let created = super::still_created(
+        &open.path,
         created,
         open.existed,
         prior.keys().any(|name| open.doc.get(name).is_some()),

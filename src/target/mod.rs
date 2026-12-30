@@ -101,14 +101,22 @@ pub fn validate_agent_filename(name: &str) -> Result<(), String> {
     mars_schema::names::validate_filename(name).map_err(|why| format!("agent `{name}` {why}"))
 }
 
-/// Whether a config file Mars recorded as `created` ([`crate::lock::InstalledRecords::created_files`])
-/// is still its own:
-/// it is if it is not there yet (Mars
-/// writes it), or if it still holds one of Mars's entries. One the user deleted and made again
-/// holds none, and is theirs. A file stops being Mars's once Mars has no entry left in it, so the
-/// record never outlives what made it true.
-pub(crate) fn still_created(created: bool, existed: bool, holds_an_entry: bool) -> bool {
-    !existed || (created && holds_an_entry)
+/// Whether a config file at `path` that Mars recorded as `created`
+/// ([`crate::lock::InstalledRecords::created_files`]) is still its own:
+/// it is if it is not there yet (Mars writes it), or if it still holds one of Mars's entries.
+/// A symlink is always the user's: Mars writes through it and never creates or deletes one.
+/// One the user deleted and made again holds none, and is theirs. A file stops being Mars's once
+/// Mars has no entry left in it, so the record never outlives what made it true.
+pub(crate) fn still_created(
+    path: &std::path::Path,
+    created: bool,
+    existed: bool,
+    holds_an_entry: bool,
+) -> bool {
+    let is_symlink = path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink());
+    !is_symlink && (!existed || (created && holds_an_entry))
 }
 
 /// Delete a config file Mars's change emptied, and its directory if that leaves it empty (Mars

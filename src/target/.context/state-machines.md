@@ -72,8 +72,9 @@ stateDiagram-v2
 ```
 
 - **No record is the user's.** A file without one is never deleted; nothing infers one from the
-  file's contents. An older Mars that rewrites `machine.lock` drops the field, and its files become
-  the user's.
+  file's contents. A symlink is always the user's too, dangling or not, so Mars writes through it
+  and never deletes it. An older Mars that rewrites `machine.lock` drops the field, and its files
+  become the user's.
 - **The record lives only while Mars has an entry in the file**, so it cannot outlive what made it
   true: a reconcile that leaves no entry of Mars's drops it.
 - **A failed write keeps the record as it was**, with the prior entry records.

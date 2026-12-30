@@ -188,6 +188,21 @@ An entry is Mars's only while its content still equals what Mars last wrote
 - Removing a package (or a server) deletes only entries that still equal what
   Mars wrote; an edited one stays, with a warning.
 
+When that leaves the file empty, Mars deletes the file only if it created it.
+A file that was there before Mars wrote to it stays, in its empty form, even
+if it was empty to begin with: a committed `.mcp.json` holding `{}` is still
+`{}` after `mars add` and `mars remove`. The same rule holds for every config
+file Mars edits in place: `.codex/config.toml`, `.opencode/opencode.json`,
+`.pi/mcp.json`, the hook files and `agy`'s plugin files.
+`.mars/machine.lock` records each file Mars created (`created_files`). A file
+it doesn't list counts as yours and is never deleted:
+
+- one you delete and make again, which then holds none of Mars's entries;
+- one Mars created before this record existed;
+- one on a machine whose `machine.lock` was lost or rewritten by an older Mars.
+
+Delete such a file by hand if you don't want it.
+
 Before `--force` replaces an entry, Mars saves the whole file in
 [`.mars/conflicts/`](../internals/conflicts.md#saved-copies).
 
@@ -1116,9 +1131,10 @@ recorded is Mars's; one you edited is kept with a warning (`plugin-pointer-diver
 `--force`; one Mars did not write collides unless identical, and an identical one, such as an
 existing `{"path": ".agy"}`, is adopted. Other entries of `plugins.json` and their order stay.
 A `plugins.json` that is not a JSON object with an `entries` array fails the sync before anything
-is written, as a bad `.mcp.json` does. A file Mars's change leaves empty is deleted; `.agents/`
-stays. Mars writes no `.gitignore`: ignoring `.agy/` and committing `.agents/plugins.json` is the
-usual choice (a pointer to a missing `.agy` is silent to `agy`). `plugin.json` carries a
+is written, as a bad `.mcp.json` does. A file Mars created is deleted when its change leaves it
+empty, and so is `.agents/` when that empties it, so `mars unlink .agy` leaves no app folder
+behind; a `plugins.json` you had first stays ([ownership](#ownership)). Mars writes no
+`.gitignore`: ignoring `.agy/` and committing `.agents/plugins.json` is the usual choice (a pointer to a missing `.agy` is silent to `agy`). `plugin.json` carries a
 `version` because `agy plugin validate --strict` warns on a plugin without one.
 
 **Provided by a host.** When a host such as Meridian passes a bundle to [`mars sync --provided-root`](../cli/commands.md#mars-sync), its skills, hooks and MCP servers are installed here because plugin-hosted sessions need native files for them. They go through the same readers and keyed entries as a package's. Their records are in `.mars/machine.lock`, not `mars.lock`. Project own (`.mars-src`) and user-level own (`~/.mars/.mars-src`) win over the host; the host wins over project packages and user-level packages (the same order as every other kind). To see why an item was skipped, run `mars validate` (look for `info[provided-shadowed]`) or `mars sync --verbose`.
@@ -1212,7 +1228,9 @@ For each `hook:<Event>:<name>` key, `.mars/machine.lock` stores the exact emitte
 array after path substitution. Before writing replacements, Mars removes
 structurally equal entries from the current config. User-edited entries no
 longer match and are preserved; user-authored entries and unrelated config are
-always untouched. Event keys emptied by Mars are pruned.
+always untouched. Event keys emptied by Mars are pruned. A hook file Mars
+created is deleted once that leaves it empty; one you had first stays, as an MCP
+file does ([ownership](#ownership)).
 
 For file-mode targets, the hook item's output list records the exact target
 root, placed `mars-<name>.ts` path, and installed checksum. Removal deletes

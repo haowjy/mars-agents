@@ -36,8 +36,8 @@ stateDiagram-v2
 
 An instance of [an ownership record](../../../.context/state-machines/ownership-record.md).
 
-- **The file is deleted only if this reconcile changed it and left it empty.** An untouched empty
-  file may be the user's.
+- **The file is deleted only if this reconcile emptied it and Mars created it** (see
+  [config file](#config-file)). An untouched empty file, or one the user had first, may be theirs.
 - **The file write is atomic through symlinks with permissions preserved** (`Doc::save`,
   `write_through` in `config_doc.rs`). The lock records are written afterwards, by the caller. If
   the file write fails, `reconcile` returns the previous records and `changed: false`, so the next
@@ -50,6 +50,34 @@ An instance of [an ownership record](../../../.context/state-machines/ownership-
 - Persisted: `ConfigEntryRecord.emitted_json` per `<kind prefix><name>` key (`mcp:`, `pointer:`,
   `manifest:`, `hook-entry:`). In memory: `prior`, `kept`,
   `changed`.
+
+## Config file
+
+Whether Mars created one config file it edits in place (a keyed section's file or a hook file), as
+`machine.lock`'s `created_files` records it per `(target, file)`. Only a `Created` file is deleted when
+a reconcile empties it. `target::still_created` is the one rule, for both engines.
+
+```mermaid
+stateDiagram-v2
+ [*] --> Absent
+ [*] --> Users: there before Mars wrote to it, or no record (older lock, lost machine.lock)
+ Absent --> Created: a reconcile writes the first entry
+ Created --> Created: still holds one of Mars's recorded entries when loaded
+ Created --> Absent: emptied by a reconcile, file deleted
+ Created --> Users: holds none of Mars's entries when loaded (deleted and made again)
+ Created --> Users: Mars's last entry removed, the user's content stays
+ Created --> Absent: deleted by the user, then no entry left to write
+ Users --> Users: entries written and removed, the file stays, empty or not
+ Users --> Absent: deleted by the user
+```
+
+- **No record is the user's.** A file without one is never deleted; nothing infers one from the
+  file's contents. A symlink is always the user's too, dangling or not, so Mars writes through it
+  and never deletes it. An older Mars that rewrites `machine.lock` drops the field, and its files
+  become the user's.
+- **The record lives only while Mars has an entry in the file**, so it cannot outlive what made it
+  true: a reconcile that leaves no entry of Mars's drops it.
+- **A failed write keeps the record as it was**, with the prior entry records.
 
 ## Hook entry
 

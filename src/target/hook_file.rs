@@ -56,27 +56,26 @@ pub(crate) fn write(path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
     doc.save(path)
 }
 
+/// What reconciling a hook file did.
+pub(crate) struct Reconciled {
+    /// The new handler positions, only when the file changed (or would in a dry run).
+    pub positions: Option<TrustPositions>,
+    /// Whether the file is one Mars created and still holds an entry of
+    /// ([`crate::lock::InstalledRecords::created_files`]).
+    pub created: bool,
+}
+
 /// Reconcile the desired and recorded entries in one load and at most one save.
-/// Return the new handler positions only when the file changed (or would in a dry run).
 pub(crate) fn replace(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     hooks: &[HookEntry],
+    created: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<Option<TrustPositions>, MarsError> {
-    reconcile(path, records, target, hooks, &[], dry_run, diag)
-}
-
-/// Save `doc`, or delete the file when it holds nothing but the `ignored` keys. Only a file
-/// this change emptied is deleted: one Mars never touched may be the user's, empty on purpose.
-fn save_or_delete(doc: &JsonDoc, path: &Path, ignored: &[&str]) -> Result<(), MarsError> {
-    if doc.is_empty_but(ignored) {
-        crate::target::remove_emptied_file(path)
-    } else {
-        doc.save(path)
-    }
+) -> Result<Reconciled, MarsError> {
+    reconcile(path, records, target, hooks, created, dry_run, diag)
 }
 
 fn append(doc: &mut JsonDoc, path: &Path, hooks: &[HookEntry]) -> Result<(), MarsError> {
@@ -203,17 +202,17 @@ pub(crate) fn untrusted_positions(
 }
 
 /// Remove the entries `records` say mars wrote, wherever they still equal what
-/// was recorded. The file is saved only if something went, and deleted if nothing else is left.
-/// Where the handlers left sit, or `None` when nothing went; a `dry_run` answers without saving.
+/// was recorded. The file is saved only if something went, and deleted if Mars `created` it and
+/// nothing else is left. A `dry_run` answers without saving.
 pub(crate) fn remove_recorded(
     path: &Path,
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
-    ignored: &[&str],
+    created: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<Option<TrustPositions>, MarsError> {
-    reconcile(path, records, target, &[], ignored, dry_run, diag)
+) -> Result<Reconciled, MarsError> {
+    reconcile(path, records, target, &[], created, dry_run, diag)
 }
 
 #[derive(Default)]
@@ -227,13 +226,19 @@ fn reconcile(
     records: &BTreeMap<String, ConfigEntryRecord>,
     target: &str,
     hooks: &[HookEntry],
-    ignored: &[&str],
+    created: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
-) -> Result<Option<TrustPositions>, MarsError> {
+) -> Result<Reconciled, MarsError> {
     let loaded = load(path)?;
-    if loaded.is_none() && hooks.is_empty() {
-        return Ok(None);
+    let existed = loaded.is_some();
+    let writes_any = hooks.iter().any(|hook| !hook.entries.is_empty());
+    let unchanged = |created: bool| Reconciled {
+        positions: None,
+        created: created && existed && writes_any,
+    };
+    if !existed && hooks.is_empty() {
+        return Ok(unchanged(false));
     }
     let mut doc = loaded.unwrap_or_else(|| JsonDoc::new(SECTION));
     let mut events = IndexMap::<&str, EventMerge>::new();
@@ -247,8 +252,14 @@ fn reconcile(
     if let Some(section) = doc.section() {
         match_records(section, records, &mut events, path, target, diag);
     }
+    let created = super::still_created(
+        path,
+        created,
+        existed,
+        events.values().any(|merge| !merge.recorded.is_empty()),
+    );
     if events.is_empty() {
-        return Ok(None);
+        return Ok(unchanged(created));
     }
     let section = doc.section_mut();
     let mut changed = false;
@@ -267,13 +278,23 @@ fn reconcile(
         }
     }
     if !changed {
-        return Ok(None);
+        return Ok(unchanged(created));
     }
     doc.drop_section_if_empty();
+    // Only a file Mars created is deleted when this change empties it: any other was there first
+    // and may be the user's, empty on purpose.
+    let delete = created && doc.is_empty();
     if !dry_run {
-        save_or_delete(&doc, path, ignored)?;
+        if delete {
+            crate::target::remove_emptied_file(path)?;
+        } else {
+            doc.save(path)?;
+        }
     }
-    Ok(Some(positions(&doc)))
+    Ok(Reconciled {
+        positions: Some(positions(&doc)),
+        created: created && !delete && writes_any,
+    })
 }
 
 fn match_records<'a>(
@@ -363,7 +384,7 @@ mod tests {
             &path,
             &record("SessionStart", "original"),
             ".codex",
-            &[],
+            true,
             false,
             &mut DiagnosticCollector::new(),
         )
@@ -377,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn removal_deletes_a_file_it_empties_and_keeps_one_with_a_user_key() {
+    fn removal_deletes_a_created_file_it_empties_and_keeps_one_with_a_user_key() {
         let tmp = TempDir::new().unwrap();
         // The directory stays: a deleted file takes only an empty directory with it.
         std::fs::write(tmp.path().join("other"), "").unwrap();
@@ -392,7 +413,7 @@ mod tests {
                 &path,
                 &record("SessionStart", "original"),
                 ".claude",
-                &[],
+                true,
                 false,
                 &mut DiagnosticCollector::new(),
             )

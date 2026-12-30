@@ -165,6 +165,7 @@ mod tests {
             &rendered,
             force,
             false,
+            false,
             &mut diag,
         )
         .records;

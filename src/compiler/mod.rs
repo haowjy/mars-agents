@@ -354,6 +354,7 @@ fn install(
     synced.rewritten_hook_files = config_entry_compilation.rewritten_outputs;
     synced.config_files_changed = config_entry_compilation.config_files_changed;
     synced.removed_config_entry_outputs = config_entry_compilation.removed_outputs;
+    synced.created_files = config_entry_compilation.created_files;
 
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,

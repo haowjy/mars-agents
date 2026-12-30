@@ -388,6 +388,7 @@ pub(crate) fn remove_served(
             crate::compiler::config_entries::remove_hooks(
                 operation,
                 layout,
+                (&served.created_files, &mut lock.created_files),
                 dry_run,
                 &mut Default::default(),
                 diagnostics,
@@ -399,10 +400,12 @@ pub(crate) fn remove_served(
         layout,
         &served.config_entries,
         &std::collections::BTreeMap::new(),
+        &served.created_files,
         None,
         dry_run,
         &mut diagnostics,
     );
+    lock.created_files.extend(reconciled.created);
     crate::compiler::config_entries::report_removed(
         retention.removed_keys(),
         &reconciled.removed,

@@ -62,7 +62,17 @@ pub struct InstalledRecords {
     /// `mars.lock` like `yielded`, because the user level's packages can supply it and its layers
     /// can take its name.
     pub primary: Option<PrimaryRecord>,
+    /// `(target, file)` of each config file Mars created and still holds an entry of, `file` as
+    /// the target's keyed section or hook file names it. Only a file in it is deleted when Mars's
+    /// change leaves it empty: any other was there first and may be the user's, empty on purpose.
+    /// Only `machine.lock` (and the user level's one file) holds it: whether Mars made a file is
+    /// true of this machine. An older Mars drops it when it rewrites the file, and then the files
+    /// count as the user's.
+    pub created_files: CreatedFiles,
 }
+
+/// See [`InstalledRecords::created_files`].
+pub type CreatedFiles = std::collections::BTreeSet<(String, String)>;
 
 /// One thing a sync left out for the project's sake, as `machine.lock` records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,6 +514,8 @@ struct LockFileWire {
     #[serde(default)]
     yielded: Vec<YieldedRecord>,
     primary: Option<PrimaryRecord>,
+    #[serde(default)]
+    created_files: CreatedFiles,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -892,6 +904,10 @@ impl LockFileRead {
                 provided_entries,
                 yielded: wire.yielded,
                 primary: wire.primary,
+                created_files: match kind {
+                    LockKind::Shared => CreatedFiles::new(),
+                    LockKind::Machine { .. } | LockKind::User => wire.created_files,
+                },
             },
             complete: wire.complete && matches!(kind, LockKind::Machine { .. }),
             versions_only: false,
@@ -1131,6 +1147,8 @@ struct LockFileOut<'a> {
     yielded: &'a [YieldedRecord],
     #[serde(skip_serializing_if = "Option::is_none")]
     primary: Option<&'a PrimaryRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_files: Option<&'a CreatedFiles>,
 }
 
 /// `machine.lock` holds the rows of the machine-local layers and no other: an older Mars reads
@@ -1178,6 +1196,8 @@ fn lock_file_text(
         provided_entries: machine.then_some(&normalized.provided_entries),
         yielded: &normalized.yielded,
         primary: normalized.primary.as_ref(),
+        created_files: (kind != LockKind::Shared && !normalized.created_files.is_empty())
+            .then_some(&normalized.created_files),
     })
 }
 

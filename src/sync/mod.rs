@@ -263,6 +263,8 @@ pub(crate) struct SyncedState {
     /// Keyed config files written or deleted this run, as `(target_root, file path, what it holds)`.
     pub config_files_changed: Vec<(String, String, crate::target::KeyedKind)>,
     pub removed_config_entry_outputs: Vec<(String, String)>,
+    /// The managed targets' config files that are Mars's after this run.
+    pub created_files: crate::lock::CreatedFiles,
     pub native: crate::compiler::NativeCompilation,
     pub native_removals: crate::compiler::NativeRemovals,
 }
@@ -1170,6 +1172,7 @@ pub(crate) fn sync_targets(
         rewritten_hook_files: Vec::new(),
         config_files_changed: Vec::new(),
         removed_config_entry_outputs: Vec::new(),
+        created_files: Default::default(),
         native: Default::default(),
         native_removals: Default::default(),
     }

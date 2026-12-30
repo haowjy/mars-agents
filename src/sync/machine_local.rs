@@ -138,7 +138,7 @@ fn config_files(layout: &Layout, target_root: &str) -> Vec<(PathBuf, Vec<&'stati
     for (kind, section) in crate::target::keyed_sections(target_root) {
         add(layout.file(section.path), kind.key_prefix);
     }
-    if let Some((file, _)) = crate::compiler::config_entries::hook_file(target_root) {
+    if let Some(file) = crate::compiler::config_entries::hook_file(target_root) {
         add(layout.in_target(target_root, file), HOOK_KEY_PREFIX);
     }
     files

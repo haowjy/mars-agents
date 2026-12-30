@@ -7,6 +7,16 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.1] - 2026-12-30
+
+### Added
+- `mars add <package> --link claude,codex` installs a package and links the apps in one command, with no `mars init` or `mars link` first. Run it again with another app to add that one too.
+- Without `--link`, the first package you add to a project links the app folders already in it (`.claude/`, `.codex/`, `.opencode/`, `.pi/`, `.agy/`) and says so.
+
+### Fixed
+- `mars add` in a project that links no app now warns that no app has the package, and prints the `mars link` command to run. Before, it reported the items as installed and no app got them.
+- Adding a package again updates it to the newest release its version allows. Before, it said "updated" and kept the version in `mars.lock`.
+
 ## [0.57.0] - 2026-12-29
 
 ### Upgrade notes

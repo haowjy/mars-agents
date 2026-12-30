@@ -2,9 +2,8 @@
 
 use crate::error::{ConfigError, MarsError};
 use crate::source::parse;
-use crate::sync::mutation::link_changes;
 use crate::sync::{
-    ConfigMutation, DependencyUpsertChange, ResolutionMode, SyncOptions, SyncRequest,
+    ConfigMutation, DependencyUpsertChange, LinkOnAdd, ResolutionMode, SyncOptions, SyncRequest,
 };
 use crate::types::SourceName;
 use mars_schema::dependency::{Entry, Source};
@@ -132,7 +131,7 @@ pub fn run(
         })
         .collect::<Result<Vec<_>, MarsError>>()?;
 
-    let links = links(args, ctx)?;
+    let link = link_on_add(args, ctx)?;
 
     let progress = TerminalProgress::new(json);
 
@@ -144,7 +143,7 @@ pub fn run(
         },
         mutation: Some(ConfigMutation::UpsertDependencies {
             entries: mutations,
-            link: links.directories,
+            link,
         }),
         options: SyncOptions {
             ignore_requires_mars: args.ignore_requires_mars,
@@ -162,8 +161,8 @@ pub fn run(
 
     if !json && report.exit_code() == 0 {
         print_dependency_messages(&report.dependency_changes);
-        for directory in &links.added {
-            let why = if links.found {
+        for directory in &report.links_added {
+            let why = if report.links_found {
                 format!(
                     " (found in this folder; `{}` undoes it)",
                     crate::layout::root_cmd(&format!("unlink {directory}"))
@@ -182,8 +181,8 @@ pub fn run(
         if let (Some(object), Some(agent)) = (value.as_object_mut(), primary) {
             object.insert("declared_primary_agent".to_string(), agent.as_str().into());
         }
-        value["links"] = links.added.into();
-        value["links_found"] = links.found.into();
+        value["links"] = report.links_added.clone().into();
+        value["links_found"] = report.links_found.into();
         output::print_json(&value);
     } else {
         output::print_sync_report(&report, false, false);
@@ -191,22 +190,8 @@ pub fn run(
     Ok(report.exit_code())
 }
 
-/// The apps an add links: all it names in `mars.toml`, the ones not named there before, and
-/// whether it found them in the folder rather than being told.
-#[derive(Default)]
-struct Links {
-    directories: Vec<String>,
-    added: Vec<String>,
-    found: bool,
-}
-
-/// What `--link` names, checked as `mars link` checks it. Without it, the app folders already there
-/// when this is the project's first package: `targets` is unset in `mars.toml` and
-/// `mars.local.toml`, and no `[package]` says the folders may be the author's, for development. A
-/// project that already has packages keeps `targets` unset, because naming one app there would stop
-/// launches from routing to the others. Retired and generic folders are no app's, so only a
-/// harness's target directory counts.
-fn links(args: &AddArgs, ctx: &super::MarsContext) -> Result<Links, MarsError> {
+/// Validate `--link` before syncing; the sync itself resolves auto-detection under its lock.
+fn link_on_add(args: &AddArgs, ctx: &super::MarsContext) -> Result<LinkOnAdd, MarsError> {
     let layout = &ctx.layout;
     if layout.kind() == crate::layout::RootKind::User {
         if !args.link.is_empty() {
@@ -217,35 +202,14 @@ fn links(args: &AddArgs, ctx: &super::MarsContext) -> Result<Links, MarsError> {
                 ),
             });
         }
-        return Ok(Links::default());
+        return Ok(LinkOnAdd::None);
     }
     let named = super::target::linkable_directories(&args.link, layout)?;
-    // `mars add` initialized the project before this if it had none.
-    let (config, local) = crate::config::load_config_with_local(layout)?;
-    let found = named.is_empty();
-    let chosen = config.package.is_some()
-        || !config.dependencies.is_empty()
-        || config.settings.targets.is_some()
-        || local.settings.targets.is_some();
-    let directories = if !found {
-        named
-    } else if chosen {
-        Vec::new()
+    if named.is_empty() {
+        Ok(LinkOnAdd::AutoDetect)
     } else {
-        (mars_schema::harness::ALL.iter())
-            .map(|id| crate::target::for_harness(*id).name())
-            .filter(|directory| layout.target(directory).is_dir())
-            .collect()
-    };
-    let added = (directories.iter())
-        .filter(|directory| link_changes(&config, &local, directory, false).0)
-        .cloned()
-        .collect();
-    Ok(Links {
-        directories,
-        added,
-        found,
-    })
+        Ok(LinkOnAdd::Explicit(named))
+    }
 }
 
 fn build_filter_config(args: &AddArgs) -> FilterConfig {

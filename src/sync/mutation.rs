@@ -19,13 +19,82 @@ use mars_schema::item::ItemKind;
 use mars_schema::names::{ItemName, RenameMap};
 use mars_schema::selection::Rename;
 
+/// Which apps `mars add` links into `mars.toml` when it runs.
+#[derive(Debug, Clone, Default)]
+pub enum LinkOnAdd {
+    /// Link nothing (e.g. user level, or a version bump).
+    #[default]
+    None,
+    /// `--link` named these target directories.
+    Explicit(Vec<String>),
+    /// No `--link`: link harness folders already in the project root when this is the project's
+    /// first package and neither `targets` nor `[package]` is set.
+    AutoDetect,
+}
+
+/// The resolved app links for an `UpsertDependencies` mutation: all directories to ensure in
+/// `mars.toml`, the subset newly added there, and whether they were auto-detected from folders in
+/// the project root.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResolvedAddLinks {
+    pub directories: Vec<String>,
+    pub added: Vec<String>,
+    pub found: bool,
+}
+
+/// Resolve [`LinkOnAdd`] against the locked project config, local config, and layout.
+pub(crate) fn resolve_add_links(
+    link: &LinkOnAdd,
+    config: &Config,
+    local: &LocalConfig,
+    layout: &crate::layout::Layout,
+) -> ResolvedAddLinks {
+    match link {
+        LinkOnAdd::None => ResolvedAddLinks::default(),
+        LinkOnAdd::Explicit(directories) => {
+            let added = directories
+                .iter()
+                .filter(|directory| link_changes(config, local, directory, false).0)
+                .cloned()
+                .collect();
+            ResolvedAddLinks {
+                directories: directories.clone(),
+                added,
+                found: false,
+            }
+        }
+        LinkOnAdd::AutoDetect => {
+            if layout.kind() == crate::layout::RootKind::User
+                || config.package.is_some()
+                || !config.dependencies.is_empty()
+                || !config.local_dependencies.is_empty()
+                || config.settings.targets.is_some()
+                || local.settings.targets.is_some()
+            {
+                return ResolvedAddLinks::default();
+            }
+            let directories: Vec<String> = mars_schema::harness::ALL
+                .iter()
+                .map(|id| crate::target::for_harness(*id).name().to_string())
+                .filter(|directory| layout.target(directory).is_dir())
+                .collect();
+            let found = !directories.is_empty();
+            ResolvedAddLinks {
+                added: directories.clone(),
+                directories,
+                found,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ConfigMutation {
-    /// Add or update dependencies in mars.toml, and name `link` in its `settings.targets` as
+    /// Add or update dependencies in mars.toml, and link apps into its `settings.targets` as
     /// `LinkTargets` does, so one sync installs them there.
     UpsertDependencies {
         entries: Vec<(SourceName, Entry)>,
-        link: Vec<String>,
+        link: LinkOnAdd,
     },
     /// Remove a dependency from mars.toml.
     RemoveDependency { name: SourceName },
@@ -89,14 +158,15 @@ pub(crate) fn dependency_not_found<'a>(
 pub(crate) fn apply_mutation(
     config: &mut Config,
     mutation: &ConfigMutation,
+    add_links: &[String],
 ) -> Result<Vec<DependencyUpsertChange>, MarsError> {
     match mutation {
-        ConfigMutation::UpsertDependencies { entries, link } => {
+        ConfigMutation::UpsertDependencies { entries, .. } => {
             let mut changes = Vec::with_capacity(entries.len());
             for (name, entry) in entries {
                 changes.push(apply_dependency_upsert(config, name, entry));
             }
-            link_in_project(config, link);
+            link_in_project(config, add_links);
             Ok(changes)
         }
         ConfigMutation::RemoveDependency { name } => {
@@ -177,8 +247,13 @@ pub(crate) fn hold_no_app(entries: &[(SourceName, Entry)], diag: &mut Diagnostic
         .iter()
         .map(|(name, _)| format!("`{name}`"))
         .collect();
+    let (verb, pronoun) = if entries.len() == 1 {
+        ("it is", "it")
+    } else {
+        ("they are", "them")
+    };
     let message = format!(
-        "no app has {} yet: the project links none, so it is only in {}. To use it, {fix}",
+        "no app has {} yet: the project links none, so {verb} only in {}. To use {pronoun}, {fix}",
         names.join(", "),
         crate::layout::store_label(),
     );
@@ -444,6 +519,7 @@ pub(crate) fn apply_local_mutation(
     user: &crate::config::UserConfig,
     project_root: &std::path::Path,
     mutation: &ConfigMutation,
+    add_links: &[String],
 ) -> Result<(), MarsError> {
     match mutation {
         ConfigMutation::SetOverride {
@@ -461,9 +537,13 @@ pub(crate) fn apply_local_mutation(
         ConfigMutation::LinkTargets {
             targets: link,
             local: false,
-        }
-        | ConfigMutation::UpsertDependencies { link, .. } => {
+        } => {
             for target in link {
+                crate::config::targets::unset_target(&mut local.settings.targets, target);
+            }
+        }
+        ConfigMutation::UpsertDependencies { .. } => {
+            for target in add_links {
                 crate::config::targets::unset_target(&mut local.settings.targets, target);
             }
         }

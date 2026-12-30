@@ -190,7 +190,7 @@ pub(crate) fn persist_pending_config_mutation(
 /// Each change `request` makes to the config, and the file it goes in.
 fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<String> {
     match &request.mutation {
-        Some(ConfigMutation::UpsertDependencies { entries, link }) => {
+        Some(ConfigMutation::UpsertDependencies { entries, .. }) => {
             let names: Vec<String> = entries
                 .iter()
                 .map(|(name, _)| format!("`{name}`"))
@@ -203,7 +203,7 @@ fn intent_descriptions(loaded: &LoadedConfig, request: &SyncRequest) -> Vec<Stri
             let mut saved = vec![format!("{noun} {} in mars.toml", names.join(", "))];
             saved.extend(targets_in(
                 "mars.toml",
-                link.iter().map(String::as_str).collect(),
+                loaded.links_added.iter().map(String::as_str).collect(),
             ));
             saved
         }

@@ -293,7 +293,7 @@ fn unsupported(reason: impl Into<String>) -> PluginSource {
     }
 }
 
-/// Normalize a marketplace-relative path: `.` and `./` are the root, `..`, absolute and
+/// Normalize a marketplace-relative path: an empty path, `.` and `./` are the root; `..`, absolute and
 /// Windows drive-relative paths are refused.
 fn local_path(raw: &str) -> Option<String> {
     if raw.starts_with('/') || raw.contains('\\') {
@@ -301,7 +301,7 @@ fn local_path(raw: &str) -> Option<String> {
     }
     let trimmed = raw.trim_end_matches('/');
     if trimmed.is_empty() {
-        return None;
+        return Some(String::new());
     }
     let mut parts = Vec::new();
     for part in trimmed.split('/') {

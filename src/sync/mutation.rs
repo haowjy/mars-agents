@@ -28,7 +28,9 @@ pub enum LinkOnAdd {
     /// `--link` named these target directories.
     Explicit(Vec<String>),
     /// No `--link`: link harness folders already in the project root when this is the project's
-    /// first package and neither `targets` nor `[package]` is set.
+    /// first package and neither `targets` nor `[package]` is set. A project that already has
+    /// packages keeps `targets` unset: naming one app there would stop launches from routing to
+    /// the others.
     AutoDetect,
 }
 

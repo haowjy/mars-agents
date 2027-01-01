@@ -7,6 +7,14 @@ file in a PR; `## [Unreleased]` is an empty anchor.
 
 ## [Unreleased]
 
+## [0.57.4] - 2027-01-01
+
+### Added
+- Recognize `metadata.type: method` as a first-class skill type in launch bundles and `# Available Skills` with subtitle `"Working method to follow while loaded; principles override it."`, sorted after `principle`, `guardrail`, `mode-shift`, and `checkpoint` and before `reference`.
+
+### Changed
+- Loaded `mode-shift` and `checkpoint` skills now come before `reference` skills.
+
 ## [0.57.3] - 2026-12-30
 
 ### Fixed

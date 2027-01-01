@@ -131,13 +131,40 @@ pub(crate) fn compile_prompt_surface(
     }
 }
 
-fn skill_type_priority(skill_type: &str) -> u8 {
-    match skill_type {
-        "principle" => 0,
-        "guardrail" => 1,
-        "reference" => 2,
-        _ => 2,
-    }
+/// Heading, `metadata.type` and description, in the order both loaded and available skills follow.
+const KNOWN_SKILL_TYPES: &[(&str, &str, &str)] = &[
+    (
+        "Principles",
+        "principle",
+        "Override other guidance when loaded.",
+    ),
+    (
+        "Guardrails",
+        "guardrail",
+        "Load before acting in sensitive areas.",
+    ),
+    (
+        "Mode-shift",
+        "mode-shift",
+        "Change how you operate when loaded.",
+    ),
+    (
+        "Checkpoint",
+        "checkpoint",
+        "Load at decision points to verify before continuing.",
+    ),
+    (
+        "Method",
+        "method",
+        "Working method to follow while loaded; principles override it.",
+    ),
+];
+
+fn skill_type_priority(skill_type: &str) -> usize {
+    KNOWN_SKILL_TYPES
+        .iter()
+        .position(|(_, type_key, _)| skill_type == *type_key)
+        .unwrap_or(KNOWN_SKILL_TYPES.len())
 }
 
 fn load_skill_document(
@@ -306,8 +333,7 @@ fn compose_system_instruction(
         blocks.push(extra.to_string());
     }
 
-    // Auto-loaded skills: full content, already sorted by type priority
-    // (principles first, then guardrails, then others).
+    // Auto-loaded skills: full content, already sorted by type priority.
     // Each skill has its own `# Skill: name` heading — no intermediate
     // wrapper headings that would break markdown hierarchy.
     for doc in supplemental_documents {
@@ -323,28 +349,7 @@ fn compose_system_instruction(
         let mut avail_block = String::from(
             "# Available Skills\n\nNot yet loaded. Load proactively when the task fits.",
         );
-        for (type_label, type_key, description) in &[
-            (
-                "Principles",
-                "principle",
-                "Override other guidance when loaded.",
-            ),
-            (
-                "Guardrails",
-                "guardrail",
-                "Load before acting in sensitive areas.",
-            ),
-            (
-                "Mode-shift",
-                "mode-shift",
-                "Change how you operate when loaded.",
-            ),
-            (
-                "Checkpoint",
-                "checkpoint",
-                "Load at decision points to verify before continuing.",
-            ),
-        ] {
+        for (type_label, type_key, description) in KNOWN_SKILL_TYPES {
             let skills: Vec<_> = available_skills
                 .iter()
                 .filter(|s| s.skill_type == *type_key)
@@ -358,12 +363,7 @@ fn compose_system_instruction(
         }
         let other_skills: Vec<_> = available_skills
             .iter()
-            .filter(|s| {
-                s.skill_type != "principle"
-                    && s.skill_type != "guardrail"
-                    && s.skill_type != "mode-shift"
-                    && s.skill_type != "checkpoint"
-            })
+            .filter(|s| skill_type_priority(&s.skill_type) == KNOWN_SKILL_TYPES.len())
             .collect();
         if !other_skills.is_empty() {
             let mut seen_types: Vec<&str> = Vec::new();

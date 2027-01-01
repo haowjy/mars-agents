@@ -497,3 +497,90 @@ Review code changes."#;
     assert!(principle_index < reference_index);
     assert!(reference_index < report_index);
 }
+
+#[test]
+fn build_launch_bundle_orders_skill_types_and_gives_method_a_section() {
+    let temp = TempDir::new().unwrap();
+    let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex"]);
+    let agent_content = r#"---
+name: reviewer
+model: claude-opus-4-6
+skills:
+  load: [workflow_a, reference_a, method_a, checkpoint_a, mode_a, guardrail_a, principle_a]
+  available: [workflow_b, reference_b, method_b, checkpoint_b]
+---
+Review code changes."#;
+
+    let skills = [
+        ("principle_a", "principle"),
+        ("guardrail_a", "guardrail"),
+        ("mode_a", "mode-shift"),
+        ("checkpoint_a", "checkpoint"),
+        ("method_a", "method"),
+        ("reference_a", "reference"),
+        ("workflow_a", "workflow"),
+        ("checkpoint_b", "checkpoint"),
+        ("method_b", "method"),
+        ("reference_b", "reference"),
+        ("workflow_b", "workflow"),
+    ]
+    .map(|(name, skill_type)| {
+        let content = format!(
+            "---\nname: {name}\ndescription: Test skill\nmetadata:\n  type: {skill_type}\n---\nBody of {name}."
+        );
+        (name, content)
+    });
+    let skills = skills
+        .iter()
+        .map(|(name, content)| (*name, content.as_str()))
+        .collect::<Vec<_>>();
+
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &skills, "");
+
+    let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
+    cmd.env("PATH", replace_path_with(&bin_dir));
+    cmd.args(["build", "launch-bundle", "--agent", "reviewer"]);
+
+    let output = cmd.assert().success().get_output().clone();
+    let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    let loaded = bundle["skills"]["loaded"]
+        .as_array()
+        .expect("loaded should be an array")
+        .iter()
+        .map(|skill| skill["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    // `reference` and custom types share the last tier, in the order the agent lists them.
+    let expected = [
+        "principle_a",
+        "guardrail_a",
+        "mode_a",
+        "checkpoint_a",
+        "method_a",
+        "workflow_a",
+        "reference_a",
+    ];
+    assert_eq!(loaded, expected);
+
+    let system_instruction = bundle["prompt_surface"]["system_instruction"]
+        .as_str()
+        .expect("system instruction should be string");
+
+    let positions = expected.map(|name| {
+        system_instruction
+            .find(&format!("# Skill: {name}\n\nBody of {name}."))
+            .unwrap_or_else(|| panic!("{name} missing from:\n{system_instruction}"))
+    });
+    assert!(positions.is_sorted());
+
+    let available = "## Checkpoint\nLoad at decision points to verify before continuing.\n- checkpoint_b\n\n\
+        ## Method\nWorking method to follow while loaded; principles override it.\n- method_b\n\n\
+        ## Workflow\n- workflow_b\n\n\
+        ## Reference\n- reference_b";
+    assert!(
+        system_instruction.contains(available),
+        "expected available sections in:\n{system_instruction}"
+    );
+    assert!(!system_instruction.contains("Body of method_b."));
+}

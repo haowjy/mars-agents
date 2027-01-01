@@ -131,6 +131,7 @@ pub(crate) fn compile_prompt_surface(
     }
 }
 
+/// Heading, `metadata.type` and description, in the order both loaded and available skills follow.
 const KNOWN_SKILL_TYPES: &[(&str, &str, &str)] = &[
     (
         "Principles",
@@ -159,16 +160,11 @@ const KNOWN_SKILL_TYPES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-fn skill_type_priority(skill_type: &str) -> u8 {
-    match skill_type {
-        "principle" => 0,
-        "guardrail" => 1,
-        "mode-shift" => 2,
-        "checkpoint" => 3,
-        "method" => 4,
-        "reference" => 5,
-        _ => 5,
-    }
+fn skill_type_priority(skill_type: &str) -> usize {
+    KNOWN_SKILL_TYPES
+        .iter()
+        .position(|(_, type_key, _)| skill_type == *type_key)
+        .unwrap_or(KNOWN_SKILL_TYPES.len())
 }
 
 fn load_skill_document(
@@ -337,8 +333,7 @@ fn compose_system_instruction(
         blocks.push(extra.to_string());
     }
 
-    // Auto-loaded skills: full content, already sorted by type priority
-    // (principles, guardrails, mode-shift, checkpoint, method, then others).
+    // Auto-loaded skills: full content, already sorted by type priority.
     // Each skill has its own `# Skill: name` heading — no intermediate
     // wrapper headings that would break markdown hierarchy.
     for doc in supplemental_documents {
@@ -368,11 +363,7 @@ fn compose_system_instruction(
         }
         let other_skills: Vec<_> = available_skills
             .iter()
-            .filter(|s| {
-                !KNOWN_SKILL_TYPES
-                    .iter()
-                    .any(|(_, type_key, _)| s.skill_type == *type_key)
-            })
+            .filter(|s| skill_type_priority(&s.skill_type) == KNOWN_SKILL_TYPES.len())
             .collect();
         if !other_skills.is_empty() {
             let mut seen_types: Vec<&str> = Vec::new();

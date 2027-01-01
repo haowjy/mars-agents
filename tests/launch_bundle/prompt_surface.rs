@@ -499,39 +499,44 @@ Review code changes."#;
 }
 
 #[test]
-fn build_launch_bundle_supports_method_skill_type_order_and_section() {
+fn build_launch_bundle_orders_skill_types_and_gives_method_a_section() {
     let temp = TempDir::new().unwrap();
     let bin_dir = install_fake_harnesses(temp.path(), &["claude", "codex"]);
     let agent_content = r#"---
 name: reviewer
 model: claude-opus-4-6
 skills:
-  load: [reference_a, method_a, guardrail_a, principle_a]
-  available: [method_b, reference_b]
+  load: [workflow_a, reference_a, method_a, checkpoint_a, mode_a, guardrail_a, principle_a]
+  available: [workflow_b, reference_b, method_b, checkpoint_b]
 ---
 Review code changes."#;
 
-    let principle_a = "---\nname: principle_a\ndescription: Principle A\nmetadata:\n  type: principle\n---\nPrinciple body.";
-    let guardrail_a = "---\nname: guardrail_a\ndescription: Guardrail A\nmetadata:\n  type: guardrail\n---\nGuardrail body.";
-    let method_a = "---\nname: method_a\ndescription: Method A\nmetadata:\n  type: method\n---\nMethod A body.";
-    let reference_a = "---\nname: reference_a\ndescription: Ref A\nmetadata:\n  type: reference\n---\nReference A body.";
-    let method_b = "---\nname: method_b\ndescription: Method B\nmetadata:\n  type: method\n---\nMethod B body should stay out of prompt.";
-    let reference_b = "---\nname: reference_b\ndescription: Ref B\nmetadata:\n  type: reference\n---\nReference B body should stay out of prompt.";
+    let skills = [
+        ("principle_a", "principle"),
+        ("guardrail_a", "guardrail"),
+        ("mode_a", "mode-shift"),
+        ("checkpoint_a", "checkpoint"),
+        ("method_a", "method"),
+        ("reference_a", "reference"),
+        ("workflow_a", "workflow"),
+        ("checkpoint_b", "checkpoint"),
+        ("method_b", "method"),
+        ("reference_b", "reference"),
+        ("workflow_b", "workflow"),
+    ]
+    .map(|(name, skill_type)| {
+        let content = format!(
+            "---\nname: {name}\ndescription: Test skill\nmetadata:\n  type: {skill_type}\n---\nBody of {name}."
+        );
+        (name, content)
+    });
+    let skills = skills
+        .iter()
+        .map(|(name, content)| (*name, content.as_str()))
+        .collect::<Vec<_>>();
 
-    let (server, project_root) = setup_bundle_project(
-        &temp,
-        "bundle-source",
-        agent_content,
-        &[
-            ("principle_a", principle_a),
-            ("guardrail_a", guardrail_a),
-            ("method_a", method_a),
-            ("reference_a", reference_a),
-            ("method_b", method_b),
-            ("reference_b", reference_b),
-        ],
-        "",
-    );
+    let (server, project_root) =
+        setup_bundle_project(&temp, "bundle-source", agent_content, &skills, "");
 
     let mut cmd = mars_cmd(&project_root, temp.path(), &server.url(API_PATH));
     cmd.env("PATH", replace_path_with(&bin_dir));
@@ -540,50 +545,42 @@ Review code changes."#;
     let output = cmd.assert().success().get_output().clone();
     let bundle: Value = serde_json::from_slice(&output.stdout).unwrap();
 
-    let ordered_names = bundle["skills"]["loaded"]
+    let loaded = bundle["skills"]["loaded"]
         .as_array()
         .expect("loaded should be an array")
         .iter()
         .map(|skill| skill["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(
-        ordered_names,
-        vec!["principle_a", "guardrail_a", "method_a", "reference_a"]
-    );
+    // `reference` and custom types share the last tier, in the order the agent lists them.
+    let expected = [
+        "principle_a",
+        "guardrail_a",
+        "mode_a",
+        "checkpoint_a",
+        "method_a",
+        "workflow_a",
+        "reference_a",
+    ];
+    assert_eq!(loaded, expected);
 
     let system_instruction = bundle["prompt_surface"]["system_instruction"]
         .as_str()
         .expect("system instruction should be string");
 
-    let principle_index = system_instruction
-        .find("# Skill: principle_a")
-        .expect("principle skill");
-    let guardrail_index = system_instruction
-        .find("# Skill: guardrail_a")
-        .expect("guardrail skill");
-    let method_index = system_instruction
-        .find("# Skill: method_a")
-        .expect("method skill");
-    let reference_index = system_instruction
-        .find("# Skill: reference_a")
-        .expect("reference skill");
-    assert!(principle_index < guardrail_index);
-    assert!(guardrail_index < method_index);
-    assert!(method_index < reference_index);
+    let positions = expected.map(|name| {
+        system_instruction
+            .find(&format!("# Skill: {name}\n\nBody of {name}."))
+            .unwrap_or_else(|| panic!("{name} missing from:\n{system_instruction}"))
+    });
+    assert!(positions.is_sorted());
 
-    let method_section =
-        "## Method\nWorking method to follow while loaded; principles override it.\n- method_b";
+    let available = "## Checkpoint\nLoad at decision points to verify before continuing.\n- checkpoint_b\n\n\
+        ## Method\nWorking method to follow while loaded; principles override it.\n- method_b\n\n\
+        ## Workflow\n- workflow_b\n\n\
+        ## Reference\n- reference_b";
     assert!(
-        system_instruction.contains(method_section),
-        "expected method section in system_instruction, got:\n{system_instruction}"
+        system_instruction.contains(available),
+        "expected available sections in:\n{system_instruction}"
     );
-    let method_section_index = system_instruction
-        .find(method_section)
-        .expect("method section");
-    let ref_section_index = system_instruction
-        .find("## Reference\n- reference_b")
-        .expect("reference section");
-    assert!(method_section_index < ref_section_index);
-    assert!(!system_instruction.contains("Method B body should stay out of prompt."));
-    assert!(!system_instruction.contains("Reference B body should stay out of prompt."));
+    assert!(!system_instruction.contains("Body of method_b."));
 }

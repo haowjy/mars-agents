@@ -273,11 +273,11 @@ metadata:
    | `method` | 4 |
    | `reference`, any other value, or unset | 5 (last) |
 
-2. **Available-skill grouping in launch bundles.** Under `# Available Skills`, `mode-shift`, `checkpoint`, and `method` get dedicated sections alongside `principle`, `guardrail`, and `reference`.
+2. **Available-skill grouping in launch bundles.** Under `# Available Skills`, skills are listed by type: `principle`, `guardrail`, `mode-shift`, `checkpoint`, and `method` come first, in that order, each with a line saying how to use that type. `reference` and any other value follow, each under a plain heading.
 
 3. **Filtering.** `mars skills list --type <value>` matches `metadata.type` by exact string.
 
-In the launch bundle, a skill with no `metadata.type` has `skill_type` `reference`. Other custom values (such as `workflow`) sort at priority 5 and stay filterable by their exact string, with no special heading.
+In the launch bundle, a skill with no `metadata.type` has `skill_type` `reference`. Other custom values (such as `workflow`) sort at priority 5 and stay filterable by their exact string.
 
 ---
 
